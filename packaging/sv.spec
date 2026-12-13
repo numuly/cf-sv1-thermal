@@ -1,5 +1,5 @@
 Name:           sv
-Version:        2.1.2
+Version:        2.1.3
 Release:        1%{?dist}
 Summary:        Temperature-driven fan and power governor for Panasonic CF-SV1
 License:        MIT
@@ -272,6 +272,24 @@ fi
 %{_mandir}/man1/sv.1*
 
 %changelog
+* Sun Dec 13 2026 sv v2 <sv@example.invalid> - 2.1.3-1
+- Thermal judgement: three false-positive classes fixed -- 1 s power spikes are
+  visible to the skin-trust domain guard (r233), the VR vote is judged only
+  inside its measured validity (r235), and the die envelope needs a steady die
+  (r236); steady-state skin votes stand down after a power-domain re-entry (r229).
+- Verdict trust: a cleared journal no longer passes (r228); a stuck fan is no
+  longer masked by its entry action (r237); die-vote/VR coverage is published
+  in the soak row and sv status --json (r236/r237); the window preflight no
+  longer jitters (r236).
+- Cold start: sv-hw waits for the RAPL attribute before the privilege drop;
+  sv doctor warns when package power is unavailable (r239).
+- Soak: fan_duty comes from sv status --json; the executor snapshot has no such
+  field, so earlier rows were all null (r242). History is not backfilled.
+- Known issues: the freeze cause is still undetermined (watchdog/kdump is
+  out-of-tree, not part of this package); the short-breath case is not
+  re-tuned; this release is not a 24 h certification.
+- No control-law changes (fan setpoints/PI/gate/bleed/PL envelope/trust).
+
 * Mon Dec 07 2026 sv v2 <sv@example.invalid> - 2.1.2-1
 - sv doctor: judge package installs against the packaged manifest (r223).
 - Help/man/units: topology-neutral deploy help, man 2.1.2 with no deploy.sh-only

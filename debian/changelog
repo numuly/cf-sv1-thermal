@@ -1,3 +1,27 @@
+sv (2.1.3-1) unstable; urgency=medium
+
+  * Thermal judgement: three false-positive classes fixed -- a 1 s power
+    spike is visible to the skin-trust domain guard (r233), the VR vote is
+    judged only inside its measured validity (r235), and the die envelope
+    needs a steady die (r236). Steady-state skin votes also stand down after
+    a power-domain re-entry (r229).
+  * Verdict trust: a cleared journal no longer passes (r228); a stuck fan is
+    no longer masked by its entry action (r237); die-vote and VR coverage are
+    published in the soak row and `sv status --json` (r236/r237); the window
+    preflight no longer jitters (r236).
+  * Cold start: sv-hw waits for the RAPL attribute before the privilege drop,
+    and `sv doctor` warns when package power is unavailable (r239).
+  * Soak evidence: rows now take `fan_duty` from `sv status --json`; the
+    executor snapshot has no such field, so every earlier row recorded null
+    (r242). History is not backfilled.
+  * Known issues: the freeze cause is still undetermined (the watchdog/panic/
+    kdump setup is out-of-tree, not part of this package); the short-breath
+    case is not re-tuned; this release is not a 24 h certification.
+  * Control behaviour (fan setpoints/PI/gate/bleed/PL envelope/trust) is
+    unchanged.
+
+ -- sv v2 <sv@example.invalid>  Sun, 13 Dec 2026 12:45:00 +0800
+
 sv (2.1.2-1) unstable; urgency=medium
 
   * Diagnostics: `sv doctor` judges a package install against its packaged
