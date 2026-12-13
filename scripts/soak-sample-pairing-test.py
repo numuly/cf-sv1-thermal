@@ -80,6 +80,12 @@ def run_case(tmp: Path, case: dict) -> tuple[subprocess.CompletedProcess, list[d
 
     fake = tmp / "sv"
     counter = tmp / "sv-count"
+    duty = case.get("duty")
+    status_branch = (
+        f"  status) echo '{{\"fan_duty\": {duty}}}' ;;\n"
+        if duty is not None
+        else "  status) exit 1 ;;\n"
+    )
     fake.write_text(
         "#!/bin/sh\n"
         'case "$1" in\n'
@@ -91,7 +97,8 @@ def run_case(tmp: Path, case: dict) -> tuple[subprocess.CompletedProcess, list[d
         f'      src={case["source1"]}; marker={case["marker1"]}\n'
         "    fi\n"
         f'    echo \'{{"control":"sv","socket":"{sock}","fan_source":"\'$src\'","manual_fan":"\'$marker\'"}}\' ;;\n'
-        "  *) echo '{}' ;;\n"
+        + status_branch
+        + "  *) echo '{}' ;;\n"
         "esac\n"
     )
     fake.chmod(0o755)
@@ -156,6 +163,47 @@ def main() -> int:
             "want_source": "manual",
             "want_claim": "override:60",
         },
+        # TASKS r242 S1: `fan_duty` must come from `sv status --json`; 0 is a real duty and
+        # must be stored as 0, while an unavailable status must stay null (never 0).
+        {
+            "name": "duty-zero",
+            "source1": "released",
+            "marker1": "inactive",
+            "source2": "released",
+            "marker2": "inactive",
+            "claim": "override:0",
+            "rows": 1,
+            "want_source": "released",
+            "want_claim": "override:0",
+            "duty": 0,
+            "want_duty": 0,
+        },
+        {
+            "name": "duty-57",
+            "source1": "manual",
+            "marker1": "active",
+            "source2": "manual",
+            "marker2": "active",
+            "claim": "override:57",
+            "rows": 1,
+            "want_source": "manual",
+            "want_claim": "override:57",
+            "duty": 57,
+            "want_duty": 57,
+        },
+        {
+            "name": "duty-unavailable",
+            "source1": "auto",
+            "marker1": "inactive",
+            "source2": "auto",
+            "marker2": "inactive",
+            "claim": "auto:quiet",
+            "rows": 1,
+            "want_source": "auto",
+            "want_claim": "auto:quiet",
+            "duty": None,
+            "want_duty": None,
+        },
     ]
     verdict = load_verdict()
     failures = []
@@ -181,6 +229,8 @@ def main() -> int:
                 failures.append(f"{name}: fan_source={row.get('fan_source')!r}")
             if row.get("claim") != case["want_claim"]:
                 failures.append(f"{name}: claim={row.get('claim')!r}")
+            if "want_duty" in case and row.get("fan_duty") != case["want_duty"]:
+                failures.append(f"{name}: fan_duty={row.get('fan_duty')!r}")
             # A real manual marker must NOT be judged as manual_zero.
             if name == "manual":
                 manual_auto, manual_zero, _, _ = verdict.ownership_conflicts(rows)
@@ -193,7 +243,10 @@ def main() -> int:
         for line in failures:
             print(f"  {line}", file=sys.stderr)
         return 1
-    print("SOAK PAIRING OK (released 0; manual 40 kept; changed dropped; manual 40->60 kept)")
+    print(
+        "SOAK PAIRING OK (released 0; manual 40 kept; changed dropped; manual 40->60 kept; "
+        "duty 0/57 stored, unavailable -> null)"
+    )
     return 0
 
 

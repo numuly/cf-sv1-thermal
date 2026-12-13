@@ -290,6 +290,35 @@ def ppd_local() -> str | None:
     return name if name in ("power-saver", "balanced", "performance") else None
 
 
+def fan_duty() -> int | None:
+    """The governor's published fan duty, from `sv status --json` (TASKS r242 S1).
+
+    The executor's own `status` has no `fan_duty` field: `sv` layers it onto the reply from
+    the fan-gate record (the same source as `sv status --json`). Reading the executor
+    snapshot instead wrote `null` into every row (r241 found 3531/3531). A failed/timed-out/
+    stale read stays `None` -- never a fabricated `0` (unknown is not "fan off").
+    """
+    try:
+        proc = subprocess.run(
+            [SV_BIN, "status", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        value = json.loads(proc.stdout).get("fan_duty")
+    except ValueError:
+        return None
+    # `None` means the gate record was missing/stale/foreign-boot; a bool is not a duty.
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
+        return None
+    return value
+
+
 def fan_source(snapshot: dict) -> str | None:
     """The governor's published fan source, from the shared snapshot (TASKS C2).
 
@@ -373,7 +402,9 @@ def main() -> int:
         # TASKS r235 review: record the EC's EFFECTIVE control state next to the governor's
         # CLAIM. The claim and `cur_state` are different quantities (measured mapping is about
         # claim x 0.5: claim 65 -> cur_state 32), and neither is fan RPM (no tach exists).
-        row["fan_duty"] = status.get("fan_duty")
+        # TASKS r242 S1: the duty comes from `sv status --json`, NOT from the executor's
+        # status (which has no such field); see `fan_duty()`.
+        row["fan_duty"] = fan_duty()
         row["fan_cur_state"] = cooling_cur_state()
         # TASKS r237 S1: the governor's die-vote coverage counters (None = not measured).
         vote = die_vote(row.get("boot_id"))
