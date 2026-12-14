@@ -522,8 +522,18 @@ fn dispatch(args: &[String]) -> Result<ExitCode, CliError> {
                 // The executor's reply, plus the additive read-only policy fields. The wire
                 // protocol itself is unchanged; `control`/`intent` are `null` only when the
                 // corresponding file is invalid (round 22).
-                let reply = match read_status(&socket) {
-                    Ok(reply) => reply,
+                // TASKS r246 S3: one lean snapshot gives BOTH the status reply and the EC
+                // state (CEFM/EPLE) for the additive `ec_policy` field.
+                let (reply, ec_state) = match sv_client::snapshot::read_lean(
+                    &socket,
+                    std::time::Duration::from_secs(5),
+                ) {
+                    Ok(snapshot) if matches!(snapshot.status, Reply::Status { .. }) => {
+                        (snapshot.status, Some(snapshot.state))
+                    }
+                    Ok(_) => {
+                        return Err(CliError::error("executor answered with a non-status reply"));
+                    }
                     // TASKS r129 T222: no answer AND no acpi_call mailbox is a working
                     // machine without our controller, not an error. Say it in JSON only.
                     Err(_) if no_ec_writer() => {
@@ -556,11 +566,24 @@ fn dispatch(args: &[String]) -> Result<ExitCode, CliError> {
                                         serde_json::Value::String(cores.to_owned())
                                     }),
                             );
+                            let kernel = sv_client::PlatformProfileRead::read();
+                            let text = |value: Option<&str>| {
+                                value.map_or(serde_json::Value::Null, |text| {
+                                    serde_json::Value::String(text.to_owned())
+                                })
+                            };
+                            object.insert("kernel_profile".to_owned(), text(kernel.profile()));
+                            object.insert("kernel_choices".to_owned(), text(kernel.choices()));
+                            object.insert("ec_policy".to_owned(), serde_json::Value::Null);
+                            object.insert(
+                                "ppd_backend".to_owned(),
+                                text(sv_client::ppd::read_backend().as_deref()),
+                            );
                         }
                         say!("{value}");
                         return Ok(ExitCode::from(EXIT_OK));
                     }
-                    Err(err) => return Err(err),
+                    Err(err) => return Err(CliError::unreachable(err)),
                 };
                 // TASKS C2: one snapshot, one reader.
                 let policy = sv_client::read_policy_snapshot(&config);
@@ -618,6 +641,21 @@ fn dispatch(args: &[String]) -> Result<ExitCode, CliError> {
                         "ppd_source".to_owned(),
                         serde_json::Value::String(ppd_source.to_owned()),
                     );
+                    // TASKS r246 S3: kernel/PPD/EC layers, additive and read-only.
+                    let kernel = sv_client::PlatformProfileRead::read();
+                    object.insert("kernel_profile".to_owned(), text(kernel.profile()));
+                    object.insert("kernel_choices".to_owned(), text(kernel.choices()));
+                    object.insert(
+                        "ppd_backend".to_owned(),
+                        text(sv_client::ppd::read_backend().as_deref()),
+                    );
+                    let ec_policy = ec_state.as_ref().map_or(serde_json::Value::Null, |state| {
+                        serde_json::json!({
+                            "cefm": state.aml.get("CEFM"),
+                            "eple": state.aml.get("EPLE"),
+                        })
+                    });
+                    object.insert("ec_policy".to_owned(), ec_policy);
                     // TASKS r95 T126: local CPU package temperature, additive and optional.
                     object.insert(
                         "cpu_c".to_owned(),
@@ -678,6 +716,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode, CliError> {
             // TASKS S6 (F2): PPD is read here, on the unprivileged side (the executor no
             // longer observes it). One `busctl` call, 2 s timeout, failure = unknown.
             let ppd_local = sv_client::read_active_profile();
+            let kernel_profile = sv_client::PlatformProfileRead::read();
             if let Some(text) = cli::format_status_with_cpu(
                 &reply,
                 state.as_ref(),
@@ -688,6 +727,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode, CliError> {
                 policy.auto_busy,
                 policy.auto_reason.as_deref(),
                 &ppd_local,
+                &kernel_profile,
                 sv_client::cpu_temp_c(),
             ) {
                 say!("{text}");

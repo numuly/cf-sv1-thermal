@@ -30,6 +30,7 @@ pub mod acpi;
 pub mod config;
 pub mod paths;
 pub mod platform;
+pub mod platform_profile;
 pub mod policy;
 pub mod ppd;
 pub mod present;
@@ -53,8 +54,9 @@ pub mod state;
 
 pub use config::{governor_config, load_ini};
 pub use paths::{TIERS, mode_index, tier_index};
+pub use platform_profile::PlatformProfileRead;
 pub use policy::{unique_suffix, write_policy_file};
-pub use ppd::{PpdRead, read_active_profile};
+pub use ppd::{PpdRead, read_active_profile, read_backend};
 pub use present::{Text, View as PresentView, details_rows, tooltip_line, view as present_view};
 pub use rpc::{ApplyOutcome, Client, HwClient, Telemetry, Transport, UnixTransport, unix_client};
 pub use sensors::read_temp_c as cpu_temp_c;

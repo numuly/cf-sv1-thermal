@@ -252,6 +252,8 @@ pub struct Snapshot {
     /// TASKS r147 S1: the platform decision every writer consumes (executor record -> DMI ->
     /// unknown). Read through the SAME module as the governor and the tray.
     pub platform: sv_core::platform::PlatformRead,
+    /// TASKS r246 S2: the kernel `platform_profile` ABI (legacy + class), read-only.
+    pub platform_profile: sv_client::PlatformProfileRead,
     /// r217 S1: `/run/sv-sentinel/pl-heartbeat` (next to `fan-source`). Read-only.
     pub pl_heartbeat_path: PathBuf,
     /// The `boottime` value in that file; `None` when the file is missing/unreadable.
@@ -370,6 +372,7 @@ pub fn collect(config: &GovernorConfig, config_path: &Path, socket: &Path) -> Sn
         lever,
         acpi_writer_present: sv_client::acpi::writer_present(),
         platform: sv_client::platform::read(),
+        platform_profile: sv_client::PlatformProfileRead::read(),
         pl_heartbeat_path,
         pl_heartbeat_boottime,
         pl_heartbeat_boot_id,
@@ -402,6 +405,7 @@ pub fn diagnose(snap: &Snapshot) -> Vec<Check> {
         check_config(snap),
         check_turbo_guard(snap),
         check_platform(snap),
+        check_platform_profile(snap),
         check_power(snap),
     ]
 }
@@ -477,6 +481,35 @@ fn check_platform(snap: &Snapshot) -> Check {
             format!("{core}; fail-closed: nothing is written"),
         ),
     }
+}
+
+/// TASKS r246 S2: read-only report of the kernel `platform_profile` ABI.
+///
+/// Absent is the normal stock-driver state (`ok`). Present is also `ok`: the check only names
+/// the profile/choices/driver and, in `mode=sv`, says that external writes are re-asserted
+/// within one tick. A present-but-empty/unreadable attribute is a WARNING (never a failure)
+/// because the read-only check must not act on a profile it cannot parse. Nothing is written.
+fn check_platform_profile(snap: &Snapshot) -> Check {
+    let read = &snap.platform_profile;
+    if !read.present() {
+        return ok("platform profile", read.describe());
+    }
+    let detail = read.describe();
+    if read.profile().is_none() || read.error.is_some() {
+        return warn(
+            "platform profile",
+            format!("ABI present but {detail}; not acted on (read-only check)"),
+        );
+    }
+    let mode_note = match snap.control.name() {
+        Some("sv") => "; mode=sv: external writes are re-asserted within one tick",
+        Some("system") => "; mode=system: the firmware owns the policy",
+        _ => "; mode unknown: fail-safe system mode",
+    };
+    ok(
+        "platform profile",
+        format!("ABI present: {detail}{mode_note}"),
+    )
 }
 
 /// TASKS r109 T153: the turbo guard is a SAFETY record, not a health verdict. `deny` is the
@@ -2111,6 +2144,7 @@ mod tests {
             lever: None,
             acpi_writer_present: true,
             platform: sv_core::platform::PlatformRead::assumed(),
+            platform_profile: sv_client::PlatformProfileRead::default(),
             pl_heartbeat_path: PathBuf::from("/run/sv-sentinel/pl-heartbeat"),
             pl_heartbeat_boottime: Some(120),
             pl_heartbeat_boot_id: Some("boot-a".to_owned()),
@@ -2122,6 +2156,65 @@ mod tests {
             package_install: false,
             deploy_manifest: PathBuf::from("/usr/local/lib/sv/manifest.sha256"),
         }
+    }
+
+    /// TASKS r246 S2: the ABI check is read-only, absent is ok, present names the values,
+    /// and an unreadable value warns instead of failing.
+    #[test]
+    fn the_platform_profile_check_reports_the_abi_without_writing() {
+        use sv_client::PlatformProfileRead;
+        let mut snap = healthy();
+
+        // Stock driver: no ABI.
+        snap.platform_profile = PlatformProfileRead::default();
+        let check = diagnose(&snap)
+            .into_iter()
+            .find(|check| check.name == "platform profile")
+            .expect("platform profile");
+        assert_eq!(check.level, Level::Ok);
+        assert!(check.detail.contains("no ABI"), "{}", check.detail);
+
+        // v5 loaded: both frontends present; the class values are preferred.
+        snap.platform_profile = PlatformProfileRead {
+            legacy_present: true,
+            legacy_profile: Some("cool".to_owned()),
+            legacy_choices: Some("cool quiet performance".to_owned()),
+            class_present: true,
+            class_name: Some("panasonic-platform-profile".to_owned()),
+            class_profile: Some("cool".to_owned()),
+            class_choices: Some("cool quiet performance".to_owned()),
+            error: None,
+        };
+        let check = diagnose(&snap)
+            .into_iter()
+            .find(|check| check.name == "platform profile")
+            .expect("platform profile");
+        assert_eq!(check.level, Level::Ok);
+        assert!(check.detail.contains("profile=cool"), "{}", check.detail);
+        assert!(
+            check.detail.contains("cool quiet performance"),
+            "{}",
+            check.detail
+        );
+        assert!(
+            check.detail.contains("panasonic-platform-profile"),
+            "{}",
+            check.detail
+        );
+        assert!(check.detail.contains("within one tick"), "{}", check.detail);
+
+        // Present but empty: a warning, never a failure.
+        snap.platform_profile = PlatformProfileRead {
+            legacy_present: true,
+            error: Some("... is empty".to_owned()),
+            ..PlatformProfileRead::default()
+        };
+        let check = diagnose(&snap)
+            .into_iter()
+            .find(|check| check.name == "platform profile")
+            .expect("platform profile");
+        assert_eq!(check.level, Level::Warn, "{}", check.detail);
+        assert!(check.detail.contains("not acted on"), "{}", check.detail);
     }
 
     /// TASKS r148 S1: forced is decided FIRST. A forced start drives (may_drive()), so the
@@ -2200,10 +2293,10 @@ mod tests {
     #[test]
     fn a_healthy_machine_is_all_ok() {
         let checks = diagnose(&healthy());
-        assert_eq!(checks.len(), 16);
+        assert_eq!(checks.len(), 17);
         assert!(checks.iter().all(|check| check.level == Level::Ok));
-        assert_eq!(counts(&checks), (16, 0, 0));
-        assert!(render(&checks, true).ends_with("16 ok · 0 warn · 0 fail\n"));
+        assert_eq!(counts(&checks), (17, 0, 0));
+        assert!(render(&checks, true).ends_with("17 ok · 0 warn · 0 fail\n"));
     }
 
     #[test]
@@ -2211,7 +2304,7 @@ mod tests {
         let mut snap = healthy();
         snap.status = None;
         let checks = diagnose(&snap);
-        assert_eq!(checks.len(), 16);
+        assert_eq!(checks.len(), 17);
         assert_eq!(level(&snap, "executor"), Level::Fail);
         // The rest still runs: that is the point of doctor.
         assert_eq!(level(&snap, "socket"), Level::Ok);
@@ -2247,9 +2340,9 @@ mod tests {
             "{}",
             executor.detail
         );
-        // Still 15 items, 0 fail: the hint is guidance, not a broken stack.
+        // Still 16 items, 0 fail: the hint is guidance, not a broken stack.
         let checks = diagnose(&snap);
-        assert_eq!(checks.len(), 16);
+        assert_eq!(checks.len(), 17);
         assert_eq!(counts(&checks).2, 0);
     }
 
@@ -2260,7 +2353,7 @@ mod tests {
         snap.acpi_writer_present = false;
         snap.units.get_mut("sv-hw.service").expect("sv-hw").active = "inactive".to_owned();
         let checks = diagnose(&snap);
-        assert_eq!(checks.len(), 16);
+        assert_eq!(checks.len(), 17);
         assert_eq!(level(&snap, "executor"), Level::Warn);
         assert_eq!(level(&snap, "writer"), Level::Ok);
         assert_eq!(level(&snap, "socket"), Level::Ok);
@@ -2509,7 +2602,7 @@ mod tests {
             serde_json::from_str(&render_json(&checks)).expect("valid json");
         assert_eq!(value["ok"], serde_json::json!(true));
         assert_eq!(value["summary"]["fail"], serde_json::json!(0));
-        assert_eq!(value["checks"].as_array().expect("array").len(), 16);
+        assert_eq!(value["checks"].as_array().expect("array").len(), 17);
         assert_eq!(value["checks"][0]["check"], serde_json::json!("executor"));
     }
 
@@ -2696,23 +2789,23 @@ mod tests {
     fn the_default_view_only_shows_problems_and_always_the_summary() {
         let checks = diagnose(&healthy());
         let quiet = render(&checks, false);
-        assert_eq!(quiet, "16 ok · 0 warn · 0 fail\n");
+        assert_eq!(quiet, "17 ok · 0 warn · 0 fail\n");
         assert_eq!(quiet.lines().count(), 1);
         // Round 33.2: the units detail now also names the EPP path trigger, so the --all
         // view wraps it to one more line.
-        assert_eq!(render(&checks, true).lines().count(), 18);
+        assert_eq!(render(&checks, true).lines().count(), 19);
 
         let mut snap = healthy();
         snap.socket = None;
         snap.config_warnings = vec!["unknown key `high`".to_owned()];
         let checks = diagnose(&snap);
-        assert_eq!(counts(&checks), (14, 1, 1));
+        assert_eq!(counts(&checks), (15, 1, 1));
         let human = render(&checks, false);
         assert_eq!(human.lines().count(), 3, "{human}");
         assert!(human.contains("warn  config"));
         assert!(human.contains("fail  socket"));
         assert!(!human.contains("ok    executor"));
-        assert!(human.ends_with("14 ok · 1 warn · 1 fail\n"));
+        assert!(human.ends_with("15 ok · 1 warn · 1 fail\n"));
     }
 
     /// A 200-column detail is wrapped, never cut: continuation lines start at the detail
@@ -2895,7 +2988,7 @@ mod tests {
         // The default (problems-only) view stays empty apart from the summary.
         let out = render(&diagnose(&snap), false);
         assert!(!out.lines().any(|line| line.starts_with("warn ")), "{out}");
-        assert!(out.contains("16 ok · 0 warn · 0 fail"), "{out}");
+        assert!(out.contains("17 ok · 0 warn · 0 fail"), "{out}");
     }
 
     /// Round 29 S2: the detail must describe the actual live count, including zero.

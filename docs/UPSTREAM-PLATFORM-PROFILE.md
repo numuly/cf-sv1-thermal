@@ -1,8 +1,10 @@
 # 内核 `platform_profile` 落地后的共存计划（2026-12-14）
 
-> **状态：P0 sv 侧完成（2026-12-14）；PPD `platform_profile` 策略层未测（probe 要 `balanced`，
-> 见 `ec/evidence/r245-ppd-backend.md`）；P1 未做。**
-> 证据：`ec/evidence/r244-platform-profile-collision/r244-platform-profile-collision.md`。
+> **状态：P0 sv 侧完成（2026-12-14）；r245 直接写 7/7 PASS、0-VM suspend PASS；
+> PPD 0.30 后端与 v5 choices 不兼容（probe 要 `balanced` + `performance`，见
+> `ec/evidence/r245-ppd-backend.md`）；P1 未做。**
+> 证据：`ec/evidence/r244-platform-profile-collision/r244-platform-profile-collision.md`、
+> `ec/evidence/r245-direct-thrash.md`、`ec/evidence/r245-suspend-0vm.md`。
 > 控制律（风扇设定点/PI/gate/bleed/PL 包络/trust）不动。
 > 本文件只回答三件事：合并后会变什么、现在能先做什么、什么必须等。
 > **执行任务仍以 `/root/sv1/tasks/TASKS.md`（`mint/sv-tasks`）为准**；本文是跨轮次的计划底稿。
@@ -106,7 +108,8 @@ PPD 同时还写 EPP
 - 判据：检测 ≤1 tick；当拍尝试；成功以 EC 读回 + 功率确认；风扇不被夺；无高频重写（不拉锯）；
   记录最坏 PL 窗口；`mode=system` 交还/接管无残留。
 - 产出：`ec/evidence/r244-platform-profile-collision/r244-platform-profile-collision.md` + raw
-  `.jsonl`（已完成）；`OWNERSHIP.md §5` 已回填。
+  `.jsonl`（已完成）；r245 直接写 7/7 与 0-VM suspend 证据见 `r245-direct-thrash.md`、
+  `r245-suspend-0vm.md`；`OWNERSHIP.md §5` 已回填。
 
 ### P1 — 观测与文档（实验之后，按实测结果取舍）
 
@@ -134,6 +137,16 @@ PPD 同时还写 EPP
 - 不在实验前大改 `doctor`/`status`/soak。
 - 不把 `platform_profile` 当实际状态：`cool` ≠ 风扇低速，`quiet` ≠ 某个 RPM，
   `performance` ≠ 持续瓦数，`custom` ≠ 驱动错误。
+
+## 6.5 认证矩阵：带 ABI + PPD（r246 登记）
+
+- 旧内核（无 ABI）的认证不覆盖带 `platform_profile` ABI 的新内核；内核版本是独立变量。
+  窗口证据要带 ABI 是否存在与 `ppd_backend`（soak schema 2）。
+- 当前 in-tree 未合并；r244/r245 是 7.3.4 上的 out-of-tree 对撞实验，**不是认证**。
+- PPD 0.30 与 v5 choices 不兼容（probe 要 `balanced` + `performance`），直接 sysfs 写是当前
+  唯一外部路径；sv 的反应由 r244/r245 的直接写覆盖。
+- 合并后用 in-tree 驱动复跑外部写、`_FSL` 边界、`mode=system`、AC↔电池与 suspend；在补完
+  认证窗口前**不写“已合并/认证通过”**。
 
 ## 7. 顺序
 

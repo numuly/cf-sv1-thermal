@@ -115,6 +115,22 @@ def main() -> int:
             problems.append(f"temps={sorted(temps)}")
         if row.get("claim") != "auto:quiet":
             problems.append(f"claim={row.get('claim')!r}")
+        # TASKS r246 S4: schema 2 and the ABI/backend fields are present; a field the fake
+        # `sv`/the stock machine does not provide is null, never 0.
+        if row.get("schema") != 2:
+            problems.append(f"schema={row.get('schema')!r}")
+        for key in ("platform_profile", "platform_profile_choices", "ppd_backend"):
+            if key not in row:
+                problems.append(f"{key} missing")
+        if row.get("ppd_backend") is not None:
+            problems.append(f"ppd_backend={row.get('ppd_backend')!r}")
+        if not Path("/sys/firmware/acpi/platform_profile").exists():
+            if row.get("platform_profile") is not None:
+                problems.append(f"platform_profile={row.get('platform_profile')!r}")
+            if row.get("platform_profile_choices") is not None:
+                problems.append(
+                    f"platform_profile_choices={row.get('platform_profile_choices')!r}"
+                )
         if problems:
             print(f"FAIL: {', '.join(problems)}", file=sys.stderr)
             print(json.dumps(row), file=sys.stderr)

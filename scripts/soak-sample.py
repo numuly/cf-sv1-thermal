@@ -38,6 +38,11 @@ SV_BIN = sv_bin()
 # verdict's "no second EC writer" evidence is the assertion that it is inactive/absent. It is
 # not a supported unit (TASKS D2).
 UNITS = ["sv-hw.service", "sv.service", "sv-sentinel.timer", "panafanpwrd-ppd.service"]
+# TASKS r246 S4: schema 2 adds platform_profile/platform_profile_choices/ppd_backend.
+# Old rows without `schema` are left untouched (never backfilled).
+SCHEMA = 2
+PLATFORM_PROFILE_PATH = "/sys/firmware/acpi/platform_profile"
+PLATFORM_PROFILE_CHOICES_PATH = "/sys/firmware/acpi/platform_profile_choices"
 
 
 def sh(cmd: str) -> str:
@@ -260,6 +265,69 @@ def die_c() -> int | None:
     return max(values) if values else None
 
 
+def read_optional(path: str) -> str | None:
+    """A sysfs text attribute, or `None` when missing/empty/unreadable.
+
+    TASKS r246 S4: "missing" is `null` in the row, never `0` and never an empty string.
+    """
+    try:
+        text = Path(path).read_text().strip()
+    except OSError:
+        return None
+    return text or None
+
+
+def status_json() -> dict:
+    """`sv status --json` once; `{}` on any failure (fields then stay `None`)."""
+    try:
+        proc = subprocess.run(
+            [SV_BIN, "status", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if proc.returncode != 0:
+        return {}
+    try:
+        value = json.loads(proc.stdout)
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def ppd_backend() -> str | None:
+    """PPD's loaded PlatformDriver (from `sv status --json.ppd_backend`), else `None`."""
+    value = status_json().get("ppd_backend")
+    return value if isinstance(value, str) and value else None
+
+
+def soak_self_test() -> bool:
+    """TASKS r246 S4: missing attrs/fields are `None` (null), never 0."""
+    import tempfile
+
+    ok = True
+    if read_optional("/nonexistent/sv-soak-schema") is not None:
+        print("soak-sample self-test: missing file is not None", file=sys.stderr)
+        ok = False
+    with tempfile.TemporaryDirectory(prefix="soak-schema-") as tmp:
+        empty = Path(tmp) / "empty"
+        empty.write_text("")
+        if read_optional(str(empty)) is not None:
+            print("soak-sample self-test: empty file is not None", file=sys.stderr)
+            ok = False
+        full = Path(tmp) / "full"
+        full.write_text("cool\n")
+        if read_optional(str(full)) != "cool":
+            print("soak-sample self-test: value not read", file=sys.stderr)
+            ok = False
+    if not isinstance(SCHEMA, int) or SCHEMA != 2:
+        print("soak-sample self-test: schema is not 2", file=sys.stderr)
+        ok = False
+    return ok
+
+
 def ppd_local() -> str | None:
     """PPD's active profile, read LOCALLY (TASKS S6/F2): the executor no longer observes it.
 
@@ -331,7 +399,12 @@ def fan_source(snapshot: dict) -> str | None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--jsonl", default=None)
+    ap.add_argument("--self-test", action="store_true", help="run the schema/missing-null self-test")
     args = ap.parse_args()
+    if args.self_test:
+        ok = soak_self_test()
+        print(f"soak-sample self-test: {'PASS' if ok else 'FAIL'}")
+        return 0 if ok else 1
     jsonl = Path(args.jsonl) if args.jsonl else EVID / "soak.jsonl"
 
     # Control mode (TASKS T5): while the firmware owns the fan/PL/EPP (`system`) the soak has
@@ -344,7 +417,10 @@ def main() -> int:
         return 0
 
     sock = socket_of(snapshot)
-    row: dict = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    row: dict = {
+        "schema": SCHEMA,
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
     row["units"] = {u: sh(f"systemctl is-active {u}") for u in UNITS}
     row["enabled"] = {
         u: sh(f"systemctl is-enabled {u}") for u in ("panafanpwrd-ppd.service", "sv-hw.service")
@@ -355,6 +431,10 @@ def main() -> int:
     row["boot_id"] = sh("cat /proc/sys/kernel/random/boot_id")
     row["sv_start"] = sh("systemctl show sv.service -p ExecMainStartTimestamp --value")
     row["die_c"] = die_c()
+    # TASKS r246 S4: ABI/backend fields. Missing is `null`, never 0.
+    row["platform_profile"] = read_optional(PLATFORM_PROFILE_PATH)
+    row["platform_profile_choices"] = read_optional(PLATFORM_PROFILE_CHOICES_PATH)
+    row["ppd_backend"] = ppd_backend()
     row["on_ac"] = snapshot.get("on_ac")
     row["fan_source"] = fan_source(snapshot)
     # TASKS r118 T195: the LOAD GATE and the action line in force. Without these a verdict

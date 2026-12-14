@@ -148,3 +148,17 @@ shipped 文件；不要把两套值混在一条断言里。
   `journal coverage (system)` 与 `journal coverage (sv.service)` 两项时才可用
   （r229 包 `9df5d6c0…` 满足）；旧 `9b72d494…` 没有域守卫和
   `released + override:0` 修正，**不得**用它判新窗口。仓库脚本是权威，未来包可能滞后。
+
+## 八、带内核 `platform_profile` ABI + PPD 的场景（r246 登记）
+
+- **旧内核的认证不覆盖新内核。** 内核版本是独立变量；一个无 ABI 的 24 h 窗口不能证明
+  “带 ABI + PPD”也安全，反之亦然。窗口记录必须带内核版本与 ABI 是否存在（soak schema 2 的
+  `platform_profile`/`platform_profile_choices`/`ppd_backend`）。
+- **当前状态（2026-12-14）**：v5 未进主线，in-tree 未验证；r244/r245 是 7.3.4 上的
+  **out-of-tree 对撞实验**，不是认证、不是 soak 窗口。
+- **PPD 0.30 不会驱动 v5 ABI**：probe 要求 choices 同时含 `balanced` + `performance`
+  （`verify_acpi_platform_profile_choices()`），v5 只有 `cool/quiet/performance` → `placeholder`。
+  因此当前**直接写 sysfs `platform_profile` 是唯一外部路径**；sv 的检测/重断言已由 r244/r245
+  的直接写覆盖（≤1 tick 检测、当拍尝试、读回确认；不是“5 秒恢复”）。
+- **合并后**：用 in-tree 驱动复跑核心场景（外部写、`_FSL` 边界、`mode=system` 交还、
+  AC↔电池、suspend），记录内核版本与 ABI；在补完认证窗口前不写“认证通过”。

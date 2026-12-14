@@ -228,6 +228,9 @@ done
 
 # §7.1: a malformed line in the soak evidence must not crash the verdict (it is skipped and
 # counted). Regression for the live soak log (/root/sv1/ec/evidence/soak.jsonl:418, a NUL-prefixed row).
+echo "== soak-sample schema/missing-null self-test (r246 S4)"
+python3 "$ROOT/scripts/soak-sample.py" --self-test
+
 echo "== soak-sample old-executor fallback (refused snapshot -> two requests)"
 python3 "$ROOT/scripts/soak-sample-fallback-test.py"
 

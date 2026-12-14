@@ -77,6 +77,63 @@ pub fn read_active_profile() -> PpdRead {
     }
 }
 
+/// The platform driver PPD actually loaded (`platform_profile`, `placeholder`, ...).
+///
+/// PPD exposes this per-profile as the `PlatformDriver` entry of its D-Bus `Profiles`
+/// property (TASKS r246 S4: soak records `ppd_backend`). A read failure is `None`, never a
+/// remembered value. Read-only: one `busctl` call with the same 2 s timeout.
+#[must_use]
+pub fn read_backend() -> Option<String> {
+    let output = Command::new("busctl")
+        .args([
+            "--system",
+            "--timeout=2",
+            "--json=short",
+            "get-property",
+            "net.hadess.PowerProfiles",
+            "/net/hadess/PowerProfiles",
+            "net.hadess.PowerProfiles",
+            "Profiles",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_backend(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Parse `busctl --json=short get-property ... Profiles` and pick the balanced profile's
+/// `PlatformDriver` (falling back to the first profile that carries one).
+///
+/// # Errors -> `None`
+/// A malformed JSON document or a reply without any `PlatformDriver` entry.
+#[must_use]
+pub fn parse_backend(stdout: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
+    let entries = value.get("data")?.as_array()?;
+    let mut first = None;
+    for entry in entries {
+        let profile = entry
+            .get("Profile")
+            .and_then(|v| v.get("data"))
+            .and_then(serde_json::Value::as_str);
+        let driver = entry
+            .get("PlatformDriver")
+            .and_then(|v| v.get("data"))
+            .and_then(serde_json::Value::as_str);
+        if let Some(driver) = driver {
+            if profile == Some("balanced") {
+                return Some(driver.to_owned());
+            }
+            if first.is_none() {
+                first = Some(driver.to_owned());
+            }
+        }
+    }
+    first
+}
+
 /// Parse `busctl get-property`'s `s "balanced"` reply into a validated profile name.
 ///
 /// # Errors
@@ -134,6 +191,21 @@ mod tests {
         assert!(parse_active_profile("s balanced").is_err());
         assert!(parse_active_profile("s \"turbo\"").is_err());
         assert!(parse_active_profile("i 3").is_err());
+    }
+
+    #[test]
+    fn the_platform_driver_is_picked_from_the_profiles_property() {
+        let raw = r#"{"type":"aa{sv}","data":[
+            {"Profile":{"type":"s","data":"power-saver"},"CpuDriver":{"type":"s","data":"intel_pstate"},"PlatformDriver":{"type":"s","data":"placeholder"},"Driver":{"type":"s","data":"multiple"}},
+            {"Profile":{"type":"s","data":"balanced"},"CpuDriver":{"type":"s","data":"intel_pstate"},"PlatformDriver":{"type":"s","data":"placeholder"},"Driver":{"type":"s","data":"multiple"}}
+        ]}"#;
+        assert_eq!(parse_backend(raw).as_deref(), Some("placeholder"));
+        // A real platform_profile backend is reported verbatim.
+        let raw = r#"{"data":[{"Profile":{"data":"balanced"},"PlatformDriver":{"data":"platform_profile"}}]}"#;
+        assert_eq!(parse_backend(raw).as_deref(), Some("platform_profile"));
+        // No driver entry or bad JSON is unknown, not a guess.
+        assert_eq!(parse_backend(r#"{"data":[]}"#), None);
+        assert_eq!(parse_backend("not json"), None);
     }
 
     #[test]

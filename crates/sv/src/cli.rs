@@ -1232,7 +1232,7 @@ pub fn format_fan_claim(claim: &str) -> String {
     format!("{claim}  (executor claim; EC 0x79 is write-only, not a read-back)")
 }
 
-/// The human rendering of `sv status`: at most ten lines (the `control` and `fan src` lines
+/// The human rendering of `sv status`: at most twelve lines (the `control` and `fan src` lines
 /// are present whenever the CLI/governor can supply them; `cpu` is always one), 80 columns at
 /// most.
 ///
@@ -1268,6 +1268,7 @@ pub fn format_status(
         None,
         auto_reason,
         ppd_local,
+        &sv_client::PlatformProfileRead::default(),
         None,
     )
 }
@@ -1286,6 +1287,7 @@ pub fn format_status_with_cpu(
     auto_busy: Option<u8>,
     auto_reason: Option<&str>,
     ppd_local: &sv_client::ppd::PpdRead,
+    platform_profile: &sv_client::PlatformProfileRead,
     cpu_c: Option<i32>,
 ) -> Option<String> {
     let Reply::Status {
@@ -1371,6 +1373,31 @@ pub fn format_status_with_cpu(
     // The executor's own `ppd`/`ppd_error` stay in the wire shape but are constant `null`;
     // the human line is the LOCAL read below (TASKS r114 T170 dropped the `let _` placeholder).
     lines.push(format!("{:<LABEL$}{} (busctl)", "ppd", ppd_local.display()));
+    // TASKS r246 S3: the three layers side by side. `ppd` above is the OS request; this is
+    // what the kernel driver reports; the `ec` line below is what the EC actually holds
+    // (read through `sv sensors`, never /proc/acpi/call).
+    let kernel_text = if platform_profile.present() {
+        match (platform_profile.profile(), platform_profile.choices()) {
+            (Some(profile), Some(choices)) => {
+                let driver = platform_profile
+                    .driver()
+                    .map_or_else(String::new, |driver| format!("; {driver}"));
+                format!("profile {profile} ({choices}{driver})")
+            }
+            _ => "profile unreadable (ABI present)".to_owned(),
+        }
+    } else {
+        "profile none (no ABI)".to_owned()
+    };
+    lines.push(format!("{:<LABEL$}{kernel_text}", "kernel"));
+    let ec_text = match state {
+        Some(state) => match (state.aml.get("CEFM"), state.aml.get("EPLE")) {
+            (Some(cefm), Some(eple)) => format!("CEFM/EPLE {cefm}/{eple}"),
+            _ => "CEFM/EPLE unavailable".to_owned(),
+        },
+        None => "CEFM/EPLE unavailable".to_owned(),
+    };
+    lines.push(format!("{:<LABEL$}{ec_text}", "ec"));
     let effective = effective_tier.as_deref();
     let tier_text = match intent.source {
         // An invalid file is unknown, not the default: say so without inventing a tier.
@@ -3010,6 +3037,7 @@ mod tests {
                 Some(25),
                 Some("idle"),
                 &sv_client::ppd::PpdRead::default(),
+                &sv_client::PlatformProfileRead::default(),
                 cpu,
             )
             .expect("status renders")
@@ -4854,7 +4882,7 @@ mod tests {
         assert!(text.contains("cpu unavailable"), "{text}");
     }
 
-    /// `sv status` for people: at most ten lines of 80 columns, the control mode is named,
+    /// `sv status` for people: at most twelve lines of 80 columns, the control mode is named,
     /// and the fan line never pretends to be an EC read-back.
     #[test]
     fn status_renders_for_people_and_says_the_fan_is_a_claim() {
@@ -4886,9 +4914,9 @@ mod tests {
         )
         .expect("status renders");
         let lines: Vec<&str> = text.lines().collect();
-        // `cpu` (r95) and an optional `fan src` make 10 the real maximum (TASKS r114 T170).
+        // `cpu` (r95), `kernel`/`ec` (r246) and an optional `fan src` make 12 the real maximum.
         assert!(
-            (5..=10).contains(&lines.len()),
+            (7..=12).contains(&lines.len()),
             "status has {} lines",
             lines.len()
         );
@@ -5119,8 +5147,7 @@ mod tests {
 
     /// 2026-11-07 R2: the governor's fan source is additive and read-only.
     /// TASKS r114 T170: with `cpu`, PPD and the five EC temperatures this is the FULL
-    /// ten-line shape the real machine prints. The old test passed no state, so the tenth
-    /// line was never exercised.
+    /// twelve-line shape (r246 adds kernel/ec) the real machine prints.
     #[test]
     fn the_status_shows_the_governor_fan_source_when_present() {
         let mut state = sv_ipc::EcState::default();
@@ -5143,14 +5170,16 @@ mod tests {
             None,
             None,
             &sv_client::ppd::PpdRead::default(),
+            &sv_client::PlatformProfileRead::default(),
             Some(40),
         )
         .expect("status renders");
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 10, "{text}");
+        assert_eq!(lines.len(), 12, "{text}");
         assert!(lines.iter().all(|line| line.len() <= 80), "{text}");
         for label in [
-            "executor", "control", "fan", "fan src", "PL", "power", "cpu", "ppd", "tier", "temps",
+            "executor", "control", "fan", "fan src", "PL", "power", "cpu", "ppd", "kernel", "ec",
+            "tier", "temps",
         ] {
             assert!(
                 lines
@@ -5160,6 +5189,66 @@ mod tests {
             );
         }
         assert!(text.contains("fan src  continuous"), "{text}");
+    }
+
+    /// TASKS r246 S3: the three layers are visible — PPD request, kernel profile ABI, EC
+    /// CEFM/EPLE — and a missing ABI is shown as such, never as a made-up profile.
+    #[test]
+    fn the_status_shows_the_kernel_and_ec_layers() {
+        let mut state = sv_ipc::EcState::default();
+        state.aml.insert("CEFM".to_owned(), "0x0".to_owned());
+        state.aml.insert("EPLE".to_owned(), "0x1".to_owned());
+        let absent = format_status_with_cpu(
+            &status_reply(),
+            Some(&state),
+            &TierRead::default(),
+            &FanSourceRead::default(),
+            &control("sv"),
+            None,
+            None,
+            None,
+            &sv_client::ppd::PpdRead::default(),
+            &sv_client::PlatformProfileRead::default(),
+            Some(35),
+        )
+        .expect("status renders");
+        assert!(
+            absent.contains("kernel   profile none (no ABI)"),
+            "{absent}"
+        );
+        assert!(absent.contains("ec       CEFM/EPLE 0x0/0x1"), "{absent}");
+
+        let present = sv_client::PlatformProfileRead {
+            legacy_present: true,
+            legacy_profile: Some("cool".to_owned()),
+            legacy_choices: Some("cool quiet performance".to_owned()),
+            class_present: true,
+            class_name: Some("panasonic-platform-profile".to_owned()),
+            class_profile: Some("cool".to_owned()),
+            class_choices: Some("cool quiet performance".to_owned()),
+            error: None,
+        };
+        let text = format_status_with_cpu(
+            &status_reply(),
+            Some(&state),
+            &TierRead::default(),
+            &FanSourceRead::default(),
+            &control("sv"),
+            None,
+            None,
+            None,
+            &sv_client::ppd::PpdRead::default(),
+            &present,
+            Some(35),
+        )
+        .expect("status renders");
+        assert!(
+            text.contains(
+                "kernel   profile cool (cool quiet performance; panasonic-platform-profile)"
+            ),
+            "{text}"
+        );
+        assert!(text.lines().all(|line| line.len() <= 80), "{text}");
     }
 
     /// H1: `fan source` was 10 characters in a fixed 8-column field, so the value came out glued to
@@ -5201,8 +5290,8 @@ mod tests {
             }
             // r94: ONE value column for every row, not just "some space after the label".
             let label = [
-                "executor", "control", "fan src", "fan", "PL", "power", "cpu", "ppd", "tier",
-                "temps",
+                "executor", "control", "fan src", "fan", "PL", "power", "cpu", "ppd", "kernel",
+                "ec", "tier", "temps",
             ]
             .into_iter()
             .find(|label| line.starts_with(label))

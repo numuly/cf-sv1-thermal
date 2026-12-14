@@ -129,6 +129,11 @@ turbo/flip 触发是主路径，`sv-epp.timer` 只做 **5 min 后备**（治理�
   **9 次 PPD 切档未产生 `SEFM`/`SEPL` 写**（PPD 0.30 后端未启用，probe 要 `balanced`），
   真实外部写 8 次、无每 tick 重写；EPP 有 2–4 s 纠正。直接 sysfs 写是当前唯一外部路径。
   in-tree 合并后复跑。
+- **2026-12-14 r245 直接写复现（同一 v5 ko）**：`quiet`/`performance` 各 3 轮 + `_FSL` 持有
+  1 次，**7/7** 每次各一条 `firmware policy moved`，2.0–5.0 s 回 pin，无每 tick 重写，
+  `_FSL`/claim 未被夺；0-VM suspend PASS（boot id 不变，doctor 无 fail）。合计
+  **r244 8 + r245 7 = 15 次**真实外部写，均 ≤1 tick 检测、当拍尝试。证据
+  `ec/evidence/r245-direct-thrash.md`、`r245-suspend-0vm.md`。
 - `7.3` 对抗写者的检测去抖阈值：本轮固定值下未见抖动；in-tree / PPD 后端启用后复核。
 - 释放态 `quiet` 叠加是否保留（现为保留；若实测"回到 cool 再重贴"造成可感抖动，可改为 durable=desired）。
 - "让位"模式的触发条件与形态（未采纳，留将来）。

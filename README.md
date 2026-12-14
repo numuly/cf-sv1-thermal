@@ -55,7 +55,7 @@ cargo build --release --offline --locked -p sv
 选项以 `sv help` 的实际输出为准，man 只是速查）。日常入口：
 
 ```sh
-sv status                  # 人话摘要：control/executor/fan claim/fan src/PL/power/cpu/ppd/tier/temps
+sv status                  # 人话摘要：control/executor/fan claim/fan src/PL/power/cpu/ppd/kernel profile/ec CEFM/EPLE/tier/temps
 sv policy --kv             # 策略文件唯一读取入口（mode/tier/turbo/guard/AC/EPP/实际值）
 sv tier [auto|...]         # auto：AC 上全核忙 10 s 进、任一核空 60 s 出；电池强制省电
 sv turbo [auto|on|off]     # 睿频策略；自动档 / 非法文件 / 电源未知下写入被拒绝
@@ -64,7 +64,7 @@ sv restore                 # 真跑交还；不停服务、不改 autostart、�
 sv off / sv on             # 停/起整套（off 不改 turbo；autostart 不动）
 sv autostart status        # 六个系统单元 + 托盘 user unit 的 enablement
 sv config --json           # 有效配置
-sv doctor [--all|--json]   # 16 项只读自检；默认只报异常；非 root 也能跑（运行哈希标 unverified）
+sv doctor [--all|--json]   # 17 项只读自检；默认只报异常；非 root 也能跑（运行哈希标 unverified）
 ```
 
 `sv intent` / `sv mode` 只是隐藏兼容别名，不是主入口。`sv --dry-run --once` 影子跑一拍
@@ -73,6 +73,9 @@ sv doctor [--all|--json]   # 16 项只读自检；默认只报异常；非 root 
 机器可读：成功时 `--json` 是原 envelope；失败时 stdout 恰好一个
 `{"ok":false,"error":"…"}`。`sv status --json` 的 `ppd`/`ppd_error` 是**执行器遗留字段**，
 v2 里恒为 `null`（wire 形状保留）；当前真值看 `ppd_local`/`ppd_local_error`，`ppd_source`
+给出读取来源。另外三个只读层次（r246 加，无 ABI 时为 `null`）：`kernel_profile`/
+`kernel_choices`（内核 `platform_profile` ABI）、`ec_policy`（`cefm`/`eple`，经 `sv sensors`）、
+`ppd_backend`（PPD 的 `PlatformDriver`）；
 给出 `local|error|unknown`。**按字面读 `ppd` 的脚本会永远拿到 null。**
 EC 写命令（`pl`/`fan-speed`/`fan-profile`/`restore` 的 EC 半）只接受 root 或 `sv` 服务账号；
 `sv-ctl` 组只有读权限（组成员能读状态，但写请求会被拒绝）。
