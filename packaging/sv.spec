@@ -3,7 +3,7 @@ Version:        2.1.3
 Release:        1%{?dist}
 Summary:        Temperature-driven fan and power governor for Panasonic CF-SV1
 License:        MIT
-URL:            https://github.com/numuly/sv-power-utility
+URL:            https://github.com/numuly/cf-sv1-thermal
 Source0:        %{name}-%{version}.tar.gz
 Source1:        vendor.tar.gz
 Source2:        sv.sysusers

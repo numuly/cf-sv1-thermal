@@ -144,7 +144,7 @@ sudo install -D -m0644 /tmp/acpi_call-dkms-*.rpm /var/lib/sv/packages/acpi_call-
 （缺模块/headers 时该项变 warn，不新增第 16 项）。
 
 三个包都已从 tag `v2.1.3` 构建并发布到私有 Gitea 镜像与 GitHub
-`numuly/sv-power-utility`（Release `v2.1.3`，附 `SHA256SUMS`）：
+`numuly/cf-sv1-thermal`（Release `v2.1.3`，附 `SHA256SUMS`）：
 
 | 平台 | 资产 | 构建环境 |
 |---|---|---|

@@ -1688,11 +1688,11 @@ pub fn view(snapshot: &Snapshot, policy: &PolicySnapshot, spp: Option<String>) -
 // blank lines and a two-space indent. The tray never calls any of this.
 // ---------------------------------------------------------------------------
 
-/// `SV Power Utility · 2.0.0` -- the terminal title. The tray's tooltip title stays the bare
+/// `CF-SV1 Thermal · 2.0.0` -- the terminal title. The tray's tooltip title stays the bare
 /// product name, so this is CLI-only words.
 #[must_use]
 pub fn title_line(version: &str) -> String {
-    format!("SV Power Utility · {version}")
+    format!("CF-SV1 Thermal · {version}")
 }
 
 /// The terminal's title, dimmed when the caller asked for colour (TASKS r51: the eye should

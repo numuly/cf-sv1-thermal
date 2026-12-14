@@ -12,7 +12,7 @@
         clippy::manual_let_else
     )
 )]
-//! sv-tray — the SV Power Utility tray icon.
+//! sv-tray — the CF-SV1 Thermal tray icon.
 //!
 //! A **policy client** (docs/archive/UI-DESIGN.md §6.4 is a DRAFT: only §6.4 still applies):
 //! it READS status/state from the executor's socket to display them, and its WRITES are only
@@ -1042,7 +1042,7 @@ impl ksni::Tray for Tray {
     }
 
     fn title(&self) -> String {
-        "SV Power Utility".to_owned()
+        "CF-SV1 Thermal".to_owned()
     }
 
     /// The five state icons (r43 §4). The names exist in breeze; a host with another theme
@@ -1062,7 +1062,7 @@ impl ksni::Tray for Tray {
     fn tool_tip(&self) -> ksni::ToolTip {
         let view = self.snapshot();
         ksni::ToolTip {
-            title: "SV Power Utility".to_owned(),
+            title: "CF-SV1 Thermal".to_owned(),
             description: sv_client::present::tooltip_line(&view, &text()),
             ..Default::default()
         }
@@ -1468,7 +1468,7 @@ fn user_unit_path() -> PathBuf {
 fn unit_body() -> String {
     format!(
         "[Unit]\n\
-         Description=SV Power Utility tray\n\
+         Description=CF-SV1 Thermal tray\n\
          \n\
          [Service]\n\
          Type=simple\n\
@@ -1539,7 +1539,7 @@ fn app_entry() -> String {
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=SV Power Utility\n\
+         Name=CF-SV1 Thermal\n\
          Comment=Show the SV tray icon\n\
          Exec={}\n\
          Icon=temperature-normal\n\
@@ -1770,7 +1770,7 @@ enum Invocation {
 }
 
 const USAGE: &str = "\
-sv-tray — SV Power Utility tray menu
+sv-tray — CF-SV1 Thermal tray menu
 
 USAGE
     sv-tray                 start and show the icon

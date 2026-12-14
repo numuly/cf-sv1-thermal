@@ -1584,7 +1584,7 @@ boot_id={boot}
             "the tier key must not touch the mode file"
         );
         // Initial page + one page change after the key.
-        assert_eq!(text.matches("SV Power Utility").count(), 2, "{text}");
+        assert_eq!(text.matches("CF-SV1 Thermal").count(), 2, "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1764,7 +1764,7 @@ q
             elapsed < std::time::Duration::from_secs(1),
             "one page + one key took {elapsed:?}"
         );
-        assert!(out.contains("SV Power Utility"), "{out}");
+        assert!(out.contains("CF-SV1 Thermal"), "{out}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1772,7 +1772,7 @@ q
     fn eof_exits_after_one_page() {
         let (config, dir) = temp_config();
         let text = drive_with(&config, vec![Event::Eof], true);
-        assert_eq!(text.matches("SV Power Utility").count(), 1, "{text}");
+        assert_eq!(text.matches("CF-SV1 Thermal").count(), 1, "{text}");
         assert!(std::fs::read_to_string(&config.intent_file).is_err());
         assert!(
             text.ends_with('\n'),
@@ -1792,7 +1792,7 @@ q
             "sv\n"
         );
         // Each empty line still redraws the same page (initial + 2).
-        assert_eq!(text.matches("SV Power Utility").count(), 3, "{text}");
+        assert_eq!(text.matches("CF-SV1 Thermal").count(), 3, "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1804,7 +1804,7 @@ q
             text.contains("未知键") || text.contains("unknown key"),
             "{text}"
         );
-        assert_eq!(text.matches("SV Power Utility").count(), 2, "{text}");
+        assert_eq!(text.matches("CF-SV1 Thermal").count(), 2, "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1894,7 +1894,7 @@ q
             DEFAULT_COLS,
         );
         assert_eq!(page.len(), MENU_HEIGHT);
-        assert!(page[0].contains("SV Power Utility"));
+        assert!(page[0].contains("CF-SV1 Thermal"));
         assert_eq!(page[1], "");
         assert!(page[2].contains(text.power_label), "{page:?}");
         assert!(page[3].contains(text.cpu_label), "{page:?}");
@@ -2024,7 +2024,7 @@ q
         assert!(refreshed.starts_with("  CPU:"), "{refreshed:?}");
         assert!(refreshed.contains("34 °C"), "{refreshed:?}");
         // The title is not redrawn.
-        assert_eq!(text.matches("SV Power Utility").count(), 1, "{text:?}");
+        assert_eq!(text.matches("CF-SV1 Thermal").count(), 1, "{text:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2037,7 +2037,7 @@ q
             text.contains(&format!("\x1b[{}F\x1b[J", MENU_HEIGHT + 1)),
             "{text:?}"
         );
-        assert_eq!(text.matches("SV Power Utility").count(), 2, "{text}");
+        assert_eq!(text.matches("CF-SV1 Thermal").count(), 2, "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2108,7 +2108,7 @@ q
         // The details page opened and closed (its heading is always the status sentence).
         let back = format!("[D] {}", present::text().back_word);
         assert_eq!(out.matches(back.as_str()).count(), 1, "{out:?}");
-        assert_eq!(out.matches("SV Power Utility").count(), 4, "{out:?}");
+        assert_eq!(out.matches("CF-SV1 Thermal").count(), 4, "{out:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2182,7 +2182,7 @@ q
             !out.contains(&format!("\x1b[{}F", details_height)),
             "an unchanged details page must not be redrawn: {out:?}"
         );
-        assert_eq!(out.matches("SV Power Utility").count(), 2, "{out:?}");
+        assert_eq!(out.matches("CF-SV1 Thermal").count(), 2, "{out:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2219,7 +2219,7 @@ q
         assert!(!out.contains('\x1b'), "{out:?}");
         assert!(out.ends_with('\n'), "{out:?}");
         // The pipe form still redraws (appends) the pages it is asked for.
-        assert_eq!(out.matches("SV Power Utility").count(), 6, "{out:?}");
+        assert_eq!(out.matches("CF-SV1 Thermal").count(), 6, "{out:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2248,7 +2248,7 @@ q
     fn q_from_the_details_page_exits() {
         let (config, dir) = temp_config();
         let out = drive_with(&config, events("d\nq\n"), true);
-        assert_eq!(out.matches("SV Power Utility").count(), 2, "{out:?}");
+        assert_eq!(out.matches("CF-SV1 Thermal").count(), 2, "{out:?}");
         assert!(out.ends_with('\n'), "{out:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }

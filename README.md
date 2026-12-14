@@ -1,4 +1,4 @@
-# sv v2
+# CF-SV1 Thermal
 
 温度驱动的风扇 quiet/cool 治理器（Panasonic CF-SV1）—— `DESIGN.md` 的落地实现。
 
@@ -17,7 +17,7 @@
 - **与上游 Python 执行器（`panafanpwrd`）的关系**：借鉴其 EC 接口认知、独立实现——
   不依赖、不反哺。
 - **发行包**：DEB / RPM / Arch 与 `SHA256SUMS` 见私有 Gitea 镜像或 GitHub
-  `numuly/sv-power-utility` 的 Releases 页面。
+  `numuly/cf-sv1-thermal` 的 Releases 页面。
 
 ## 仓库结构
 
@@ -98,7 +98,7 @@ sv-tray autostart on|off|status   # 每用户的 systemd unit + 应用菜单项�
 **托盘进程只在图标显示时运行**：没有“隐藏但常驻”的状态。隐藏 = 记住 `hidden=1` 并退出；
 `--at-login` 读到 hidden 就直接退出，不 spawn。菜单包含四个档位、固件开关、turbo、详情和
 退出；没有单独的隐藏项。隐藏状态记在 `~/.local/state/sv/tray.state`。登录自启默认关
-（`sv-tray autostart off`），应用菜单里的 “SV Power Utility” 保留。注销图标而不是用
+（`sv-tray autostart off`），应用菜单里的 “CF-SV1 Thermal” 保留。注销图标而不是用
 `Status::Passive`，因为 Plasma 会把 Passive 覆盖成“总是显示”。
 
 ### 只读遥测与 PL（`sv sensors` / `sv pl`）

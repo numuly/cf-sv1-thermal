@@ -1479,7 +1479,7 @@ fn the_language_follows_the_gettext_order() {
 /// The title names the product and the version; the tray's tooltip is untouched.
 #[test]
 fn the_title_is_the_product_plus_the_version() {
-    assert_eq!(title_line("2.0.0"), "SV Power Utility · 2.0.0");
+    assert_eq!(title_line("2.0.0"), "CF-SV1 Thermal · 2.0.0");
     assert_eq!(PROMPT, "> ");
 }
 
