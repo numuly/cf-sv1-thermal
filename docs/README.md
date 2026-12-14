@@ -14,6 +14,7 @@
 | `PLATFORMS.md` | 当前（r147） | **平台支持只有 CFSV1\***；配置只选风扇档名；新机型真正需要什么；老 nagi 资料只是起点 |
 | `FINDINGS.md` | 半当前 | EC 寄存器/读路径的现场实测与 `iasl` 反编译结论 |
 | `OWNERSHIP.md` | 半当前 | 外部写者（PPD、内核 `platform_profile`）的所有权协议 |
+| `UPSTREAM-PLATFORM-PROFILE.md` | 计划（2026-12-14；未实施） | v5 合并后的共存计划：四阶段状态、对撞实验、观测与文档修订；控制律不动 |
 | `ROADMAP.md` | 历史（阶段计划/实验记录；**不是当前状态**） | 阶段计划、实验记录、窗口叙事；当前状态看 `README.md`，当前任务看任务书 |
 | `SKIN-THERMAL.md` | 半当前 | 皮肤温度控制、风扇常数标定、硬线依据 |
 | `sv-spec.md` | 历史 | 早期规格草案（部分已被 Rust 实现取代） |
