@@ -33,7 +33,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BACKUP="${SV_BACKUP:-/root/sv-v2-backup}"
+BACKUP="${SV_BACKUP:-${HOME:-/root}/sv-v2-backup}"
 DRY=0
 BUILD=0
 UNINSTALL=0
@@ -172,7 +172,7 @@ save() {
   mkdir -p "$(dirname "$to")"
   # TASKS r114 T166: the versioned release above is the real history. Keep ONE flat copy too
   # (old scripts/tests read it), but stop rotating `.<timestamp>.bak` per file forever --
-  # that is what grew /root/sv-v2-backup to 618 MB.
+  # that is what grew the backup tree to 618 MB.
   cp -a "$from" "$to"
   echo "saved $from -> $to"
 }

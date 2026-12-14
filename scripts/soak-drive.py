@@ -19,7 +19,7 @@ re-assert path, HISTORY §7) but it puts the machine to sleep, so it must be del
 Usage:
   sudo soak-drive.py                        # default: 24 h, an event every 2 h
   sudo soak-drive.py --hours 8 --allow-resume
-Output: stdout + /root/sv1/ec/evidence/soak-drive-<date>.jsonl
+Output: stdout + $SV_EVIDENCE_DIR/soak-drive-<date>.jsonl
 """
 from __future__ import annotations
 

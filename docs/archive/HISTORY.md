@@ -797,7 +797,7 @@ legacy 的 `status.value` 恰好把后者塞进了同一个回复里。
 **顺带修掉的一处真缺陷**：`deploy.sh` 的 `save()` 只在目标**不存在**时快照（`[ ! -e "$to" ]`），
 所以**当前在跑的（legacy 版）治理器二进制会被覆盖且没有备份** ✗ —— 而迁移后的治理器只认 typed，
 一旦接管失败、想退回旧治理器就无路可走。因此本次事务**显式备份**了 `nagi`/`nagi-hw` 到
-`/root/nagi-v2-backup/usr/local/bin/*.pre-e1-<stamp>` ✓。
+`~/nagi-v2-backup/usr/local/bin/*.pre-e1-<stamp>` ✓。
 
 **测试意图的保留（不是弱化）**：两处断言随契约改变而**换了钉法**，各自都更强或等价：
 - 「非对象回复」在 typed 下**不可达**（transport 直接给 `None`）→ 改为钉「**不是 status 的回复**」
@@ -941,7 +941,7 @@ procfs、每次重建 `0660 root:root`，所以**持有 fd 是非 root 进程能
 |---|---|---|
 | 1 | 表**没有任何消费者** | 全仓库只有 `gen_platforms.py` 自己引用 `platforms.toml`（Rust 的常量在 `platform.rs`） |
 | 2 | 表被定义为"**上游说什么就是什么**" | 头部写着 "AUTO-GENERATED ... Do not hand-edit" |
-| 3 | **门禁依赖一个上游备份文件存在** | `run-all-tests.sh` 跑 `gen_platforms.py --check`，而它读 `/root/nagi-backup/panafanpwrd.orig` —— 门禁会因备份被清理而**失败** |
+| 3 | **门禁依赖一个上游备份文件存在** | `run-all-tests.sh` 跑 `gen_platforms.py --check`，而它读 `~/nagi-backup/panafanpwrd.orig` —— 门禁会因备份被清理而**失败** |
 
 **修法**：
 
@@ -958,7 +958,7 @@ procfs、每次重建 `0660 root:root`，所以**持有 fd 是非 root 进程能
 | CFSV1-2 的 `skus` 清空 | rc=1 ✓（"skus is empty; the machine reports CF-SV1RDLVS"） |
 | `fan_register` 的 `0x79` → `0x78` | rc=1 ✓（"must be ['0xB5', '0x79'], got ['0xB5', '0x78']"） |
 
-**"不依赖上游"是实测的，不是声明的**：把 `/root/nagi-backup/panafanpwrd.orig` **临时移开**，校验器仍 `rc=0` ✓✓。
+**"不依赖上游"是实测的，不是声明的**：把 `~/nagi-backup/panafanpwrd.orig` **临时移开**，校验器仍 `rc=0` ✓✓。
 
 **规范值为什么在校验器里重复一遍**：一个"从被测物推出期望"的检查不可能失败。`sv-spec.md` 是冻结的，所以这些值稳定，两边任何一侧要改都应当是一次**有意的**动作。
 
@@ -1005,7 +1005,7 @@ procfs、每次重建 `0660 root:root`，所以**持有 fd 是非 root 进程能
 **过程中我的验证抓到一个真失败**：第一次 mask 失败（`File '/etc/systemd/system/panafanpwrd-ppd.service' already exists`），
 于是脚本随后"证明它起不来"的那一步**它真的起来了** ✗ —— 验证立刻把它停掉并报 FAIL ✓。
 根因：本机在那个路径上有一个**本地 override 文件**（带着两条已文档化的上游 workaround ✓），而 `systemctl mask` 要在
-同一路径写 `/dev/null` 符号链接 ✗。修法：先把 override **归档**到 `/root/nagi-v2-backup/retired/` 再 mask ✓，
+同一路径写 `/dev/null` 符号链接 ✗。修法：先把 override **归档**到 `~/nagi-v2-backup/retired/` 再 mask ✓，
 `--unretire` 会把它还原 ✓。
 
 **退役后的实测**：两个单元 `masked/inactive` ✓；`systemctl start` **被拒** ✓；栈照常治理（`mode live | authoritative True` ✓）；

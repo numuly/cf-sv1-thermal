@@ -13,7 +13,7 @@
 
 - `vendor_perf = true` —— **2026-11-14（r74）owner 拍板恢复**，依据是
   `r74` 的 vendor 真机证据（一次 ≤8 min、n=1 的进/出 0xFF 记录，原件在归档仓
-  `mint/sv-legacy` 的 `ec/evidence/`：负载下
+  私有归档仓的 `ec/evidence/`：负载下
   36–39 W、VR 峰值 49.4 ℃、skin 峰值 29.6 ℃、die 峰值 85 ℃，全程在硬线内）。
   它需要同时 `pl_per_tier = true`（否则 `validate()` 拒绝启动）；手动 performance 档、
   或 auto 在高负载下升到 performance 时，会进固件的 0xFF（~28–37 W、风扇 100 %）。
@@ -28,7 +28,7 @@
 ## Phase 0 — 冻结基线
 
 ```sh
-git -C /root/sv-legacy log --oneline -1       # 记录基线（旧工作区仓；没有就 clone mint/sv-legacy）
+git -C ~/sv-legacy log --oneline -1       # 记录基线（旧工作区仓；没有就 clone 私有归档仓）
 sha256sum /usr/local/bin/sv.py                  # 记录 Python 治理器哈希
 scripts/run-all-tests.sh                          # 全门禁绿
 ```
@@ -36,7 +36,7 @@ scripts/run-all-tests.sh                          # 全门禁绿
 ## Phase 1 — 纯离线等价（已由测试覆盖）
 
 当前的对拍网是**移植过来的 Python 套件**：`scripts/run-all-tests.sh` 直接跑
-`mint/sv-legacy` 里的 `test_fan_gov` / `test_bootstrap` / `test_preconditions` /
+私有归档仓里的 `test_fan_gov` / `test_bootstrap` / `test_preconditions` /
 `test_robustness` / `test_loop_integration`（`PY_ORACLE_DIR` 指向 clone），另外
 `crates/sv-sim/traces/` 是 Rust 侧的 characterization 基线。
 
@@ -143,7 +143,7 @@ sudo install -D -m0644 /tmp/acpi_call-dkms-*.rpm /var/lib/sv/packages/acpi_call-
 只是调用它，dpkg/rpm/pacman 不会因为它失败。`sv doctor` 在 `executor` 一项里附带同一段提示
 （缺模块/headers 时该项变 warn，不新增第 16 项）。
 
-三个包都已从 tag `v2.1.3` 构建并发布到 Gitea `mint/sv` 与 GitHub
+三个包都已从 tag `v2.1.3` 构建并发布到私有 Gitea 镜像与 GitHub
 `numuly/sv-power-utility`（Release `v2.1.3`，附 `SHA256SUMS`）：
 
 | 平台 | 资产 | 构建环境 |

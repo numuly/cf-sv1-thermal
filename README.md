@@ -16,7 +16,7 @@
   会打印确切命令。
 - **与上游 Python 执行器（`panafanpwrd`）的关系**：借鉴其 EC 接口认知、独立实现——
   不依赖、不反哺。
-- **发行包**：DEB / RPM / Arch 与 `SHA256SUMS` 见 Gitea `mint/sv` 或 GitHub
+- **发行包**：DEB / RPM / Arch 与 `SHA256SUMS` 见私有 Gitea 镜像或 GitHub
   `numuly/sv-power-utility` 的 Releases 页面。
 
 ## 仓库结构
@@ -150,7 +150,7 @@ sudo scripts/rollback.sh                   # 默认 --v2：恢复上一代完整
 sudo scripts/rollback.sh --check           # 只预检（文件/哈希/单元 ExecStart），零改动
 ```
 
-`deploy.sh` 部署前把当前完整 v2 集备份到 `/root/sv-v2-backup/releases/<UTC>/`（保留最近 3 代）。
+`deploy.sh` 部署前把当前完整 v2 集备份到 `~/sv-v2-backup/releases/<UTC>/`（保留最近 3 代）。
 Python 治理器已退役：`--python` 只在有已验证 `sv.py` 快照时可用（未保留快照时会拒绝且零改动）。
 细节见 `DEPLOYMENT.md`。
 
@@ -172,7 +172,7 @@ scripts/run-all-tests.sh              # Rust 测试 + clippy + rustfmt + 移植�
 `run-all-tests.sh` 最后一行必须是 `ALL GATES PASSED`；缺工具会打印 `SKIPPED`，不会谎报。
 门禁细节（分层红线、soak 字段语义、24 h 窗口最低日志保留）见 `docs/GATES.md`。
 判 24 h 窗口优先用仓库脚本
-`python3 /root/sv1/sv/scripts/soak-verdict.py --jsonl /var/lib/sv/evidence/soak.jsonl --since ... --until ...`。
+`python3 ~/sv1/sv/scripts/soak-verdict.py --jsonl /var/lib/sv/evidence/soak.jsonl --since ... --until ...`。
 已安装的 `/usr/bin/sv-soak-verdict` 只有在 `--self-test` PASS 且输出含
 `journal coverage (system)` 与 `journal coverage (sv.service)` 两项时才可用
 （r229 包 `9df5d6c0…` 满足）；旧 `9b72d494…` 没有域守卫，不得用。仓库脚本是权威，
@@ -213,5 +213,5 @@ scripts/run-all-tests.sh              # Rust 测试 + clippy + rustfmt + 移植�
 
 ## 修订记录
 
-逐轮的改动与证据在 git 历史、任务书（`mint/sv-tasks`）和 `ec/evidence/` 里，
+逐轮的改动与证据在 git 历史、任务书（私有）和 `ec/evidence/` 里，
 本文只保留当前事实；不再维护“AI 修订记录”一节（会腐，且与 git 重复）。

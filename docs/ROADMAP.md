@@ -1,7 +1,7 @@
 # SV — 路线与阶段证据（2026-10-13 重整）
 
 > **时效（2026-11-19，r141 复核）**：本文件是**历史 + 阶段证据**（2026-10 到 2026-11-09 的轮次、窗口与实验），
-> **不是当前状态说明**。当前使用/现状看 `README.md`；当前任务看 `/root/sv1/tasks/TASKS.md`；
+> **不是当前状态说明**。当前使用/现状看 `README.md`；当前任务看私有任务书；
 > 代码与现场永远优先于本文。下文的历史数字（如 entry 30 s、doctor 八项）是**当时**的值，不要当现状。
 > **例外（r199 C11）**：r151–r154 的 auto 门槛（`busy_cores==ncpu` 10 s 进/任一核空 60 s 出）
 > 是**现行值**，权威在 `GLOSSARY.md §1.2` 与代码；别被上面的“历史”横幅带偏。
@@ -11,7 +11,7 @@
 
 > **2026-11-07 owner 决定（覆盖本文件的冻结 / 最终窗口结论）**：项目**仍在快速迭代**，
 > 不进入冻结；**24 h 窗口 / verdict 未经 owner 明确允许不得启动**；15:07:07 起的窗口
-> 不再作为认证窗口，1 h 驱动的数据只作诊断。执行面见 `/root/sv1/tasks/TASKS.md`。
+> 不再作为认证窗口，1 h 驱动的数据只作诊断。执行面见私有任务书。
 
 > **2026-11-20 第四十一轮（r154，每核忙闲）**：平均 busy 把“真实 8T ffmpeg（每核
 > 60–76%，平均 66–68%）”排在“7T stress（7 核 100%，平均 87.5%）”之后，但 8T 墙钟
@@ -354,7 +354,7 @@
   released`；journal 无 error/warning；插回 AC 后 PL 仍 10/10、`doctor 8 ok`、soak 行
   `journal_errors=0`/`trust_lost=0`。**不与 AC 带载数据混算。**
 - **回滚**：`sudo scripts/rollback.sh`（同时停 `sv-sentinel.timer`，恢复 Python 治理器；
-  部署前备份在 `/root/sv-v2-backup/`）。
+  部署前备份在 `~/sv-v2-backup/`）。
 
 **冻结点**：`sv` @ `3ea82c1`、`sv1` @ `v2.0.0` tag（= 本条声明的提交）。退役的 `panafanpwrd-*` 占位单元已删除；退役二进制/脚本 `/usr/local/bin/panafanpwr*` 保留（retired, not deleted）。
 
@@ -540,7 +540,7 @@ claim 在动、`t_max` mean 36.1 / **max 50.4 ℃**（<60）。**15/16 中所有
 - **(d) `SKIN_LATCH_MAX_S = 60` 的有界锁存**；`τ_skin ≈ 137 s` 的「皮肤只是慢」面（L1 覆盖不到）。
 
 **5.（历史）2026-10-13 的冻结决定**：那一次收尾曾写着「不开 soak 窗、不改码、不加功能」。
-它只描述当时那一轮；**2026-11 起恢复按任务书（`mint/sv-tasks`）逐轮修改**，当前现状与轮次看
+它只描述当时那一轮；**2026-11 起恢复按任务书（私有）逐轮修改**，当前现状与轮次看
 `README.md`。仍然有效的部分：**24 h 窗口须 owner 明确批准**；参数变更要留证据；历史证据不删。
 **`sv-soak.timer` 继续每 5 min 采样**（`ec/evidence/soak.jsonl`，约 0.3 MB/天）：它是唯一一条
 跨天温度/风扇轨迹记录（长期趋势证据）。
@@ -609,7 +609,7 @@ eco `power`+no_turbo / balanced `balance_performance`+（AC 的 auto 档开 turb
 
 ## 下一步
 
-任务与执行面见 `/root/sv1/tasks/TASKS.md`（`mint/sv-tasks`；每轮覆盖重写，**唯一任务来源**）。
+任务与执行面见私有任务书（每轮覆盖重写，**唯一任务来源**）。
 本文件只留历史、证据与遗留，不写任务，也不记录轮次编号；当前状态与任务以任务书/README 为准。
 `sv-soak.timer` 5 min 采样继续（唯一跨天轨迹）；该窗口已作废，不作为认证证据。
 
@@ -623,7 +623,7 @@ eco `power`+no_turbo / balanced `balance_performance`+（AC 的 auto 档开 turb
 - 引擎、配置、端口下沉 `sv-core`；`sv-sim`（植物模型 + 7 个缺陷场景 + `replay`）；
   `Snapshot` 单次往返协议；`sv-client` 合并（`sv-policy` 删除）。
 - 门禁 **354 passed / 0 failed**；tag `pre-engine-sim`；基线见
-  `/root/sv1/ec/evidence/refactor-baseline-20261108.txt`。
+  `$SV_EVIDENCE_DIR/refactor-baseline-20261108.txt`。
 
 ### P7 部署 + 15 min 带载（新窗口起点）
 
@@ -634,7 +634,7 @@ eco `power`+no_turbo / balanced `balance_performance`+（AC 的 auto 档开 turb
   （峰 15.6）、皮肤最大 **38.6 ℃**、die 最大 **64 ℃**；风扇 12 %→78 %；
 - **`trust_lost=1`**：08:05:00 `skin below the VR envelope`，08:16:40 恢复；release 08:17:16
   （6 m 27 s）。判据按 `SKIN-THERMAL §9.1` 2026-11-08 复核改为“安全方向 trip ≤1 次且恢复、不粘 100 %”。
-- 原始 txt：`/root/sv1/ec/evidence/p7-smoke-20261108.txt`（不入 git；`soak.jsonl` 不改写）。
+- 原始 txt：`$SV_EVIDENCE_DIR/p7-smoke-20261108.txt`（不入 git；`soak.jsonl` 不改写）。
 
 ## 第二十一轮（2026-11-08）— 收尾
 
@@ -653,7 +653,7 @@ eco `power`+no_turbo / balanced `balance_performance`+（AC 的 auto 档开 turb
   duty 峰值 **81 %（未粘 100 %）**；`trust_lost=1`（08:55:25 → 09:06:22 恢复）；
   09:16:38 释放（停载后 16 m 13 s；回到 power-saver 后 6 m 06 s）。
 - **新判据通过**：安全方向 trip ≤1 次且恢复、不粘、最终释放。24 h 未批准、未认证。
-- 原始 txt：`/root/sv1/ec/evidence/r21-smoke-20261108.txt`。
+- 原始 txt：`$SV_EVIDENCE_DIR/r21-smoke-20261108.txt`。
 - 24 h 认证仍未获 owner 批准（S5）。
 
 ## 第二十二轮（2026-11-08）— 策略文件三态
@@ -683,7 +683,7 @@ eco `power`+no_turbo / balanced `balance_performance`+（AC 的 auto 档开 turb
   die 61 ℃；`trust_lost=1`（10:15:07 → 10:33:10 恢复）；两次短暂 100 %（67 s / 36 s，
   `skin≥43` 硬线，不是 latch）；10:37:19 释放（回到 power-saver 后 3 s）。
 - 新判据通过：安全方向 trip ≤1 次且恢复、不粘、最终释放。24 h 未批准、未认证。
-- 原始 txt：`/root/sv1/ec/evidence/r22-smoke-20261108.txt`。
+- 原始 txt：`$SV_EVIDENCE_DIR/r22-smoke-20261108.txt`。
 
 ## 遗留（非阻塞）
 

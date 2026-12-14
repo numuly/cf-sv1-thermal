@@ -9,13 +9,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # The legacy Python oracle (the pre-migration governor, kept as the rollback reference).
-# It is no longer on this box by default: it lives in mint/sv-legacy. An explicit
+# It is no longer on this box by default: it lives in a private archive. An explicit
 # PY_ORACLE_DIR always wins; otherwise probe the known locations so a moved clone still works.
 ORACLE_CANDIDATES=(
   "$ROOT/../sv-legacy/legacy/nagi"
   "$ROOT/../../sv-legacy/legacy/nagi"
-  "/root/sv-legacy/legacy/nagi"
-  "/root/sv-backup"
+  "${HOME:-/root}/sv-legacy/legacy/nagi"
+  "${HOME:-/root}/sv-backup"
 )
 if [ -z "${PY_ORACLE_DIR:-}" ]; then
   for cand in "${ORACLE_CANDIDATES[@]}"; do
@@ -25,7 +25,7 @@ if [ -z "${PY_ORACLE_DIR:-}" ]; then
     fi
   done
 fi
-PY_ORACLE_DIR="${PY_ORACLE_DIR:-/root/sv-backup}"
+PY_ORACLE_DIR="${PY_ORACLE_DIR:-${HOME:-/root}/sv-backup}"
 PY_ORACLE_GOV="${PY_ORACLE_GOV:-$PY_ORACLE_DIR/deployed/usr/local/bin/nagi.py}"
 
 # Deny rustc warnings for the whole gate. (The offline toolchain ships without
@@ -205,9 +205,8 @@ echo "== acpi_call guard drill (isolated, 6 cases)"
 #    gate resolves it from the snapshot; a missing dir, governor or suite is a hard FAIL.
 if [ ! -d "$PY_ORACLE_DIR" ]; then
   echo "FAIL: oracle dir missing: $PY_ORACLE_DIR (set PY_ORACLE_DIR)" >&2
-  echo "  The oracle lives in mint/sv-legacy. Clone it and point at legacy/nagi:" >&2
-  echo "    git clone http://100.87.227.113:3000/mint/sv-legacy.git /root/sv-legacy" >&2
-  echo "    export PY_ORACLE_DIR=/root/sv-legacy/legacy/nagi" >&2
+  echo "  The oracle lives in a private archive. Clone it and point at legacy/nagi:" >&2
+  echo "    export PY_ORACLE_DIR=\"${HOME:-/root}/sv-legacy/legacy/nagi\"" >&2
   exit 1
 fi
 if [ ! -f "$PY_ORACLE_GOV" ]; then
@@ -227,7 +226,7 @@ for t in test_fan_gov test_bootstrap test_preconditions test_robustness test_loo
 done
 
 # §7.1: a malformed line in the soak evidence must not crash the verdict (it is skipped and
-# counted). Regression for the live soak log (/root/sv1/ec/evidence/soak.jsonl:418, a NUL-prefixed row).
+# counted). Regression for the live soak log ($SV_EVIDENCE_DIR/soak.jsonl:418, a NUL-prefixed row).
 echo "== soak-sample schema/missing-null self-test (r246 S4)"
 python3 "$ROOT/scripts/soak-sample.py" --self-test
 
@@ -262,6 +261,13 @@ echo "== doc truth (r116 T189)"
 # green. `SELF-TEST PASSED` is now part of the gate output on purpose.
 echo "== doc truth self-test (r138 S7)"
 "$ROOT/scripts/check-doc-truth.sh" --self-test
+
+# r248: the repo is mirrored to a PUBLIC GitHub repo. Fail when a private identifier (internal
+# repo name, task book, memo, private network address) would be published; list, but allow,
+# the functional runtime-path literals that packaging rewrites.
+echo "== public mirror hygiene (r248)"
+"$ROOT/scripts/check-public-hygiene.sh"
+"$ROOT/scripts/check-public-hygiene.sh" --self-test
 
 # §T213: the thermal ladder's ORDER (turbo < PL < sentinel < hard; VR/skin/power/time), with a
 # self-test that fails on an inverted ladder. It never merges the layers, only their contract.

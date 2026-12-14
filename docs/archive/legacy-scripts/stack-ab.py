@@ -46,7 +46,7 @@ from soak_common import evidence_dir  # noqa: E402
 
 EVID = evidence_dir()
 CONF = Path("/etc/sv.conf")
-BACKUP_BIN = Path("/root/sv-v2-backup/usr/local/bin")
+BACKUP_BIN = Path.home() / "sv-v2-backup/usr/local/bin"
 
 HW_UNIT = "sv-hw.service"
 PY_UNIT = "panafanpwrd-ppd.service"

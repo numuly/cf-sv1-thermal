@@ -142,7 +142,7 @@ shipped 文件；不要把两套值混在一条断言里。
 - **开窗前跑** `sudo scripts/soak-preflight.sh --since <ISO>`：只读检查部署 hash 与
   manifest、单 EC 写者、`mode=live`、1 s 峰值有效（带 4T 短负载）、热遥测可读、
   `cur_state` 可读、两域 journal 起点、`SystemMaxUse=2G`，最后打印 `PREFLIGHT: OK`。
-- **判新窗口优先用仓库脚本**：`python3 /root/sv1/sv/scripts/soak-verdict.py --jsonl
+- **判新窗口优先用仓库脚本**：`python3 ~/sv1/sv/scripts/soak-verdict.py --jsonl
   /var/lib/sv/evidence/soak.jsonl --since ... --until ...`。已安装的
   `/usr/bin/sv-soak-verdict` 只有 `--self-test` PASS 且输出含
   `journal coverage (system)` 与 `journal coverage (sv.service)` 两项时才可用

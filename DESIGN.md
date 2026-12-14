@@ -461,7 +461,7 @@ sv/                         # workspace
 └── DESIGN.md                 # 本文件
 ```
 
-依赖（均已在 `/root/.cargo/registry` 离线可用）：`serde`/`serde_json`、`serde_repr`、
+依赖（均已在 `$CARGO_HOME/registry` 离线可用）：`serde`/`serde_json`、`serde_repr`、
 `zbus`、`anyhow`、`thiserror`、`tracing`、**`libc`（必需：CLOCK_BOOTTIME）**、
 `nix`（timerfd/signal，建议）、`notify`（配置热重载，可选）。
 **不引入 tokio**（除非选方案 B 的 async 版本）。
@@ -470,7 +470,7 @@ sv/                         # workspace
 
 ## 6. 迁移与灰度（安全关键）
 
-绝不一次性切换。全程保留 `/root/sv-backup` 与 `restore.sh` 回滚。
+绝不一次性切换。全程保留 `~/sv-backup` 与 `restore.sh` 回滚。
 
 **Phase 0 — 冻结基线**：确认 `sv.py` 哈希、把当前 `deployed/` 建 tag。
 
@@ -774,7 +774,7 @@ WatchdogSec=30
 - **前置条件（不满足不进 M4）**：
   1. M1–M3 完成且影子对拍 100% 一致、灰度稳定（§6 验收）；
   2. 热哨兵（§11.3(a)）已独立上线；
-  3. 秒级回滚路径演练通过（`/root/sv-backup` + `restore.sh`）；
+  3. 秒级回滚路径演练通过（`~/sv-backup` + `restore.sh`）；
   4. 平台数据表生成脚本（§11.3(b)）可用，能持续从上游再生成。
 - **不做的事**：不动内核/`acpi_call`（继续用 `/proc/acpi/call`）；不重开"PID 直调 0x77"路径（§1.2-5）。
 

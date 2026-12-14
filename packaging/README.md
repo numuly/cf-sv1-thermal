@@ -5,7 +5,7 @@
 DEB 的 `debian/` 在仓库根目录。
 
 源树默认行为保持不变：仍是 `/usr/local/bin`、`/usr/local/lib/sv`、
-`/usr/local/share/doc/sv`、`/root/sv1/ec/evidence`、`/usr/local/lib/sv/manifest.sha256`；
+`/usr/local/share/doc/sv`、`$HOME/sv1/ec/evidence`（证据目录）、`/usr/local/lib/sv/manifest.sha256`；
 包构建时由 `debian/rules` / `sv.spec` / `PKGBUILD` 的 sed 改成 `/usr/bin`、`/usr/libexec/sv`
 （DEB）或 `/usr/lib/sv`（Arch）。
 
@@ -17,7 +17,7 @@ DEB 的 `debian/` 在仓库根目录。
 | Fedora | `sv-2.1.3-1.fc45.x86_64.rpm` | 构建机 Debian 13 + Fedora 45 的 `cargo-rpm-macros` / `systemd-rpm-macros` / `redhat-rpm-config`，完整 `rpmbuild -ba`（离线 vendored，无 `rpmlib(ShortCircuited)`） |
 | Arch | `sv-2.1.3-1-x86_64.pkg.tar.zst` | archlinux VM，`makepkg`；源码 tarball 自引用，`sha256sums` 该项记 `SKIP`，vendor/aux 为真实校验和 |
 
-三包都从 tag `v2.1.3` 构建，发布在 Gitea `mint/sv` 与 GitHub `numuly/sv-power-utility`
+三包都从 tag `v2.1.3` 构建，发布在私有 Gitea 镜像与 GitHub `numuly/sv-power-utility`
 （Release `v2.1.3` + `SHA256SUMS`）。构建环境/命令见 `DEPLOYMENT.md`。
 
 ## 运行时覆盖入口与优先级
@@ -29,7 +29,7 @@ DEB 的 `debian/` 在仓库根目录。
 | `SV_DOCDIR` | `/usr/local/share/doc/sv` | Rust `paths::docdir()`；shell `scripts/sv-paths.sh` |
 | `SV_TRAY_INSTALLED_BIN` | `$SV_BINDIR/sv-tray` | Rust `paths::installed_tray_bin()` → 托盘写入用户 unit / 桌面入口 |
 | `SV_DEPLOY_MANIFEST` | `/usr/local/lib/sv/manifest.sha256` | Rust `paths::deploy_manifest()` → `sv doctor` |
-| `SV_EVIDENCE_DIR` | `/root/sv1/ec/evidence` | Python `soak_common.evidence_dir()` → 三个 soak 脚本 |
+| `SV_EVIDENCE_DIR` | `$HOME/sv1/ec/evidence`（源树；打包改写为 `/var/lib/sv/evidence`） | Python `soak_common.evidence_dir()` → 三个 soak 脚本 |
 
 优先级（高 → 低）：
 
@@ -51,7 +51,7 @@ sed 成 `%{_bindir}` / `%{_libexecdir}` / `%{_datadir}`，必要时用 `Environm
 - `systemd/sv-sentinel.service`: `Documentation=...`（4）、`ExecStart=/usr/local/lib/sv/sv-sentinel.sh`（12）。
 - `systemd/sv-acpi-guard.service`: `Documentation=...`（14）、`ExecStart=/usr/local/lib/sv/sv-acpi-guard.sh`（24）。
 - `systemd/sv-soak.service`: `ExecStart=/usr/local/bin/sv-soak-sample`（10）、
-  **`ReadWritePaths=/root/sv1/ec/evidence`（51）**；与 `ProtectHome` 的交互见该文件注释。
+  **`ReadWritePaths=` 证据目录（51；源树 `$HOME/sv1/ec/evidence`，打包改写为 `/var/lib/sv/evidence`）**；与 `ProtectHome` 的交互见该文件注释。
 - `systemd/sv-sentinel.tmpfiles.conf`: `/run/sv-sentinel`、`/var/lib/sv` 的属主 sv:sv-ctl；
   包里必须安装这份 tmpfiles 声明，否则运行时目录权限不对。
 - `scripts/deploy.sh` / `scripts/rollback.sh`: 安装/删除清单里的 `/usr/local/bin/*`、
@@ -60,8 +60,8 @@ sed 成 `%{_bindir}` / `%{_libexecdir}` / `%{_datadir}`，必要时用 `Environm
 - `scripts/soak_common.py`: `DEFAULT_EVIDENCE_DIR` 与 `sv_bin()` 里的 `/usr/local/bin` 默认值。
 - `scripts/soak-sample.py`、`soak-verdict.py`、`soak-drive.py`: 已统一走
   `soak_common`，自身不再写死证据目录；`sv-soak.service` 的字面路径除外。
-- `scripts/check-sandbox-write.sh`: 源树沙箱探针仍在 `/root/sv1/ec/evidence/.sandbox-probe-soak`；
-  打包后若无 `/root` 需同步替换，否则该只读校验会误报。
+- `scripts/check-sandbox-write.sh`: 源树沙箱探针在证据目录下
+  （`$HOME/sv1/ec/evidence/.sandbox-probe-soak`）；打包后路径不同需同步替换，否则该只读校验会误报。
 - `crates/sv/src/doctor.rs`: 注释与单测里的 `/usr/local/bin/...` 只是历史说明/夹具，无需替换；
   唯一仍影响运行的是 `is_live_executor` 的 `/usr/local/bin/panafanpwrd`（旧 Python 执行器检测），
   包里不装它，保留字面路径即可（或按包的实际遗留路径 sed）。

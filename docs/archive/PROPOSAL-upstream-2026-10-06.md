@@ -2,11 +2,11 @@
 
 > **历史/冻结（docs/archive/）**：仅作历史参考；当前实现以代码与 `README.md` 为准。
 
-> 依据 `REVIEW-2026-10-06.md` §3：上游贡献**不在本仓（/root/sv1）修复**，
+> 依据 `REVIEW-2026-10-06.md` §3：上游贡献**不在本仓（~/sv1）修复**，
 > 本文件与 `panafanpwr/` 克隆里的改动只是**可复现证据 + 建议 patch**，供**由人撰写/署名**后发上游。
 > 改动**未提交、未推送**；上游渠道 = Sourcehut 邮件列表（`~szern/panafanpwr-devel@lists.sr.ht`），无 PR。
 
-## 改动位置（`/root/sv1/ec/reference/panafanpwr/` 克隆，未提交）
+## 改动位置（`~/sv1/ec/reference/panafanpwr/` 克隆，未提交）
 
 ```
  M DESIGN.md                              (+15/-… )
@@ -58,8 +58,8 @@
 
 ## 生成 patch（✅ 已生成，待你审阅/署名/发送）
 
-已在 `/root/sv1/ec/reference/panafanpwr/` 克隆创建 3 个 commit（作者为你配置的 `numuly`），
-并导出到 **`/root/sv1/docs/archive/upstream-patches/`**：
+已在 `~/sv1/ec/reference/panafanpwr/` 克隆创建 3 个 commit（作者为你配置的 `numuly`），
+并导出到 **`~/sv1/docs/archive/upstream-patches/`**：
 
 ```
 0000-cover-letter.patch
@@ -73,10 +73,10 @@ COVER-LETTER.txt        # 可直接用作 [PATCH 0/3] 正文（署名留空）
 
 **发送（由你操作）**：
 ```sh
-cd /root/sv1/ec/reference/panafanpwr
+cd ~/sv1/ec/reference/panafanpwr
 # 可选：合并/改写 commit、改 Cover Letter
 git send-email --to=~szern/panafanpwr-devel@lists.sr.ht \
-  /root/sv1/docs/archive/upstream-patches/000[1-3]*.patch
+  ~/sv1/docs/archive/upstream-patches/000[1-3]*.patch
 ```
 > 上游无 PR，走邮件列表；`CONTRIBUTING.md` 无显式 AI 政策，但作者反对 AI slop →
 > **发送前请人工审阅/改写并署名**。本仓只提供可复现证据。

@@ -2,9 +2,9 @@
 
 > **唯一层级（r116；2026-12-07 r224 复看无需改动）**：`README.md` = 当前使用/现状；本文件 = 文档索引与时效；
 > `ROADMAP.md` = 历史/阶段证据；`DESIGN.md` = 设计史；`docs/archive/` = 冻结历史。
-> 当前任务只在任务书（`mint/sv-tasks`）。
+> 当前任务只在任务书（私有）。
 
-这些文档来自 2026-10 的工作区仓（现合并进 `mint/sv-legacy` 的 `legacy/sv1/docs/`）。
+这些文档来自 2026-10 的工作区仓（现并入私有归档仓的 `legacy/sv1/docs/`）。
 **时效按下面“时效”列区分**：标“当前”的跟代码一起维护，标“历史”的只作参考；冲突一律以代码为准
 （见 `AGENTS.md`「文档与真相来源」）。
 
@@ -38,9 +38,9 @@
 
 不在本目录的东西：
 
-- **EC 证据**（196 份采样、标定脚本、参考表）：`mint/sv-legacy` 的 `legacy/sv1/ec/`。
+- **EC 证据**（196 份采样、标定脚本、参考表）：私有归档仓的 `legacy/sv1/ec/`。
 - **上游 LKML 线程原件**（截图、原始压缩包、SSDT dump，约 2.7 MB）：
-  `mint/sv-legacy` 的 `legacy/sv1/docs/upstream-lkml-20261011/`。
-- **本机的活采样数据**：`/root/sv1/ec/evidence/`（由 `sv-soak` 持续写入，不入库）。
+  私有归档仓的 `legacy/sv1/docs/upstream-lkml-20261011/`。
+- **本机的活采样数据**：`$SV_EVIDENCE_DIR/`（由 `sv-soak` 持续写入，不入库）。
 
 入库时有意排除了上述三类：开发仓库只保留读得完的文字文档。

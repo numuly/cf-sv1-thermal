@@ -33,7 +33,8 @@ sudo scripts/run-all-tests.sh
 **`platform-drill.sh`（不支持机型零写入 + 删掉判定必须失败的反证）** →
 `cargo clippy --all-features --all-targets -- -D warnings` → `cargo fmt --all -- --check` →
 5 套移植的 Python oracle 套件 → `soak-verdict.py --self-test` → `check-doc-truth.sh`
-（含 --self-test）→ `check-gate-lines.sh` → `check-sandbox-write.sh`。
+（含 --self-test）→ `check-public-hygiene.sh`（含 --self-test）→ `check-gate-lines.sh` →
+`check-sandbox-write.sh`。
 最后一行必须是 `ALL GATES PASSED`。
 
 - 所有 cargo 调用一律 `--offline --locked --all-features`。**没有网络**，`cargo add` 不可能成功。
@@ -42,7 +43,7 @@ sudo scripts/run-all-tests.sh
 - 门禁失败就报失败。不许跳过、注释掉、把 FAIL 改 PASS、或归咎于「环境」。
   `run-all-tests.sh` 本身刻意不谎报（缺工具会打印 `SKIPPED`）。
 - 缺 Python oracle 时门禁硬 FAIL：`run-all-tests.sh` 会先探测 `$ROOT/../sv-legacy/legacy/nagi`、
-  `/root/sv-legacy/legacy/nagi`、`/root/sv-backup`；都没有就按提示 clone `mint/sv-legacy`
+  `~/sv-legacy/legacy/nagi`、`~/sv-backup`；都没有就按提示从私有归档仓 clone
   并把 `PY_ORACLE_DIR` 指向 `legacy/nagi`。**不要新建目录或套件去凑**。
 - 工具链锁在 `rust-toolchain.toml`（channel 1.100.0，rustup 的复现 pin）。当前开发机是 Debian 13，
   用 rustup（`cargo`/`rustc`/`clippy`/`rustfmt` 均为 1.100.0；不带 override 的默认工具链是
@@ -155,13 +156,25 @@ hand-back/loop）。`engine::Daemon` 只做 `sv_core::engine::STEPS`（16）步�
 
 - 优先级：**代码 > README 的运行时状态表 > DESIGN.md**。DESIGN.md 是设计史（含已删除类型的描述），
   冲突时以代码为准；§7.0 清理说明了哪些类型已不存在。
-- **文档在 `docs/`**：多数文件 2026-11-05 从旧工作区仓（现 `mint/sv-legacy`）导入，属于
+- **文档在 `docs/`**：多数文件 2026-11-05 从旧工作区仓（现并入私有归档仓）导入，属于
   **历史参考**；`docs/GATES.md`、`docs/PLATFORMS.md`、`docs/GLOSSARY.md`、`docs/README.md`
   是当前文档（时效列见 `docs/README.md`）；冲突以代码为准。哪些证据/原件留在归档仓也见
   `docs/README.md`。README 与 `sv-tray` 引用的 `docs/OWNERSHIP.md`、`docs/archive/UI-DESIGN.md`
   现在都可直接读；后者是草案，只有 §6.4 仍适用（r199 C5/C8）。
 - `tests/bench/*.jsonl`、`tests/shadow-summary.jsonl` 是验收证据，不要删改或重新生成覆盖。
 - **§12-D 的待拍板项**（fork 形态、配置来源、命名、CLI 兼容）不许自行决定，要决定就问用户。
+
+## 公开发布前的清洗
+
+本仓镜像到一个**公开** GitHub 仓库：push 出去的每个文件都当作全世界可读。
+
+- 公开的只有：代码、当前文档、`docs/archive/` 历史文档、`tests/bench/` 验收证据。
+- **不得公开**：任务书/备忘录、内部 Gitea 仓名与私有工作簿、内网或 Tailscale 地址、
+  `ec/evidence/` 原始采样、本机绝对路径（home 路径用 `~/` 或 `$HOME` 表达）。
+- 推送前跑 `scripts/check-public-hygiene.sh`（门禁也会跑）；它拦私有标识符，
+  功能性运行时默认路径（证据目录字面量，打包时被 `debian/rules`/`sv.spec`/`PKGBUILD`
+  改写）只列出、不拦。
+- 引用内部材料时写“私有归档仓 / 私有任务书 / 上游测试记录”，不要写仓名或链接。
 
 ## 提交信息
 

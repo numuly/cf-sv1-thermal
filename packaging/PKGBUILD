@@ -8,7 +8,7 @@ pkgrel=1
 # verify the tag/signature instead. vendor/aux checksums are real and must match.
 pkgdesc='Temperature-driven fan and power governor for the Panasonic CF-SV1'
 arch=('x86_64')
-url='https://github.com/mint/sv'
+url='https://github.com/numuly/sv-power-utility'
 license=('MIT')
 makedepends=('cargo' 'rust' 'sudo')
 depends=('systemd' 'python' 'bash' 'acpi_call-dkms' 'dkms')

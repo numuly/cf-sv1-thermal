@@ -16,6 +16,9 @@ ROOT="${SBS_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 SYSTEMD_DIR="$ROOT/systemd"
 TMPFILES="$SYSTEMD_DIR/sv-sentinel.tmpfiles.conf"
 
+SOAK_EVIDENCE="$(sed -n 's/^ReadWritePaths=//p' "$SYSTEMD_DIR/sv-soak.service" | tail -1)"
+[ -n "$SOAK_EVIDENCE" ] || { echo "FAIL: sv-soak.service declares no ReadWritePaths" >&2; exit 1; }
+
 # unit : a throwaway probe file inside the unit's real state directory.
 CASES=(
   "sv-sentinel.service:/run/sv-sentinel/.sandbox-probe-sentinel"
@@ -34,9 +37,11 @@ CASES=(
   # ProtectSystem=strict that write only lands because of its ReadWritePaths.
   "sv-acpi-guard.service:/usr/src/.sandbox-probe-guard"
   # TASKS r66 T78: the soak sampler appends its row here. It is also the unit that proves
-  # ProtectHome=yes + ReadWritePaths under /root does NOT work (measured 2026-11-14), which is
-  # why the unit says `ProtectHome=read-only`; replaying the wrong one fails this probe.
-  "sv-soak.service:/root/sv1/ec/evidence/.sandbox-probe-soak"
+  # ProtectHome=yes + ReadWritePaths under the home directory does NOT work (measured
+  # 2026-11-14), which is why the unit says `ProtectHome=read-only`; replaying the wrong one
+  # fails this probe. The directory is taken from the unit itself: the source tree and the
+  # packaged tree (which rewrites it) therefore both probe the real path, not a guess.
+  "sv-soak.service:${SOAK_EVIDENCE}/.sandbox-probe-soak"
 )
 # The sandbox properties that decide whether the write can land (the same set the units set).
 # ReadWritePaths belongs here: the acpi_call guard (2026-11-04) is exactly a unit that MUST

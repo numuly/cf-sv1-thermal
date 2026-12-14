@@ -1,7 +1,7 @@
 # tests/ — 历史验收证据
 
 > **当前测试入口不在本目录**：`scripts/run-all-tests.sh`（Rust 测试在各 crate，
-> Python oracle 在 `mint/sv-legacy`）。本目录只放不随代码变化的验收证据。
+> Python oracle 在私有归档仓）。本目录只放不随代码变化的验收证据。
 
 ## `bench/`、`shadow-summary.jsonl`（已提交，不要删改）
 
@@ -17,7 +17,7 @@
 > 下面描述的是已退役的 `sv replay` / `scripts/shadow_python.py` / `scripts/shadow-soak.sh`
 > 影子对拍流程（随 Python 执行器退役删除），仅作证据解读参考。
 
-`shadow-soak.sh` 默认 `OUTDIR=/root/sv1/sv/tests/shadow`（已 gitignore），可用 `OUTDIR=` 覆盖。
+`shadow-soak.sh` 默认 `OUTDIR=~/sv1/sv/tests/shadow`（已 gitignore），可用 `OUTDIR=` 覆盖。
 它用 coretemp+TCPU（同 `read_temp_c`），并把 `--config` 同时传给 `sv replay` 与
 `shadow_python.py`，所以调过 `/etc/sv.conf` 也不会让对拍失真。
 

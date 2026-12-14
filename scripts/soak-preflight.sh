@@ -113,7 +113,7 @@ else
 fi
 
 # 8. use the repo verdict (the installed copy predates the r235 domain/VR checks)
-if [ -r /root/sv1/sv/scripts/soak-verdict.py ]; then
+if [ -r ~/sv1/sv/scripts/soak-verdict.py ]; then
   ok "repo verdict present (use it, or a package built after f1093f7)"
 else
   bad "no repo soak-verdict.py"

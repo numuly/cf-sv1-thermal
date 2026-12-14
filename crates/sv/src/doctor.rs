@@ -50,7 +50,7 @@ pub const HEARTBEAT_GRACE_SECS: u64 = sv_core::GRACE_S;
 // access to a build checkout.
 
 /// Where a root/dev run looks for the binaries it built. `SV_BUILD_DIR` overrides the
-/// checkout compiled into this binary (round 28 S5: no hard-coded `/root/...`).
+/// checkout compiled into this binary (round 28 S5: no hard-coded `~/...`).
 const BUILD_DIR_ENV: &str = "SV_BUILD_DIR";
 
 /// The units `doctor` reports on, in output order.
@@ -1670,7 +1670,7 @@ fn probe_running() -> Vec<RunningBinary> {
 /// The build checkout root's `target/release`, or `None`.
 ///
 /// `SV_BUILD_DIR` wins; otherwise the checkout this binary was compiled in (not a literal
-/// `/root/...`, so a moved checkout only needs a rebuild or the env var).
+/// `~/...`, so a moved checkout only needs a rebuild or the env var).
 fn build_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(BUILD_DIR_ENV) {
         return Some(PathBuf::from(dir).join("target/release"));

@@ -13,7 +13,7 @@
 > **open 项不阻塞契约基线**，但不得在未完成时称"全绿"（沿用 `REVIEW §10` 的裁决）。
 > 目标：把"完善 panafanpwr 的 SV1 部分"所需的硬件契约写清楚，供 Rust 化与 sv 深度融合。
 > 实测机：`CFSV1-2` / BIOS V2.00L23 / `CF-SV1RDLVS`；内核 7.0.0-38。
-> 证据与脚本：`/root/sv1/docs/FINDINGS.md`、`ecprobe.py`、`ec_bank.py`、`pl_experiment.py`
+> 证据与脚本：`~/sv1/docs/FINDINGS.md`、`ecprobe.py`、`ec_bank.py`、`pl_experiment.py`
 >（原始日志 `pl-experiment-2026-10-06.log`）。
 
 ## 1. 访问协议
@@ -72,8 +72,8 @@ EC RAM 直读（`EC89`）：`0x80`(EC34，EC 用于 PL 降额的温度)、`0x82`
 
 ### 自定义 PL（本轮实测，重大能力）
 
-原始证据（时间序列 + 满载方法 + 回滚步骤）：`/root/sv1/ec/evidence/pl-experiment-2026-10-06.log`
-（含**两轮** run；第二轮覆盖 1/3/6/10/12/15/20 W），脚本 `/root/sv1/ec/scripts/pl_experiment.py`
+原始证据（时间序列 + 满载方法 + 回滚步骤）：`$SV_EVIDENCE_DIR/pl-experiment-2026-10-06.log`
+（含**两轮** run；第二轮覆盖 1/3/6/10/12/15/20 W），脚本 `~/sv1/ec/scripts/pl_experiment.py`
 （RAPL `energy_uj` 定窗测稳态封装功率，8 线程满载）。
 
 | 操作 | RAPL 实测封装功率 |
@@ -143,7 +143,7 @@ EC RAM 直读（`EC89`）：`0x80`(EC34，EC 用于 PL 降额的温度)、`0x82`
 ## 7. 待办
 
 1. 冷启动（#12）：已 3 次取数（含 1 次 **OS cold boot**，写入存活，未复现）；**仅剩边界测试** open
-   （采样器/测量自动化已就绪：`/root/sv1/ec/coldboot/`）。
+   （采样器/测量自动化已就绪：`~/sv1/ec/coldboot/`）。
 2. EPLT（0xCA 高字节）确切语义；是否随 PL 变化。
 3. S0i3 曲线 `0x02` 能否固定；曲线字节 `0x0D+` 全扫。
 4. 电池充电阈值（80%）——候选 EC RAM 0xA6/0xA7 功能位，需 Windows 侧佐证。

@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: sv
-Source: https://github.com/mint/sv
+Source: https://github.com/numuly/sv-power-utility
 
 Files: *
 Copyright: 2026 sv v2

@@ -21,8 +21,8 @@
 # read-only. Destructive steps go through run()/remove(), so DRY prints instead of acting.
 set -euo pipefail
 
-BACKUP="${SV_BACKUP:-/root/sv-v2-backup}"
-AUTHORITATIVE="${SV_AUTHORITATIVE:-/root/sv-backup/deployed}"
+BACKUP="${SV_BACKUP:-${HOME:-/root}/sv-v2-backup}"
+AUTHORITATIVE="${SV_AUTHORITATIVE:-${HOME:-/root}/sv-backup/deployed}"
 RELEASES="$BACKUP/releases"
 # Drill-only root prefix (empty in production): lets `rollback-drill.sh` restore into a
 # throwaway tree instead of /usr/local and /etc. Never set by the unit or by deploy.sh.

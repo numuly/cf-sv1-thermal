@@ -166,12 +166,12 @@ PrivateDevices=yes   ProtectKernelTunables/Modules/Logs=yes  ProtectControlGroup
 ProtectClock/Hostname=yes  RestrictAddressFamilies=AF_UNIX  RestrictNamespaces=yes
 RestrictRealtime/SUIDSGID=yes  LockPersonality=yes  RemoveIPC=yes  UMask=0077
 SystemCallArchitectures=native  SystemCallFilter=@system-service  CapabilityBoundingSet=
-ReadWritePaths=/root/sv1/ec/evidence
+ReadWritePaths=/var/lib/sv/evidence   # 打包值；源树默认指向证据目录
 ```
 
 **接受的例外（写下来是因为它不能更紧）**：`ProtectHome=read-only` 而不是 `yes`。
 `ProtectHome=yes` 会把 `/root` 变成**不可访问**，而 systemd 不会用 `ReadWritePaths=` 或
 `BindPaths=` 把其中的子目录再打开（2026-11-14 实测：两种写法都 EACCES）。证据目录按任务书
-就在 `/root` 下，所以 soaking 期间 `/root` 对采样器**可读**、只有证据目录可写。
-这是有意的取舍，不是漏配；要彻底改成 `ProtectHome=yes` 得先把证据目录移出 `/root`（未做，
+就在 home 下，所以 soaking 期间 home 对采样器**可读**、只有证据目录可写。
+这是有意的取舍，不是漏配；要彻底改成 `ProtectHome=yes` 得先把证据目录移出 home（未做，
 属于 owner 决定）。
