@@ -120,12 +120,15 @@ turbo/flip 触发是主路径，`sv-epp.timer` 只做 **5 min 后备**（治理�
 
 ## 5. 实测 / 未决
 
-- **2026-12-14 实测（out-of-tree v5 on 7.3.4；`ec/evidence/r244-platform-profile-collision.md`）**：
+- **2026-12-14 实测（out-of-tree v5 on 7.3.4；
+  `ec/evidence/r244-platform-profile-collision/r244-platform-profile-collision.md`）**：
   外部写 `CEFM`/`EPLE` 在 0.11–0.12 s 内可见；sv 同一 tick 发现并尝试修复，读回确认回到
-  cool/PL 17 W 用 2.0 s（quiet）/ 3.6 s（performance，空载）；8 线程负载下 performance 窗口
-  峰值 34.7 W、约 4 s 后回 pin。`_FSL≠0` 时 profile 写仍会改 `CEFM`，但 sv 会回 pin，风扇
-  claim/duty 未被夺；9 次反复切档无拉锯。PPD 0.30 在本机**未启用** platform_profile 后端
-  （`placeholder`，不写 `SEFM`/`SEPL`），真实写者路径由直接 sysfs 写覆盖。in-tree 合并后复跑。
+  cool / desired PL 17 W 用 2.0 s（quiet）/ 3.6 s（performance，空载）；8 线程负载下
+  performance 窗口（EC 实际 `EPLE=0`；`status.limits` 只是 desired）RAPL 峰值 34.7 W、约 4 s
+  后回 pin。`_FSL≠0` 时 profile 写仍会改 `CEFM`，但 sv 会回 pin，风扇 claim/duty 未被夺。
+  **9 次 PPD 切档未产生 `SEFM`/`SEPL` 写**（PPD 0.30 后端未启用，probe 要 `balanced`），
+  真实外部写 8 次、无每 tick 重写；EPP 有 2–4 s 纠正。直接 sysfs 写是当前唯一外部路径。
+  in-tree 合并后复跑。
 - `7.3` 对抗写者的检测去抖阈值：本轮固定值下未见抖动；in-tree / PPD 后端启用后复核。
 - 释放态 `quiet` 叠加是否保留（现为保留；若实测"回到 cool 再重贴"造成可感抖动，可改为 durable=desired）。
 - "让位"模式的触发条件与形态（未采纳，留将来）。
