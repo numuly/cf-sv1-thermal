@@ -73,10 +73,10 @@ sv doctor [--all|--json]   # 17 项只读自检；默认只报异常；非 root 
 机器可读：成功时 `--json` 是原 envelope；失败时 stdout 恰好一个
 `{"ok":false,"error":"…"}`。`sv status --json` 的 `ppd`/`ppd_error` 是**执行器遗留字段**，
 v2 里恒为 `null`（wire 形状保留）；当前真值看 `ppd_local`/`ppd_local_error`，`ppd_source`
-给出读取来源。另外三个只读层次（r246 加，无 ABI 时为 `null`）：`kernel_profile`/
-`kernel_choices`（内核 `platform_profile` ABI）、`ec_policy`（`cefm`/`eple`，经 `sv sensors`）、
-`ppd_backend`（PPD 的 `PlatformDriver`）；
-给出 `local|error|unknown`。**按字面读 `ppd` 的脚本会永远拿到 null。**
+给出 `local|error|unknown`。另外三个只读层次（r246 加，无 ABI 时为 `null`）：`kernel_profile`/
+`kernel_choices`（内核 `platform_profile` ABI）、`ec_policy`（`cefm`/`eple`，经执行器 lean
+snapshot，与 `sv sensors` 同一 EC 读）、`ppd_backend`（PPD 的 `PlatformDriver`）。
+**按字面读 `ppd` 的脚本会永远拿到 null。**
 EC 写命令（`pl`/`fan-speed`/`fan-profile`/`restore` 的 EC 半）只接受 root 或 `sv` 服务账号；
 `sv-ctl` 组只有读权限（组成员能读状态，但写请求会被拒绝）。
 

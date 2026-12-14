@@ -59,7 +59,8 @@ pid=...
   class `/sys/class/platform-profile/platform-profile-*`；驱动只写 `SEFM`/`SEPL`，**不碰 `_FSL`**。
   风扇仍归 sv；外部写由 `_FSL` 掩蔽、`CEFM`/`EPLE` 漂移检测和有界重断言处理。
 - `sv doctor` 第 17 项与 `sv status` 的 `kernel profile` / `ec CEFM/EPLE` 行只**读**这两套
-  sysfs 和 `sv sensors`；soak schema 2 记录 `platform_profile`/`platform_profile_choices`/
+  sysfs 与执行器 lean snapshot（与 `sv sensors` 同一 EC 读）；soak schema 2 记录
+  `platform_profile`/`platform_profile_choices`/
   `ppd_backend`（缺失为 `null`，不写 0）。
 - **PPD 0.30 在本机不会驱动这个 ABI**：其 probe 要求 choices 同时含 `balanced` +
   `performance`，v5 的 choices 是 `cool/quiet/performance`，所以 `PlatformDriver` 保持
@@ -96,6 +97,6 @@ pid=...
 ```
 sv status / sv --json status   # platform {id,supported,forced,source}
 sv overview                    # 异常时多一行 platform 说明
-sv doctor                      # platform 检查（15 项之一）
+sv doctor                      # platform 检查（17 项之一）
 sv-hw --check-platform         # 只读探测（不打开 ACPI；sv-epp.sh 的 fallback）
 ```
