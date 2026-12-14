@@ -18,7 +18,7 @@ EC 写分三层，**只有前两层跨 `WAK`/`SEFM`/`SEPL` 存活**（机理已�
 | 层 | 载体 | 跨唤醒？ | 谁写 |
 |---|---|---|---|
 | **策略层** | `CEFM`/`EPLE`（`SEFM`/`SEPL`） | ✅ durable（是 `REPL`/`REFM` 的**输入**） | 固件 `_OSC`；**PPD / `platform_profile`**；协议请求 `reset`/`resume`（`sv pl --reset` 仍在；`resume` 没有 CLI 入口，只有内部/测试调用） |
-| **覆盖层** | `_FSL`（`0x77`） | ✅ durable，且 **`_FSL≠0` 时 EC 忽略 `0x79`** | `sv-hw`（唯一 EC 写者） |
+| **覆盖层** | `_FSL`（`0x77`） | ✅ durable，且 **`_FSL≠0` 时 EC 忽略 `0x79`** | `sv-hw`（SV 内部唯一 EC 执行器；外部写者见 §3.4） |
 | **推导层** | `0x79`/`0xCA`/`0xCB` | ❌ 每次 `WAK`/`SEFM`/`SEPL` 被 `REFM`/`REPL` 重写 | `sv-hw` 直写 → **必被 clobber** |
 
 **外部写者**：上游 `platform_profile`（panasonic-laptop）写 `SEFM`/`SEPL` → 触发 `REFM`/`REPL` → 异步冲掉 sv 的 `0x79`/`0xCA`/`0xCB`。
@@ -93,7 +93,10 @@ EC 写分三层，**只有前两层跨 `WAK`/`SEFM`/`SEPL` 存活**（机理已�
 1. **durable 曲线 = cool**：任何提权者/写者/唤醒之后，最坏落在 cool（安全曲线），绝不落在无保护的 quiet。
 2. **PL 有界**：自定义 PL 的失效方向是**固件表值**（回退，不是无限）；漂移窗 ≤ 1 tick。
 3. **`_FSL` 可释放**：执行器死 → 哨兵直写 `_FSL=0`（现状），风扇回无覆盖曲线。
-4. **单 EC 写者**：全部写入仍经 `sv-hw`（不得引入第二写者；唯一例外见 `README.md`「安全 / fail-safe」）。
+4. **SV 内部单执行器**：SV 自身的全部 EC 写入仍经 `sv-hw`（不得在 SV 内部引入第二个执行器；
+   唯一例外见 `README.md`「安全 / fail-safe」）。固件、内核 `platform_profile` 驱动和 PPD 是
+   **外部写者**，不在本不变量约束内，由 §2.2–§2.4 的 `_FSL` 掩蔽、漂移检测与有界重断言处理；
+   本项**不得**改写成“允许 SV 再引入第二个执行器”。
 
 ## 4. 实现清单（给执行者；**改码 → soak 窗内**）
 
@@ -115,9 +118,15 @@ turbo/flip 触发是主路径，`sv-epp.timer` 只做 **5 min 后备**（治理�
 `system + off`/电池在外部写 0 后会在 ≤5 s 内被写回 1。`sv` 停止时 guard 文件过期，
 同样按 deny 写回 1。
 
-## 5. 待验证 / 未决
+## 5. 实测 / 未决
 
-- `7.3` 对抗写者实测：sv 的**察觉延迟 / 恢复时间 / 是否拉锯**；用于标定 §2.4 的检测去抖阈值。
+- **2026-12-14 实测（out-of-tree v5 on 7.3.4；`ec/evidence/r244-platform-profile-collision.md`）**：
+  外部写 `CEFM`/`EPLE` 在 0.11–0.12 s 内可见；sv 同一 tick 发现并尝试修复，读回确认回到
+  cool/PL 17 W 用 2.0 s（quiet）/ 3.6 s（performance，空载）；8 线程负载下 performance 窗口
+  峰值 34.7 W、约 4 s 后回 pin。`_FSL≠0` 时 profile 写仍会改 `CEFM`，但 sv 会回 pin，风扇
+  claim/duty 未被夺；9 次反复切档无拉锯。PPD 0.30 在本机**未启用** platform_profile 后端
+  （`placeholder`，不写 `SEFM`/`SEPL`），真实写者路径由直接 sysfs 写覆盖。in-tree 合并后复跑。
+- `7.3` 对抗写者的检测去抖阈值：本轮固定值下未见抖动；in-tree / PPD 后端启用后复核。
 - 释放态 `quiet` 叠加是否保留（现为保留；若实测"回到 cool 再重贴"造成可感抖动，可改为 durable=desired）。
 - "让位"模式的触发条件与形态（未采纳，留将来）。
 

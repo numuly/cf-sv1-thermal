@@ -3,8 +3,10 @@
 温度驱动的风扇 quiet/cool 治理器（Panasonic CF-SV1）—— `DESIGN.md` 的落地实现。
 
 非特权治理器 `sv` 通过强类型 IPC（`/run/sv/control.sock`）驱动特权执行层 `sv-hw`；
-`sv-hw` 是**唯一的 EC 写者**（唯一例外：热哨兵在**确认执行器已停止**后直写释放，见
-「安全 / fail-safe」）。上游 Python `panafanpwrd` 已退役。
+`sv-hw` 是 **SV 内部唯一**的 EC 执行器（唯一例外：热哨兵在**确认执行器已停止**后直写释放，
+见「安全 / fail-safe」）。固件、内核 `platform_profile` 驱动和 PPD 是**外部写者**，不受
+`sv-hw` 进程内锁保护；`sv` 用 `_FSL` 掩蔽、`CEFM`/`EPLE` 漂移检测和有界重断言处理外部写入。
+上游 Python `panafanpwrd` 已退役。
 
 ## 平台与前提
 
@@ -27,7 +29,7 @@ sv/
 │   ├── sv-sim/    # 离线植物模型 + 场景 + 证据回放
 │   ├── sv-ipc/    # 协议类型：typed(强类型控制协议) + observe(观测词表)
 │   ├── sv/        # 治理器二进制 + CLI
-│   ├── sv-hw/     # 特权执行层：唯一 EC 写者
+│   ├── sv-hw/     # 特权执行层：SV 内部唯一 EC 执行器
 │   └── sv-tray/   # 托盘（ksni）：只读状态 + 写意图文件
 ├── scripts/       # deploy/rollback、repro-build、soak、acpi 预检、门禁
 ├── sentinel/      # 独立热哨兵
@@ -177,7 +179,7 @@ scripts/run-all-tests.sh              # Rust 测试 + clippy + rustfmt + 移植�
 
 | 机制 | 状态 |
 |---|---|
-| 两进程 + `sv-hw` 单 EC 写者；强类型 IPC | **已部署** |
+| 两进程 + `sv-hw` 为 SV 内部唯一 EC 执行器；强类型 IPC | **已部署** |
 | `Observed` / `parse_observed` / 非对称心跳重写 | **已在生产生效** |
 | 哨兵心跳（`CLOCK_BOOTTIME` 内容）+ 三条触发路径 | **已生效**（见 `sentinel/drill.sh`） |
 | `sv-acpi-guard.service` + 安装预检 | **已部署**（缺 `acpi_call` 时修复/点名） |

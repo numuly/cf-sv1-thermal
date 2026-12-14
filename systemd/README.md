@@ -102,7 +102,8 @@ active，哨兵会先记日志再 `systemctl start sv-hw.service`（默认 60 �
 
 ## EC 执行层（`sv-hw.service`）
 
-`sv-hw.service` 是**唯一 EC 写者**（fd 降权到 `CapEff=0`）。`deploy.sh` 会安装并**启用**它
+`sv-hw.service` 是 **SV 内部唯一**的 EC 执行器（fd 降权到 `CapEff=0`）；固件、内核
+`platform_profile` 驱动和 PPD 是外部写者，不受其进程内锁保护。`deploy.sh` 会安装并**启用**它
 （连同 `sv.service`），所以它是正式运行单元，不是骨架。
 
 **没有 `ExecStopPost`**（2026-11-12，TASKS r41 S5；措辞在 r41.1 S12 修正）：钩子在旧进程退出后、

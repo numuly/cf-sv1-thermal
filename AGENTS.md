@@ -6,7 +6,9 @@ Rust 语法和通用最佳实践不在这里——编译器和 clippy 管那些�
 ## 这是什么
 
 温度驱动的风扇 quiet/cool 治理器，跑在 Panasonic CF-SV1 上。非特权治理器 `sv` 通过强类型 IPC
-（`/run/sv/control.sock`）驱动特权执行层 `sv-hw`，`sv-hw` 是**唯一的 EC 写者**。M1–M4 已上线，
+（`/run/sv/control.sock`）驱动特权执行层 `sv-hw`，`sv-hw` 是 **SV 内部唯一**的 EC 执行器。
+固件、内核 `platform_profile` 驱动和 PPD 是**外部写者**，不受 `sv-hw` 的进程内锁保护，
+由 `_FSL` 掩蔽、`CEFM`/`EPLE` 漂移检测和有界重断言处理。M1–M4 已上线，
 Python `panafanpwrd` 已退役；回滚默认是**上一版 v2 release**（`rollback.sh --v2`），
 `--python` 只在有已验证 `sv.py` 快照时可用（开发机没有，会拒绝且零改动）。
 
@@ -63,7 +65,7 @@ cargo check --offline --locked --all-features -p sv
 | `sv-client` | 客户端层：paths / rpc / policy / snapshot / render，CLI/托盘共用 | 否，只读写策略文件与 socket |
 | `sv-sim` | 植物模型 + 场景 + 证据回放（只依赖 `sv-core`），`sv-sim replay` | 否，纯离线 |
 | `sv` | 非特权治理器 + CLI（组装 `sv-core` 端口与 `sv-client`） | 只读 sysfs |
-| `sv-hw` | 特权执行层，唯一 EC 写者 | **是，只有它** |
+| `sv-hw` | 特权执行层，SV 内部唯一 EC 执行器（外部写者见「硬约束」） | **是，只有它** |
 | `sv-tray` | 托盘（ksni）：只读状态 + 写意图文件 | 否，且**不得**给执行层发命令 |
 
 `sv-core` 的运行时状态按所有权拆成 6 个控制器（round 30 S2–S7）：`fan`（`_FSL`/PI/拒绝/fallback）、
@@ -125,8 +127,8 @@ hand-back/loop）。`engine::Daemon` 只做 `sv_core::engine::STEPS`（16）步�
 - 部署只有两条路：`sudo scripts/deploy.sh --build`（先加 `--dry-run`）、`sudo scripts/rollback.sh`。
 - **用户已授权（2026-11-06）**——门禁通过后，可直接 deploy / rollback / `systemctl restart sv*`，
   也可发 `pl` / `fan-profile` / `fan-speed` 做真机验收，无需逐步征求同意。
-  底线不变：必须出现 `ALL GATES PASSED`；部署前想清 `rollback` 路径；`sv-hw` 保持**单 EC 写者**
-  （哨兵例外见 `README.md`「安全 / fail-safe」）；
+  底线不变：必须出现 `ALL GATES PASSED`；部署前想清 `rollback` 路径；`sv-hw` 保持 **SV 内部
+  唯一** EC 执行器（外部写者不在其锁保护范围内；哨兵例外见 `README.md`「安全 / fail-safe」）；
   fail-safe 方向永远是更凉；`soak` 窗口有效。**部署是事件**：记时间戳，跨部署的窗口作废，
   不要把两段混进一个 verdict。
 - **手动回滚到 Python 时必须同时 `systemctl disable --now sv-sentinel.timer`**：热哨兵只认 Rust

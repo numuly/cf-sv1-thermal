@@ -1,6 +1,7 @@
 # 内核 `platform_profile` 落地后的共存计划（2026-12-14）
 
-> **状态：计划，未实施。** 控制律（风扇设定点/PI/gate/bleed/PL 包络/trust）不动。
+> **状态：P0 已完成（2026-12-14，`ec/evidence/r244-platform-profile-collision.md`）；P1 未做。**
+> 控制律（风扇设定点/PI/gate/bleed/PL 包络/trust）不动。
 > 本文件只回答三件事：合并后会变什么、现在能先做什么、什么必须等。
 > **执行任务仍以 `/root/sv1/tasks/TASKS.md`（`mint/sv-tasks`）为准**；本文是跨轮次的计划底稿。
 
@@ -43,7 +44,10 @@ PPD 0.30 本机在跑（`CpuDriver: intel_pstate`，当前 `PlatformDriver: plac
 | `power-saver` | `quiet` | 一次 `CEFM` 漂移 → 下一 tick 重新 pin 回 cool |
 | `performance` | `performance` | `SEFM(0)` + `SEPL(0)`，PL 解锁窗口（`sv` 同拍重断言） |
 
-因此“PPD 只写 performance、其余 emulated”的担心不成立：**三档都会真写**。PPD 同时还写 EPP
+因此“PPD 只写 performance、其余 emulated”的担心不成立：**若 PPD 启用该后端，三档都会真写**。
+**2026-12-14 实测修正**：本机 PPD 0.30 在此 choices（`cool/quiet/performance`）下 probe 未通过，
+`PlatformDriver` 仍是 `placeholder`，三档都没有写 `SEFM`/`SEPL`；真实外部写由直接 sysfs 写验证。
+PPD 同时还写 EPP
 （intel_pstate）；`no_turbo` 是否由 PPD 写**未证实**（`tuned` 会写），对撞实验里单独观测，不预设。
 
 ## 3. 现有机制接不接得住
@@ -59,7 +63,10 @@ PPD 0.30 本机在跑（`CpuDriver: intel_pstate`，当前 `PlatformDriver: plac
   | 第一次修复尝试 | 检测到漂移的同一 tick |
   | 修复成功 | 必须由后续 EC 读回 + 功率实测确认；被拒绝时按 60 s 心跳重试，不承诺 ≤5 s |
 
-- **真实写者尚未验证。** 2026-10-12 的对抗写者测试早于漂移检测；`OWNERSHIP.md §5` 仍写“待验证”。
+- **真实写者已实测（2026-12-14，out-of-tree v5 on 7.3.4）。** 直接写 sysfs profile：
+  `CEFM`/`EPLE` 0.11–0.12 s 可见，sv 同一 tick 重断言，读回回到 cool/PL 用 2.0 s（quiet）/
+  3.6 s（performance，空载）；负载下 performance 窗口峰值 34.7 W、约 4 s。PPD 0.30 未启用
+  该后端（见 §2 修正），故 PPD 三档没有产生写。细节见 `ec/evidence/r244-platform-profile-collision.md`。
 
 ## 4. 已知文档缺陷（先改措辞，不改契约）
 
@@ -76,7 +83,7 @@ PPD 0.30 本机在跑（`CpuDriver: intel_pstate`，当前 `PlatformDriver: plac
 
 ## 5. 工作项
 
-### P0 — 真实对撞实验（现在就能做）
+### P0 — 真实对撞实验（**已完成 2026-12-14**）
 
 前提：v5 驱动**已经在本机同款 7.3.4 上编译、加载、往返测试过**（工作簿 `REPORT.md`、
 `data/driver/v5-20261204/`），不需要等新内核；缺的只是“驱动 + PPD + sv 同时跑”。
@@ -92,7 +99,8 @@ PPD 0.30 本机在跑（`CpuDriver: intel_pstate`，当前 `PlatformDriver: plac
   `sv` 检测、`sv` 写入）。
 - 判据：检测 ≤1 tick；当拍尝试；成功以 EC 读回 + 功率确认；风扇不被夺；无高频重写（不拉锯）；
   记录最坏 PL 窗口；`mode=system` 交还/接管无残留。
-- 产出：`ec/evidence/rXXX-platform-profile-collision.md` + `.jsonl`；回填 `OWNERSHIP.md §5`。
+- 产出：`ec/evidence/r244-platform-profile-collision.md` + `.jsonl`（已完成）；
+  `OWNERSHIP.md §5` 已回填。
 
 ### P1 — 观测与文档（实验之后，按实测结果取舍）
 
