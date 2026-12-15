@@ -3,7 +3,7 @@
 > 这份文件是“哪些机器能跑”的**唯一** live 说明。`README.md`、`AGENTS.md`、
 > `docs/GLOSSARY.md`、`systemd/sv-profiles.conf.example` 和 `sv-hw --help` 都指向这里。
 >
-> 最后更新：2026-12-14（r246）。基线 `80d848c` + 本轮改动。
+> 最后更新：2026-12-14。
 
 ## 结论：只有 CFSV1*
 
@@ -53,7 +53,7 @@ pid=...
 旧 boot 的记录视为无效；记录缺失时回退本地 DMI；仍无法确定 → **fail-closed**（按不支持）。
 `--force-platform` 只用于演练：寄存器含义仍是 CF-SV1，UI 会一直标记 forced。
 
-## 内核 `platform_profile` ABI 与 PPD（只读观测，r246）
+## 内核 `platform_profile` ABI 与 PPD（只读观测）
 
 - 上游 v5（尚未合并）给这个机型加 legacy `/sys/firmware/acpi/platform_profile{,_choices}` 和
   class `/sys/class/platform-profile/platform-profile-*`；驱动只写 `SEFM`/`SEPL`，**不碰 `_FSL`**。
@@ -62,9 +62,9 @@ pid=...
   sysfs 与执行器 lean snapshot（与 `sv sensors` 同一 EC 读）；soak schema 2 记录
   `platform_profile`/`platform_profile_choices`/
   `ppd_backend`（缺失为 `null`，不写 0）。
-- **PPD 0.30 在本机不会驱动这个 ABI**：其 probe 要求 choices 同时含 `balanced` +
+- **PPD 0.30 在测试机（CF-SV1）不会驱动这个 ABI**：其 probe 要求 choices 同时含 `balanced` +
   `performance`，v5 的 choices 是 `cool/quiet/performance`，所以 `PlatformDriver` 保持
-  `placeholder`；直接写 sysfs 是当前唯一外部路径（r245）。
+  `placeholder`；直接写 sysfs 是当前唯一外部路径。
 - 以上是只读观测与实验结论；**不是认证**。in-tree 合并后用新内核复跑，旧内核认证不覆盖新内核。
 
 ## 真正支持一个新机型需要什么
@@ -81,7 +81,7 @@ pid=...
 
 ## 历史资料（不是路线图）
 
-- **owner 已决定（2026-11-19）：不做多机型**。本仓库保持 SV1-only；不恢复平台表，也不预留
+- **维护者已决定（2026-11-19）：不做多机型**。本仓库保持 SV1-only；不恢复平台表，也不预留
   通用平台抽象。下面的老资料只作历史参考，**不是计划**。
 - 老 Python nagi 的 `data/platforms.toml`（`git show 84d7156:data/platforms.toml`）和
   本地历史归档（不随本仓库发布）的 `panafanpwrd.orig` 有 5 个机型（SV1/QV9/SV8/SR4/SC6）的

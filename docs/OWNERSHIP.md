@@ -1,11 +1,11 @@
 # SV 外部写者所有权协议 — 设计判定（2026-10-12）
 
-> **用户拍板 2026-10-12。** 本文件是 `sv` 对外部写者（`platform_profile` / PPD）的**所有权协议设计判定**。
-> 机理（AML 摘录、谁写谁赢）与原始证据**不在本仓**：它们在本地历史归档（不随本仓库发布）
-> （`ec/reference/`、`ec/evidence/`），本仓不保留 `../ec/` 相对路径（会变成死链）。
+> **维护者决定 2026-10-12。** 本文件是 `sv` 对外部写者（`platform_profile` / PPD）的**所有权协议设计判定**。
+> 机理（AML 摘录、谁写谁赢）与原始证据**不在本仓**：它们在本地历史归档（不随本仓库发布），
+> 本仓不保留私有证据的相对路径（会变成死链）。
 > 执行记录见维护者内部记录（不随本仓库发布）。
 
-## 0. 决定（拍板）
+## 0. 决定
 
 1. **分层混合**：**风扇 = 掩蔽**（闭环接管时持 `_FSL≠0`）；**PL = 串行化**（心跳 + 漂移检测重断言）。
 2. **释放态（`_FSL=0`）的 durable 曲线钉 `CEFM=0`（cool）** —— **fail-safe 底线**；**`quiet` 只作挥发性叠加**（sv 直写 `0x79`，任何重推导后自动回落到 cool 再重贴）。
@@ -13,7 +13,7 @@
 
 ## 1. 问题
 
-EC 写分三层，**只有前两层跨 `WAK`/`SEFM`/`SEPL` 存活**（机理已由本机 SSDT2 锁定，2026-10 证据）：
+EC 写分三层，**只有前两层跨 `WAK`/`SEFM`/`SEPL` 存活**（机理已在测试机（CF-SV1）上由 SSDT2 锁定，2026-10 证据）：
 
 | 层 | 载体 | 跨唤醒？ | 谁写 |
 |---|---|---|---|
@@ -36,7 +36,7 @@ EC 写分三层，**只有前两层跨 `WAK`/`SEFM`/`SEPL` 存活**（机理已�
 - **获取**：闭环首次把 duty 提到 >0 时获取（写 `_FSL=duty`）。
 - **释放**（谁获取谁释放）：`duty==0`、`mode=system`、执行器退出 / **哨兵**直写 `_FSL=0`。
 - **记一条**：获取/释放各写一条 journal（令牌语义要可审计，而非隐式状态）。
-- **单访问者锁**（round 26 S9 / r66 T72）：`/proc/acpi/call` 是「先写命令再读回答」的信箱，
+- **单访问者锁**：`/proc/acpi/call` 是「先写命令再读回答」的信箱，
   所以约束是**同一时刻只有一个访问者**，不是只有一个写者。`--live` 与 `--shadow` 都在
   `/run/sv/executor.lock` 上 `flock`（非阻塞），第二个 `sv-hw`（任何模式、哪怕换了 socket）
   直接退出 3；`sv doctor` 的 `writer` 检查看到 live+shadow 并存会 fail。
@@ -45,14 +45,14 @@ EC 写分三层，**只有前两层跨 `WAK`/`SEFM`/`SEPL` 存活**（机理已�
 
 - 闭环接管期间持 `_FSL≠0`（现状已如此）；任何曲线写会释放 `_FSL`（`platform.rs` 约束 1），故**曲线写后必须重断言 duty**（现状已如此）。
 - 由此，外部写者的 `REFM` 曲线写**被 EC 忽略**——风扇被构造性保护。
-- **外部释放会被发现并重取**（round 26 S4）：executor 的 claim 从 `override:<duty>` 变成
+- **外部释放会被发现并重取**：executor 的 claim 从 `override:<duty>` 变成
   `auto:*`（或别的数）而我们仍记着自己持有 duty 时，治理器把 claim 当事实，丢弃旧 duty 并在
   同一拍重新写 `_FSL`。没有 CLI 标记的正 override 也按外部释放处理（所有权默认在治理器）。
-- **人工持扇时不得发会释放 `_FSL` 的写**（round 26 S1/S2）：`mode=system` 的 PL 半重试在
+- **人工持扇时不得发会释放 `_FSL` 的写**：`mode=system` 的 PL 半重试在
   标记有效期间**推迟**（`Fsl(0)` 是 `release_to_firmware_actions` 的第一步）；`sv pl --clear`
   / `--reset` 本身会释放风扇，所以 CLI 在 `Ack` 后同步清掉手动标记，治理器下一拍重取。
   `manual` 标记永远不应与 `_FSL=0` 并存。
-- **风扇写被拒时**（round 27 S7）：重试按 `RETRY_BACKOFF_S` 有界；连续 3 次失败后回落到 EC
+- **风扇写被拒时**：重试按 `RETRY_BACKOFF_S` 有界；连续 3 次失败后回落到 EC
   曲线（把 `0x79` 钉回 cool、释放 `_FSL`），等一个 cool 心跳再试。只记一次 warn，
   `sv status` 的 `fan src` 与实际 claim 一致；自家被拒的 claim 变化不得记成 external release。
 
@@ -62,7 +62,7 @@ EC 写分三层，**只有前两层跨 `WAK`/`SEFM`/`SEPL` 存活**（机理已�
 - **不改变**：稳态仍用 sv 直写 `0x79` 表达 `quiet`（挥发性叠加）——只是在任何重推导后**先回到安全的 cool，再重贴**。
 - **不改变**：档位不驱动风扇（`SKIN-THERMAL §5.4`）——tier 仍只影响 PL 包络与 EPP；durable 曲线恒 cool。
 - **注意**：`mode_for()` 的 `MODE_ECO={sefm:1}` 是固件"eco→quiet"映射；**稳态路径不写 `SEFM(1)`**（钉 `CEFM=0` 只把现有事实显式化）。例外是协议请求 `reset`/`resume`/`apply-system-power-profile` 这些 legacy 镜像（`sv pl --reset` 仍可触发它；`resume` 没有 CLI 入口），它们按当前档位重放（`mode_for`），会写 `SEFM(1)`；释放/交还路径（`pl --clear`、`sv restore`、`mode=system`）不在此列，恒留 `SEFM(0)` + 有界 eco PL。
-- **短挂起（r209 S1）**：短于 `gap_reset` 的 s2idle 周期（本机实测 22 s vs 30 s，2026-12-05）不再被漏掉——唤醒后当拍重贴 desired 曲线（`cause=resume`），机制与保证窗口见 §2.4 末条。
+- **短挂起**：短于 `gap_reset` 的 s2idle 周期（实测 22 s vs 30 s，2026-12-05）不再被漏掉——唤醒后当拍重贴 desired 曲线（`cause=resume`），机制与保证窗口见 §2.4 末条。
 
 ### 2.4 PL = 串行化（+ 漂移检测）
 
@@ -70,7 +70,7 @@ EC 写分三层，**只有前两层跨 `WAK`/`SEFM`/`SEPL` 存活**（机理已�
 - **保留**：`pl_reassert` 心跳（≤60 s）+ resume 重断言（≤1 tick）。
 - **新增**：读 `EPLE`/`CEFM`（`state_actions` 已读）与上次值比对；**漂移即当拍重断言** PL（+ 曲线）→ 把外部写者的掩蔽窗从 ≤60 s 压到 **≤1 tick（5 s）**。
 - **阈值/去抖**：由 `7.3`（对抗写者实测）标定，避免与写者拉锯抖动。
-- **短挂起检测（r209 S1）**：resume 不再只看 `gap > gap_reset`。`sv` 的 `Clock` 每拍同时读
+- **短挂起检测**：resume 不再只看 `gap > gap_reset`。`sv` 的 `Clock` 每拍同时读
   `CLOCK_BOOTTIME`（`/proc/uptime`，含挂起）与 `CLOCK_MONOTONIC`（`Instant`，挂起时停走）；
   BOOTTIME 增量比 MONOTONIC 增量多 **>3 s**（给两边独立整秒截断留 1 s 余量；因此只会漏掉短于
   一个 tick 的睡眠）即判定发生了一次挂起，**即使它短于 `gap_reset`**。判定后重置皮肤 settle 窗口并置 `pending_resume`，当拍以
@@ -78,7 +78,7 @@ EC 写分三层，**只有前两层跨 `WAK`/`SEFM`/`SEPL` 存活**（机理已�
   60 s 重试退避限制（若这次写失败，下一次仍按退避重试）；执行器 claim 随写入更新，
   `sv status`/soak 不再继续报旧曲线；**保证窗口 = 唤醒后 ≤1 tick（5 s）**。`gap_reset` 只作为
   没有单调时钟的 Host/模拟器上的兜底（长时间停顿仍按旧规则重断言）。
-- **重试退避（r211 B）**：60 s 退避只由**失败**的曲线写触发（`last_failed_attempt: Option<BootTime>`，
+- **重试退避**：60 s 退避只由**失败**的曲线写触发（`last_failed_attempt: Option<BootTime>`，
   `None` = 自启动/上次 resume 以来从未失败）。**成功写不进退避，也不清零失败历史**——因为成功
   根本不进入退避；`resume` 只清掉上次失败的退避，不再用会饱和的 `now-60`。因此开机第一拍就
   reconcile、`bootstrap@45s` 在 45 s ±1 tick 落地，而不是被拖到 60 s。这是退避语义修复，
@@ -107,12 +107,12 @@ EC 写分三层，**只有前两层跨 `WAK`/`SEFM`/`SEPL` 存活**（机理已�
 5. 本文件 + `docs/`：登记第二写者（§2.5）。
 6. **不动**：`reassert_cool/quiet` 心跳语义、哨兵释放逻辑、`mode=system` 一次性让位。
 
-## 4b. PPD/tuned 的 `no_turbo` 写入（TASKS r110 T156）
+## 4b. PPD/tuned 的 `no_turbo` 写入
 
 `tuned` 的 `balanced`/`balanced-battery` profile 带 `boost=1`，切 profile 时会写
 `no_turbo=0`；PPD 也可能写。它不是动态调度器。`mode=system` 下 sv 只让出
 **EPP/风扇/PL**，`no_turbo` 仍由 sv 的 `sv turbo` + turbo guard 决定：
-TASKS r143 S1: 治理器每 5 s **自己**读 `no_turbo`/EPP 比对期望，只在不一致时发布
+治理器每 5 s **自己**读 `no_turbo`/EPP 比对期望，只在不一致时发布
 `lever-dirty` 让 root `sv-epp` 动手（5 s 承诺不变）；`sv-epp.path` 的 lever/dirty/
 turbo/flip 触发是主路径，`sv-epp.timer` 只做 **5 min 后备**（治理器停/卡）。
 `system + off`/电池在外部写 0 后会在 ≤5 s 内被写回 1。`sv` 停止时 guard 文件过期，
@@ -120,8 +120,7 @@ turbo/flip 触发是主路径，`sv-epp.timer` 只做 **5 min 后备**（治理�
 
 ## 5. 实测 / 未决
 
-- **2026-12-14 实测（out-of-tree v5 on 7.3.4；
-  `ec/evidence/r244-platform-profile-collision/r244-platform-profile-collision.md`）**：
+- **2026-12-14 实测（out-of-tree v5 on 7.3.4；记录见本地历史归档（不随本仓库发布）的碰撞实验记录）**：
   外部写 `CEFM`/`EPLE` 在 0.11–0.12 s 内可见；sv 同一 tick 发现并尝试修复，读回确认回到
   cool / desired PL 17 W 用 2.0 s（quiet）/ 3.6 s（performance，空载）；8 线程负载下
   performance 窗口（EC 实际 `EPLE=0`；`status.limits` 只是 desired）RAPL 峰值 34.7 W、约 4 s
@@ -129,18 +128,17 @@ turbo/flip 触发是主路径，`sv-epp.timer` 只做 **5 min 后备**（治理�
   **9 次 PPD 切档未产生 `SEFM`/`SEPL` 写**（PPD 0.30 后端未启用，probe 要 `balanced`）。
   这 8 条事件是 **5 次外部写（H1/H2/F×2/H4）+ 3 次 mode 交还（E1/E2/E3）**，无每 tick
   重写；EPP 有 2–4 s 纠正。直接 sysfs 写是当前唯一外部路径。in-tree 合并后复跑。
-- **2026-12-14 r245 直接写复现（同一 v5 ko）**：`quiet`/`performance` 各 3 轮 + `_FSL` 持有
+- **2026-12-14 直接写复现（同一 v5 ko）**：`quiet`/`performance` 各 3 轮 + `_FSL` 持有
   1 次，**7/7** 每次各一条 `firmware policy moved`，2.0–5.0 s 回 pin，无每 tick 重写，
   `_FSL`/claim 未被夺；0-VM suspend PASS（boot id 不变，doctor 无 fail）。合计
-  **r244 8 条事件 + r245 7 次直接写 = 15 条事件 / 12 次外部写**，均 ≤1 tick 检测、
-  当拍尝试。证据
-  `ec/evidence/r245-direct-thrash.md`、`r245-suspend-0vm.md`。
+  **碰撞实验 8 条事件 + 直接写 7 次 = 15 条事件 / 12 次外部写**，均 ≤1 tick 检测、
+  当拍尝试。证据见本地历史归档（不随本仓库发布）的直写与 suspend 记录。
 - `7.3` 对抗写者的检测去抖阈值：本轮固定值下未见抖动；in-tree / PPD 后端启用后复核。
 - 释放态 `quiet` 叠加是否保留（现为保留；若实测"回到 cool 再重贴"造成可感抖动，可改为 durable=desired）。
 - "让位"模式的触发条件与形态（未采纳，留将来）。
 
 ## 6. 证据
 
-- 机理/AML：`ec/reference/firmware-reapply-20261012.md`、`ec/dsl/REAPPLY-NOTE.md`、`docs/upstream-lkml-20261011/acpi-ssdt2/ssdt2.dsl`。
-- 上游：`docs/upstream-lkml-20261011/reply-body.txt`（`_FSL` 掩蔽 `platform_profile`、profile 跨 suspend 存活）。
+- 机理/AML：本地历史归档（不随本仓库发布）的 `firmware-reapply-20261012.md`、`REAPPLY-NOTE.md`、`docs/upstream-lkml-20261011/acpi-ssdt2/ssdt2.dsl`。
+- 上游：本地历史归档（不随本仓库发布）的 `docs/upstream-lkml-20261011/reply-body.txt`（`_FSL` 掩蔽 `platform_profile`、profile 跨 suspend 存活）。
 - 现场：`sv sensors`（`CEFM`/`EPLE`）vs `sv status`（fan/limits）；`sv-hw` journal（每 ~60 s 重发 `0xCA`）。

@@ -22,7 +22,7 @@
 
 `/etc/sv.conf` 是**默认**路径，不是唯一路径：`sv --config <file>` 可以指向任何文件，里面
 `intent_file`/`mode_file` 决定读哪个 tier/mode。凡是**替别人读策略**的地方，都必须把同一个
-`--config` 传下去，否则它读的是另一份文件（r66 T75 之前就踩过）：
+`--config` 传下去，否则它读的是另一份文件（早期踩过）：
 
 | 谁 | 怎么拿到配置 | 说明 |
 |---|---|---|
@@ -63,14 +63,14 @@ sudo systemctl daemon-reload && sudo systemctl enable --now sv-sentinel.timer
 | 文件 | 内容 | 契约 |
 |---|---|---|
 | `/run/sv-sentinel/fan-source` | 谁在驱动风扇 + duty | `0644 sv:sv-ctl` |
-| `/run/sv-sentinel/fan-gate` | idle/load gate、生效目标、duty（r164 S4） | `0644 sv:sv-ctl` |
-| `/run/sv-sentinel/pl-heartbeat` | 最后一次**成功** PL 重断言的 `boottime` + `boot_id`（r214 S3；journal 过滤 `(heartbeat)` 行；**doctor 第 15 项读取（r217 S1）；soak 尚未消费**） | `0644 sv:sv-ctl` |
+| `/run/sv-sentinel/fan-gate` | idle/load gate、生效目标、duty | `0644 sv:sv-ctl` |
+| `/run/sv-sentinel/pl-heartbeat` | 最后一次**成功** PL 重断言的 `boottime` + `boot_id`（journal 过滤 `(heartbeat)` 行；**doctor 第 15 项读取；soak 尚未消费**） | `0644 sv:sv-ctl` |
 
 以上文件都由治理器原子写，带 `boottime`/`boot_id`，不建 tmpfiles 空文件；目录本身由
 tmpfiles 保证 0755 `sv:sv-ctl`（组只读）。`fan-gate` 由 `scripts/check-runtime-perms.sh`
 校验，且是 `sv status --json` 的 `fan_gate`/`fan_target_c`/`fan_duty` 来源；
 `pl-heartbeat` 与 `fan-source` 同目录、遵循同一 0644 `sv:sv-ctl` 契约。**doctor 已读取它
-（r217 S1 第 15 项）；soak 尚未消费**；若以后需要 soak 自动判定，再加读取方。
+（第 15 项）；soak 尚未消费**；若以后需要 soak 自动判定，再加读取方。
 
 **挂起安全**：BOOTTIME 包含挂起时间，故哨兵还记录自己上次运行的 BOOTTIME；若两次运行
 间隔 > `SV_SENTINEL_GRACE_SECS`（默认 90s，**须 < `SV_SENTINEL_STALE_SECS`**），
@@ -93,7 +93,7 @@ active，哨兵会先记日志再 `systemctl start sv-hw.service`（默认 60 �
 “开机排序环把执行器启动任务删掉、治理器却还在跑”的静默故障；维护停执行器前，请先停
 `sv-sentinel.timer` 或把 mode 切到 `system`，否则哨兵会在 2 分钟内把它拉起来。
 
-**执行器“活着但卡死”（TASKS S7，2026-11-10）**：`is-active` 只说明进程在。单元
+**执行器“活着但卡死”（2026-11-10）**：`is-active` 只说明进程在。单元
 `active/running` 时哨兵还会跑一次只读探针 `timeout 3 sv --config /etc/sv.conf probe`：
 连续 3 次失败（约 60 s）→ 一条 `WARN: executor active but not answering`、`reset-failed`
 + **一次**有界 restart（复用 `SV_SENTINEL_EXECUTOR_COOLDOWN_SECS`，重启后再探一次）。
@@ -106,7 +106,7 @@ active，哨兵会先记日志再 `systemctl start sv-hw.service`（默认 60 �
 `platform_profile` 驱动和 PPD 是外部写者，不受其进程内锁保护。`deploy.sh` 会安装并**启用**它
 （连同 `sv.service`），所以它是正式运行单元，不是骨架。
 
-**没有 `ExecStopPost`**（2026-11-12，TASKS r41 S5；措辞在 r41.1 S12 修正）：钩子在旧进程退出后、
+**没有 `ExecStopPost`**（2026-11-12）：钩子在旧进程退出后、
 新实例 bind 前运行，这段时间**没有监听者**能执行这条写；而且直写钩子会和哨兵/重启路径抢信箱。
 真实场景各有覆盖——只停执行器时，哨兵的普通分支**先有界重启**它（默认 60 s 冷却）；起不来时，
 后续**热 trip** 才会在确认单元 inactive 后直写 `_FSL 0` + cool，直写失败留 pending 并在后续
@@ -139,7 +139,7 @@ tick 重试。停治理器时，`sv.service` 的 `ExecStopPost` 在 `sv` 还活�
 `systemd/` 下没有这些文件，`deploy.sh` 也不再复制它们；verdict 只走手动
 `sv-soak-verdict --since <UTC>`，没有任何 timer 会触发。
 
-## 沙箱收紧（r66 T78，2026-11-14）
+## 沙箱收紧（2026-11-14）
 
 `systemd-analyze security` 的分数只是**症状**，不是目标；每一项收紧都用实机跑过一次
 （`systemctl start` 对应单元 + `scripts/check-sandbox-write.sh` 回放）。
@@ -153,7 +153,7 @@ tick 重试。停治理器时，`sv.service` 的 `ExecStopPost` 在 `sv` 还活�
 | `sv-soak.service` | 9.6 UNSAFE | 1.8 OK | 之前**完全没沙箱**；现在严格只读 + 唯一可写路径 |
 
 哨兵与 EPP 都**保留** `CAP_DAC_OVERRIDE`：`/run/sv-sentinel` 是 `sv:sv-ctl 0755`、无 group/other
-写（r114 T168 从 0775 收紧；`governor.lock` 0644），uid 0 不是它的 owner，去掉这个能力会让
+写（早期从 0775 收紧；`governor.lock` 0644），uid 0 不是它的属主，去掉这个能力会让
 streak/trip 计数和 `epp-applied` 静默 EACCES（v2.0.3 真踩过）。`/var/lib/sv` 仍是 0775
 （策略文件的原子写依赖组写），两者不要混。`@system-service` 不挡 `systemctl`/`logger`/`/sys`/`/proc`。
 
@@ -174,4 +174,4 @@ ReadWritePaths=/var/lib/sv/evidence   # 打包值；源树默认指向证据目�
 `BindPaths=` 把其中的子目录再打开（2026-11-14 实测：两种写法都 EACCES）。证据目录默认
 就在 home 下，所以 soaking 期间 home 对采样器**可读**、只有证据目录可写。
 这是有意的取舍，不是漏配；要彻底改成 `ProtectHome=yes` 得先把证据目录移出 home（未做，
-属于 owner 决定）。
+属于维护者决定）。

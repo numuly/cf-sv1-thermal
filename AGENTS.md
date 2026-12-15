@@ -69,7 +69,7 @@ cargo check --offline --locked --all-features -p sv
 | `sv-hw` | 特权执行层，SV 内部唯一 EC 执行器（外部写者见「硬约束」） | **是，只有它** |
 | `sv-tray` | 托盘（ksni）：只读状态 + 写意图文件 | 否，且**不得**给执行层发命令 |
 
-`sv-core` 的运行时状态按所有权拆成 6 个控制器（round 30 S2–S7）：`fan`（`_FSL`/PI/拒绝/fallback）、
+`sv-core` 的运行时状态按所有权拆成 6 个控制器：`fan`（`_FSL`/PI/拒绝/fallback）、
 `pl`（cap/包络/重断言）、`curve`（ledger/bootstrap/preflight/钉曲线）、`policy_state`
 （intent/auto 档/mode/manual）、`publish_state`（fan source/auto-tier/心跳）、`sensor_runtime`（皮肤信任/失联/
 hand-back/loop）。`engine::Daemon` 只做 `sv_core::engine::STEPS`（16）步编排；顺序约束见
@@ -93,10 +93,10 @@ hand-back/loop）。`engine::Daemon` 只做 `sv_core::engine::STEPS`（16）步�
 - **心跳重写不可删**：事件只是提前触发，主机制是心跳。
 - `claim == desired` 只抑制本轮立即写，绝不抑制心跳；`Unknown` 一律触发写。
 - 计时用 `CLOCK_BOOTTIME`（现读 `/proc/uptime`），**不要**换 `std::Instant`（挂起不走）。
-  `Instant`（`CLOCK_MONOTONIC`）只作为**对照**用来识别短于 `gap_reset` 的挂起（r209 S1），
+  `Instant`（`CLOCK_MONOTONIC`）只作为**对照**用来识别短于 `gap_reset` 的挂起，
   不是时间基、不参与心跳/soak 窗口。
 
-- **`sv-ctl` 不是写权限**（round 31）：组成员能连 socket 读状态，但只有 root 和 `sv`
+- **`sv-ctl` 不是写权限**：组成员能连 socket 读状态，但只有 root 和 `sv`
   服务账号（打包时动态分配，不要写死 uid）能发 EC 写请求；`sv-hw` 在 `plan()/run()` 之前
   拒绝其他 peer 并回 `Refused` 带原因。不要把“在 `sv-ctl` 组里”当成授权，也不要为调试放宽它。
 
@@ -108,7 +108,7 @@ hand-back/loop）。`engine::Daemon` 只做 `sv_core::engine::STEPS`（16）步�
   各 crate 的 env 锁 + 门禁 `--test-threads=1` 的**缓解**，不是形式化证明。
 - **新依赖等于事故**：离线 registry 没有就编不过，有也得回答「为什么非它不可」。要加先问。
 - **不开 async runtime**：执行层是「少量线程 + channel」。**特权执行器 `sv-hw` 不含任何
-  zbus/tokio**（TASKS S6/F2）：PPD 只用于显示、不参与控制，已移到非特权侧用 `busctl` 读
+  zbus/tokio**：PPD 只用于显示、不参与控制，已移到非特权侧用 `busctl` 读
   （`sv_client::ppd`）；执行器 status 的 `ppd`/`ppd_error` 恒为 `null`（wire 形状不变）。
   残余：`sv-tray → ksni → zbus` 仍在（托盘是普通用户进程），`scripts/audit.sh` 会据此报 3 条
   **unmaintained**（不是 CVE、不在特权进程）；不要为了让审计变绿去改托盘。
@@ -161,9 +161,9 @@ hand-back/loop）。`engine::Daemon` 只做 `sv_core::engine::STEPS`（16）步�
   **历史参考**；`docs/GATES.md`、`docs/PLATFORMS.md`、`docs/GLOSSARY.md`、`docs/README.md`
   是当前文档（时效列见 `docs/README.md`）；冲突以代码为准。哪些证据/原件留在本地历史归档也见
   `docs/README.md`。README 与 `sv-tray` 引用的 `docs/OWNERSHIP.md`、`docs/archive/UI-DESIGN.md`
-  现在都可直接读；后者是草案，只有 §6.4 仍适用（r199 C5/C8）。
+  现在都可直接读；后者是草案，只有 §6.4 仍适用。
 - `tests/bench/*.jsonl`、`tests/shadow-summary.jsonl` 是验收证据，不要删改或重新生成覆盖。
-- **§12-D 的待拍板项**（fork 形态、配置来源、命名、CLI 兼容）不许自行决定，要决定就问用户。
+- **§12-D 的待维护者决定项**（fork 形态、配置来源、命名、CLI 兼容）不许自行决定，要决定就问用户。
 
 ## 公开发布前的清洗
 
@@ -171,7 +171,7 @@ hand-back/loop）。`engine::Daemon` 只做 `sv_core::engine::STEPS`（16）步�
 
 - 公开的只有：代码、当前文档、`docs/archive/` 历史文档、`tests/bench/` 验收证据。
 - **不得公开**：维护者内部记录（不随本仓库发布，如任务书、工作簿、备忘录）、内部 Gitea 仓名、内网或 Tailscale 地址、
-  `ec/evidence/` 原始采样、本机绝对路径（home 路径用 `~/` 或 `$HOME` 表达）。
+  本地历史归档的原始采样、测试机上的绝对路径（home 路径用 `~/` 或 `$HOME` 表达）。
 - 推送前跑 `scripts/check-public-hygiene.sh`（门禁也会跑）；它拦私有标识符，
   功能性运行时默认路径（证据目录字面量，打包时被 `debian/rules`/`sv.spec`/`PKGBUILD`
   改写）只列出、不拦。

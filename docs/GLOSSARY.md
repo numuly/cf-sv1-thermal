@@ -1,6 +1,6 @@
 # SV 词汇表（当前）
 
-> 2026-11-07 第八轮 C1 新增；2026-12-07 r224 复看无需改动。代码位置按当前 HEAD 写；与代码冲突时以代码为准。
+> 2026-11-07 新增；2026-12-07 复看无需改动。代码位置按当前 HEAD 写；与代码冲突时以代码为准。
 > 目的只有一个：把“看起来一样、其实不是一个东西”的词分开，避免 help / 文档 / 托盘各说一套。
 
 ## 1. 三个轴
@@ -22,11 +22,11 @@
 | `Spp` | `sv_core::Spp`（`model` 模块） | 代码里的枚举：`Performance` / `Balanced` / `PowerSaver`。 |
 | `intent` | CLI `sv intent`；文件 `/var/lib/sv/tier` | 用户的选择，治理器每拍读：`auto`（默认，按 AC 负载切换）或钉死三档之一。 |
 | `tier` | `sv status` 的 `tier` 行；`--json` 的 `effective_tier` | 生效档位（电池上折叠成 `power-saver`）；与用户选择不同时 status 会括号注明。 |
-| `auto` | `sv intent auto`；`auto-tier` 文件 | 策略层，不是第四档：入口**全核忙（`busy_cores==ncpu`）持续 10 s**、出口**任一核空 60 s**（r154；平均忙闲/功率只作显示与 PL 封顶；升档驻留 5 s、降档驻留 60 s）；电池/`mode=system`/传感器失联/无 cores 读数时保持当前档。`turbo=auto` 时由有效档决定：省电关，均衡/性能在 AC 开（2026-11-20），自动档在电池一律关；手动档 2-4 在电池可选开/关（r186，温度护栏仍生效，EPP 仍 `power`）；真 AC 跳变时（r187，仅手动档）写默认值：AC→电池 `tier=power-saver`/`turbo=off`，电池→AC `tier=balanced`/`turbo=on`，跳变后仍可手动改。 |
+| `auto` | `sv intent auto`；`auto-tier` 文件 | 策略层，不是第四档：入口**全核忙（`busy_cores==ncpu`）持续 10 s**、出口**任一核空 60 s**（平均忙闲/功率只作显示与 PL 封顶；升档驻留 5 s、降档驻留 60 s）；电池/`mode=system`/传感器失联/无 cores 读数时保持当前档。`turbo=auto` 时由有效档决定：省电关，均衡/性能在 AC 开（2026-11-20），自动档在电池一律关；手动档 2-4 在电池可选开/关（温度护栏仍生效，EPP 仍 `power`）；真 AC 跳变时（仅手动档）写默认值：AC→电池 `tier=power-saver`/`turbo=off`，电池→AC `tier=balanced`/`turbo=on`，跳变后仍可手动改。 |
 | 档位 | 托盘菜单标签 | 同一个轴的中文界面名。 |
 
 - **别混**：`intent` 是“我想要”，`tier`/`effective_tier` 是“实际生效”；两者在电池上可以不同。
-- `auto_busy`/`auto_load` 是 auto 记录里的**显示值**：显示值变化时按 10 s 去抖刷新（`publish_state.rs::publish_auto`）；无变化的记录仍由 60 s 兜底刷新（`sv policy --kv` 的 `auto_age` 是记录年龄）。`auto_cores`（忙核数/总核数）只保留在 `--json` 与 `sv policy --kv` 中作诊断，不再出现在人类可读的 `sv status`/`sv overview`/托盘详情里（r184 S2）。档位判定不看这些显示值（r154 起只看 `busy_cores==ncpu`）。
+- `auto_busy`/`auto_load` 是 auto 记录里的**显示值**：显示值变化时按 10 s 去抖刷新（`publish_state.rs::publish_auto`）；无变化的记录仍由 60 s 兜底刷新（`sv policy --kv` 的 `auto_age` 是记录年龄）。`auto_cores`（忙核数/总核数）只保留在 `--json` 与 `sv policy --kv` 中作诊断，不再出现在人类可读的 `sv status`/`sv overview`/托盘详情里。档位判定不看这些显示值（只看 `busy_cores==ncpu`）。
 
 ### 1.3 三个风扇来源
 
@@ -76,7 +76,7 @@
 - 功率行的括号（如 `3–17 W 本档可设`）是**可设上限范围**，不是当前功耗：空闲机器可以
   读 1.6 W，超出这个范围的值 `sv pl` 会拒绝；vendor 0xFF / 已释放（`pl_mode=none`）时
   不显示括号，由 `上限` 行说明当前 regime。
-- `sv-epp.path` + `sv-epp.timer` 是“事件 + 后备”，不是重复；TASKS r143 起 timer 是
+- `sv-epp.path` + `sv-epp.timer` 是“事件 + 后备”，不是重复；timer 是
   **5 min** 后备，主路径是治理器每 5 s 自己比对 `no_turbo`/EPP 后发布的 `lever`/
   `lever-dirty` 事件（外部写者的 5 s 纠正承诺不变）。
 - `/etc/sv-soak-window.conf` 与 `sv-soak-window-verdict.*` 属于旧 24 h 流程，已移除；verdict 改为手动 `sv-soak-verdict --since`。

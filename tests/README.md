@@ -17,7 +17,7 @@
 > 下面描述的是已退役的 `sv replay` / `scripts/shadow_python.py` / `scripts/shadow-soak.sh`
 > 影子对拍流程（随 Python 执行器退役删除），仅作证据解读参考。
 
-`shadow-soak.sh` 默认 `OUTDIR=~/sv1/sv/tests/shadow`（已 gitignore），可用 `OUTDIR=` 覆盖。
+`shadow-soak.sh` 默认 `OUTDIR=tests/shadow`（已 gitignore），可用 `OUTDIR=` 覆盖。
 它用 coretemp+TCPU（同 `read_temp_c`），并把 `--config` 同时传给 `sv replay` 与
 `shadow_python.py`，所以调过 `/etc/sv.conf` 也不会让对拍失真。
 

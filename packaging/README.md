@@ -66,10 +66,10 @@ sed 成 `%{_bindir}` / `%{_libexecdir}` / `%{_datadir}`，必要时用 `Environm
   唯一仍影响运行的是 `is_live_executor` 的 `/usr/local/bin/panafanpwrd`（旧 Python 执行器检测），
   包里不装它，保留字面路径即可（或按包的实际遗留路径 sed）。
 - `systemd/README.md`: 历史安装示例，不是运行时文件；文档更新时一起改。
-- `crates/sv-tray/src/main.rs`: r176 后该函数已改为 `paths::installed_tray_bin()`，
+- `crates/sv-tray/src/main.rs`: 该函数已改为 `paths::installed_tray_bin()`，
   无字面路径；通过 `SV_TRAY_INSTALLED_BIN` 或 spec sed 用户 unit/desktop 文件。
 
-## acpi_call 预检（r219）
+## acpi_call 预检
 
 三个包共用 `scripts/sv-acpi-preflight.sh`（只读，始终 exit 0），安装到各自的 libexec：
 
@@ -96,7 +96,7 @@ apt/dnf/pacman/dkms/modprobe。`sv doctor` 的 `executor` 一项附带同一段�
   `systemd-sysusers /usr/lib/sysusers.d/sv.conf`。
 - 源树自检：`systemd-sysusers --dry-run packaging/sv.sysusers` 应只报“Would write …”，无冲突。
 
-## 包结构与默认配置（r184）
+## 包结构与默认配置
 
 - **托盘并入主包**：三种本地包都只产出一个二进制包（`sv`），`/usr/bin/sv-tray` 在主包
   文件列表里；不再有 `sv-tray` 子包。托盘不装 `.desktop`/autostart，默认不运行。
@@ -107,9 +107,9 @@ apt/dnf/pacman/dkms/modprobe。`sv doctor` 的 `executor` 一项附带同一段�
   vendor_perf = true
   vendor_vr_fallback_c = 55
   ```
-  这是真机实测配置（r74/r150），不是稳定性承诺；改控制律仍需走维护者内部记录（不随本仓库发布）。
+  这是真机实测配置，不是稳定性承诺；改控制律仍需走维护者内部记录（不随本仓库发布）。
 
-## 从 /usr/local 迁移后的 initrd 残留（r184 S5，历史）
+## 从 /usr/local 迁移后的 initrd 残留（历史）
 
 旧 `/usr/local` 部署曾把 sv 的 tmpfiles/sysusers 声明打进 initramfs。卸载旧布局、安装本地包后，
 initramfs 里可能仍残留旧规则，开机早期产生假的 journal 错误，污染 soak 的 `journal_errors`
@@ -126,4 +126,4 @@ sudo dracut -f --kver $(uname -r)
 sudo reboot
 ```
 
-无命中则不需要处理。本轮只写说明，不执行 dracut/reboot。
+无命中则不需要处理。本文只写说明，不执行 dracut/reboot。
