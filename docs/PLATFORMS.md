@@ -84,7 +84,7 @@ pid=...
 - **owner 已决定（2026-11-19）：不做多机型**。本仓库保持 SV1-only；不恢复平台表，也不预留
   通用平台抽象。下面的老资料只作历史参考，**不是计划**。
 - 老 Python nagi 的 `data/platforms.toml`（`git show 84d7156:data/platforms.toml`）和
-  私有归档仓的 `panafanpwrd.orig` 有 5 个机型（SV1/QV9/SV8/SR4/SC6）的
+  本地历史归档（不随本仓库发布）的 `panafanpwrd.orig` 有 5 个机型（SV1/QV9/SV8/SR4/SC6）的
   路径/字节/风扇档；它们不是本仓库的实现，也没有 Rust 下的验证。
 - 为什么难（技术事实，不是“以后要做”的理由）：缺其他机型的 PL 包络、传感器映射和
   **Rust 下的真机验证**；仅靠路径/字节无法保证热安全。真要做时也必须先做 shadow 只读、

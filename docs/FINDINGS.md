@@ -8,7 +8,7 @@
 - 机器：Panasonic CFSV1-2 / BIOS V2.00L23 / kernel 7.0.0-38
 - 日期：2026-10-06
 - 工具：`acpica-tools`(acpidump/iasl)、`acpi_call`、`ec_sys`(debugfs, 只读)
-- 反编译产物与一次性探测脚本在私有归档仓（`ec/tables/`、`ec/dsl/`、`ec/scripts/`）；
+- 反编译产物与一次性探测脚本在本地历史归档（不随本仓库发布）：`ec/tables/`、`ec/dsl/`、`ec/scripts/`；
   本工作区 `~/sv1/ec/` 只有当前的活采样数据（`evidence/soak.jsonl` 等），没有这些脚本。
 
 > **修订说明（AI）**：本文件由 AI 助手（OpenCode · DeepSeek V4.1 Flash）于 2026-10-06
@@ -116,7 +116,7 @@ EC0 = `PNP0C09`，I/O 0x62/0x66，`OperationRegion (ECR, EmbeddedControl, 0, 0xF
 - 未定位：电池充电阈值（80% 限制）的寄存器/方法。
 - 复现：
   ```sh
-  # 需要 acpica-tools + ec_sys；脚本本身在私有归档仓的 ec/scripts/（本机未 clone）
+  # 需要 acpica-tools + ec_sys；脚本本身在本地历史归档（不随本仓库发布）的 ec/scripts/（本机未 clone）
   <sv-legacy>/ec/scripts/ecprobe.py sensors      # EC50 读全部温度
   <sv-legacy>/ec/scripts/ecprobe.py correlate    # RAM ↔ EC50 关联
   <sv-legacy>/ec/scripts/ec_bank.py              # 0xC0 命令空间探测（探索性，可能扰动 EC；非只读）
@@ -138,7 +138,7 @@ EC0 = `PNP0C09`，I/O 0x62/0x66，`OperationRegion (ECR, EmbeddedControl, 0, 0xF
 
 方法：隔离执行层（停 `panafanpwrd-ppd.service`，`sv.service` 保持运行）→ 直写 `PL=5W` /
 曲线 `0x00` / `_FSL 10` → 8 线程满载 RAPL 定窗 → `rtcwake -m mem` → 复测。
-脚本 `ec/scripts/wak_reapply_probe.py`（归档仓），证据 `ec/evidence/wak-reapply-2026-10-06.log`。
+脚本 `ec/scripts/wak_reapply_probe.py`（本地历史归档，不随本仓库发布），证据 `ec/evidence/wak-reapply-2026-10-06.log`。
 
 | 量 | 挂起前 | 唤醒后 | 判定 |
 |---|---|---|---|

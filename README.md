@@ -16,7 +16,7 @@
   会打印确切命令。
 - **与上游 Python 执行器（`panafanpwrd`）的关系**：借鉴其 EC 接口认知、独立实现——
   不依赖、不反哺。
-- **发行包**：DEB / RPM / Arch 与 `SHA256SUMS` 见私有 Gitea 镜像或 GitHub
+- **发行包**：DEB / RPM / Arch 与 `SHA256SUMS` 见 GitHub
   `numuly/cf-sv1-thermal` 的 Releases 页面。
 
 ## 仓库结构
@@ -213,5 +213,5 @@ scripts/run-all-tests.sh              # Rust 测试 + clippy + rustfmt + 移植�
 
 ## 修订记录
 
-逐轮的改动与证据在 git 历史、任务书（私有）和 `ec/evidence/` 里，
+逐轮的改动与证据在 git 历史、维护者内部记录（不随本仓库发布）和本地证据里，
 本文只保留当前事实；不再维护“AI 修订记录”一节（会腐，且与 git 重复）。

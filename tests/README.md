@@ -1,7 +1,7 @@
 # tests/ — 历史验收证据
 
-> **当前测试入口不在本目录**：`scripts/run-all-tests.sh`（Rust 测试在各 crate，
-> Python oracle 在私有归档仓）。本目录只放不随代码变化的验收证据。
+> **当前测试入口不在本目录**：`scripts/run-all-tests.sh`。Rust 测试在各 crate，
+> Python oracle 在本地历史归档（不随本仓库发布）。本目录只放不随代码变化的验收证据。
 
 ## `bench/`、`shadow-summary.jsonl`（已提交，不要删改）
 

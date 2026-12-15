@@ -17,7 +17,7 @@ DEB 的 `debian/` 在仓库根目录。
 | Fedora | `sv-2.1.3-1.fc45.x86_64.rpm` | 构建机 Debian 13 + Fedora 45 的 `cargo-rpm-macros` / `systemd-rpm-macros` / `redhat-rpm-config`，完整 `rpmbuild -ba`（离线 vendored，无 `rpmlib(ShortCircuited)`） |
 | Arch | `sv-2.1.3-1-x86_64.pkg.tar.zst` | archlinux VM，`makepkg`；源码 tarball 自引用，`sha256sums` 该项记 `SKIP`，vendor/aux 为真实校验和 |
 
-三包都从 tag `v2.1.3` 构建，发布在私有 Gitea 镜像与 GitHub `numuly/cf-sv1-thermal`
+三包都从 tag `v2.1.3` 构建，发布在 GitHub `numuly/cf-sv1-thermal`
 （Release `v2.1.3` + `SHA256SUMS`）。构建环境/命令见 `DEPLOYMENT.md`。
 
 ## 运行时覆盖入口与优先级
@@ -107,7 +107,7 @@ apt/dnf/pacman/dkms/modprobe。`sv doctor` 的 `executor` 一项附带同一段�
   vendor_perf = true
   vendor_vr_fallback_c = 55
   ```
-  这是真机实测配置（r74/r150），不是稳定性承诺；改控制律仍需走任务书。
+  这是真机实测配置（r74/r150），不是稳定性承诺；改控制律仍需走维护者内部记录（不随本仓库发布）。
 
 ## 从 /usr/local 迁移后的 initrd 残留（r184 S5，历史）
 

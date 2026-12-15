@@ -7,7 +7,7 @@
 > `ec/evidence/r245-direct-thrash.md`、`ec/evidence/r245-suspend-0vm.md`。
 > 控制律（风扇设定点/PI/gate/bleed/PL 包络/trust）不动。
 > 本文件只回答三件事：合并后会变什么、现在能先做什么、什么必须等。
-> **执行任务仍以私有任务书为准**；本文是跨轮次的计划底稿。
+> **执行任务仍以维护者内部记录（不随本仓库发布）为准**；本文是跨轮次的计划底稿。
 
 ## 0. 一句话
 
@@ -20,7 +20,7 @@ v5 只提供 `cool` / `quiet` / `performance` 三个策略档，写 `SEFM`/`SEPL
 | 阶段 | 状态（2026-12-14） | 依据 |
 |---|---|---|
 | 补丁提交 | **完成** 2026-12-03（v5，2 补丁，非 RFC） | lore / Patchwork series `1230365` |
-| 测试者验证 | **完成** 2026-12-04（我们的 `Tested-by:` + 数据更正） | 上游测试记录（私有工作簿） |
+| 测试者验证 | **完成** 2026-12-04（我们的 `Tested-by:` + 数据更正） | 上游测试记录：本地历史归档（不随本仓库发布） |
 | 维护者接受 | **未**（两个补丁仍 `new`） | Patchwork |
 | 主线合并 | **未**（`pdx86/for-next`、`review-ilpo-next` 均无 `CFSV1`/`platform_profile`） | 2026-12-14 核对 |
 | 发行版内核 | **未**（本机 7.3.4 无该 ABI） | `/sys/firmware/acpi/platform_profile*` 不存在 |
@@ -166,7 +166,7 @@ PPD 0.30 映射；新旧 sysfs；`rmmod/insmod` 的回滚窗口。
 ## 9. 参考
 
 - v5 线程：`20261203085856.1005881-1-alexyeo362@gmail.com`；Patchwork series `1230365`。
-- 上游测试记录在私有工作簿（`REPORT.md`、`data/driver/v5-20261204/`）与 issue #2。
+- 上游测试记录在本地历史归档（不随本仓库发布）的 `REPORT.md`、`data/driver/v5-20261204/` 与 issue #2。
 - 本仓：`docs/OWNERSHIP.md` §1–§5、`crates/sv-core/src/curve.rs`（漂移/own-pair）、
   `crates/sv-core/src/engine.rs`（`firmware_step` / `reassert_step`）、`docs/archive/BENCHMARK.md §9`。
 - 本机：PPD 0.30（`/usr/libexec/power-profiles-daemon`）；7.3.4 的 `/sys/class/platform-profile/`
