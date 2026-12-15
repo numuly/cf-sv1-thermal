@@ -1,12 +1,15 @@
 # CF-SV1 Thermal
 
-温度驱动的风扇 quiet/cool 治理器（Panasonic CF-SV1）—— `DESIGN.md` 的落地实现。
+面向 Panasonic CF-SV1 的热/功耗治理器（风扇 quiet/cool + PL 包络 + EPP）—— `DESIGN.md` 的落地实现。
 
 非特权治理器 `sv` 通过强类型 IPC（`/run/sv/control.sock`）驱动特权执行层 `sv-hw`；
 `sv-hw` 是 **SV 内部唯一**的 EC 执行器（唯一例外：热哨兵在**确认执行器已停止**后直写释放，
 见「安全 / fail-safe」）。固件、内核 `platform_profile` 驱动和 PPD 是**外部写者**，不受
 `sv-hw` 进程内锁保护；`sv` 用 `_FSL` 掩蔽、`CEFM`/`EPLE` 漂移检测和有界重断言处理外部写入。
 上游 Python `panafanpwrd` 已退役。
+
+> 本文按 `master` 描述；最新发行包 **2.1.3** 的 `sv doctor` 为 **16 项**，不含
+> `kernel_profile`/`ec_policy`/`ppd_backend` 等只读观测（尚未发版）。
 
 ## 平台与前提
 
@@ -16,7 +19,7 @@
   会打印确切命令。
 - **与上游 Python 执行器（`panafanpwrd`）的关系**：借鉴其 EC 接口认知、独立实现——
   不依赖、不反哺。
-- **发行包**：DEB / RPM / Arch 与 `SHA256SUMS` 见 GitHub
+- **发行包**：DEB / RPM / Arch 与校验和文件 `SV-2.1.3-SHA256SUMS` 见 GitHub
   `numuly/cf-sv1-thermal` 的 Releases 页面。
 
 ## 仓库结构
@@ -64,7 +67,7 @@ sv restore                 # 真跑交还；不停服务、不改 autostart、�
 sv off / sv on             # 停/起整套（off 不改 turbo；autostart 不动）
 sv autostart status        # 六个系统单元 + 托盘 user unit 的 enablement
 sv config --json           # 有效配置
-sv doctor [--all|--json]   # 17 项只读自检；默认只报异常；非 root 也能跑（运行哈希标 unverified）
+sv doctor [--all|--json]   # 17 项只读自检（master 17 项；2.1.3 包 16 项）；默认只报异常；非 root 也能跑（运行哈希标 unverified）
 ```
 
 `sv intent` / `sv mode` 只是隐藏兼容别名，不是主入口。`sv --dry-run --once` 影子跑一拍
@@ -73,7 +76,7 @@ sv doctor [--all|--json]   # 17 项只读自检；默认只报异常；非 root 
 机器可读：成功时 `--json` 是原 envelope；失败时 stdout 恰好一个
 `{"ok":false,"error":"…"}`。`sv status --json` 的 `ppd`/`ppd_error` 是**执行器遗留字段**，
 v2 里恒为 `null`（wire 形状保留）；当前真值看 `ppd_local`/`ppd_local_error`，`ppd_source`
-给出 `local|error|unknown`。另外三个只读层次（r246 加，无 ABI 时为 `null`）：`kernel_profile`/
+给出 `local|error|unknown`。另外三个只读层次（master；无 ABI 时为 `null`）：`kernel_profile`/
 `kernel_choices`（内核 `platform_profile` ABI）、`ec_policy`（`cefm`/`eple`，经执行器 lean
 snapshot，与 `sv sensors` 同一 EC 读）、`ppd_backend`（PPD 的 `PlatformDriver`）。
 **按字面读 `ppd` 的脚本会永远拿到 null。**
@@ -171,28 +174,32 @@ scripts/run-all-tests.sh              # Rust 测试 + clippy + rustfmt + 移植�
 
 `run-all-tests.sh` 最后一行必须是 `ALL GATES PASSED`；缺工具会打印 `SKIPPED`，不会谎报。
 门禁细节（分层红线、soak 字段语义、24 h 窗口最低日志保留）见 `docs/GATES.md`。
+
+门禁的 Python 套件来自本地历史归档（不随本仓库发布），外部克隆缺它会硬 FAIL（可设 `PY_ORACLE_DIR` 指向自己的副本）；只跑 Rust 用 `cargo test --offline --locked --all-features -- --test-threads=1`。
+
 判 24 h 窗口优先用仓库脚本
-`python3 ~/sv1/sv/scripts/soak-verdict.py --jsonl /var/lib/sv/evidence/soak.jsonl --since ... --until ...`。
+`python3 scripts/soak-verdict.py --jsonl /var/lib/sv/evidence/soak.jsonl --since ... --until ...`。
 已安装的 `/usr/bin/sv-soak-verdict` 只有在 `--self-test` PASS 且输出含
-`journal coverage (system)` 与 `journal coverage (sv.service)` 两项时才可用
-（r229 包 `9df5d6c0…` 满足）；旧 `9b72d494…` 没有域守卫，不得用。仓库脚本是权威，
-未来安装包可能滞后。
+`journal coverage (system)` 与 `journal coverage (sv.service)` 两项时才可用；
+仓库脚本是权威，未来安装包可能滞后。
 
 ## 运行时状态（避免高估）
 
+按 2.1.3 与代码/门禁核对。
+
 | 机制 | 状态 |
 |---|---|
-| 两进程 + `sv-hw` 为 SV 内部唯一 EC 执行器；强类型 IPC | **已部署** |
-| `Observed` / `parse_observed` / 非对称心跳重写 | **已在生产生效** |
-| 哨兵心跳（`CLOCK_BOOTTIME` 内容）+ 三条触发路径 | **已生效**（见 `sentinel/drill.sh`） |
-| `sv-acpi-guard.service` + 安装预检 | **已部署**（缺 `acpi_call` 时修复/点名） |
+| 两进程 + `sv-hw` 为 SV 内部唯一 EC 执行器；强类型 IPC | **2.1.3 已包含** |
+| `Observed` / `parse_observed` / 非对称心跳重写 | **2.1.3 已生效** |
+| 哨兵心跳（`CLOCK_BOOTTIME` 内容）+ 三条触发路径 | **2.1.3 已生效**（见 `sentinel/drill.sh`） |
+| `sv-acpi-guard.service` + 安装预检 | **2.1.3 已包含**（缺 `acpi_call` 时修复/点名） |
 | `Fact` / `Belief` / `WriteOnly` / `Event` / `Ledger.last_write_ok` 等预留类型 | **已删除**（§7.0 清理） |
 
 ## 安全 / fail-safe
 
 - 基线 cool；`ExecStopPost` 拉回 cool；`RestartSteps` 防抖；`panic=abort`。生产构建
   forbid unsafe，非特权治理器沿用 `10-hardening.conf` 沙箱；测试构建的受控 unsafe 见
-  `AGENTS.md`「写代码的规矩」（审计原文在 `ec/evidence/`）。
+  `AGENTS.md`「写代码的规矩」（审计原文在本地历史归档，不随本仓库发布）。
 - 独立热哨兵（`sentinel/` + timer）三条触发均已接线并有用例：温度 ≥ 90 °C 持续 N 次、
   `failed`、心跳超时（`/run/sv-sentinel/heartbeat`，内容是 `CLOCK_BOOTTIME` 秒；含
   resume 宽限与冷却抑制）。触发动作：`sv fan-profile cool` + `systemctl stop sv.service`。
@@ -207,7 +214,7 @@ scripts/run-all-tests.sh              # Rust 测试 + clippy + rustfmt + 移植�
 ## 设计偏差
 
 `DESIGN.md` 是设计史（含已删除类型）。当前实现与设计的 8 条偏差已迁入
-`DESIGN.md` 的「实现偏差（r220 迁入，代码现状为准）」一节；冲突时以代码为准。
+`DESIGN.md` 的「实现偏差（代码现状为准）」一节；冲突时以代码为准。
 
 ---
 
