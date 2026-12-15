@@ -144,12 +144,12 @@ check_live_facts() { # <root>; returns 1 on any mismatch
     fi
   fi
 
-  # The envelope triple in README == Spp::pl_envelope_w().
-  want=$(grep -oE '10/17/20 W' "$readme" 2>/dev/null | head -1 | sed 's/ W$//' || true)
+  # The envelope triple in docs/GATES.md == Spp::pl_envelope_w().
+  want=$(grep -oE '10/17/20 W' "$root/docs/GATES.md" 2>/dev/null | head -1 | sed 's/ W$//' || true)
   got=$(sed -n '/pub const fn pl_envelope_w/,/^    }/p' "$root/crates/sv-core/src/model.rs" 2>/dev/null \
     | grep -oE '=> [0-9]+' | grep -oE '[0-9]+' | paste -sd/ -)
   if [ -z "$want" ] || [ "$want" != "$got" ]; then
-    echo "DOC TRUTH FAILED: README envelope is '${want:-?}', model.rs has '${got:-?}'" >&2
+    echo "DOC TRUTH FAILED: docs/GATES.md envelope is '${want:-?}', model.rs has '${got:-?}'" >&2
     fail=1
   fi
 
@@ -334,8 +334,9 @@ if [ "${1:-}" = "--self-test" ]; then
   fi
   # TASKS r142 S1: the computable facts must accept a correct tree and reject EACH drift.
   mkdir -p "$tmp/crates/sv/src" "$tmp/crates/sv-core/src" "$tmp/systemd"
-  printf 'sv doctor  # 13 项只读自检\n```sh\nsv status\nsv policy --kv\n```\n六个系统单元\n包络 10/17/20 W\n' \
+  printf 'sv doctor  # 13 项只读自检\n```sh\nsv status\nsv policy --kv\n```\n六个系统单元\n' \
     > "$tmp/README.md"
+  printf '| PL 包络 | 10/17/20 W |\n' > "$tmp/docs/GATES.md"
   {
     for i in $(seq 1 13); do printf '        check_thing%s(snap),\n' "$i"; done
   } > /tmp/.sv-doc-checks.$$
@@ -365,13 +366,13 @@ if [ "${1:-}" = "--self-test" ]; then
   mkdir -p "$tmp/keep"
   cp "$tmp/README.md" "$tmp/keep/README.md"
   # doctor count
-  printf 'sv doctor  # 12 项只读自检\n```sh\nsv status\nsv policy --kv\n```\n六个系统单元\n包络 10/17/20 W\n' \
+  printf 'sv doctor  # 12 项只读自检\n```sh\nsv status\nsv policy --kv\n```\n六个系统单元\n' \
     > "$tmp/README.md"
   check_live_facts "$tmp" >/dev/null 2>&1 && {
     echo "SELF-TEST FAILED: a wrong doctor count passed" >&2; exit 1; }
   cp "$tmp/keep/README.md" "$tmp/README.md"
   # command table
-  printf 'sv doctor  # 13 项只读自检\n```sh\nsv nosuch\nsv policy --kv\n```\n六个系统单元\n包络 10/17/20 W\n' \
+  printf 'sv doctor  # 13 项只读自检\n```sh\nsv nosuch\nsv policy --kv\n```\n六个系统单元\n' \
     > "$tmp/README.md"
   check_live_facts "$tmp" >/dev/null 2>&1 && {
     echo "SELF-TEST FAILED: an unknown README command passed" >&2; exit 1; }

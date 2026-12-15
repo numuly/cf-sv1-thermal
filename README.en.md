@@ -32,10 +32,8 @@ sv turbo [auto|on|off]     # turbo policy; writes are refused for auto / an inva
 sv firmware [on|off]       # on hands fan/PL/EPP back to firmware/PPD, off returns to closed-loop sv
 sv restore                 # performs hand-back for real; does not stop services, change autostart, or delete config
 sv off / sv on             # stop/start the whole stack (off does not change turbo; autostart untouched)
-sv doctor [--all|--json]   # 17 read-only self-checks (17 in master; 16 in the 2.1.3 package); reports only anomalies by default
+sv doctor [--all|--json]   # 17 read-only self-checks; reports only anomalies by default
 ```
-
-Power limit (PL envelope): 10/17/20 W in three steps, lowered by temperature and load.
 
 `sv mode` / `sv intent` are only **hidden compatibility aliases**, not primary entry points; `sv --dry-run --once` runs a shadow tick (decides only, does not write EC).
 
@@ -76,6 +74,6 @@ See `DEPLOYMENT.md` for command semantics, backups and rollback details.
 - Platform support notes: [docs/PLATFORMS.md](docs/PLATFORMS.md)
 - Development/operation rules: [AGENTS.md](AGENTS.md)
 
-**Current status**: 2.1.3 already includes the two processes (`sv` + `sv-hw`) / sentinel / guard; reserved types such as `Fact`/`Belief`/`WriteOnly`/`Event`/`Ledger.last_write_ok` have been removed (see `DESIGN.md` §7.0).
+**Current status**: already includes the two processes (`sv` + `sv-hw`) / sentinel / guard; reserved types such as `Fact`/`Belief`/`WriteOnly`/`Event`/`Ledger.last_write_ok` have been removed (see `DESIGN.md` §7.0).
 
 License: MIT, see `LICENSE`; code repository `numuly/cf-sv1-thermal`.

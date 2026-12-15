@@ -32,10 +32,8 @@ sv turbo [auto|on|off]     # 睿频策略；自动档/非法文件/电源未知�
 sv firmware [on|off]       # on 把风扇/PL/EPP 交还固件/PPD，off 回到闭环 sv
 sv restore                 # 真跑交还；不停服务、不改 autostart、不删配置
 sv off / sv on             # 停/起整套（off 不改 turbo；autostart 不动）
-sv doctor [--all|--json]   # 17 项只读自检（master 17 项；2.1.3 包 16 项）；默认只报异常
+sv doctor [--all|--json]   # 17 项只读自检；默认只报异常
 ```
-
-功率上限（PL 包络）为 10/17/20 W 三档，按温度与负载下压。
 
 `sv mode` / `sv intent` 只是**隐藏兼容别名**，不是主入口；`sv --dry-run --once` 影子跑一拍（只决策、不写 EC）。
 
@@ -76,6 +74,6 @@ sudo scripts/rollback.sh --check
 - 平台支持说明：[docs/PLATFORMS.md](docs/PLATFORMS.md)
 - 开发/操作规则：[AGENTS.md](AGENTS.md)
 
-**当前状态**：2.1.3 已包含两进程（`sv` + `sv-hw`）/哨兵/guard；`Fact`/`Belief`/`WriteOnly`/`Event`/`Ledger.last_write_ok` 等预留类型已删除（见 `DESIGN.md` §7.0）。
+**当前状态**：已包含两进程（`sv` + `sv-hw`）/哨兵/guard；`Fact`/`Belief`/`WriteOnly`/`Event`/`Ledger.last_write_ok` 等预留类型已删除（见 `DESIGN.md` §7.0）。
 
 许可证：MIT，见 `LICENSE`；代码仓库 `numuly/cf-sv1-thermal`。
