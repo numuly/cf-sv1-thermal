@@ -4,15 +4,9 @@
 
 支持根据温度和系统负载自动调节，也支持手动调整风扇、CPU 性能和功耗，让电脑在安静、低温、高性能和省电之间灵活切换。
 
-> 本文按 `master` 描述；最新发行包 **2.1.3** 的 `sv doctor` 为 **16 项**，不含
-> `kernel_profile`/`ec_policy`/`ppd_backend` 等只读观测。
-
-## 平台与前提
+## 平台支持
 
 - **只支持 `CFSV1*`**：AML 路径、命令字节、寄存器与温度表均为 CF-SV1 常量；配置只选风扇档名，不能新增机型，见 `docs/PLATFORMS.md`。
-- **Secure Boot**：开启时首次安装需要一次性 MOK 登记；缺模块/headers/MOK 时只读预检会打印确切命令，见 `DEPLOYMENT.md`。
-- **与上游 Python `panafanpwrd` 的关系**：借鉴其 EC 接口认知、独立实现，不依赖、不反哺；该 Python 执行器已退役。
-- **发行包**：DEB / RPM / Arch 与校验和文件 `SV-2.1.3-SHA256SUMS` 见 GitHub `numuly/cf-sv1-thermal` 的 Releases 页面。
 
 ## 安装
 
