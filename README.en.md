@@ -74,6 +74,4 @@ See `DEPLOYMENT.md` for command semantics, backups and rollback details.
 - Platform support notes: [docs/PLATFORMS.md](docs/PLATFORMS.md)
 - Development/operation rules: [AGENTS.md](AGENTS.md)
 
-**Current status**: already includes the two processes (`sv` + `sv-hw`) / sentinel / guard; reserved types such as `Fact`/`Belief`/`WriteOnly`/`Event`/`Ledger.last_write_ok` have been removed (see `DESIGN.md` §7.0).
-
 License: MIT, see `LICENSE`; code repository `numuly/cf-sv1-thermal`.

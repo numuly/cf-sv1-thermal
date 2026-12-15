@@ -74,6 +74,4 @@ sudo scripts/rollback.sh --check
 - 平台支持说明：[docs/PLATFORMS.md](docs/PLATFORMS.md)
 - 开发/操作规则：[AGENTS.md](AGENTS.md)
 
-**当前状态**：已包含两进程（`sv` + `sv-hw`）/哨兵/guard；`Fact`/`Belief`/`WriteOnly`/`Event`/`Ledger.last_write_ok` 等预留类型已删除（见 `DESIGN.md` §7.0）。
-
 许可证：MIT，见 `LICENSE`；代码仓库 `numuly/cf-sv1-thermal`。
