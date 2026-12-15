@@ -1,6 +1,8 @@
 # CF-SV1 Thermal
 
-面向 Panasonic CF-SV1 的热/功耗治理器（风扇 quiet/cool + PL 包络 10/17/20 W + EPP；`DESIGN.md` 的落地实现）。
+面向 Panasonic CF-SV1 的 **Linux 散热与性能管理工具**：逆向 SV1 的全部风扇 EC 参数，解决 Linux 下无法完整控制该机型风扇与功耗设置的问题。
+
+支持根据温度和系统负载自动调节，也支持手动调整风扇、CPU 性能和功耗，让电脑在安静、低温、高性能和省电之间灵活切换。
 
 > 本文按 `master` 描述；最新发行包 **2.1.3** 的 `sv doctor` 为 **16 项**，不含
 > `kernel_profile`/`ec_policy`/`ppd_backend` 等只读观测。
@@ -36,6 +38,8 @@ sv restore                 # 真跑交还；不停服务、不改 autostart、�
 sv off / sv on             # 停/起整套（off 不改 turbo；autostart 不动）
 sv doctor [--all|--json]   # 17 项只读自检（master 17 项；2.1.3 包 16 项）；默认只报异常
 ```
+
+功率上限（PL 包络）为 10/17/20 W 三档，按温度与负载下压。
 
 `sv mode` / `sv intent` 只是**隐藏兼容别名**，不是主入口；`sv --dry-run --once` 影子跑一拍（只决策、不写 EC）。
 
