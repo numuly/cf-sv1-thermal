@@ -1,9 +1,9 @@
 # CF-SV1 硬件契约（M0 抽取）
 
-> 状态：M0 草案（2026-12-22），零硬件写入。
+> 状态：M0 抽取 + M1-1 决定落盘（2026-12-22），零硬件写入。
 > 依据：`/root/sv1/sv`（commit `4b517f6f6940b42837d98bcc883149b852dac50e`，只读）的 `docs/sv-spec.md`、`docs/FINDINGS.md`、`docs/GATES.md`、`docs/OWNERSHIP.md`、`crates/sv-hw/src/platform.rs`、`crates/sv-core` 常量/测试、`crates/sv-sim/traces/*.json`、`systemd/sv.conf.example`、`sentinel/sv-sentinel.sh`；以及本仓库 `design.md`。
 > 证据等级只使用四档：`实测`（本机 CF-SV1 现场测过）、`上游已验`（旧项目引用的上游/他人已验证结论）、`推断`（从代码/AML/文档推导，未独立实测）、`未验证`（未证实或明确列为 open）。
-> 本文件不选择新内核的单一临界温度，不把旧实现常量冒充硬件实测；新架构约束单列为 design 来源（非硬件实测）。
+> 新内核临界保护阈值已由用户决定（skin ≥ 43 °C、VR ≥ 52 °C、die ≥ 90 °C，连续 3 次 1 s 采样触发；die 源缺失时降级仅用 EC 传感器 skin+VR 并报告；任何模块参数不得放宽安全上限，见 §8.4/§9）；不把旧实现常量冒充硬件实测，新架构约束单列为 design 来源（非硬件实测）。
 
 ## 1. 访问路径与协议
 
@@ -12,14 +12,14 @@
 | EC 设备路径 | ACPI 命名空间 `\_SB.PC00.LPCB.EC0`（PNP0C09），I/O 为 0x62/0x66，OperationRegion `ECR` EmbeddedControl 0..0xFF | `sv-spec.md §1`；`FINDINGS.md §1`；`platform.rs:108`（`EC_PATH`） | 实测 | 旧实现所有 AML 调用与 `platform.rs` 使用同一路径 |
 | 邮箱 | EC RAM `0x04–0x07` = `ER04..ER07`；ER04 命令/状态，ER05 寄存器号/返回 lo，ER06/ER07 参数/返回 hi | `sv-spec.md §1`；`FINDINGS.md §1` | 实测 | 同一时刻只允许一个访问者（旧 `OWNERSHIP §2.1`） |
 | `EC88` 邮箱与返回 | `ECST==1` → `EC87`：写 ER05=reg、ER06=lo、ER07=hi、ER04=cmd；返回 `(ER07<<24)\|(ER06<<16)\|(ER05<<8)\|ER04`；`ER04==0xFF` → 返回 `0xFFFFFFFF`（超时/无效）；`ECST==0` → `EC86`/`ASRV(0x11,0x30,...)` | `sv-spec.md §1`；`FINDINGS.md §1` | 实测 | 邮箱布局与错误固定值一致；轮询终止条件见下一行与 §9 |
-| `EC88` 轮询终止条件（文档冲突） | 两旧文档冲突：`sv-spec.md §1` 写“轮询 ER04 直到 0 或 0xFF”，`FINDINGS.md §1` 写“轮询 ER04 直到非 0 且非 0xFF”；**M0 不裁定** | `sv-spec.md §1` vs `FINDINGS.md §1` | 未验证（文档冲突） | M0 不调 AML/不碰硬件；未来/离线核对 DSDT `EC88` AML 或旧日志（§9） |
+| `EC88` 轮询终止条件（M1 离线核对） | **当前结论**：`sv-spec.md §1` 写“轮询 ER04 直到 0 或 0xFF”正确；`FINDINGS.md §1` 写“轮询 ER04 直到非 0 且非 0xFF”不准确/冲突。本机 DSDT 原始 AML（只读字节、未执行 AML）：EC88 偏移 `0x4f993`，EC87 偏移 `0x4f9bb`；EC87 循环条件 `Local1 != 0 && ER04 != 0 && ER04 != 0xFF`（超时计数 `0x0FA0`），退出后 ER04==0xFF 返回 `0xFFFFFFFF`，否则 `(ER07<<24)\|(ER06<<16)\|(ER05<<8)\|ER04` | `sv-spec.md §1`（正确）；`FINDINGS.md §1`（不准确）；`ec/evidence/m1/ec88-aml-check.txt`；DSDT `0x4f993`/`0x4f9bb` | 实测（离线 DSDT 核对） | 只读静态 DSDT 字节核对，未调用任何 ACPI 方法/未碰硬件；详细字节/解码见证据 |
 | 命令字节全集 | 全 AML 静态扫描只出现 4 个命令字节：`0xB5`、`0xC0`、`0x8C`、`0xEE` | `sv-spec.md §1`（注明扫描 `EC88 (0x..` 调用点）；`FINDINGS.md §6`/line 135 | 实测（观测） | `0x8C`/`0xEE` 只记录存在与观测；名义语义 `未验证`；`0xEE` 经受控实验为单调时间/事件计数器，与风扇无关（`sv-spec.md §4/§9`），不推断其他语义 |
 | bank Y（数据） | 命令 `0xB5`：`EC44(reg,val16,arg2)=EC88(0xB5,reg,lo,hi)`；写 val 后回读 `(ret>>8)&0xFFFF`；数据寄存器含 0x60–0xA5 传感器、0xCA/0xCB PL、0x77/0x79 风扇 | `sv-spec.md §1`；`FINDINGS.md §1` | 实测 | 控制寄存器 `0x77/0x79/0xCA/0xCB` 不可非破坏读回（§6） |
 | bank X（命令） | 命令 `0xC0`：`EC88(0xC0,reg,sel,arg)` 命令/选择子接口（电池信息、曲线读尝试等），payload 在 ER05/ER06；对 0x79 读恒返回 `0xFFFFFFFF` | `sv-spec.md §1/§4`；`FINDINGS.md §1` | 实测 | 不得把 0x79 读回失败当作可忽略错误 |
 | 派生方法 | `EC44(reg,val16,extra)`；`EC50(reg)=EC44(reg,0,0)&0xFFFF`（温度读）；`EC89(reg,default)` 直读 EC RAM 16 位 LE；`A21B(a,b)` 按 `bufA[8]` 地址读 1 字节 | `sv-spec.md §1`；`FINDINGS.md §1` | 实测 | `EC50` 会先向 reg 写 0：对温度寄存器安全，绝不能用于控制寄存器（`FINDINGS.md §1` 注） |
 | 风扇覆盖入口 | `\_SB.PC00.LPCB.EC0.TFN1._FSL`（`platform.rs:110`）；`TFN1._FSL(n)` → `SEFD(n,1)` → `REFD` → `EC88(0xB5,0x77,n,0)` | `sv-spec.md §4`；`platform.rs:110,314-316` | 实测 | `n=0` 释放，`1..=100` 百分比 |
 | 根级状态 | `\S0IX`（DSDT 根级 `Name(S0IX, Zero)`）、`\PWRS`（根级 GNVS 字段）；`REPL` 读绝对路径 `\S0IX`/`\PWRS` 选 S0i1/S0i3 分支；`EC0.S0IX`/`\_SB.S0IX` = `AE_NOT_FOUND` | `sv-spec.md §5`（F1/R1 修订）；`platform.rs:135`（`ROOT_FLAGS=["PWRS","S0IX"]`） | 实测 | 不在 EC0 下 |
-| DMI / 平台白名单路径 | DMI 路径 `/sys/class/dmi/id`，读取 `product_name` 文件（`SV_HW_DMI_DIR` 仅测试/演练覆盖）；`SUPPORTED_PREFIX="CFSV1"`，`platform_support` 接受非空且以 `CFSV1` 开头的名字；旧执行器 `detect()` 对前缀外/空/缺失拒绝；本机只读预检确认 `product_name=CFSV1-2` | `crates/sv-hw/src/platform.rs:23-45,50-105,345-363`；`crates/sv-core/src/platform.rs:12-19,111-135`；`ec/evidence/m0/preflight.txt` | 实测（仅 CFSV1-2） | 仅本机 CFSV1-2 只读预检确认；白名单依据/跨 BIOS/SKU `未验证`（§9） |
+| DMI / 平台白名单路径 | **已决定（用户，具约束力）**：DMI 白名单只按 `CFSV1*`，fail-closed；旧 `SUPPORTED_PREFIX="CFSV1"` 行为与 M1 模块绑定规则一致（非 `CFSV1*`/空/缺失拒绝绑定，白名单不放宽）；DMI 路径 `/sys/class/dmi/id`，读取 `product_name`（`SV_HW_DMI_DIR` 仅测试/演练覆盖）；本机只读预检确认 `product_name=CFSV1-2` | 用户决定 2026-12-22；`crates/sv-hw/src/platform.rs:23-45,50-105,345-363`；`crates/sv-core/src/platform.rs:12-19,111-135`；`ec/evidence/m0/preflight.txt` | 实测（仅 CFSV1-2） | 跨 SKU/BIOS 兼容性保留为 M2+ 验证清单（不是放行依据，白名单不放宽，§9） |
 | 禁止裸端口 | 禁止直接写 EC 端口 0x62/0x66 绕过 AML；会丢 `SEFM`/`SEPL` 固件重派生副作用并与内核 ACPI EC 驱动冲突 | `design.md §1`（非目标） | 推断 | 架构约束，不是硬件实测 |
 | 禁止任意 AML 执行 | 不得暴露任意 AML 字符串执行（`acpi_call` 式接口）；内核模块只走白名单方法与值域 | `design.md §0/§3.1/§7` | 推断 | 架构约束；`acpi_call` 非目标 |
 
@@ -101,10 +101,10 @@
 | RAPL 独立 | EC 限功率与内核 RAPL 独立：`constraint_0_power_limit_uw`=28 W，EC 在其之上独立限到 ~10 W | `sv-spec.md §3` | 实测 | 新栈仍以 RAPL 定窗实测为效果验证 |
 | 旧建议范围 | 实测 1/3 W 被接受，建议安全范围 `[3 W, 20 W]`（平台地板 ~3.7 W） | `sv-spec.md §3` | 实测 | 与新契约硬边界冲突见 §9 |
 | 新架构硬边界 | 只接受 `[3, 20]` 整数瓦（`power1_cap` 微瓦展示，内部取整并钳位到 `[3 W, 20 W]`）；`PL_FLOOR_W=3`、`MIN_WATTS=3`、`MAX_WATTS=20` | `design.md §1/§2/§3.1/§7`；`model.rs:17,79-81` | 推断 | design 约束 + 旧模型边界；非新硬件实测 |
-| `0x00` 必须拒绝 | `0x00` 语义未知（可能 0 W/锁死），必须永久拒绝写入，不得在 M0 测试 | `design.md §2/§3.1/§8`；`sv-spec.md §3/§7` | 未验证（语义） | 旧实测未测（因锁死风险）；新架构拒绝写入是 design 硬约束 |
+| `0x00` 必须拒绝 | **用户决定**：PL `0x00` 永久拒绝，不得写入/不得在 M0/M1 做硬件测试；验证方式仅代码校验/单测拒绝路径（M2 起），不列硬件实测待办 | 用户决定 2026-12-22；`design.md §2/§3.1/§8`；`sv-spec.md §3/§7` | 未验证（语义） | 语义仍未知（可能 0 W/锁死）；拒绝是具约束力硬约束 |
 | `0xFF` 不得作自定义值 | `0xFF` 表示无限，不作为自定义值暴露 | `design.md §2` | 推断 | 旧 `SEPL(0)` 路径会派生 0xFF |
 | PL1=PL2 设定值 | 自定义时 PL1=PL2=设定值（`PowerLimits::clamped(w)` 对称 pair；旧实测与 `design.md §2` 均要求同值） | `design.md §2`；`sv-spec.md §3`；`model.rs:106-111` | 实测（旧实现） | 新契约同值要求来自 `design.md §2`（设计约束，非新硬件实测）；档位包络可 17/20（见 §8） |
-| EPLT 当前常量 | 旧 `platform.rs:121` `PL_EPLT = 10`（eco 的 `CTN2(1)`）；实测 `EPLT ∈ {0,10,30,60}` 对 RAPL 限值无影响；真实语义未知 | `platform.rs:119-121`；`sv-spec.md §3` | 未验证（语义） | 常量值来自旧代码（非硬件实测）；见 §9 待实测 |
+| EPLT 当前常量 | **用户决定**：EPLT 沿用 10，自定义 PL 写入高字节固定 `0x0A`；旧语义说明保留（`PL_EPLT=10`，旧实测 `EPLT ∈ {0,10,30,60}` 对 RAPL 限值无影响，真实语义未知）；列入 M2 验证清单受控观测，不改变取值 | 用户决定 2026-12-22；`platform.rs:119-121`；`sv-spec.md §3` | 未验证（语义） | 常量值来自旧代码（非硬件实测）；已收口，M2 受控观测不改值 |
 
 ## 5. 顺序约束与旧 `platform.rs` 命名动作
 
@@ -161,7 +161,7 @@
 | AML 调用超时/返回错误 | 事务失败、不重试裸写，回到 `FIRMWARE`，错误计数上报；返回 `-EIO/-ETIMEDOUT` | `design.md §3.1/§4` | 推断 |
 | 非法写入（0 PL、越界瓦数、未知档位） | 参数校验直接拒绝，零硬件写 | `design.md §3.1/§4` | 推断 |
 | 事务锁/超时 | 所有 AML 事务经同一互斥锁串行化；每次调用有界 | `design.md §3.1` | 推断 |
-| 任意温度超临界阈值 | 内核工作线程独立强制交还/安全姿态（cool + 固件控制），不依赖 daemon；不自行发明阈值 | `design.md §3.1/§4` | 推断 |
+| 任意温度超临界阈值 | 内核工作线程独立强制交还/安全姿态（cool + 固件控制），不依赖 daemon；阈值已由用户决定：skin ≥ 43 °C、VR ≥ 52 °C、die ≥ 90 °C，连续 3 次（1 s 采样）触发；die 源缺失时降级仅用 EC 传感器（skin+VR）并报告；任何模块参数不得放宽安全上限；M3 实现（M1 只读不实现主动保护） | `design.md §3.1/§4/§8`；用户决定 2026-12-22；`docs/contract.md §8.4` | 推断（用户决定） |
 | suspend / resume | suspend 前交还；resume 后停在 `FIRMWARE` 等 daemon 重新声明 `MANAGED` | `design.md §3.1/§4` | 推断 |
 | 模块卸载 / 关机 | 恢复固件控制、释放覆盖值 | `design.md §3.1/§4` | 推断 |
 | 异常/参数放宽 | 模块参数不得放宽安全上限；写路径 M2 显式解锁、M3 默认可用 | `design.md §3.1` | 推断 |
@@ -169,7 +169,7 @@
 
 ## 8. 旧策略标定阈值（旧实现值）
 
-> 这些都是**旧实现/旧配置/旧测试**的值，来源已逐条列出。其中自动档 10/60/5/60、全核 >50%、电池强制 power-saver + 10 W cap、AC unknown=battery、手动优先、缺遥测保持已由 `tests/behavior/decisions.md §B.1` 收口为 M0 基线；其余旧阈值（§8.2 温度线、PL 包络/门控/其余时间阈值等）是否成为新内核/新用户态常量以及新内核临界温度单一值仍由 M1+ 与人类决定，M0 不选定新临界温度。
+> 这些都是**旧实现/旧配置/旧测试**的值，来源已逐条列出。其中自动档 10/60/5/60、全核 >50%、电池强制 power-saver + 10 W cap、AC unknown=battery、手动优先、缺遥测保持已由 `tests/behavior/decisions.md §B.1` 收口为 M0 基线；新内核临界保护阈值已由用户决定（§8.4）；其余旧阈值（§8.2 温度线、PL 包络/门控/其余时间阈值等）是否成为新内核/新用户态常量仍待 M1+ 验证流程，采用前结合对应里程碑实测确认（§9.2 M1/M2 验证清单），M0/M1 不重新选择临界阈值。
 
 ### 8.1 自动档与电池/PL 包络
 
@@ -201,6 +201,8 @@
 | vendor VR 软线/fallback | `VENDOR_VR_SOFT_C=48`；vendor VR fallback `vendor_vr_fallback_c=55`（生产；drill 可降 52） | `governor.rs:548`；`systemd/sv.conf.example:187`；`pl.rs` vendor test | 实测（旧策略） |
 | 旧 shell 热哨兵 | ceiling `90 °C × 3` 次（`SV_SENTINEL_CEIL_C=90`、`SV_SENTINEL_STREAK=3`）；grace 90 s < stale 150 s；cooldown 300 s；executor cooldown 60 s | `sentinel/sv-sentinel.sh:45-55,96-106`；`GATES.md §1/§2` | 实测（旧行为） |
 
+> 注：上表是旧策略标定值；新内核临界保护采用用户决定的 skin ≥ 43 °C、VR ≥ 52 °C、die ≥ 90 °C、连续 3 次（1 s 采样）触发（§8.4），不再从旧候选线中选择单一值。
+
 ### 8.3 时间/门控/发布阈值
 
 | 条目 | 值 | 来源 | 证据等级 |
@@ -215,41 +217,57 @@
 | turbo guard 恢复 | `TURBO_GUARD_RECOVER_S=30` s、`TURBO_GUARD_REFRESH_S=5` s、`TURBO_GUARD_MAX_AGE_S=15` s | `turbo_guard.rs:24-28`；test `thermal_recovery_needs_thirty_seconds_below_the_allow_lines` | 实测（旧策略） |
 | 曲线 bootstrap/心跳 | cool 300 s / quiet 1800 s；bootstrap 45/180 s（`GATES.md §2` 明确） | `governor.rs:75-115`；`sv.conf.example:31-36`；`GATES.md §2` | 实测（旧策略） |
 
-### 8.4 新内核临界温度：待人类决定（不选定单一值）
+### 8.4 新内核临界保护（用户已决定；M3 实现，M1 只读不实现主动保护）
 
-- **可用传感器与来源差异**：
-  - EC50 有效表只有 5 路：memory(0x66)、skin1(0x60)、skin2(0x61)、vr(0x70)、charger1(0xA1)；**没有 die/package 温度**（SEN5 Dgpu 0x9D 无效，SEN7 Charger2 0xA0 无效）。来源 `FINDINGS.md §2`；等级 `实测`。
-  - 旧 die 温度来自 Linux `coretemp`/`TCPU`（kernel thermal/hwmon），不是 EC50；旧实现通过 `skin_trust.rs` 文档与 `GATES.md §1` 引用。来源等级 `推断`（表述基于旧文档，非本 M0 新测量）。
-  - 包功率/RAPL 来自 powercap `intel-rapl:0/energy_uj`（`GATES.md §6`），与 EC 控制独立（`sv-spec.md §3`，`实测`）。
-- **候选临界/安全线（来自旧策略，未选定新内核单一值）**：
-  - die: hard/reflex 92 °C、pressure 88 °C、room 85 °C、turbo deny 85 °C / allow 78 °C、旧 shell 哨兵 90 °C × 3 次。
-  - skin: hard/backstop 43 °C、gate 42 °C / hyst 3 °C（release 39 °C）、turbo allow 40 °C。
-  - VR: hard 52 °C、pressure 50 °C、soft 48 °C、vendor fallback 55 °C、turbo allow 48 °C / deny 52 °C。
-  - 所有行来源与证据等级见 §8.1–§8.3 表。
-- **待人类决定**：新内核临界温度保护的最终阈值（以及以哪些传感器为输入；EC50 可见 skin/VR/memory/charger，die 需额外内核传感器来源）。来源 `design.md §8` 已列为未决；等级 `未验证`。
+- **决定（用户 2026-12-22，具约束力）**：临界保护阈值 `skin ≥ 43 °C`、`VR ≥ 52 °C`、`die ≥ 90 °C`，**连续 3 次（1 s 采样）触发**。
+- **传感器与降级**：skin/VR 来自 EC50 有效表（skin1 0x60 / skin2 0x61 / vr 0x70）；EC50 有效表**没有 die**（SEN5 Dgpu 0x9D 无效、SEN7 Charger2 0xA0 无效）；die 来自内核 `coretemp`/`TCPU`（旧实现文档 `skin_trust.rs`/`GATES.md §1`）。**die 源缺失时降级只用 EC 传感器（skin+VR）并报告**。
+- **安全上限**：任何模块参数不得放宽安全上限（阈值/钳位等）；来源 `design.md §3.1` + 用户决定。
+- **实现里程碑**：M3 实现独立于用户态的临界保护；M1 只读，不实现主动保护、不写 EC。
+- **证据等级**：`推断`（用户决定 + design 约束，非硬件新实测；旧候选线仅作来源记录，已收口）。来源：用户决定 2026-12-22；`design.md §3.1/§4/§8`；`tests/behavior/decisions.md §C`。
 
-## 9. 冲突 / 未验证 / 待实测项（M0 不执行）
+## 9. 已收口决定与 M1/M2 验证清单（非阻塞）
 
-| 项 | 内容 | 验证方法（未来，不在 M0 执行） | 来源 | 证据等级 |
+### 9.1 已收口决定（M1-1）
+
+| 决定项 | 结论 | 来源 | 证据等级 |
+|---|---|---|---|
+| `EC88` 轮询终止条件 | 已离线核对（只读 DSDT 字节，未执行 AML）：`sv-spec.md §1` “直到 0 或 0xFF”正确；`FINDINGS.md §1` “直到非 0 且非 0xFF”不准确。EC88 偏移 `0x4f993`，EC87 偏移 `0x4f9bb`；EC87 循环 `Local1 != 0 && ER04 != 0 && ER04 != 0xFF`（超时计数 `0x0FA0`），退出后 ER04==0xFF 返回 `0xFFFFFFFF` | `sv-spec.md §1`；`FINDINGS.md §1`；`ec/evidence/m1/ec88-aml-check.txt`；DSDT 偏移 | 实测（离线 DSDT 核对） |
+| 临界保护阈值与降级 | skin ≥ 43 °C、VR ≥ 52 °C、die ≥ 90 °C，连续 3 次（1 s 采样）触发；die 源缺失时降级只用 EC 传感器（skin+VR）并报告；任何模块参数不得放宽安全上限；M3 实现，M1 只读不实现主动保护 | 用户决定 2026-12-22；`design.md §3.1/§4/§8`；§8.4 | 推断（用户决定） |
+| `EPLT` | 沿用 10，自定义 PL 写入高字节固定 `0x0A`；旧语义说明保留；M2 验证清单受控观测不改变取值 | 用户决定 2026-12-22；`sv-spec.md §3`；`platform.rs:121` | 实测（旧实测） |
+| PL `0x00` | 永久拒绝；不得写入，不得在 M0/M1 做硬件测试；仅 M2+ 代码校验/单测拒绝路径（不列硬件实测待办） | 用户决定 2026-12-22；`design.md §2/§3.1`；`sv-spec.md §3/§7` | 推断（用户决定） |
+| DMI 白名单 | 只按 `CFSV1*`，fail-closed；旧 `SUPPORTED_PREFIX="CFSV1"` 行为与 M1 模块绑定规则一致；跨 SKU/BIOS 兼容性保留为 M2+ 验证清单（不是放行依据，白名单不放宽） | 用户决定 2026-12-22；`platform.rs`；`ec/evidence/m0/preflight.txt` | 实测（仅 CFSV1-2） |
+| `§B.1` 基线 | auto 10/60/5/60、全核 >50%、电池 power-saver + 10 W cap、AC unknown=battery、手动优先、缺遥测保持不再讨论（已收口） | `tests/behavior/decisions.md §B.1`；用户决定 | 实测（旧策略） |
+| 旧 1W 实测 vs 新硬边界 [3,20] | 旧 1W 实测被接受但新边界固定拒绝 1W；不再验证 1W 写入 | `sv-spec.md §3`；`design.md §1/§2/§3.1` | 实测（旧实测） |
+| 旧行为去留 | 连续 PI fan、skin trust voting、vendor 0xFF/perf staging、旧 shell 哨兵丢弃；turbo thermal guard 适配保留为安全能力；非 B.1 旧 allow/deny 线采用前按 M1/M2 验证清单实测确认 | `design.md §1/§3.1/§3.2/§7`；`tests/behavior/decisions.md` | 推断（决策记录） |
+| `S4` 休眠 | 本机旧记录不可用；`design.md §1` 不实现；非待办 | `sv-spec.md §5/§9`；`design.md §1` | 实测（本机不适用） |
+
+### 9.2 M1/M2 验证清单（非阻塞；后续轮次按授权执行）
+
+**M1（离线/待授权真机）**：内核头文件/编译、静态无写路径审计、ABI/udev 冻结、真机加载/卸载、hwmon/vendor 只读属性、与现有只读工具温度对照、零 EC 写入审计、DMI fail-closed 行为验证。**M2（受控写入/验证）**：EPLT 语义受控观测（值固定 10）、0x79 不可读回、曲线 0x02 S0i3/0x0D+、冷启动窗口、电池 80% 充电阈值、TFN2、跨 SKU/BIOS 兼容性、自动档/电池基线真机复核、其余旧阈值采用前实测确认、PL 0x00 仅拒绝路径验证、旧文档 S0i1/S0i3 分支。
+
+| 清单项 | 里程碑 | 方法与说明 | 来源 | 证据等级 |
 |---|---|---|---|---|
-| `EC88` 轮询终止条件（文档冲突） | `sv-spec.md §1` 写“轮询 ER04 直到 0 或 0xFF”；`FINDINGS.md §1` 写“轮询 ER04 直到非 0 且非 0xFF”；M0 不裁定 | 未来/离线核对 DSDT `EC88` AML（反编译/源码审阅）或旧日志；不在 M0 调 AML/碰硬件 | `sv-spec.md §1` vs `FINDINGS.md §1` | 未验证（文档冲突） |
-| `EPLT` 语义与自定义 PL 取值 | 旧实测 `EPLT ∈ {0,10,30,60}` 对 RAPL 限值无影响；当前常量 10；自定义 PL 时沿用当前模式热项，确切语义未知 | 未来 M2 经授权、停旧栈后做受控对照：固定 PL1/PL2 与负载，只改 EPLT，用 RAPL 定窗测稳态功率/温度；准备恢复步骤与旧栈回滚。M0 不做 | `sv-spec.md §3/§7`；`platform.rs:119-121` | 未验证（语义） |
-| PL `0x00` 语义 | 未测；可能 0 W 或锁死；必须永久拒绝，不得在 M0 测 | 未来仅在具备恢复条件（旧栈回滚/固件复位/受控 bench）时以 bench/固件佐证；M0 永不写入 | `sv-spec.md §3/§7`；`design.md §2/§8` | 未验证（语义） |
-| `0x79` 不可读回 | `0xC0` 对 0x79 恒 `0xFFFFFFFF`；任何“读回成功”声明都是错误 | 验证方法只能是写入顺序审查（动作序列不跳过 `Fsl(0)`/重派生重发）＋受控负载下温度/`cooling_device2` 外部效果；不得声称读回成功 | `sv-spec.md §1/§4`；`FINDINGS.md §1` | 实测（负结论） |
-| 曲线 `0x02` S0i3 | `0x02` 标为 S0i3，但能否固定未验证 | 未来专门热基准/受控 S0i3 会话，看温度/曲线外部效果（无 RPM） | `sv-spec.md §4/§7/§9` | 未验证 |
-| 曲线 `0x0D+` 全扫 | 未扫；需专门热基准会话 | 专门热基准会话，稳态温度区分（无 RPM）；M0 不写 | `sv-spec.md §7/§8 T4.2` | 未验证 |
-| 冷启动 `[0,~3 s]` 窗口 | Linux 侧 EC 访问 `t≈2.9–3.0 s` 就绪；窗口边界未直接测；#12 未复现（3 次开机含 OS cold boot，非 EC 硬上电复位） | 未来带 boottime 精确采样与受控 cold boot，区分 OS cold boot 与 EC 硬复位（EC 常电） | `sv-spec.md §9`（T1/W3/V4/W4 caveat） | 未验证 |
-| 电池 80% 充电阈值 | 候选 EC RAM 0xA6/0xA7 功能位，需 Windows 侧佐证 | Windows 侧佐证或受控充电实验；M0 不碰 | `sv-spec.md §7/§9` | 未验证 |
-| `TFN2` 映射 | 未知 | 后续逆向/对照实验；M0 不碰 | `sv-spec.md §7/§9` | 未验证 |
-| 跨 SKU/BIOS/DMI 白名单 | 仅本机只读预检确认 `product_name=CFSV1-2`；`SUPPORTED_PREFIX="CFSV1"` 的旧代码白名单依据、跨 BIOS/SKU/固件 AML 一致性未定 | 收集多台/多 BIOS 的实际 DMI 与 AML 对象/表值对比；`design.md §8` 列为未决 | `sv-spec.md §7/§9`；`design.md §8`；`sv-hw/src/platform.rs:23-45,50-105`；`sv-core/src/platform.rs:12-19,111-135`；`ec/evidence/m0/preflight.txt` | 未验证 |
-| 旧 1W 实测（与 `[3,20]` 边界差异） | 旧实测 1W 被接受且不锁死（被 ~3.7 W 平台地板托底） | 历史实测记录；未来真机只验证 3 W 边界，不再验证 1 W 写入 | `sv-spec.md §3` | 实测（旧实测） |
-| 新 `[3,20]` 硬边界 | 新契约只接受 [3,20] W，1 W 将被拒绝（安全方向，非行为等价） | 由新内核参数校验/单测验证拒绝越界，不做 1 W 真机写入 | `design.md §1/§2/§3.1` | 推断（设计约束） |
-| 曲线证据等级标注差异 | `sv-spec.md §6` 一致性矩阵把 quiet/cool 标 `上游已验`，`§9` 又把 quiet/cool 列入「本机实测，逐条有证据」 | 记录差异，不升级证据等级；未来真机以外部效果复测 | `sv-spec.md §6/§9` | 推断（文档差异） |
-| 旧行为去留（连续 PI fan / skin trust / vendor 0xFF / turbo guard / shell 哨兵） | 按 `design.md §1/§3.1/§3.2/§7` 收口：连续 PI fan、skin trust voting、vendor 0xFF/perf staging、旧 shell 哨兵**丢弃**；turbo thermal guard **适配保留**为安全能力（最终线并入临界阈值待决定）；历史 trace/单测向量仅作留档 | 按 `tests/behavior/decisions.md` 执行；丢弃项不进入 M1+ 实现；turbo guard 最终 allow/deny 线由人类决定 | `design.md §1/§3.1/§3.2/§7`；`tests/behavior/decisions.md` | 推断（决策记录） |
-| `S4` 休眠 | 本机旧记录：swap 512 MiB ≪ 15 GiB、`/sys/power/resume` 未配置、唯一睡眠态 `s2idle`；`S4` 不可用，**非待办** | 不做；`design.md §1` 明确不实现 S4 | `sv-spec.md §5/§9`；`design.md §1` | 实测（本机不适用） |
-| 旧 shell 热哨兵 90 °C×3 | 旧 root shell 哨兵在新架构中被内核临界保护替代（`design.md §0/§3.1/§7`）；90 °C×3 仅作旧标定候选线 | 新内核临界阈值由人类决定；不移植 shell 哨兵 | `sentinel/sv-sentinel.sh`；`GATES.md §1/§2`；`design.md §4` | 实测（旧行为） |
-| 旧文档 `S0i1/S0i3` 分支 | 固件表分支值存在，但未在 M0 实测验证；`\S0IX`/`\PWRS` 路径已实测存在（`\S0IX`→0x0，`\PWRS`→0x1 on 2026-10-06） | 未来在受控电源态下读回分支效果；M0 只读不写 | `sv-spec.md §3/§5` | 推断 |
-| 旧 `0x8C`/`0xEE` 语义 | 只记录命令字节观测；`0xEE` 时间/事件计数器；`0x8C` 语义未记录 | 不在 M0 推断；如需未来单独逆向 | `sv-spec.md §1`；`FINDINGS.md §6` | 实测（观测） |
+| 内核头文件/编译 | M1 | `/lib/modules/7.0.0-48-generic/build` 本轮只读确认存在；后续只读模块编译 | 本轮 `ec/evidence/m1/ec88-aml-check.txt`；`design.md §6 M1` | 未验证（待 M1） |
+| 静态无写路径审计 | M1 | 审阅/静态检查模块无任何 EC/AML 写路径（M1 仅只读） | `design.md §3.1/§6 M1` | 未验证（待 M1） |
+| ABI / udev 冻结 | M1 | 冻结 `docs/abi.md` 与 udev 规则 | `design.md §3.1/§6 M1` | 未验证（待 M1） |
+| 真机加载/卸载 | M1 | 后续轮/授权后加载只读模块并 `rmmod` 干净 | `design.md §6 M1` | 未验证（待 M1） |
+| hwmon/vendor 只读属性 | M1 | 各有效温度/AML 状态经 hwmon/vendor 只读属性暴露 | `design.md §3.1/§6 M1` | 未验证（待 M1） |
+| 与现有只读工具温度对照 | M1 | 与现有只读工具/thermal zone 逐项对照 | `design.md §6 M1` | 未验证（待 M1） |
+| 零 EC 写入审计 | M1 | 代码审阅/静态审计无写 EC/ACPI 方法 | `design.md §4/§6 M1` | 未验证（待 M1） |
+| DMI fail-closed 行为验证 | M1 | 非 `CFSV1*`/空/缺失拒绝绑定，白名单不放宽 | `platform.rs`；用户决定 | 未验证（待 M1） |
+| `EPLT` 语义受控观测（值固定 10） | M2 | 经授权停旧栈后受控对照，固定 PL1/PL2/负载只观察 EPLT；自定义 PL 高字节保持 `0x0A` | `sv-spec.md §3`；用户决定 | 未验证（待 M2） |
+| `0x79` 不可读回验证 | M2 | 只做写入顺序审查 + 受控负载外部效果；不得声称读回 | `sv-spec.md §1/§4/§10` | 未验证（待 M2） |
+| 曲线 `0x02` S0i3 / `0x0D+` | M2 | 受控 S0i3/热基准会话，看温度/曲线外部效果（无 RPM） | `sv-spec.md §4/§7/§8 T4.2/§9` | 未验证（待 M2） |
+| 冷启动 `[0,~3s]` 窗口 | M2 | 受控 cold boot/boottime 精确采样 | `sv-spec.md §9` | 未验证（待 M2） |
+| 电池 80% 充电阈值 | M2 | Windows 侧佐证或受控充电实验 | `sv-spec.md §7/§9` | 未验证（待 M2） |
+| `TFN2` 映射 | M2 | 后续逆向/对照实验 | `sv-spec.md §7/§9` | 未验证（待 M2） |
+| 跨 SKU/BIOS 兼容性 | M2+ | 多台/多 BIOS 的 DMI 与 AML 对象/表值对比；不是放行依据，白名单不放宽 | `design.md §8`；用户决定 | 未验证（待 M2+） |
+| 自动档/电池基线真机复核 | M2 | 新栈真机复核 auto 10/60/5/60、全核 >50%、电池 power-saver+10 W cap、AC unknown=battery、手动优先、缺遥测保持 | `tests/behavior/decisions.md §B.1` | 未验证（待 M2） |
+| 其余旧阈值采用前实测确认 | M2 | `docs/contract.md §8.1–§8.3` 非 B.1 旧阈值（温度线、PL 包络、门控、其余时间阈值等）采用前结合对应里程碑实测确认 | `docs/contract.md §8`；用户决定 | 未验证（待 M2） |
+| PL `0x00` 仅拒绝路径验证 | M2+ | 代码校验/单测拒绝路径；不硬件测试 | `design.md §2/§3.1`；用户决定 | 未验证（待 M2+） |
+| 旧文档 `S0i1/S0i3` 分支 | M2 | 受控电源态读回分支效果（只读观测） | `sv-spec.md §3/§5` | 未验证（待 M2） |
+
+> 以上清单均为后续轮次/授权后的验证项，不是 M1 阻塞的人类决定项；M1-1 本轮仅落盘决定、完成 `EC88` 离线 DSDT 核对与文档/证据更新，未写内核代码、未加载模块、未调用 ACPI/EC。
 
 ## 10. 来源索引
 

@@ -599,7 +599,7 @@
       "kind": "trace",
       "trace": "vendor-refusal.json",
       "decision": "discard",
-      "behavior": "vendor 0xFF perf 的 staging（duty≥90% ×5、VR≤48、busy≥50%）与拒绝进入 0xFF 时的有界重试/90 s 超时/300 s 冷却。旧行为保留为语料；是否在新架构暴露 vendor 0xFF 路径待人类决定。 【决策=discard：vendor 0xFF 与 [3,20] W 自定义 PL 边界冲突且不在 design 目标；本期望仅历史留档。】",
+      "behavior": "vendor 0xFF perf 的 staging（duty≥90% ×5、VR≤48、busy≥50%）与拒绝进入 0xFF 时的有界重试/90 s 超时/300 s 冷却。旧行为保留为历史语料；按 decisions 已丢弃（vendor 0xFF 与 [3,20] W 边界冲突且不在 design 目标）。 【决策=discard：vendor 0xFF 与 [3,20] W 自定义 PL 边界冲突且不在 design 目标；本期望仅历史留档。】",
       "source": "/root/sv1/sv/crates/sv-sim/traces/vendor-refusal.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "expected": {
         "applies": [
@@ -3117,7 +3117,7 @@
       "kind": "unit",
       "module": "platform",
       "decision": "adapt",
-      "behavior": "DMI product_name：旧 sv-hw detect 接受 CFSV1-*、拒绝其他/空/缺失；sv-core platform_support 只认非空 CFSV1 前缀，unknown/mismatch fail-closed，forced 可驱动但不显示 supported。白名单依据/跨 SKU/BIOS 仍为未验证项（§C）。",
+      "behavior": "DMI product_name：旧 sv-hw detect 接受 CFSV1-*、拒绝其他/空/缺失；sv-core platform_support 只认非空 CFSV1 前缀，unknown/mismatch fail-closed，forced 可驱动但不显示 supported。决定：白名单只按 CFSV1* fail-closed；跨 SKU/BIOS 兼容性保留为 M2+ 验证清单（不是放行依据，白名单不放宽；expected 中 whitelist_basis 为历史字段）。",
       "source": "crates/sv-hw/src/platform.rs tests detect_tests::accepts_the_sv1_family_and_refuses_anything_else; crates/sv-core/src/platform.rs tests the_allowlist_is_the_cfsv1_family_only, unknown_and_mismatch_are_fail_closed_but_forced_may_drive @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "input": {
         "products": [

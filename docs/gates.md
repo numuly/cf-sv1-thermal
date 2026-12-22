@@ -1,8 +1,9 @@
 # sv-next 里程碑门禁与 M0 记录
 
 > M0 状态：**已完成首轮 + M0-2 + M0-3 收尾的文档、语料、脚本与证据**（零 EC 写入；未加载模块、未触碰服务、未改旧仓库；未实现 M1+ 代码）。
-> 本文件中的“命令/输出摘要”均来自本轮在 `/root/sv-next` 的实际执行；原始输出保存在 `/root/sv-next/ec/evidence/m0/`（git 忽略）。
-> 后续里程碑（M1–M5）只列骨架，**全部未执行**，不得据此声称通过。
+> M1 当前状态：**M1 决定已落盘；离线内核实现/真机加载待后续轮/授权**（M1-1 本轮仅文档/语料/离线只读 DSDT 字节核对；未写内核代码、未加载模块、未调用 ACPI 方法/EC；**M1 未完成，真机验收未执行/未通过**）。
+> 本文件中的“命令/输出摘要”均来自实际执行；原始输出保存在 `/root/sv-next/ec/evidence/m0/`（M0 历史）与 `/root/sv-next/ec/evidence/m1/`（M1-1，均 git 忽略）。
+> M1–M5 的内核实现与真机验收**全部未执行**，不得据此声称通过。
 
 ## 0. 基线与范围
 
@@ -20,7 +21,7 @@
 
 | 验收项 | 命令 / 检查 | 实际结果 | 证据 |
 |---|---|---|---|
-| 契约可追溯 | `docs/contract.md` 129 个关键 token 检查 + 15 张含“证据等级”表逐行检查 | 缺失 0；含 7 传感器表、EC50 钳位、风扇、PL 固件表/实测、模式映射、DMI 路径、顺序约束、安全模型、旧阈值、未决项、来源索引；`EC88` 轮询文档冲突已标明“M0 不裁定” | `ec/evidence/m0/contract-check.txt` |
+| 契约可追溯 | `docs/contract.md` 129 个关键 token 检查 + 15 张含“证据等级”表逐行检查 | 缺失 0；含 7 传感器表、EC50 钳位、风扇、PL 固件表/实测、模式映射、DMI 路径、顺序约束、安全模型、旧阈值、未决项、来源索引；`EC88` 轮询文档冲突在 M0 曾标明不裁定（**M1-1 已离线核对解决**，见 §2 与 `contract §9.1`） | `ec/evidence/m0/contract-check.txt` |
 | 证据等级列机检 | 逐表检查 `证据等级` 列正则 `^(实测\|上游已验\|推断\|未验证)(（[^（）]*）)?$` | 15 张表、132 个证据单元，不符合 0；无并列等级/非等级说明；`allow_sepl` 笔误为 0；正文等级写法已收口 | `ec/evidence/m0/contract-check.txt` |
 | 13 trace + 关键旧单测行为语料 | `python3` 校验 `tests/behavior/corpus.json` | `schema_version=1`；39 cases = 13 trace + 26 unit；所有 case 有 `decision/behavior/source/expected`；13 trace 齐全；unit 26；decision 计数：`retain 2 / adapt 25 / discard 12 / pending 0`（trace 13 = retain 1 / adapt 10 / discard 2；unit 26 = retain 1 / adapt 15 / discard 10）；`unit-platform-dmi` 来源已改为 `crates/sv-hw/src/platform.rs detect_tests` + `crates/sv-core/src/platform.rs` | `ec/evidence/m0/corpus-validation.txt` |
 | 决策与覆盖 | `decisions.md` / `coverage.md` / `README.md` 检查 | 13/13 trace 覆盖；21/21 必需行为组覆盖；旧 `sv-core` 20/20 模块列出；13/13 trace → case 映射；所有 discard case 有 decisions/coverage 依据；连续 PI fan、skin trust voting、vendor 0xFF/staging、policy lever/EPP 等已标 discard；无 pending；已明确自动档/电池/AC unknown/手动优先/缺遥测基线保留（不依赖旧 fan gate）；`decisions.md` 行为组标题为“2-curve skin gate/hysteresis” | `ec/evidence/m0/decisions-coverage-check.txt` |
@@ -36,7 +37,7 @@
 1. `docs/contract.md`：`EC88` 轮询终止条件明确为两旧文档冲突（`sv-spec.md §1` “直到 0 或 0xFF” vs `FINDINGS.md §1` “直到非 0 且非 0xFF”），M0 不裁定，并在 §9 加冲突行与离线核对验证方法；补全 `platform.rs` 模式映射（`MODE_PERF/MODE_ECO/mode_for`）；补全 DMI 路径/`SUPPORTED_PREFIX` 白名单条目（仅 CFSV1-2 只读预检，跨 SKU/BIOS 未验证）；修正 `allow_sepl(1)` 为 `SEPL(1)`；全部表格将证据等级收口为四档之一（可带单一括号限定），并列双等级/非等级说明移入备注/来源列；§9 改为独立来源/证据等级列并更新未决项。
 2. `tests/behavior/`：`continuous PI fan loop & release bleed`、`skin trust voting`、`vendor 0xFF perf + staging` 改为**丢弃**；`trace-vendor-refusal`、`trace-load-step` 及对应 `unit-pl-staging-gate`、`unit-pl-vendor-fallback`、`unit-vendor-decision`、`unit-vendor-truth-reset`、`unit-engine-vendor-order`、`unit-skin-trust-votes`、`unit-sensor-runtime`、`unit-fan-gate` 标 `discard`（`unit-ini` 原已 discard）；`trace-battery-clamp`/`trace-external-release`/`trace-auto-telemetry-none` 保持 `adapt` 并注明保留/丢弃边界；自动档 10/60/5/60、全核 >50%、电池强制 power-saver + 10 W cap、AC unknown=battery、手动优先、缺遥测保持作为 M0 提取基线保留（`decisions.md §B.1`）；`decisions.md §C` 仅保留真正未决项；`corpus.json` `unit-platform-dmi` 来源路径修正；`README.md`/`coverage.md` 同步计数与理由。
 3. 证据重跑并覆盖 `ec/evidence/m0/*.txt`（含修正后的契约/语料/决策检查输出）。
-4. M0-3 收尾：`docs/contract.md §8` 开头与 `decisions.md §B.1` 对齐（已收口基线 vs 其余旧阈值/新临界温度待决定）；删除 `missing sensor/telemetry fail-safe` 与 §B.1 对已丢弃旧 fan gate 7/10 W、30/5 s 的依赖；行为组标题改为“2-curve skin gate/hysteresis（cool/quiet + skin 42/hyst 3）”；`unit-policy-lever`（旧 EPP/platform_profile 杠杆矩阵）改为 `discard` 并同步 corpus/coverage/README/计数；最终提交后重采 `preflight-script-scan.txt` 的 `git status`（仅预存 `.opencode` modified）。
+4. M0-3 收尾：`docs/contract.md §8` 开头与 `decisions.md §B.1` 对齐（已收口基线 vs 其余旧阈值；新临界保护阈值随后由 M1-1 用户决定，见 §2）；删除 `missing sensor/telemetry fail-safe` 与 §B.1 对已丢弃旧 fan gate 7/10 W、30/5 s 的依赖；行为组标题改为“2-curve skin gate/hysteresis（cool/quiet + skin 42/hyst 3）”；`unit-policy-lever`（旧 EPP/platform_profile 杠杆矩阵）改为 `discard` 并同步 corpus/coverage/README/计数；最终提交后重采 `preflight-script-scan.txt` 的 `git status`（仅预存 `.opencode` modified）。
 
 ### 1.2 预检实际输出摘要（`ec/evidence/m0/preflight.txt`）
 
@@ -55,13 +56,21 @@ present  /proc/acpi/call
 exit=0
 ```
 
-## 2. M0 仍需人类决定/验证的事项
+## 2. M1-1 已落盘决定（原 M0 未决项已解决）与 M1/M2 验证清单
 
-1. **新内核临界温度保护的最终阈值与传感器来源**：EC50 有效表无 die（只读 memory/skin1/skin2/vr/charger1）；旧 die 来自 `coretemp`/`TCPU`。候选线（die 92/88/85、skin 43/42、VR 52/50/48/55、旧 shell 哨兵 90 °C×3）见 `docs/contract.md §8.2/§8.4`；M0 不选单一值。
-2. **未验证项与文档冲突**（M0 不执行）：`EPLT` 真实语义与自定义 PL 取值；PL `0x00` 语义未知且永久拒绝（不得在 M0 测）；`0x79` 不可读回（`0xC0` 恒 `0xFFFFFFFF`），验证只能写入顺序审查 + 受控负载外部效果，不能声称读回；曲线 `0x02` S0i3、`0x0D+` 全扫、冷启动 `[0,~3s]` 窗口、电池 80% 充电阈值、`TFN2`、跨 SKU/BIOS/DMI 白名单依据；`EC88` 轮询终止条件 `sv-spec §1` vs `FINDINGS §1` 文档冲突（未来/离线核对 AML 或旧日志）。
-3. **基线阈值真机复核/调整**：`decisions.md §B.1` 的旧证据基线值（auto 10/60/5/60、全核 >50%、电池 power-saver + 10 W cap、AC unknown=battery、手动优先、缺遥测保持）已保留，不再重新争论其是否保留；新内核/用户态实现后是否需要真机复核或微调（例如滞回/下限）待 M2/M4 验证。
+> M1-1 本轮只落盘用户具约束力决定、完成 `EC88` 离线 DSDT 字节核对与文档/证据更新；**未写内核代码、未加载模块、未调用 AML/EC、未完成 M1 真机验收**。以下验证清单均为非阻塞的后续轮次/授权后事项，详见 `docs/contract.md §9`、`tests/behavior/decisions.md §C` 与 `ec/evidence/m1/decision-checks.txt`。
 
-已收口（非待决定）：连续 PI 风扇环、skin trust voting、vendor 0xFF/staging、旧 shell 哨兵、JSON socket/root 执行器/acpi_call、EPP/platform_profile 管理、retired config keys、RPM/tach、S4 均为**丢弃**；旧 7-crate 结构丢弃；turbo thermal guard **适配保留**（最终 allow/deny 线并入第 1 项）。
+1. **临界保护（已决定，M3 实现；M1 只读不实现主动保护）**：`skin ≥ 43 °C`、`VR ≥ 52 °C`、`die ≥ 90 °C`，连续 3 次（1 s 采样）触发；die 源缺失时降级只用 EC 传感器（skin+VR）并报告；任何模块参数不得放宽安全上限。EC50 有效表无 die，旧 die 来自 `coretemp`/`TCPU`（§8.4）。
+2. **EPLT 沿用 10**：自定义 PL 高字节固定 `0x0A`；旧语义说明保留；列入 M2 验证清单（受控观测不改变取值）。
+3. **PL `0x00` 永久拒绝**：不得写入/不得在 M0/M1 做硬件测试；验证方式仅代码校验/单测拒绝路径（M2 起），不列硬件实测待办。
+4. **EC88 轮询冲突已离线核对**：只读本机 `/sys/firmware/acpi/tables/DSDT` 静态字节（未执行 AML），EC88 方法偏移 `0x4f993`、EC87 偏移 `0x4f9bb`；EC87 循环条件 `Local1 != 0 && ER04 != 0 && ER04 != 0xFF`（超时计数 `0x0FA0`），退出后 `ER04==0xFF` 返回 `0xFFFFFFFF`，否则 `(ER07<<24)|(ER06<<16)|(ER05<<8)|ER04`；结论：`sv-spec.md §1` “直到 0 或 0xFF”正确，`FINDINGS.md §1` “直到非 0 且非 0xFF”不准确。证据 `ec/evidence/m1/ec88-aml-check.txt`（含偏移/字节/解码/未执行 ACPI 声明）。
+5. **DMI 白名单 `CFSV1*` fail-closed 已决定**：旧 `SUPPORTED_PREFIX="CFSV1"` 行为与 M1 模块绑定规则一致；白名单不放宽；跨 SKU/BIOS 兼容性保留为 M2+ 验证清单（不是放行依据）。
+6. **`decisions.md §B.1` 基线不再讨论**：auto 10/60/5/60、全核 >50%、电池强制 power-saver + 10 W cap、AC unknown=battery、手动优先、缺遥测保持；保持为 M0 提取基线。
+7. **M1/M2 验证清单（非阻塞）**：
+   - **M1（离线/待授权真机）**：内核头文件/编译（`/lib/modules/7.0.0-48-generic/build` 本轮只读确认存在）；静态无写路径审计；ABI/udev 冻结；真机加载/卸载；hwmon/vendor 只读属性；与现有只读工具温度对照；零 EC 写入审计；DMI fail-closed 行为验证。
+   - **M2**：`EPLT` 语义受控观测（值固定 10）；`0x79` 不可读回只能顺序审查+外部效果；曲线 `0x02` S0i3/`0x0D+`；冷启动 `[0,~3s]` 窗口；电池 80% 充电阈值；`TFN2`；跨 SKU/BIOS 兼容性；自动档/电池基线真机复核；其余旧阈值（`contract §8.1–§8.3` 非 B.1 值）采用前结合对应里程碑实测确认；PL `0x00` 仅拒绝路径验证（不硬件测试）；旧文档 `S0i1/S0i3` 分支受控核对。
+8. **已收口**：连续 PI 风扇环、skin trust voting、vendor 0xFF/staging、旧 shell 哨兵、JSON socket/root 执行器/acpi_call、EPP/platform_profile 管理、retired config keys、RPM/tach、S4 均为**丢弃**；旧 7-crate 结构丢弃；turbo thermal guard **适配保留**（旧 allow/deny 线属非 B.1 旧阈值，采用前按验证清单实测确认）。
+9. **M1-1 检查结果（本轮实际执行）**：`docs/contract.md` 关键 token 检查缺失 0、16 张含证据等级表 142 个证据单元非四档 0；`corpus.json` 39 cases（13 trace + 26 unit）decision 计数不变（retain 2 / adapt 25 / discard 12 / pending 0）；`EC88` 离线核对证据已写；`git diff --check` exit 0；旧仓库 status 空、HEAD 未变；最终 commit 后 `git status --porcelain` 为空（工作树干净；`.opencode` 已在 HEAD）。详见 `ec/evidence/m1/decision-checks.txt`。
 
 ## 3. M1–M5 门禁骨架（全部未执行）
 
@@ -70,16 +79,16 @@ exit=0
 - 写路径不存在，或构建期/模块参数双重锁定且文档写明；缺 DMI 白名单支持时拒绝绑定。
 - 冻结 `docs/abi.md` 与 udev 规则。
 - 验收：真机加载/卸载日志、温度与现有只读工具对照、`docs/gates.md` 记录；零 EC 写入（审计/代码审阅确认）。
-- 未决输入：临界温度与传感器来源；DMI 白名单依据；ABI 细节（`pwm1_enable`/`pwm1`/vendor 属性名）。
+- 输入已落盘：临界保护阈值（skin≥43/VR≥52/die≥90 连续 3 次 1 s；die 缺失降级 EC skin+VR 并报告）；DMI 白名单 `CFSV1*` fail-closed；ABI 细节（`pwm1_enable`/`pwm1`/vendor 属性名）待 M1 冻结。**M1 离线内核实现/真机加载待后续轮/授权**。
 
 ### M2 — 受控写入模块（未执行）
 - 实现归属状态机、曲线切换（cool/quiet）、`_FSL` 覆盖（1–100%）、`[3,20]` W 自定义 PL 写入与钳位、全部顺序规则与重派生重发；保留旧栈可回滚。
 - 真机测试前必须停用并禁用旧 `sv` 整套服务（单一写者）；每项写入有明确回滚步骤，先影子/只读核对再执行。
 - 验收：真机逐项对照旧项目已实测现象（RAPL 定窗功率对 PL、温度/曲线可观测效果、`CEFM/EPLE/PEN1` 一致、suspend/resume 后行为）；错误路径测试覆盖非法参数；旧栈恢复演练通过。
-- 未决输入：`EPLT`/PL `0x00` 验证计划与授权；旧栈停用/恢复步骤；不得重新引入已丢弃的 PI 风扇/skin trust/vendor 0xFF/旧 shell 哨兵。
+- 验证清单输入：`EPLT` 固定 10/`0x0A` 受控观测（不改值）；PL `0x00` 仅拒绝路径验证（不硬件测试）；其余见 `docs/contract.md §9.2`；旧栈停用/恢复步骤待 M2 契约授权；不得重新引入已丢弃的 PI 风扇/skin trust/vendor 0xFF/旧 shell 哨兵。
 
 ### M3 — 安全硬化（未执行）
-- 心跳看门狗（默认 15 s，5–30 可配）、临界温度独立保护、suspend/resume、模块卸载恢复、事务超时/错误路径全部实现并测试。
+- 心跳看门狗（默认 15 s，5–30 可配）、临界温度独立保护（skin≥43/VR≥52/die≥90 连续 3 次 1 s；die 缺失降级 EC skin+VR 并报告；参数不得放宽）、suspend/resume、模块卸载恢复、事务超时/错误路径全部实现并测试。
 - 故障演练：强杀（未来）用户态占用者/不写心跳、模块参数非法、模拟 AML 失败（可注入后端）、suspend/resume 循环、卸载重载循环。
 - 验收：`design.md §4` 每一行都有可复现证据；临界保护不依赖用户态。
 
@@ -88,7 +97,7 @@ exit=0
 - 打包 deb/rpm/arch：安装物仅内核模块（DKMS 过渡）、`sv` 二进制、systemd/udev 配置、文档；运行时依赖仅 systemd；无 Python/Bash 运行时依赖。
 - 用新栈替换旧栈的部署、回滚、长时 soak 方案；旧栈保持可回退直到 soak 通过。
 - 验收：完整门禁（测试、clippy、模块构建、包安装、真机 soak、故障演练）；`systemd-analyze security`；声明能力与旧 README 对齐。
-- 未决输入：配置 TOML schema；`/run/sv/state.json` 形状；旧证据基线阈值（auto/电池/PL 包络等）的真机复核调整。
+- 验证清单输入：配置 TOML schema；`/run/sv/state.json` 形状；`decisions.md §B.1` 基线值保留，按 `contract §9.2` 真机复核/调整，其余旧阈值采用前实测确认。
 
 ### M5 — 上游与可选托盘（未执行）
 - 整理内核补丁提交通道与真机测试报告；不阻塞 M0–M4。
@@ -105,5 +114,7 @@ exit=0
 - `/root/sv-next/ec/evidence/m0/old-repo-check.txt`
 - `/root/sv-next/ec/evidence/m0/preflight-script-scan.txt`
 - `/root/sv-next/ec/evidence/m0/allowed-paths-check.txt`
+- `/root/sv-next/ec/evidence/m1/ec88-aml-check.txt`
+- `/root/sv-next/ec/evidence/m1/decision-checks.txt`
 
 （证据目录被 `.gitignore` 的 `ec/evidence/` 忽略，不进入 commit。）
