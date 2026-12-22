@@ -81,7 +81,7 @@ exit=0
   - 预检（`real-load-precheck.txt`）：`uname -r`=`7.0.0-48-generic`；`modinfo` name=`panasonic_ec`、license=`GPL`、vermagic 含 `7.0.0-48-generic`；`/sys/class/dmi/id/product_name`=`CFSV1-2`；`grep -w panasonic_ec /proc/modules` 无输出、`/sys/devices/panasonic_ec` 不存在；既有 hwmon 8 个（`AC`,`acpi_fan`×2,`acpitz`,`BAT1`,`nvme`,`iwlwifi_1`,`coretemp`）；`dmesg` 基线已录；旧服务只读记录（`sv.service`/`sv-hw.service` running，但未改动）；模块 sha256=`a8a733dc0f9dcb33d04abda55a53381293f182c426cfd587f7d1ab88df2ffd73`；源码 HEAD=`0d39405fe8c2cad9c9ddd232cd20294cfeb7cb06`。
   - 加载（`real-load-insmod.txt`）：`insmod /root/sv-next/kernel/panasonic-ec/panasonic-ec.ko` → exit 1，`insmod: ERROR: could not insert module ...: Invalid parameters`；其后 `grep -w panasonic_ec /proc/modules`/`lsmod` 无输出，`/sys/devices/panasonic_ec` 不存在；`dmesg -T | tail -n 40` 无新增错误/WARN/Oops；既有 hwmon 列表未变。失败原因未进一步重试/绕过；只读诊断见 `real-load-rmmod.txt`（`CONFIG_MODULE_SIG_FORCE` unset、`CONFIG_MODULE_SIG=y`、`CONFIG_MODVERSIONS=y`、`modules_disabled=0`、lockdown `[none]`、SecureBoot disabled、AppArmor unconfined、模块 ELF 未解析符号清单）。
   - 属性/温度验收（`real-load-attrs.txt`、`real-load-temp-compare.txt`）：因加载失败**未执行（SKIPPED）**；`panasonic_ownership`/`panasonic_cefm`/`panasonic_eple`/`panasonic_pen1`/`panasonic_pen2`/`panasonic_errors`、5 路 `tempN_input/label` 与 thermal zone 对照、0444 权限及无写属性检查均无真机数据。
-  - 回滚（`real-load-rmmod.txt`、`real-load-git-check.txt`）：模块从未加载，无需 `rmmod`；确认 `/proc/modules` 无 `panasonic_ec`、`/sys/devices/panasonic_ec` 不存在、hwmon 列表恢复/保持基线、旧服务状态未变；`git -C /root/sv-next status --porcelain` 空；旧仓库 HEAD 仍为 `4b517f6f6940b42837d98bcc883149b852dac50e` 且 status 空。
+  - 回滚（`real-load-rmmod.txt`、`real-load-git-check.txt`）：模块从未加载，无需 `rmmod`；确认 `/proc/modules` 无 `panasonic_ec`、`/sys/devices/panasonic_ec` 不存在、hwmon 列表恢复/保持基线；旧栈仅只读记录快照，未执行任何启停/修改旧服务命令：两次只读 `systemctl list-units --all 'sv*'` 快照间旧栈自身状态存在自然变化（`sv-sentinel.service` activating→inactive dead、`sv-sentinel.timer` active running→active waiting，非本轮操作；`sv.service`/`sv-hw.service` 等一直运行）；未安装规则/未改系统配置；`git -C /root/sv-next status --porcelain` 空；旧仓库 HEAD 仍为 `4b517f6f6940b42837d98bcc883149b852dac50e` 且 status 空。
   - 零写审计：本轮仅预检只读命令与尝试加载；未写 EC、未调用/读写 `/proc/acpi/call`、未执行非授权 AML 方法；无可用 EC 写 tracepoint 记录（依赖离线静态审计与操作记录）。
 - **离线产物**：`docs/abi.md`（M1 只读接口冻结 + M2+ 预留说明）；`systemd/70-panasonic-ec.rules`；`kernel/panasonic-ec/{Makefile,panasonic-ec.c,panasonic-ec-core.h,.gitignore,README.md}`；`tests/m1/{test_panasonic_ec_core.c,check_static.py}`；`scripts/m1-offline-check.sh`。
 - **实际检查命令/结果（M1-2）**：
@@ -94,7 +94,7 @@ exit=0
   - 环境（只读）：kernel `7.0.0-48-generic`，headers `/lib/modules/7.0.0-48-generic/build -> /usr/src/linux-headers-7.0.0-48-generic` 存在；`CONFIG_ACPI=y`/`CONFIG_DMI=y`/`CONFIG_HWMON=y`；`CONFIG_KUNIT` unset；`CONFIG_MODULE_SIG_FORCE` unset；`gcc 15.2.0`、`make 4.4.1`、`modinfo` kmod 34.2、`udevadm 259`、`python3 3.14.4`；`sv` 用户存在、组 `sv` 当前不存在（M4 建组；M1 验收可按 root 读）。
 - **未执行/未通过（后续）**：真机模块加载（`insmod` 失败 `EINVAL`）、`/sys` 实际枚举、ACPI/EC 读取、hwmon/vendor 只读属性实测、与现有只读工具温度对照、真机零 EC 写入审计、`rmmod` 干净性均未完成，M1 真机验收未通过。失败根因待查（本轮未重试/未绕过）；M1 写路径不存在（未创建任何写 EC 代码路径）。
 - **输入已落盘**：临界保护阈值（skin≥43/VR≥52/die≥90 连续 3 次 1 s；die 缺失降级 EC skin+VR 并报告）；DMI 白名单 `CFSV1*` fail-closed；`docs/abi.md` 与 udev 规则已冻结。
-- **证据**：`ec/evidence/m1/{env.txt,build.log,modinfo.txt,selftest.txt,static-checks.txt,udev-verify.txt,offline-check.log,sha256sum.txt,git-check.txt,ec88-aml-check.txt,decision-checks.txt,m1-3-check.txt,m1-4-check.txt,real-load-precheck.txt,real-load-insmod.txt,real-load-attrs.txt,real-load-temp-compare.txt,real-load-rmmod.txt,real-load-git-check.txt,real-load-offline-check.txt,real-load-sha256sum.txt}`。
+- **证据**：`ec/evidence/m1/{env.txt,build.log,modinfo.txt,selftest.txt,static-checks.txt,udev-verify.txt,offline-check.log,sha256sum.txt,git-check.txt,ec88-aml-check.txt,decision-checks.txt,m1-3-check.txt,m1-4-check.txt,real-load-precheck.txt,real-load-insmod.txt,real-load-attrs.txt,real-load-temp-compare.txt,real-load-rmmod.txt,real-load-git-check.txt,real-load-offline-check.txt,real-load-commit-check.txt,real-load-sha256sum.txt}`。
 
 ### M2 — 受控写入模块（未执行）
 - 实现归属状态机、曲线切换（cool/quiet）、`_FSL` 覆盖（1–100%）、`[3,20]` W 自定义 PL 写入与钳位、全部顺序规则与重派生重发；保留旧栈可回滚。
@@ -149,6 +149,7 @@ exit=0
 - `/root/sv-next/ec/evidence/m1/real-load-rmmod.txt`
 - `/root/sv-next/ec/evidence/m1/real-load-git-check.txt`
 - `/root/sv-next/ec/evidence/m1/real-load-offline-check.txt`
+- `/root/sv-next/ec/evidence/m1/real-load-commit-check.txt`
 - `/root/sv-next/ec/evidence/m1/real-load-sha256sum.txt`
 
 （证据目录被 `.gitignore` 的 `ec/evidence/` 忽略，不进入 commit。）
