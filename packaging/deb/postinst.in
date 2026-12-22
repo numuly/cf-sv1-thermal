@@ -3,12 +3,33 @@ set -e
 fail() { echo "sv postinst: $*" >&2; exit 1; }
 case "$1" in
   configure)
-    for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm; do
+    for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo; do
       command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
     done
     kver="$(uname -r)"
-    mod="/lib/modules/$kver/extra/panasonic-ec.ko"
-    [ -f "$mod" ] || fail "module file missing: $mod (package installation incomplete)"
+    [ -d "/lib/modules/$kver/build" ] || fail "kernel headers/build tree missing: /lib/modules/$kver/build"
+    [ -f "/lib/modules/$kver/build/Makefile" ] || fail "kernel build Makefile missing: /lib/modules/$kver/build/Makefile"
+    [ -f /usr/src/panasonic-ec-0.1.0/dkms.conf ] || fail "DKMS source missing: /usr/src/panasonic-ec-0.1.0/dkms.conf"
+    if ! dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+      dkms add -m panasonic-ec -v 0.1.0 || fail "dkms add panasonic-ec/0.1.0 failed"
+    fi
+    st=""
+    if dkms status -m panasonic-ec -v 0.1.0 -k "$kver" >/dev/null 2>&1; then
+      st="$(dkms status -m panasonic-ec -v 0.1.0 -k "$kver")"
+    fi
+    if printf '%s\n' "$st" | grep -Fq ": installed"; then
+      :
+    elif printf '%s\n' "$st" | grep -Fq ": built"; then
+      dkms install -m panasonic-ec -v 0.1.0 -k "$kver" || fail "dkms install panasonic-ec/0.1.0 for $kver failed"
+    else
+      dkms build -m panasonic-ec -v 0.1.0 -k "$kver" || fail "dkms build panasonic-ec/0.1.0 for $kver failed"
+      dkms install -m panasonic-ec -v 0.1.0 -k "$kver" || fail "dkms install panasonic-ec/0.1.0 for $kver failed"
+    fi
+    dkms status -m panasonic-ec -v 0.1.0 -k "$kver" | grep -Fq ": installed" || fail "DKMS status does not show installed for panasonic-ec/0.1.0 on $kver"
+    modpath="$(modinfo -k "$kver" -F filename panasonic_ec)" || fail "modinfo failed for panasonic_ec on $kver"
+    if [ -z "$modpath" ] || [ ! -f "$modpath" ]; then fail "installed module file missing for $kver: $modpath"; fi
+    vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec)" || fail "modinfo vermagic failed for $kver"
+    case "$vermagic" in *"$kver"*) ;; *) fail "vermagic mismatch for $kver: $vermagic" ;; esac
     systemd-sysusers /usr/lib/sysusers.d/sv.conf || fail "systemd-sysusers failed"
     systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || fail "systemd-tmpfiles failed"
     depmod -a "$kver" || fail "depmod failed"

@@ -3,12 +3,8 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 VERSION=0.1.0
-KVER=${KVER:-$(uname -r)}
-OUT=${1:-"$ROOT/ec/evidence/m4/m4-5-sv_${VERSION}-1_amd64.deb"}
-if [ ! -f "$ROOT/kernel/panasonic-ec/panasonic-ec.ko" ]; then
-  echo "error: missing kernel/panasonic-ec/panasonic-ec.ko; run: bash scripts/m3-offline-check.sh" >&2
-  exit 1
-fi
+REVISION=2
+OUT=${1:-"$ROOT/ec/evidence/m6/m6b-sv_${VERSION}-${REVISION}_amd64.deb"}
 (
   cd "$ROOT/userspace"
   CARGO_NET_OFFLINE=true cargo build --offline --locked --release
@@ -17,7 +13,6 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 STAGE="$WORK/pkg"
 install -D -m 0755 "$ROOT/userspace/target/release/sv" "$STAGE/usr/bin/sv"
-install -D -m 0644 "$ROOT/kernel/panasonic-ec/panasonic-ec.ko" "$STAGE/lib/modules/$KVER/extra/panasonic-ec.ko"
 for f in Makefile panasonic-ec.c panasonic-ec-core.h; do
   install -D -m 0644 "$ROOT/kernel/panasonic-ec/$f" "$STAGE/usr/src/panasonic-ec-$VERSION/$f"
 done
@@ -32,6 +27,7 @@ install -D -m 0644 "$ROOT/packaging/README.md" "$STAGE/usr/share/doc/sv/README.m
 install -D -m 0644 "$ROOT/packaging/deb/control.in" "$STAGE/DEBIAN/control"
 install -D -m 0644 "$ROOT/packaging/deb/conffiles" "$STAGE/DEBIAN/conffiles"
 install -D -m 0755 "$ROOT/packaging/deb/postinst.in" "$STAGE/DEBIAN/postinst"
+install -D -m 0755 "$ROOT/packaging/deb/prerm.in" "$STAGE/DEBIAN/prerm"
 install -D -m 0755 "$ROOT/packaging/deb/postrm.in" "$STAGE/DEBIAN/postrm"
 mkdir -p "$(dirname "$OUT")"
 dpkg-deb --root-owner-group --build "$STAGE" "$OUT"

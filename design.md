@@ -109,7 +109,7 @@
 - **心跳**：daemon 正常运行时每秒写一次心跳；进入/保持 `MANAGED` 必须显式写入并开始心跳；退出、崩溃、重载超时都由内核看门狗兜底。
 - **CLI 最小面**：`status`、`tier`、`fan`（auto/quiet/cool/percent）、`pl`（auto/瓦数）、`turbo`（auto/on/off）、`firmware`（on/off，交还/收回）、`doctor`、`--dry-run`、`--json`。JSON 成功/失败形状沿用旧约定但版本化；不保留恒为 `null` 的遗留字段。
 - **系统接口**：温度/功率读数来自模块自己与标准 powercap RAPL；turbo 写 `intel_pstate/no_turbo`（udev 授权 `sv` 组）；EPP 与 `platform_profile` 不写，留给 PPD/内核。若检测到 PPD 活跃，只在 `status`/`doctor` 报告，不抢所有权。
-- **运行依赖**：仅 systemd。soak/bench/trace 脚本留作开发工具，不进安装包。
+- **运行依赖**：仅 systemd（运行时进程）。发行包安装依赖另有 `dkms`（用户 2026-12-23 明确要求，用于 out-of-tree 模块在安装与内核更新时的注册/构建/安装；非运行时进程依赖；Debian `Depends: systemd, dkms`）。soak/bench/trace 脚本留作开发工具，不进安装包。
 
 ## 4. 安全模型（失效即回到固件）
 

@@ -3,13 +3,16 @@ set -e
 fail() { echo "sv postrm: $*" >&2; exit 1; }
 case "$1" in
   remove|purge)
-    for tool in depmod systemctl udevadm getent; do
+    for tool in depmod systemctl udevadm getent dkms; do
       command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
     done
     if [ "$1" = "purge" ]; then
       for tool in userdel groupdel; do
         command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
       done
+    fi
+    if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+      dkms remove -m panasonic-ec -v 0.1.0 --all || fail "dkms remove panasonic-ec/0.1.0 failed"
     fi
     systemctl daemon-reload || fail "systemctl daemon-reload failed"
     udevadm control --reload-rules || fail "udevadm reload-rules failed"

@@ -2,13 +2,34 @@
 # Arch .INSTALL scriptlets for sv (static/ syntax checked only in offline gate).
 post_install() {
   set -e
-  for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm; do
+  for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo; do
     command -v "$tool" >/dev/null 2>&1 || { echo "sv post_install: required tool missing: $tool" >&2; exit 1; }
   done
-  local kver mod
+  local kver modpath vermagic st
   kver="$(uname -r)"
-  mod="/lib/modules/$kver/extra/panasonic-ec.ko"
-  [ -f "$mod" ] || { echo "sv post_install: module file missing: $mod" >&2; exit 1; }
+  [ -d "/lib/modules/$kver/build" ] || { echo "sv post_install: kernel headers/build tree missing: /lib/modules/$kver/build" >&2; exit 1; }
+  [ -f "/lib/modules/$kver/build/Makefile" ] || { echo "sv post_install: kernel build Makefile missing: /lib/modules/$kver/build/Makefile" >&2; exit 1; }
+  [ -f /usr/src/panasonic-ec-0.1.0/dkms.conf ] || { echo "sv post_install: DKMS source missing: /usr/src/panasonic-ec-0.1.0/dkms.conf" >&2; exit 1; }
+  if ! dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+    dkms add -m panasonic-ec -v 0.1.0 || { echo "sv post_install: dkms add failed" >&2; exit 1; }
+  fi
+  st=""
+  if dkms status -m panasonic-ec -v 0.1.0 -k "$kver" >/dev/null 2>&1; then
+    st="$(dkms status -m panasonic-ec -v 0.1.0 -k "$kver")"
+  fi
+  if printf '%s\n' "$st" | grep -Fq ': installed'; then
+    :
+  elif printf '%s\n' "$st" | grep -Fq ': built'; then
+    dkms install -m panasonic-ec -v 0.1.0 -k "$kver" || { echo "sv post_install: dkms install failed for $kver" >&2; exit 1; }
+  else
+    dkms build -m panasonic-ec -v 0.1.0 -k "$kver" || { echo "sv post_install: dkms build failed for $kver" >&2; exit 1; }
+    dkms install -m panasonic-ec -v 0.1.0 -k "$kver" || { echo "sv post_install: dkms install failed for $kver" >&2; exit 1; }
+  fi
+  dkms status -m panasonic-ec -v 0.1.0 -k "$kver" | grep -Fq ': installed' || { echo "sv post_install: DKMS status not installed for $kver" >&2; exit 1; }
+  modpath="$(modinfo -k "$kver" -F filename panasonic_ec)" || { echo "sv post_install: modinfo failed for $kver" >&2; exit 1; }
+  [ -n "$modpath" ] && [ -f "$modpath" ] || { echo "sv post_install: installed module file missing for $kver" >&2; exit 1; }
+  vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec)" || { echo "sv post_install: modinfo vermagic failed for $kver" >&2; exit 1; }
+  case "$vermagic" in *"$kver"*) ;; *) echo "sv post_install: vermagic mismatch for $kver" >&2; exit 1 ;; esac
   systemd-sysusers /usr/lib/sysusers.d/sv.conf || { echo "sv post_install: systemd-sysusers failed" >&2; exit 1; }
   systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || { echo "sv post_install: systemd-tmpfiles failed" >&2; exit 1; }
   depmod -a "$kver" || { echo "sv post_install: depmod failed" >&2; exit 1; }
@@ -20,9 +41,12 @@ post_upgrade() {
 }
 post_remove() {
   set -e
-  for tool in depmod systemctl udevadm getent userdel groupdel; do
+  for tool in depmod systemctl udevadm getent userdel groupdel dkms; do
     command -v "$tool" >/dev/null 2>&1 || { echo "sv post_remove: required tool missing: $tool" >&2; exit 1; }
   done
+  if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+    dkms remove -m panasonic-ec -v 0.1.0 --all || { echo "sv post_remove: dkms remove failed" >&2; exit 1; }
+  fi
   systemctl daemon-reload || { echo "sv post_remove: systemctl daemon-reload failed" >&2; exit 1; }
   udevadm control --reload-rules || { echo "sv post_remove: udevadm reload-rules failed" >&2; exit 1; }
   local kver

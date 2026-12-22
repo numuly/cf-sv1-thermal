@@ -195,7 +195,7 @@ if [ -n "$sys_udev_hits" ]; then
     fail "packaging contains a disallowed service/udev command"
   fi
 fi
-if grep -REn '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; then
+if grep -REn '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; then
   fail "packaging maintainer/scriptlet silently ignores failures (|| true / || :)"
 fi
 echo "  packaging static scan: no forbidden runtime/system-write tokens (maintenance reload/reload-rules text only); no silent || true/|| :"
@@ -234,10 +234,7 @@ grep -Fq "Creating group 'sv'" "$SYS_OUT" || fail "sysusers dry-run did not crea
 grep -Fq "Creating user 'sv'" "$SYS_OUT" || fail "sysusers dry-run did not create user sv"
 [ "$before_pw" = "$(sha256sum /etc/passwd | awk '{print $1}')" ] || fail "real /etc/passwd changed"
 [ "$before_gr" = "$(sha256sum /etc/group | awk '{print $1}')" ] || fail "real /etc/group changed"
-if grep -Eq '^sv:' /etc/passwd /etc/group 2>/dev/null; then
-  fail "real /etc/passwd or /etc/group contains sv"
-fi
-echo "systemd-sysusers dry-run OK (temporary root; real /etc unchanged, no sv account)"
+echo "systemd-sysusers dry-run OK (temporary root; real /etc/passwd|group hashes unchanged; preexisting sv account from deployed stack is not modified)"
 TMP_ROOT="$TMP/tmpfiles-root"
 mkdir -p "$TMP_ROOT/usr/lib/tmpfiles.d"
 install -m 0644 "$ROOT/systemd/sv.tmpfiles.conf" "$TMP_ROOT/usr/lib/tmpfiles.d/sv.conf"
@@ -254,7 +251,7 @@ echo "NOTE: systemd-analyze security not executed (requires running/system state
 
 echo "== 6. packaging syntax and offline .deb =="
 bash -n "$ROOT/packaging/deb/build-deb.sh" "$ROOT/packaging/arch/PKGBUILD" "$ROOT/packaging/arch/sv.install"
-sh -n "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/postrm.in"
+sh -n "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in"
 echo "packaging syntax checks OK (bash -n / sh -n)"
 for tool in rpmbuild makepkg; do
   if command -v "$tool" >/dev/null 2>&1; then
@@ -263,17 +260,18 @@ for tool in rpmbuild makepkg; do
     echo "  $tool missing: recorded, static checks only, no build claimed"
   fi
 done
-DEB="$TMP/m4-sv_0.1.0-1_amd64.deb"
+DEB="$TMP/m4-sv_0.1.0-2_amd64.deb"
 bash "$ROOT/packaging/deb/build-deb.sh" "$DEB"
 [ -f "$DEB" ] || fail ".deb output missing: $DEB"
+deb_version="$(dpkg-deb -f "$DEB" Version)"
+[ "$deb_version" = "0.1.0-2" ] || fail "unexpected .deb Version: $deb_version"
+echo "deb Version: $deb_version"
 deps="$(dpkg-deb -f "$DEB" Depends)"
-[ "$deps" = "systemd" ] || fail "unexpected .deb Depends: $deps"
+[ "$deps" = "systemd, dkms" ] || fail "unexpected .deb Depends: $deps"
 echo "deb Depends: $deps"
 deb_list="$(dpkg-deb -c "$DEB")"
-kver="$(uname -r)"
 for path in \
   "./usr/bin/sv" \
-  "./lib/modules/$kver/extra/panasonic-ec.ko" \
   "./usr/src/panasonic-ec-0.1.0/Makefile" \
   "./usr/src/panasonic-ec-0.1.0/panasonic-ec.c" \
   "./usr/src/panasonic-ec-0.1.0/panasonic-ec-core.h" \
@@ -287,26 +285,48 @@ for path in \
   "./usr/share/doc/sv/README.md"; do
   printf '%s\n' "$deb_list" | grep -Fq "$path" || fail "deb missing payload file: $path"
 done
+if printf '%s\n' "$deb_list" | grep -Eq '\./lib/modules|extra/panasonic-ec\.ko|\.ko($|\.zst)'; then
+  fail "deb contains a static kernel module payload (must ship DKMS source only)"
+fi
+payload_count="$(printf '%s\n' "$deb_list" | grep -c '^-' || true)"
+[ "$payload_count" -eq 12 ] || fail "unexpected deb payload file count: $payload_count (expected 12)"
 if printf '%s\n' "$deb_list" | awk '{print $NF}' | grep -E '^\./(scripts|tests|evidence|target|\.git)(/|$)|\.(py|sh)$'; then
   fail "deb contains forbidden payload path"
 fi
-echo "deb payload manifest: all expected files present; no scripts/tests/evidence/target/.git"
+echo "deb payload manifest: 12 files, no static module, DKMS source present; no scripts/tests/evidence/target/.git"
 DEB_ROOT="$TMP/deb-root"
-mkdir -p "$DEB_ROOT"
+DEB_CTRL="$TMP/deb-ctrl"
+mkdir -p "$DEB_ROOT" "$DEB_CTRL"
 dpkg-deb -x "$DEB" "$DEB_ROOT"
+dpkg-deb -e "$DEB" "$DEB_CTRL"
 [ -x "$DEB_ROOT/usr/bin/sv" ] || fail "deb /usr/bin/sv not executable"
 [ "$(stat -c '%a' "$DEB_ROOT/usr/bin/sv")" = "755" ] || fail "deb /usr/bin/sv mode not 755"
 [ "$(stat -c '%a' "$DEB_ROOT/etc/sv/config.toml")" = "644" ] || fail "deb config mode not 644"
-module_path="$DEB_ROOT/lib/modules/$kver/extra/panasonic-ec.ko"
-deb_mod_sha="$(sha256sum "$module_path" | awk '{print $1}')"
-built_mod_sha="$(sha256sum "$ROOT/kernel/panasonic-ec/panasonic-ec.ko" | awk '{print $1}')"
-[ "$deb_mod_sha" = "$built_mod_sha" ] || fail "deb module sha mismatch: deb=$deb_mod_sha built=$built_mod_sha"
+for f in Makefile panasonic-ec.c panasonic-ec-core.h; do
+  cmp -s "$DEB_ROOT/usr/src/panasonic-ec-0.1.0/$f" "$ROOT/kernel/panasonic-ec/$f" || fail "deb DKMS source differs from repo: $f"
+done
+cmp -s "$DEB_ROOT/usr/src/panasonic-ec-0.1.0/dkms.conf" "$ROOT/packaging/dkms/dkms.conf" || fail "deb dkms.conf differs from repo"
+echo "deb DKMS source/dkms.conf matches repo"
+for script in postinst prerm postrm; do
+  [ -f "$DEB_CTRL/$script" ] || fail "deb control script missing: $script"
+  [ -x "$DEB_CTRL/$script" ] || fail "deb control script not executable: $script"
+  sh -n "$DEB_CTRL/$script" || fail "deb control script syntax error: $script"
+done
+grep -Fq 'dkms add -m panasonic-ec -v 0.1.0' "$DEB_CTRL/postinst" || fail "postinst missing DKMS registration"
+grep -Fq 'dkms build -m panasonic-ec -v 0.1.0' "$DEB_CTRL/postinst" || fail "postinst missing DKMS build"
+grep -Fq 'dkms install -m panasonic-ec -v 0.1.0' "$DEB_CTRL/postinst" || fail "postinst missing DKMS install"
+grep -Fq 'dkms remove -m panasonic-ec -v 0.1.0 --all' "$DEB_CTRL/prerm" || fail "prerm missing DKMS removal"
+grep -Fq 'dkms remove -m panasonic-ec -v 0.1.0 --all' "$DEB_CTRL/postrm" || fail "postrm missing DKMS fallback removal"
+if grep -REn 'insmod|modprobe|rmmod|acpi_call|/proc/acpi/call' "$DEB_CTRL" "$DEB_ROOT/usr/src" "$DEB_ROOT/usr/lib" "$DEB_ROOT/usr/bin" "$DEB_ROOT/etc" 2>/dev/null; then
+  fail "deb payload/control contains forbidden module-load/ACPI token"
+fi
+echo "deb control scripts: postinst/prerm/postrm executable, sh -n OK, DKMS registration/build/install/remove present"
 execs="$(find "$DEB_ROOT" -type f -perm /111)"
 [ "$execs" = "$DEB_ROOT/usr/bin/sv" ] || fail "deb contains unexpected executable files: $execs"
 if find "$DEB_ROOT" -type f \( -name '*.py' -o -name '*.sh' \) | grep -q .; then
   fail "deb contains Python/Bash runtime files"
 fi
-echo "deb payload modes/module sha/no runtime OK"
+echo "deb payload modes/no runtime OK"
 echo "deb sha256: $(sha256sum "$DEB" | awk '{print $1}')"
 
 echo "M4 OFFLINE CHECK: OK"

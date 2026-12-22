@@ -55,18 +55,85 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   The new `sv` stack is currently enabled/active, managed with clean
   errors/doctor healthy; the old stack remains uninstalled and was not
   restored. **M2/M3 are still not marked completely passed** (M3 G items and
-  M2 carry-over remain open).
+  M2 carry-over remain open). The cold-boot/reboot udev/`no_turbo` timing
+  waiver was later closed by M6D (real 56 cold boot); the other waivers above
+  remain retained.
 - **M5**: document/report closeout completed — added `docs/upstream.md`
   (upstream kernel patch-channel organization; not submitted upstream, no
   upstream account/email flow executed) and `docs/test-report.md`
-  (2026-12-23 real-machine test report; M1–M4 based on existing evidence);
-  optional `sv-tray` decided **deferred/not implemented** (optional/non-core;
-  avoids new GUI/system dependencies and maintenance/security surface).
-  **Pending final verifier quick re-review**; no code/system changes.
+  (2026-12-23 real-machine test report; M1–M4 based on existing evidence,
+  later updated with M6 closeout); optional `sv-tray` decided
+  **deferred/not implemented** (optional/non-core; avoids new GUI/system
+  dependencies and maintenance/security surface). M5 has no pending verifier;
+  no code/system changes.
+- **M6 (final real-machine closeout + DKMS 0.1.0-2 packaging)**:
+  - **M6-1 PASS**: removed only `/etc/modules-load.d/acpi_call.conf` (backup in
+    evidence, sha `8ac9c63a...`); `acpi-call-dkms` was autoremoved by the user
+    and not reinstalled; 56 cold boot confirmed `acpi_call` not loaded,
+    `/sys/module/acpi_call` and `/proc/acpi/call` absent.
+  - **M6B PASS (independent verifier)**: `sv 0.1.0-2` (`Depends: systemd,
+    dkms`), DKMS-only packaging (no static `.ko`), postinst registers/builds/
+    installs `panasonic-ec/0.1.0` for the running kernel, added
+    `prerm`/`postrm` cleanup, upgrade removes old `extra` module; modules at
+    `/lib/modules/7.0.0-{48,56}-generic/updates/dkms/panasonic-ec.ko.zst`
+    (48 sha `5f5ba5d1...`, 56 sha `64cbf0d6...`/decompressed `21fc3a62...`);
+    new deb `m6b-sv_0.1.0-2_amd64.deb` sha
+    `d4cb6b980af7763a7363fd19dac5a3deab503502e2ea262018f4a66b53f170b9` was
+    installed/upgraded/idempotently verified; `bash
+    scripts/m4-offline-check.sh` (run at M6B on kernel 48) exited 0 `M4
+    OFFLINE CHECK: OK`; RPM/Arch remain static-only (Arch/RPM DKMS removal
+    ordering recorded as a known static limitation).
+  - **M6C/M6D PASS (independent verifier)**: delayed reboot scheduled with
+    `shutdown -r +3` after read-only precheck (boot_id unchanged until check);
+    real cold boot entered `7.0.0-56-generic`, new boot_id
+    `a75266d8-4ebb-4ab9-8afd-14ffe256279d`; `systemd-modules-load` inserted
+    `panasonic_ec` at 07:22:50 before `sv.service` started at 07:22:52;
+    MainPID 848 `sv:sv` (UID/GID 974) no CAP, NRestarts=0, managed/heartbeat1/
+    errors clean/die_source=ok/last_reason=none, doctor healthy; hwmon6 write
+    attrs and `no_turbo` `0664 root:sv`, read `0444 root:sv`, sv-group write
+    test rc 0; initial battery policy power-saver/10 W/no_turbo=1/quiet, then
+    AC re-plugged -> balanced/17 W/no_turbo=0/on_battery=false; 48 kernel/
+    headers kept installed as Advanced fallback; **cold boot/reboot
+    udev/`no_turbo` timing waiver closed**. Observations: Secure Boot
+    disabled/Setup Mode and local MOK key not enrolled -> module taints/
+    `module verification failed` log (signed by mint key but not trusted);
+    early `die_source` warning recovered to ok; early `systemd-modules-load`
+    journal records lack `_SYSTEMD_UNIT`; unrelated `ucsi_acpi PPM init
+    failed`; `/usr/bin/svlc` is a vlc-plugin-skins2 file (not old-stack
+    residue).
+  - **M6-3 NOT MET (waiver retained)**: 8-core full-load soak hit the VR
+    hard stop line (51.25 degC >= 51 degC) at elapsed 185.3 s and the monitor
+    safely stopped the load cgroup; did not reach 30-60 min/>=340 samples
+    (51 samples/250 s total incl. cool-down). Observed tier balanced->
+    performance @10 s, PL 17->20 W @10 s, PL 20->19 W @180 s; after stop
+    performance->balanced/PL 19->17 W; curve/no_turbo not switched (below
+    switch lines); errors stayed clean, no new journal/kernel errors/trips;
+    final managed/balanced/quiet/17 W/no_turbo=0/doctor healthy. Not a code
+    defect; no threshold change/forcing.
+  - **M6-4 PARTIAL (waiver retained)**: real s2idle suspend/resume occurred
+    (`PM: suspend entry` 06:32:42 -> `PM: suspend exit` 06:38:35); post-wake
+    held FIRMWARE (ownership=firmware/heartbeat=0/pwm1_enable=3/curve=cool,
+    errors 0/0/0/0/die_source=ok/last_reason=resume, no auto-managed), and
+    explicit `systemctl reload sv` (SIGHUP, not restart) restored managed/
+    heartbeat=1/errors clean/doctor healthy stably (same PID 440540). RTC
+    controllable auto-wake was **not verified** (alarm +45 s read back valid,
+    but suspend returned immediately/same-second alarm clear, actual sleep
+    ~353 s, wake source unclear); state frozen snapshot `last_reason=suspend`
+    vs sysfs `resume` and AC/online 1->0 change recorded (orchestrator did not
+    change power state; later AC re-plug returned to balanced/17 W).
+  - Current live (2026-12-23, read-only): `/root/sv-next` runs `sv 0.1.0-2` on
+    `7.0.0-56-generic`, boot_id `a75266d8-...`, PID 848 `sv:sv` no CAP,
+    DKMS 48/56 installed, managed/heartbeat1/errors clean/doctor healthy,
+    AC online balanced/17 W/no_turbo=0; old stack remains uninstalled/backup
+    untouched/not restored; `acpi_call`/`/proc/acpi/call` absent.
+  - **Not all milestones M0–M6 are claimed fully passed**: M6-3/M6-4 waivers
+    and M2/M3/M4 retained carry-over (except the closed cold-boot timing
+    waiver) remain; M5 docs completed (no pending verifier), `sv-tray`
+    deferred/not implemented, no upstream patch/email submitted.
 
-M4 is closed as passed with the explicit waivers/carry-over listed above; do
-not claim those waivers passed or M2/M3 complete before the outstanding
-verifier/real-machine items in `docs/gates.md` are closed. The old `sv` stack
+M4 is closed as passed with the explicit waivers/carry-over listed above (the
+cold-boot timing waiver is now closed by M6D; the rest remain); do not claim
+the retained waivers passed, all M0–M6 fully passed, or M2/M3 complete. The old `sv` stack
 remains uninstalled and its backup is kept untouched; it is not restored by
 these rounds.
 
@@ -103,7 +170,8 @@ environment; RPM/Arch files are syntax/static checked only.
   verification checklist (§9.2).
 - `docs/abi.md` — frozen kernel module sysfs ABI and M4 consumer mapping.
 - `docs/gates.md` — milestone acceptance records, evidence index, M4 final
-  PASS closure with retained waivers/carry-over, and M5 closeout status.
+  PASS closure with retained waivers/carry-over, M5 closeout, and M6 final
+  closeout (M6-1/M6B/M6C/M6D PASS, M6-3 NOT MET, M6-4 PARTIAL).
 - `docs/daemon.md` — configuration schema, daemon lifecycle/policy, state JSON
   and safety boundaries.
 - `docs/cli.md` — CLI commands, exit codes, JSON shapes, dry-run and config
@@ -111,8 +179,9 @@ environment; RPM/Arch files are syntax/static checked only.
 - `docs/authorization.md` — long-term authorization and safety boundaries.
 - `docs/upstream.md` — M5 upstream kernel patch-channel organization, path
   options, submission checklist, known gaps (not submitted upstream).
-- `docs/test-report.md` — M5 2026-12-23 real-machine test report (M1–M4
-  summaries, evidence index and retained waivers/carry-over).
+- `docs/test-report.md` — 2026-12-23 real-machine test report (M1–M4
+  historical summaries plus M6 real-machine/cold-boot/DKMS results, evidence
+  index and retained waivers/carry-over).
 - `packaging/README.md` — package contents, DKMS/MOK notes, deployment plan and
   `no_turbo` permission-rule risk.
 
@@ -134,7 +203,9 @@ environment; RPM/Arch files are syntax/static checked only.
 - No direct EC/ACPI/AML access from userspace; no `/proc/acpi/call`; no EPP or
   platform-profile management; PPD is detection/report only; PL never 0/0xFF;
   no Python/Bash runtime dependency.
-- `no_turbo` permission-only udev rule timing remains unverified across cold
-  boot/reboot (M4 real reload/module-reload deployment checked `stat`/`getfacl`
-  + sv-group write access and passed); M4 passed with the explicit waivers
-  listed above, and M3/M2 carry-over items remain open.
+- `no_turbo` permission-only udev rule was verified in M4 reload/module-reload
+  deployment and on M6D real `7.0.0-56-generic` cold boot (`0664 root:sv`,
+  sv-group write access passed); the M4 cold-boot timing waiver is closed.
+  M6-3 long full-load soak (VR stop line at 185.3 s) and M6-4 RTC controllable
+  auto-wake remain retained waivers; M4 other waivers and M3/M2 carry-over
+  items remain open. Not all M0–M6 milestones are claimed full pass.

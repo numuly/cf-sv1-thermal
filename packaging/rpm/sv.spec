@@ -10,6 +10,7 @@ Summary:        Panasonic CF-SV1 thermal and power governor
 License:        GPL-2.0-only
 BuildArch:      x86_64
 Requires:       systemd
+Requires:       dkms
 
 %description
 Non-privileged userspace daemon and CLI for Panasonic CF-SV1 thermal and
@@ -17,7 +18,6 @@ power control, with an out-of-tree kernel module and systemd/udev rules.
 
 %install
 install -D -m 0755 %{_sourcedir}/sv %{buildroot}%{_bindir}/sv
-install -D -m 0644 %{_sourcedir}/panasonic-ec.ko %{buildroot}/lib/modules/%{kver}/extra/panasonic-ec.ko
 install -D -m 0644 %{_sourcedir}/Makefile %{buildroot}/usr/src/panasonic-ec-0.1.0/Makefile
 install -D -m 0644 %{_sourcedir}/panasonic-ec.c %{buildroot}/usr/src/panasonic-ec-0.1.0/panasonic-ec.c
 install -D -m 0644 %{_sourcedir}/panasonic-ec-core.h %{buildroot}/usr/src/panasonic-ec-0.1.0/panasonic-ec-core.h
@@ -33,7 +33,6 @@ install -D -m 0644 %{_sourcedir}/README.md %{buildroot}/usr/share/doc/sv/README.
 %files
 %defattr(-,root,root,-)
 %attr(0755,root,root) %{_bindir}/sv
-%attr(0644,root,root) /lib/modules/%{kver}/extra/panasonic-ec.ko
 %attr(0644,root,root) /usr/src/panasonic-ec-0.1.0/Makefile
 %attr(0644,root,root) /usr/src/panasonic-ec-0.1.0/panasonic-ec.c
 %attr(0644,root,root) /usr/src/panasonic-ec-0.1.0/panasonic-ec-core.h
@@ -48,11 +47,33 @@ install -D -m 0644 %{_sourcedir}/README.md %{buildroot}/usr/share/doc/sv/README.
 
 %post -p /bin/sh
 set -e
-for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm; do
+for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo; do
     command -v "$tool" >/dev/null 2>&1 || { echo "sv post: required tool missing: $tool" >&2; exit 1; }
 done
 kver="$(uname -r)"
-[ -f "/lib/modules/$kver/extra/panasonic-ec.ko" ] || { echo "sv post: module file missing for $kver" >&2; exit 1; }
+[ -d "/lib/modules/$kver/build" ] || { echo "sv post: kernel headers/build tree missing: /lib/modules/$kver/build" >&2; exit 1; }
+[ -f "/lib/modules/$kver/build/Makefile" ] || { echo "sv post: kernel build Makefile missing: /lib/modules/$kver/build/Makefile" >&2; exit 1; }
+[ -f /usr/src/panasonic-ec-0.1.0/dkms.conf ] || { echo "sv post: DKMS source missing: /usr/src/panasonic-ec-0.1.0/dkms.conf" >&2; exit 1; }
+if ! dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+    dkms add -m panasonic-ec -v 0.1.0 || { echo "sv post: dkms add failed" >&2; exit 1; }
+fi
+st=""
+if dkms status -m panasonic-ec -v 0.1.0 -k "$kver" >/dev/null 2>&1; then
+    st="$(dkms status -m panasonic-ec -v 0.1.0 -k "$kver")"
+fi
+if printf '%s\n' "$st" | grep -Fq ": installed"; then
+    :
+elif printf '%s\n' "$st" | grep -Fq ": built"; then
+    dkms install -m panasonic-ec -v 0.1.0 -k "$kver" || { echo "sv post: dkms install failed for $kver" >&2; exit 1; }
+else
+    dkms build -m panasonic-ec -v 0.1.0 -k "$kver" || { echo "sv post: dkms build failed for $kver" >&2; exit 1; }
+    dkms install -m panasonic-ec -v 0.1.0 -k "$kver" || { echo "sv post: dkms install failed for $kver" >&2; exit 1; }
+fi
+dkms status -m panasonic-ec -v 0.1.0 -k "$kver" | grep -Fq ": installed" || { echo "sv post: DKMS status not installed for $kver" >&2; exit 1; }
+modpath="$(modinfo -k "$kver" -F filename panasonic_ec)" || { echo "sv post: modinfo failed for $kver" >&2; exit 1; }
+[ -n "$modpath" ] && [ -f "$modpath" ] || { echo "sv post: installed module file missing for $kver" >&2; exit 1; }
+vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec)" || { echo "sv post: modinfo vermagic failed for $kver" >&2; exit 1; }
+case "$vermagic" in *"$kver"*) ;; *) echo "sv post: vermagic mismatch for $kver" >&2; exit 1 ;; esac
 systemd-sysusers /usr/lib/sysusers.d/sv.conf || { echo "sv post: systemd-sysusers failed" >&2; exit 1; }
 systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || { echo "sv post: systemd-tmpfiles failed" >&2; exit 1; }
 depmod -a "$kver" || { echo "sv post: depmod failed" >&2; exit 1; }
@@ -62,13 +83,16 @@ exit 0
 
 %postun -p /bin/sh
 set -e
-for tool in depmod systemctl udevadm getent; do
+for tool in depmod systemctl udevadm getent dkms; do
     command -v "$tool" >/dev/null 2>&1 || { echo "sv postun: required tool missing: $tool" >&2; exit 1; }
 done
 if [ "${1:-0}" -eq 0 ]; then
     for tool in userdel groupdel; do
         command -v "$tool" >/dev/null 2>&1 || { echo "sv postun: required tool missing: $tool" >&2; exit 1; }
     done
+    if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+        dkms remove -m panasonic-ec -v 0.1.0 --all || { echo "sv postun: dkms remove failed" >&2; exit 1; }
+    fi
 fi
 systemctl daemon-reload || { echo "sv postun: systemctl daemon-reload failed" >&2; exit 1; }
 udevadm control --reload-rules || { echo "sv postun: udevadm reload-rules failed" >&2; exit 1; }

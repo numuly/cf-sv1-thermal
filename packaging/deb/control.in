@@ -1,8 +1,8 @@
 Package: sv
-Version: 0.1.0-1
+Version: 0.1.0-2
 Architecture: amd64
 Maintainer: sv-next maintainers <sv-next@localhost>
-Depends: systemd
+Depends: systemd, dkms
 Section: admin
 Priority: optional
 Description: Panasonic CF-SV1 thermal and power governor

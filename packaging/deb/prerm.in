@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+fail() { echo "sv prerm: $*" >&2; exit 1; }
+case "$1" in
+  remove|deconfigure)
+    command -v dkms >/dev/null 2>&1 || fail "required tool missing: dkms"
+    if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+      dkms remove -m panasonic-ec -v 0.1.0 --all || fail "dkms remove panasonic-ec/0.1.0 failed"
+    fi
+    ;;
+esac
+exit 0

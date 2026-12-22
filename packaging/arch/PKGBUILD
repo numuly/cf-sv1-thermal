@@ -7,7 +7,7 @@ pkgrel=1
 pkgdesc="Panasonic CF-SV1 thermal and power governor"
 arch=('x86_64')
 license=('GPL-2.0-only')
-depends=('systemd')
+depends=('systemd' 'dkms')
 backup=('/etc/sv/config.toml')
 install='sv.install'
 source=()
@@ -15,7 +15,6 @@ sha256sums=()
 
 package() {
   install -Dm0755 "$srcdir/sv" "$pkgdir/usr/bin/sv"
-  install -Dm0644 "$srcdir/panasonic-ec.ko" "$pkgdir/lib/modules/$(uname -r)/extra/panasonic-ec.ko"
   install -Dm0644 "$srcdir/Makefile" "$pkgdir/usr/src/panasonic-ec-0.1.0/Makefile"
   install -Dm0644 "$srcdir/panasonic-ec.c" "$pkgdir/usr/src/panasonic-ec-0.1.0/panasonic-ec.c"
   install -Dm0644 "$srcdir/panasonic-ec-core.h" "$pkgdir/usr/src/panasonic-ec-0.1.0/panasonic-ec-core.h"
