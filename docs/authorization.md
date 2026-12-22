@@ -33,7 +33,7 @@
 - 仅当出现以下情形时才停止并向用户发问：用户明确要求裁决；出现超出长期授权范围的不可逆/破坏性风险；或用户明确撤销/收窄授权。
 - 其余里程碑推进、真机写 EC/加载写路径模块/旧栈停用或改动/部署回滚，在契约写明授权来源（引用本文件）、旧栈停用步骤、回滚步骤、逐项测试与证据路径后直接执行，不再逐项/逐轮向用户请示；L2 独立 verifier 复核仍为前置门禁（见下）。
 
-## 5. 当前状态（M2 历史快照 + M3-3 更新）
+## 5. 当前状态（M2 历史快照 + M3-4B 更新）
 
 - **历史快照（2026-12-22 早期，离线/文档阶段；后由 M2-4A 实测与 M2-4C 文档更新）**：
   - M2 真机写 EC **已由用户预先授权**（原话“我先允许了真机写 ec”；另见“以后不要问我，默认都是给你全权执行”“把能改的规则都改改顺，以后不要来一直问我了。”）。
@@ -47,6 +47,7 @@
   - M2 完整门禁仍未全关：`design.md §6 M2` 旧栈恢复演练未执行（按 M2 契约默认不恢复旧栈）；suspend/resume 归 M3/未执行；其余 M2 硬件验证项保持未验证；不标 M2 全量通过/全部完成；当时 M3–M5 未执行（当前 M3 见下；M4–M5 未执行）。
   - 上述执行不改变 §1–4 的授权范围、原话与技术安全边界。
 - **M3 当前状态（M3-3 更新）**：
-  - M3 离线实现/自检已获独立 verifier PASS（接受 `81ec1d7`；证据 `ec/evidence/m3/m3-offline-*.txt`）；M3-3 真机前文档/方案澄清完成；M3 真机低风险子集尚未执行（随后 M3-4 按 `docs/gates.md` M3 方案执行），M3 真机演练未执行，不标 M3 完整通过/完成。
+  - M3 离线实现/自检已获独立 verifier PASS（接受 `81ec1d7`；证据 `ec/evidence/m3/m3-offline-*.txt`）；M3-3 真机前文档/方案澄清已提交（`046c15b`）；M3-4A 真机低风险子集 A/B/C/E/F 已按本授权执行并通过（G 项 SKIPPED；证据 `ec/evidence/m3/real-*.txt`）；M3 真机演练未执行完整全量，不标 M3 完整通过/完成；M4–M5 未执行。
+  - M3-4A 低风险子集结果（2026-12-23，详见 `docs/gates.md` M3）：A 默认加载/零写通过（HWMON=hwmon8、firmware/mode3/cool/hb0/errors 两次 0/0，未执行 sysfs 写；rmmod exit0 无残留）；B 参数/心跳边界通过（合法 5/30 加载/回读、非法 4/31/0/-1 加载 exit1 无模块/sysfs/EC 读写；非 MANAGED 普通 heartbeat 写 exit1 状态不变；managed takeover/heartbeat/有效 handback firmware 均 exit0 且读回一致）；C 心跳保持 8 次成功、停止 sleep 8 后 watchdog 交还通过（firmware/mode3/cool/hb0/watchdog_timeouts=1/thermal_trips=0/acpi_errors=0/invalid_temp=0/die_source=ok/last_reason=watchdog，+1s 稳定）；E 临界低风险观察通过（die_source=ok/thermal_trips=0/acpi=0/invalid=0/last_reason=none，未加热/未改阈值/无 false trip）；F 默认 5 次加载卸载通过 + 1 次 MANAGED rmmod 交还 exit0 无残留（卸载后无法读回 handback 结果，以 rmmod exit0/无残留/无 dmesg 异常为证，exit handback 为 best-effort 写 EC）。G 跳过项在 M3-4A 中 `SKIPPED`：suspend/resume（mem_sleep=[s2idle]、无本地控制台/未验证可靠 RTC 唤醒，禁止经 SSH 强行 echo mem）、真机 AML 失败注入（无安全非后门注入器，host mock 覆盖）、真实超温（不人为加热/改阈值/越安全线，host/static 覆盖）、reboot/shutdown notifier（未触发未验证）；最终无模块/无 sysfs、hwmon 恢复 8 项、旧 `sv` 无包/无 unit、旧仓库未变、无 rollback、模块 sha256 不变；历史证据未改。
   - M3-3 澄清已写入 `docs/abi.md`/`docs/gates.md`/`docs/contract.md §9.2`/`kernel/panasonic-ec/README.md`：默认加载本身零 EC 写；`panasonic_ownership=firmware`、`pwm1_enable=3` 是有效交还写命令（会写 EC）；`managed` takeover 也写 EC；thermal 触发即使当前 `FIRMWARE` 也可 best-effort handback 写 EC；thermal work 每秒执行 `EC50` 读（非写）；未 `MANAGED` 拒绝写仅指普通控制写，零写验证不得执行交还写入。M3-2 init 仅通过 `thermal_zone_get_zone_by_name("x86_pkg_temp"/"TCPU")` 检查 die zone 存在性，不读温度/不调用 `thermal_zone_get_temp`/不评估 ACPI；已知 `tests/m3/check_static.py` 空检查/弱检查本轮不修改（保持已验证模块/测试哈希），留后续清理轮。
   - M3 真机跳过项/残余风险：真实超温不人为加热（host/static 覆盖阈值/连续 3 次/边界/降级；真机仅低风险验证 `die_source` 与 `thermal_trips=0`/无 false trip）；真机 AML 失败注入无安全非后门注入器 → 本轮 `SKIPPED` 并记录（host mock 覆盖，不得新增放宽/调试参数）；reboot/shutdown notifier 真机不触发 → 记录未验证；suspend/resume 本轮 `SKIPPED`（当前 `/sys/power/mem_sleep=[s2idle]`，只走 s2idle、不用 S4/deep；本轮无本地控制台且未验证可靠 RTC 唤醒保障，禁止经 SSH/无恢复保障强行 `echo mem`，保留未验证）；M2 carry-over 未验证项保留；M4–M5 未执行。

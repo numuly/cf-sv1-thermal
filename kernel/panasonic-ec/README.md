@@ -4,7 +4,7 @@
 
 - M1 真机只读验收已完成（`docs/gates.md` M1-8）。
 - M2 历史：M2-1/M2-2/M2-3 verifier 快速 PASS；M2-4A 真机写 EC 步骤 0–6 通过；M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2 完整门禁仍未全关（旧栈恢复演练未执行、suspend/resume 归 M3；观察项见 `docs/gates.md` M2-4A–C），不标 M2 全量通过。
-- **M3 离线实现/自检已获独立 verifier PASS（接受 `81ec1d7`）；M3-3 真机前文档/方案澄清完成；M3 真机低风险子集尚未执行（随后 M3-4 按 `docs/gates.md` M3 执行）；M3 真机演练未执行，不标 M3 完整通过/完成**：证据 `ec/evidence/m3/m3-offline-*.txt`；M3 真机跳过项（真实超温不人为加热，host/static 覆盖、真机仅 `die_source`/`thermal_trips=0`/无 false trip；AML 失败注入无安全非后门注入器 `SKIPPED`、不得新增放宽/调试参数；reboot/shutdown notifier 未验证；suspend/resume 本轮因当前 `/sys/power/mem_sleep=[s2idle]` 且无本地控制台/可靠 RTC 唤醒保障而 `SKIPPED`，禁止经 SSH/无恢复保障强行 `echo mem`）；M2 carry-over 未验证项保留；M4–M5 未执行。
+- **M3 离线实现/自检已获独立 verifier PASS（接受 `81ec1d7`）；M3-3 真机前文档/方案澄清已提交（`046c15b`）；M3-4A 真机低风险子集 A/B/C/E/F 已执行并通过，G 项 `SKIPPED`；M3 真机演练未执行完整全量，不标 M3 完整通过/完成**：证据 `ec/evidence/m3/m3-offline-*.txt` 与 `ec/evidence/m3/real-*.txt`；M3-4A 实际：A 默认加载/零写（HWMON=hwmon8、firmware/mode3/cool/hb0/errors 0/0、零 sysfs 写、rmmod exit0 无残留）；B 参数/心跳边界（合法 5/30 加载 exit0/回读、非法 4/31/0/-1 exit1 无模块/sysfs/EC 读写；非 MANAGED 普通 heartbeat 写 exit1 状态不变；managed takeover/heartbeat/有效 handback firmware exit0 读回一致）；C 心跳保持 8 次 + 停止 sleep 8 后 watchdog 交还（firmware/mode3/cool/hb0/watchdog_timeouts=1/thermal_trips=0/acpi=0/invalid=0/die_source=ok/last_reason=watchdog，+1s 稳定）；E 临界低风险观察（die_source=ok/thermal_trips=0/acpi=0/invalid=0/last_reason=none，temps 21150/20050/19550/23750/22150 m°C，未加热/未改阈值/无 false trip）；F 默认 5 次加载卸载 exit0 无残留 + 1 次 MANAGED rmmod exit0 无残留（卸载后无法读回 handback 结果，以 rmmod exit0/无残留/无 dmesg 异常为证，exit handback 为 best-effort 写 EC）；G 跳过：suspend/resume（`mem_sleep=[s2idle]`、无本地控制台/未验证可靠 RTC 唤醒，禁止经 SSH 强行 `echo mem`）、AML 失败注入（无安全非后门真机注入器，host mock 覆盖，不新增放宽/调试参数）、真实超温（不人为加热/改阈值/越安全线，host/static 覆盖）、reboot/shutdown notifier（未触发未验证）；最终无模块/无 sysfs、hwmon 恢复 8 项、旧 `sv` 无包/无 unit、old repo 未变、无 rollback、模块 sha256 不变；M2 carry-over 未验证项保留；M4–M5 未执行。
 
 ## 离线编译
 
@@ -28,7 +28,7 @@ make -C /lib/modules/$(uname -r)/build M="$PWD/kernel/panasonic-ec" modules
   - suspend 前交还并取消 work；resume 后保持 `FIRMWARE`（不自动 `MANAGED`）、清心跳/streak、原因 `resume`、重排 work；reboot 关机/重启交还（原因 `reboot`）；exit 取消 work、注销 notifier/设备后若 `MANAGED` 交还（原因 `exit`）。
   - `panasonic_errors` 保留前两行 `acpi_errors=`/`invalid_temp=`，追加 `watchdog_timeouts=`/`thermal_trips=`/`die_source=`/`last_reason=none|watchdog|thermal|suspend|resume|acpi_fail|reboot|exit`；AML 写失败置 `last_reason=acpi_fail`、不重试原操作。
 - M3-2 init 修正：`panasonic_ec_init()` 仅通过 `thermal_zone_get_zone_by_name("x86_pkg_temp"/"TCPU")` 检查 die zone 存在性，不读取温度/不调用 `thermal_zone_get_temp`/不评估 ACPI。已知非阻塞：verifier 指出的 `tests/m3/check_static.py` 空检查/弱检查本轮不修改（保持已验证模块/测试哈希），留后续清理轮。
-- M1/M2 只读属性、温度映射、可见性与 `panasonic_errors` 前两行兼容保留；不实现 M4 daemon/CLI/IPC/打包；udev 规则仅 `chgrp -R sv /sys%p`，`sv` 组与规则安装待 M4；M3 真机低风险子集/完整演练未执行、不标 M3 完整通过/完成。
+- M1/M2 只读属性、温度映射、可见性与 `panasonic_errors` 前两行兼容保留；不实现 M4 daemon/CLI/IPC/打包；udev 规则仅 `chgrp -R sv /sys%p`，`sv` 组与规则安装待 M4；M3 真机低风险子集 A/B/C/E/F 已通过，G 项（suspend/resume、AML 真机注入、真实超温、reboot/shutdown）SKIPPED/未验证；M3 完整演练未执行、不标 M3 完整通过/完成。
 
 ## 离线检查
 
