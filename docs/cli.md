@@ -1,6 +1,6 @@
-# sv CLI 参考（M4 离线 + M4-6 真机实测；最终 verifier 已确认 M4-6，M4-6D 文档残留待快速复核）
+# sv CLI 参考（M4 离线 + M4-6 真机实测；M4-6D 文档/索引清理已推送，M4-6E 状态收口待快速复核）
 
-> **状态边界（当前，2026-12-23）**：CLI/daemon 行为已由离线测试/门禁及 M4-6A/6B 真机实测验证（M4-5 verifier PASS 接受 `7e2e076`+`a141b1f`；真机部署/权限/服务/CLI/security 3.9 OK/故障演练/soak 1994s 384 样本/回滚+purge/重装/最终 184s 36 样本短观察通过）。当前新 `sv` 栈 enabled+active、managed/heartbeat1/errors clean/doctor healthy，运行用户 `sv:sv` 无 CAP（PID/运行时长以实时为准；证据时点示例 PID 440540）；旧栈保持卸载/备份未改/未恢复。最终独立 verifier 已确认 M4-6 真机/代码/证据/当前活机状态 PASS，仅文档状态/索引残留与 `/tmp` 缓存待 M4-6D 快速复核；M4 完整门禁待快速复核通过后收口，目前不声称 M4 完整完成。M2/M3 不标完整通过（M3 G 项 SKIPPED、M2 carry-over 保留）。
+> **状态边界（当前，2026-12-23）**：CLI/daemon 行为已由离线测试/门禁及 M4-6A/6B 真机实测验证（M4-5 verifier PASS 接受 `7e2e076`+`a141b1f`；真机部署/权限/服务/CLI/security 3.9 OK/故障演练/soak 1994s 384 样本/回滚+purge/重装/最终 184s 36 样本短观察通过），且最终独立 verifier 已确认 M4-6 真机/代码/证据/当前活机状态 PASS。M4-6D 文档/索引与 `/tmp` 缓存清理修订已提交 `fb6c934` 并推送（`origin/master`，远端以 `git ls-remote` 为准；证据 `m4-6d-doc-fix.txt` 已补 push 记录）；verifier 快速复核指出 2 处文档残留与次要时点/措辞，M4-6E 纯文档收口修订待快速复核确认（证据 `m4-6e-doc-fix.txt`，push 结果由 lead 推送后补记）。当前新 `sv` 栈 enabled+active、managed/heartbeat1/errors clean/doctor healthy，运行用户 `sv:sv` 无 CAP（PID/运行时长以实时为准）；旧栈保持卸载/备份未改/未恢复。M4 完整门禁待 M4-6E 快速复核通过后收口，目前不声称 M4 完整完成。M2/M3 不标完整通过（M3 G 项 SKIPPED、M2 carry-over 保留）。
 
 ## 1. 入口与命令
 
@@ -87,4 +87,4 @@ sv firmware off --json       # 收回控制 handback=false
 ## 6. 未验证边界
 
 - **已验证（M4-6A/6B 真机）**：真实 CLI `status/doctor --json`、help/version、dry-run、非法参数 exit2/不写配置、合法 `tier balanced` 原子写 config 0644 + `systemctl reload sv`（ExecReload SIGHUP）并恢复 `tier auto` 配置哈希；真实 sysfs 读取、hwmon写/no_turbo 0664 root:sv 与 `sv` 组写 access、真实 `/etc/sv/config.toml` 读写均实测通过；当前新栈活跃健康、旧栈未恢复。
-- **仍未验证 / 风险**：cold boot/重启后的 udev `no_turbo`/hwmon 时序、真实高负载/长时热变化 soak、PPD 实际状态、真实电源状态切换/suspend-resume/reboot-shutdown；M3 G 跳过项与 M2 carry-over（旧栈不恢复）保留；RPM/Arch 仅静态检查；M4 完整门禁待 M4-6D 快速复核通过后收口；当前不宣称 M4 或 M2/M3 完整通过。
+- **仍未验证 / 风险**：cold boot/重启后的 udev `no_turbo`/hwmon 时序、真实高负载/长时热变化 soak、PPD 实际状态、真实电源状态切换/suspend-resume/reboot-shutdown；M3 G 跳过项与 M2 carry-over（旧栈不恢复）保留；RPM/Arch 仅静态检查；M4 完整门禁待 M4-6E 快速复核通过后收口；当前不宣称 M4 或 M2/M3 完整通过。

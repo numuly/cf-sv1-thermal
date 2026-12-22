@@ -45,11 +45,15 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   stack is currently enabled/active, managed with clean errors/doctor healthy;
   the old stack remains uninstalled and was not restored. **The final
   independent verifier confirmed the M4-6 real-machine/code/evidence/current
-  live state PASS; only document/index residue and /tmp cache cleanup remain
-  for M4-6D quick re-review (evidence `m4-6d-doc-fix.txt`, commit in git log;
-  not pushed). M4 complete gate will close after that quick re-review and is
-  not yet marked completely passed** (cold-boot udev timing, higher-load thermal
-  soak, M3 G skipped items and M2 carry-over remain open).
+  live state PASS. M4-6D document/index and /tmp cleanup changes were
+  committed (`fb6c934`) and pushed (`origin/master`, remote as per
+  `git ls-remote`; push record appended to `m4-6d-doc-fix.txt`); its quick
+  review found 2 documentation residues and minor timing/wording issues, so
+  M4-6E pure-document revision is pending quick re-review (evidence
+  `m4-6e-doc-fix.txt`; push result recorded by lead after push). M4 complete
+  gate will close after that M4-6E quick re-review and is not yet marked
+  completely passed** (cold-boot udev timing, higher-load thermal soak, M3 G
+  skipped items and M2 carry-over remain open).
 - **M5**: not started.
 
 Do not claim M2/M3/M4 complete before the outstanding verifier/real-machine

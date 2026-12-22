@@ -1,6 +1,6 @@
-# sv daemon, configuration, state and safety boundary (M4 offline; M4-5 verifier fixes pending re-review)
+# sv daemon, configuration, state and safety boundary
 
-> **状态边界（当前，2026-12-23）**：M4-5 离线/可部署性修复已获 verifier **PASS**（接受 `7e2e076`+`a141b1f`）。M4-6A/6B 真机部署、权限、服务、CLI、`systemd-analyze security`（**3.9 OK**）、故障演练、soak **1994 s（33.2 min）/384 样本**、回滚+purge、重装与最终 **184 s/36 样本**短观察已实际执行并通过（证据 `ec/evidence/m4/m4-6-*`）。当前新 `sv` 栈 enabled+active、managed/heartbeat1/errors clean/doctor healthy，运行用户 `sv:sv` 无 CAP（PID/运行时长以实时为准；证据时点示例 PID 440540）；旧 `sv` 栈保持卸载/备份未改/未恢复。最终独立 verifier 已确认 M4-6 真机/代码/证据/当前活机状态 PASS，上轮仅文档状态/索引残留与 `/tmp` 缓存待 M4-6D 快速复核；M4 完整门禁以快速复核通过后收口，目前不声称 M4 完整完成。M2/M3 仍未标完整通过（M3 G 项 SKIPPED、M2 carry-over 保留）。
+> **状态边界（当前，2026-12-23）**：M4-5 离线/可部署性修复已获 verifier **PASS**（接受 `7e2e076`+`a141b1f`）。M4-6A/6B 真机部署、权限、服务、CLI、`systemd-analyze security`（**3.9 OK**）、故障演练、soak **1994 s（33.2 min）/384 样本**、回滚+purge、重装与最终 **184 s/36 样本**短观察已执行并通过，且最终独立 verifier 已确认 M4-6 真机/代码/证据/当前活机状态 PASS（证据 `ec/evidence/m4/m4-6-*`）。M4-6D 文档/索引与 `/tmp` 缓存清理修订已提交 `fb6c934` 并推送（`origin/master`，远端以 `git ls-remote` 为准；证据 `m4-6d-doc-fix.txt` 已补 push 记录）；verifier 快速复核指出 2 处文档残留（本文件 H1、`docs/authorization.md` 历史/当前矛盾）与次要时点/措辞，M4-6E 纯文档收口修订待快速复核确认（证据 `m4-6e-doc-fix.txt`，push 结果由 lead 推送后补记）。当前新 `sv` 栈 enabled+active、managed/heartbeat1/errors clean/doctor healthy，运行用户 `sv:sv` 无 CAP（PID/运行时长以实时为准）；旧 `sv` 栈保持卸载/备份未改/未恢复。M4 完整门禁待 M4-6E 快速复核通过后收口，目前不声称 M4 完整完成。M2/M3 仍未标完整通过（M3 G 项 SKIPPED、M2 carry-over 保留）。
 
 ## 1. 架构与路径
 
@@ -115,4 +115,4 @@
 
 - **已真机实测**（M4-6A/6B）：安装/`sv` 账号组（UID/GID 974）/sysusers/tmpfiles/`/run/sv`、模块加载与默认 firmware 零普通控制写、hwmon/no_turbo 权限、服务 active+enabled、MainPID `sv:sv` 无 CAP、daemon 信号循环（SIGTERM/SIGKILL/watchdog）、SIGHUP reload（合法/非法/显式确认历史 errors）、CLI status/doctor/写命令/非法参数、`systemd-analyze verify`/`security`（3.9 OK）、故障演练、1994 s/384 样本 soak、disable/stop→rmmod→purge 回滚清理、重装与 184 s/36 样本短观察；当前新栈运行健康、旧栈未恢复。
 - **仍未验证 / 风险**：cold boot/重启后的 udev `no_turbo`/hwmon 权限时序；真实高负载/长时热变化 soak（本轮为 idle/轻载温度稳定场景）；PPD 实际状态、真实电源状态切换/suspend-resume/reboot/shutdown notifier；M3 G 跳过项与 M2 carry-over（旧栈恢复演练 waiver，旧栈保持卸载不恢复）；RPM/Arch 仅静态检查未实际构建；security 暴露项（设计未启用的 `ProtectKernelTunables` 等）已记录。
-- M4 完整门禁待 M4-6D 文档/`/tmp` 残留快速复核通过后收口；目前不宣称 M4 或 M2/M3 完整通过。历史离线阶段状态/“未执行”表述仅适用于对应历史轮次，不代表当前状态。
+- M4 完整门禁待 M4-6E 文档收口修订快速复核通过后收口；目前不宣称 M4 或 M2/M3 完整通过。历史离线阶段状态/“未执行”表述仅适用于对应历史轮次，不代表当前状态。
