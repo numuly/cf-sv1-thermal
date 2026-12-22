@@ -1,32 +1,35 @@
-# panasonic-ec ABI（M1 冻结）
+# panasonic-ec ABI（M1 冻结 + M2 受控写入，离线实现）
 
-> 状态：M1 只读接口冻结版（2026-12-22）。M1 离线构建/静态检查/host 自检/udev verify 与 M1-7 `hwmon_ops` 可见性修复已完成；2026-12-22 M1-8 真机只读重试**通过**（`insmod` exit 0、`hwmon8` 5 路温度/标签、4 个 AML 状态、ownership、errors 0/0、444 只读/无写属性、温度对照差值 0 m°C、`rmmod` exit 0 无残留），真机验收已通过；M2+ 写接口仍未实现（详见 `docs/gates.md` 与 `ec/evidence/m1/real-retry-*.txt`；M1-5 首次加载失败与 M1-7 修复记录保留在 `ec/evidence/m1/real-load-*.txt`、`m1-7-fix-*.txt`）。
-> 依据：`design.md §3.1/§4/§7`；`docs/contract.md §1–§6/§8.4/§9`；`docs/gates.md` M1 当前状态。
-> M1 模块只读；写属性和任何写 EC 路径属于 M2+，**在 M1 不存在**。
+> 状态：M1 只读接口已完成并通过真机只读验收（`docs/gates.md` M1-8）；**M2 离线实现已完成并通过离线构建/静态/host 自检/udev 校验；M2 真机写 EC 已预授权（用户原话：“我先允许了真机写 ec”，2026-12-22T22:54:25+08:00 lead 记录），但须先完成 M2-1 离线门禁并通过独立 verifier 复核后执行；当前尚未执行/未验证**（详见 `docs/gates.md`、`ec/evidence/m2/m2-offline-*.txt` 与 `m2-real-write-authorization.txt`）。M3 的 `panasonic_heartbeat`/watchdog/临界保护/suspend-resume 均为 **not implemented（M3 延迟）**。
+> 依据：`design.md §3.1/§4/§7`；`docs/contract.md §1–§6/§8.4/§9`；`tasks/TASKS.md` M2 离线契约；`docs/gates.md` M2 当前状态。
+> 默认加载（`allow_writes=0`）保持 M1 只读兼容；仅在显式 `allow_writes=1` 时暴露 M2 写 ABI。
 
 ## 1. 名称与 sysfs 位置
 
 | 项 | 值 |
 |---|---|
-| 模块对象 | `panasonic-ec.ko` |
-| Kbuild | `obj-m := panasonic-ec.o` |
-| `modinfo -F name`（实测构建结果） | `panasonic_ec` |
+| 模块对象 | `panasonic-ec.ko`（`obj-m := panasonic-ec.o`） |
+| 加载参数 | 仅一个：`module_param_named(allow_writes, ... , int, 0444)`，默认 `0`；仅 `0`/`1` 合法 |
+| `modinfo -F name` | `panasonic_ec` |
 | `modinfo -F license` | `GPL` |
-| hwmon 器件 `name` | `panasonic_ec`（hwmon 名称不能含 `-`） |
-| 父设备 | root device `panasonic_ec`（`root_device_register("panasonic_ec")`） |
-| 预期 sysfs 路径 | `/sys/devices/panasonic_ec/hwmon/hwmonN`（`hwmonN` 在注册时由内核分配；M1-8 本机实际注册为 `hwmon8`，编号随系统动态变化） |
-| vendor 属性位置 | 与标准属性同在 `hwmonN/` 下，全部以 `panasonic_` 前缀命名，不伪装标准 hwmon |
+| hwmon 器件 `name` | `panasonic_ec` |
+| 父设备 | root device `panasonic_ec` |
+| sysfs 位置 | `/sys/devices/panasonic_ec/hwmon/hwmonN`（M1-8 本机实测为 `hwmon8`；编号动态） |
+| 属性组 | 与 hwmon 标准属性同在 `hwmonN/` 下；M2 写属性使用 0664，只读属性 0444 |
 
 ## 2. DMI 白名单（fail-closed）
 
-- 仅接受 DMI `product_name` 以 `CFSV1*` 开头（`SUPPORTED_PREFIX = "CFSV1"`）；空、缺失或其它型号一律拒绝。
-- 模块 `init` 在**任何 ACPI 方法调用之前**读取 `dmi_get_system_info(DMI_PRODUCT_NAME)` 并用纯函数 `panasonic_ec_dmi_allowed()` 检查；非 `CFSV1*`/空/缺失直接返回 `-ENODEV`，不注册 sysfs、不调用 ACPI。
-- `CFSV1` 本身允许（前缀匹配）；`XCFSV1-2`、`cfsv1-2`、`CFSV2-1`、空串、NULL 拒绝。
-- 模块没有可放宽白名单的 module 参数；白名单只按 `CFSV1*`，不放宽。跨 SKU/BIOS 兼容性属于后续验证清单，不是放行依据。
+- 仅接受 DMI `product_name` 以 `CFSV1*` 开头（`CFSV1` 前缀匹配）；空、缺失或其他型号返回 `-ENODEV`，不注册 sysfs、不调用 ACPI 评估。
+- `init` 执行顺序：校验 `allow_writes` 仅 0/1 → DMI 检查 → `acpi_get_handle` 命名空间解析（EC0，解锁时另解析 `\_SB.PC00.LPCB.EC0.TFN1._FSL`）→ root device/hwmon 注册；init/exit 本身不调用任何 ACPI 评估方法。
+- 没有可放宽 DMI 白名单、PL 范围、曲线或安全上限的模块参数；跨 SKU/BIOS 兼容性保留为 M2+ 验证清单，白名单不放宽。
 
-## 3. M1 hwmon 只读属性（0444）
+## 3. 锁定模式（默认 `allow_writes=0`，M1 只读兼容）
 
-M1 只注册以下 5 路温度；全部只读（0444），**no write path**、**no fan1_input**，无任何可写 hwmon 属性，M1 不注册 `pwm1`/`pwm1_enable`/`power1_cap*`。
+- 仅暴露 M1 只读属性集（5 路温度 + vendor 只读），**no write path**、**no fan1_input**，不存在 `pwm1`/`pwm1_enable`/`power1_cap`/`power1_cap_min`/`power1_cap_max`/`panasonic_curve`/`panasonic_heartbeat`。
+- `panasonic_ownership` 为 0444 只读，恒显示 `firmware\n`；内部状态保持 `FIRMWARE`，不提供任何 store 属性。
+- 写回调（即使未注册）入口按 `allow_writes != 1` 返回 `-EPERM`，零 ACPI/EC 写。
+- init 只做 DMI 检查、EC0 命名空间解析与注册；exit 不调用任何 ACPI 写/评估方法。
+- **5 路 M1 hwmon 温度**（全部 0444，`.is_visible` 仅允许 `hwmon_temp_input`/`hwmon_temp_label`，恰好 5 个 `HWMON_T_INPUT | HWMON_T_LABEL` 通道）：
 
 | 属性 | 来源寄存器（`EC50(reg)`） | `label` |
 |---|---|---|
@@ -36,61 +39,44 @@ M1 只注册以下 5 路温度；全部只读（0444），**no write path**、**
 | `temp4_input` | `0x70` | `vr` |
 | `temp5_input` | `0xA1` | `charger1` |
 
-对应 `temp1_label` … `temp5_label` 为上述标签。
+- 温度换算：每次 read 经 `EC50(reg)` 实时读取；`raw == 0xFFFF` 或 `raw >= 0x1088` 无效（`-EIO`、累加 `invalid_temp`）；`raw < 0x0AAC` 替换为 `0x0B10`；有效 `millidegC = raw*100 - 273150`，可输出有效范围 `[50, 149950]` m°C（`0.05–149.95 °C`；低温替换得 `10050 m°C / 10.05 °C`）。
+- 只读 vendor 属性（0444）：`panasonic_cefm`/`panasonic_eple`/`panasonic_pen1`/`panasonic_pen2`（读 `CEFM`/`EPLE`/`PEN1`/`PEN2`，输出 `0x%llx\n`）与 `panasonic_errors`（固定两行 `acpi_errors=<u64>\ninvalid_temp=<u64>\n`，读不重置）。
 
-### 温度读取与换算
+## 4. M2 解锁模式（`allow_writes=1`）
 
-- 每次 read 经 ACPI `EC50(reg)` 实时读取（1 个整数参数 reg），由同一互斥锁串行化；无缓存、无后台轮询、无 workqueue/timer。
-- 单位：毫摄氏度（`millidegC`）。
-- 换算精确规则：
-  - `raw == 0xFFFF` 或 `raw >= 0x1088`（`0x1088` 及以上，含 `0x1088`/`0x1089`/`0xFFFFFFFF`）视为**无效**；
-  - `raw < 0x0AAC`（`0x0AAB` 及以下）替换为 `0x0B10`；
-  - 有效值：`millidegC = raw*100 - 273150`（可输出有效范围 `[50, 149950]` m°C，即 `0.05–149.95 °C`；按 raw 步进；`0x1088`=4232→`150050 m°C / 150.05 °C` 起无效；`raw<0x0AAC` 替换为 `0x0B10`→`10050 m°C / 10.05 °C`；`0x1087`→`149950 m°C / 149.95 °C`）。
-  - 示例：`0x1087` → `149950`；`0x0AAC` → `50`；`0x0AAB` → 替换 `0x0B10` → `10050`；`0x0B10` → `10050`；raw `3000` → `26850`。
-- 无效样本不返回伪造值，返回 `-EIO` 并累加 `invalid_temp`；ACPI 评估失败返回 `-EIO` 并累加 `acpi_errors`。
-- M1 不注册任何可写 hwmon 属性（`pwm1`/`pwm1_enable`/`power1_cap*` 仅见 §5）。
+显式加载 `insmod panasonic-ec.ko allow_writes=1` 解锁；默认 `allow_writes=0` 永不暴露本表写属性。写属性权限 `0664`（root 可写；现有 udev 规则 `chgrp -R sv /sys%p` 使 M4 的 `sv` 组可写），只读属性 `0444`。`power1_cap_min`/`power1_cap_max` 仅解锁时可见。
 
-## 4. M1 vendor 只读属性（前缀 `panasonic_`，0444）
-
-| 属性 | 权限 | 内容与语义 |
+| 属性 | 权限 | 读写语义 |
 |---|---|---|
-| `panasonic_ownership` | 0444 | M1 恒为 `firmware\n`；M2+ 才变为可写 |
-| `panasonic_cefm` | 0444 | 经只读 AML 读取 `CEFM`，输出 `0x%llx\n`（小写十六进制，如 `0x0\n`）；ACPI 读取失败返回 `-EIO` 并累加 `acpi_errors` |
-| `panasonic_eple` | 0444 | 同上读取 `EPLE` |
-| `panasonic_pen1` | 0444 | 同上读取 `PEN1` |
-| `panasonic_pen2` | 0444 | 同上读取 `PEN2` |
-| `panasonic_errors` | 0444 | 固定两行文本：`acpi_errors=<u64>\ninvalid_temp=<u64>\n`（十进制；模块加载后单调计数，读不重置；`acpi_errors` 统计 ACPI 评估失败，`invalid_temp` 统计 EC50 无效样本；后续版本仅允许追加键，不改既有键语义） |
+| `panasonic_ownership` | 0664 | 读 `firmware\n` 或 `managed\n`；写仅 `firmware`/`managed`（允许末尾换行），其他 `-EINVAL` 零写。写 `managed` 执行 takeover 序列 `Fsl(0) → SEFM(0x00) → SEPL(0x01) → EC88(0xB5,0x79,cool=0x00,0)`，进入 `MANAGED`、`pwm1_enable=2(auto)`、curve=cool、override=0、PL 未激活；写 `firmware` 执行交还序列 `Fsl(0) → SEFM(0x00) → SEPL(0x01) → EC88(0xB5,0x79,0x00,0)`，进入 `FIRMWARE`、`pwm1_enable=3`、curve=cool、override=0、PL 未激活。`last_pl_w` 保留上次声明值（初始 0；仅读回展示，不伪造硬件读回）。 |
+| `pwm1_enable` | 0664 | 读 `1`=manual、`2`=auto curve、`3`=firmware handback；写仅接受 `1`/`2`/`3`，其他 `-EINVAL` 零写。写 `1` 需 `MANAGED`，仅切 manual，无 AML 写；写 `2` 需 `MANAGED`，执行 `Fsl(0) → EC88(0xB5,0x79,current_curve,0)` 并回 auto、override=0；写 `3` 等同 `ownership=firmware` 交还序列并进入 `FIRMWARE`。 |
+| `pwm1` | 0664 | 读缓存 override 百分比 `0–100`（非硬件读回）；写仅 `allow_writes=1` 且 `MANAGED`：`0` 释放 `_FSL` 并回 auto（`Fsl(0) → EC88(0xB5,0x79,current_curve,0)`，override=0）；`1–100` 需 `pwm1_enable=1` manual，执行 `TFN1._FSL(n)`（仅一次，`_FSL` 值 0 只用于释放）；`>100`/负/非数字 `-EINVAL` 零写。**取代 M1 预留的 0–255 标度，M2 采用 0–100 百分比语义**。 |
+| `power1_cap` | 0664 | 读返回上次声明的整数瓦 × `1,000,000` µW（初始 `0`；非硬件读回）；写需 `MANAGED`，仅接受 `[3,20]` 整数瓦的精确 µW（`3,000,000` 的整数倍、`3≤W≤20`，即 `3000000`..`20000000`）；`0`/越界/非整数瓦/解析失败 `-EINVAL` 且零 EC 写。有效写序列 `SEFM(0x00) → SEPL(0x01) → EC88(0xB5,0x79,current_curve,0) → EC88(0xB5,0xCA,W,0x0A) → EC88(0xB5,0xCB,W,0x00)`（无 `Fsl(0)`，保留手动 override）；PL1=PL2=W、PL1 高字节 `EPLT=0x0A`、PL2 高字节 `0x00`；绝不写自定义 PL `0x00` 或 `0xFF`。 |
+| `power1_cap_min` | 0444 | 常量 `3000000`（µW）；仅解锁可见。 |
+| `power1_cap_max` | 0444 | 常量 `20000000`（µW）；仅解锁可见。 |
+| `panasonic_curve` | 0664 | 读 `cool\n`/`quiet\n`；写仅 `cool`/`quiet`（允许末尾换行），其他 `-EINVAL` 零写；需 `MANAGED`，序列 `Fsl(0) → EC88(0xB5,0x79,curve,0)`（cool=`0x00`、quiet=`0x05`），更新 curve、override=0、回 auto。`0x02`/`0x0D+` 等不在 M2 ABI。 |
+| `panasonic_heartbeat` | — | **not implemented**（M2 不注册，不伪造）；M3 才实现心跳/看门狗。 |
 
-- 这些 vendor 属性与 hwmon 标准属性同在 `hwmonN/` 下；不使用标准属性名伪装。
-- M1 **无** `platform_profile`、**无** EPP、**无** RPM/tach、**无**任意 AML 字符串接口。
-- M1 所有 ACPI 访问仅限 `EC50(reg)` 与 `CEFM`/`EPLE`/`PEN1`/`PEN2` 名称读取；init/exit 不调用任何 ACPI 方法；只有属性 read 回调才读取。
-- M1 无后台轮询、无 workqueue/timer、无对 EC 的写路径；所有 ACPI 访问统一由互斥锁串行化。
+- 仅允许以下命名 AML 操作：读 `EC50`/`CEFM`/`EPLE`/`PEN1`/`PEN2`；写 `EC88`（命令仅 `0xB5`，目标寄存器仅 `0x79`/`0xCA`/`0xCB`）、`SEFM`、`SEPL`、`TFN1._FSL`（`_FSL` 0 或 1–100）。不暴露裸寄存器/任意 AML 字符串/`acpi_evaluate_object`；只经 `acpi_evaluate_integer` 并检查 ACPI status 与 `EC88` 错误 sentinel `0xFFFFFFFF`（其他 AML 亦拒绝 `0xFFFFFFFF` 哨兵）。
+- 顺序内建为命名操作：改曲线前先 `Fsl(0)`；含 `SEFM` 的事务后重写期望曲线；含 `SEPL` 且存在自定义 PL 的事务后重发 PL；PL 写保留手动 `_FSL` 覆盖（不调用 `Fsl(0)`）。
+- 时序/锁：所有读/写 ACPI 调用由同一 mutex 串行化；多步写序列整段持锁，不与读/写交错，执行回调内不重复加锁；无 workqueue/timer/后台轮询/心跳看门狗/临界保护/suspend-resume（M3 延迟）。
+- **校验失败与失败回退**：`-EINVAL`/`-EPERM` 在任何写调用前返回，零 EC 写、状态不变；有效写序列任一步 ACPI 失败或 `EC88` 返回 `0xFFFFFFFF` → 立即标记 `FIRMWARE`（清 override/active PL、curve=cool、mode=firmware），尝试**一次** best-effort 交还 `Fsl(0) → SEFM(0x00) → SEPL(0x01) → EC88(0xB5,0x79,0x00,0)`，不重试原操作，交还失败同样计错，返回 `-EIO`。任何 ACPI 评估/写失败均计入 `acpi_errors`。
+- `exit`：仅在 `allow_writes=1` 且处于 `MANAGED` 时做一次 best-effort 交还；`allow_writes=0` 时 exit 不调用任何 ACPI 写/评估。
+- M3 延迟项：`panasonic_heartbeat` 与心跳看门狗、临界温度保护、suspend/resume 唤醒重发回调均未实现，M2 不声称已验证。
 
-## 5. M2+ 预留写属性（M1 不注册，写路径不存在）
+## 5. M1/M2 只读错误与权限边界
 
-> 以下接口仅为 M2+ 设计冻结说明，**M1 不注册、不存在任何写属性/写 EC 路径**；M2/M3 实现时按 `design.md §3.1/§4` 与 `docs/contract.md` 的归属/心跳/顺序/失败回退语义执行。任何模块参数不得放宽安全上限。
-
-| 预留接口 | 语义 |
-|---|---|
-| `pwm1` | 标准 hwmon 0–255 标度；0 拒绝；1–255 映射到 `_FSL` 1–100%，公式 `pct=clamp((pwm*100+127)/255,1,100)`；读回按 `(pct*255+50)/100`；仅在 `MANAGED` 手动模式写入（M1 不存在） |
-| `pwm1_enable` | `1`=manual、`2`=auto curve、`3`=firmware handback；其他值 `-EINVAL`；读回当前模式（M1 不存在） |
-| `power1_cap` | µW 展示/写入；仅接受 `[3000000, 20000000]` µW（即 `[3,000,000, 20,000,000]`）；越界或 `0` 拒绝 `-EINVAL` 且零 EC 写入；按最近整数 W 四舍五入为对称 PL1=PL2；读返回上次声明值 `W*1,000,000`，不是硬件读回（M1 不存在） |
-| `power1_cap_min` | 常量 `3000000`（µW） |
-| `power1_cap_max` | 常量 `20000000`（µW） |
-| `panasonic_curve` | `cool|quiet` 曲线档选择（M1 不存在） |
-| `panasonic_heartbeat` | 只写心跳（M1 不存在） |
-| `panasonic_ownership` | M2+ 变为可写，接受 `firmware|managed` |
+- 只读属性：无效温度样本、ACPI 失败或未初始化返回 `-EIO`，不伪造值；`panasonic_errors` 两行格式不变（`acpi_errors`/`invalid_temp` 单调累加，读不重置）。
+- 所有 M2 写属性仅解锁时可见；锁定模式无写属性、写回调入口拒绝 `-EPERM`；M2 写属性 0664，只读属性 0444。
+- 不提供任意 AML 字符串执行、裸端口、直接 EC 端口访问、`acpi_call`、`/proc/acpi/call` 或 M3/M2+ 功能；不引用旧栈、不调用用户态服务。
 
 ## 6. udev 规则（`systemd/70-panasonic-ec.rules`）
 
 - 匹配：`SUBSYSTEM=="hwmon"`, `ATTR{name}=="panasonic_ec"`（`ACTION=="add|change"`）。
-- 授权：`RUN+="/usr/bin/chgrp -R sv /sys%p"`，把该 hwmon 目录组权限交给 `sv` 组。
-- `sv` 组当前不存在（`sv` 用户存在）；M4 打包/部署时创建组，本规则先冻结语法与匹配；M1 加载验收读属性可按 root，不依赖组权限。
-- M1 规则只给只读组权限；M2 写属性加入时在同一规则文件追加最小写权限，不放宽其他属性；规则中不调用脚本/服务、不写 EC/ACPI。
+- 授权：`RUN+="/usr/bin/chgrp -R sv /sys%p"`，仅调整该 hwmon 目录组为 `sv`（M4 才创建 `sv` 组；M1/M2 真机按 root 读写，不安装规则）。
+- 规则不启动脚本/服务、不写 EC/ACPI；不改属性 mode；`0664` 由驱动属性本身决定，组权限仅辅助 M4 的 `sv` 组写入；规则保持 `udevadm verify` 通过。
 
-## 7. sysfs 错误语义 / 权限与安全边界
+## 7. 安全边界汇总
 
-- 所有 M1 只读属性：无效样本、ACPI 失败或未初始化返回 `-EIO`；不返回伪造值；错误计数单调累加。
-- M1 不存在写属性/写路径；所有属性 0444，只读。
-- 权限/安全：`sysfs` 由内核按属性组创建；udev 规则仅变更 `sv` 组所有权；不依赖 SELinux/权限放宽；不提供任意 AML 字符串执行、不引用旧栈、不调用服务。
-- M1 模块不自动加载、不在 init/exit 触发任何 EC/ACPI 方法调用；M1-8 真机只读重试已通过（`insmod` exit 0、只读属性/温度对照/零写审计/`rmmod` 无残留），M2+ 写路径不存在。
+- DMI `CFSV1*` fail-closed，白名单不放宽；`allow_writes` 默认 0，仅 1 解锁，无放宽安全上限的参数；PL 整数瓦 `[3,20]`、EPLT=`0x0A`、曲线仅 cool/quiet、`_FSL` 仅 0/1–100；M2 默认锁定保持 M1 只读兼容与零写能力。
+- M3+（心跳看门狗/临界保护/suspend-resume/`panasonic_heartbeat`）与 M2+ 真机验证项仍未实现/未验证；M2 真机写 EC 已预授权（2026-12-22T22:54:25+08:00 lead 记录，用户原话“我先允许了真机写 ec”），须经 M2-1 离线门禁+独立 verifier 复核后执行，当前未执行/未验证、授权边界不放宽。

@@ -1,6 +1,8 @@
-# udev rule for panasonic-ec (M1 read-only).
-# Matches the hwmon device registered by the read-only module.
-# Group `sv` is created by M4 packaging; M1 loading acceptance tests can read as root.
-# This rule only changes group ownership recursively under the hwmon sysfs path;
-# it performs no writes to EC/ACPI, starts no service/script, and adds no writable attributes.
+# udev rule for panasonic-ec (M1 read-only default + M2 managed-write ABI).
+# Matches the hwmon device registered by the module. Group `sv` is created by M4
+# packaging (absent in M1/M2; root access does not depend on it).
+# This rule only changes group ownership recursively under the hwmon sysfs path:
+# it performs no writes to EC/ACPI, starts no service/script, and does not change
+# attribute modes. Read-only attributes stay 0444; M2 unlocked write attributes
+# (0664) become group-writable for `sv` once M4 creates the group.
 SUBSYSTEM=="hwmon", ACTION=="add|change", ATTR{name}=="panasonic_ec", RUN+="/usr/bin/chgrp -R sv /sys%p"

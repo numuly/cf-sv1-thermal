@@ -1,0 +1,122 @@
+# sv-next 任务账本 — M2（受控写入模块）
+
+> 持久化时间：2026-12-22（lead）；授权预更新记录时间：2026-12-22T22:54:25+08:00（lead）
+> 当前状态：**M2-0 旧栈清理/卸载完成；M2 离线实现执行中；M2 真机写 EC 已预先授权（用户原话：“我先允许了真机写 ec”），但须待 M2-1 离线实现/离线门禁通过并经独立 verifier 复核后才可进入真机写入；当前尚未执行真机加载/写 EC/未验证**
+> 基线 commit：`de625bf67be18205e63ba5dd1443e26b7da9085c`（`docs(gates): record M2-0 old stack autostart off backup and purge`）
+> M1 已完成且不返工；M1 结论仅覆盖 M1 模块只读行为。
+
+## 本轮（M2 离线实现）契约
+
+### 1. 范围、授权与红线
+
+- **本轮授权**：仅 M2 **纯离线**实现、构建、静态/host 自检、文档/证据收口与提交；不加载模块、不写 EC、不执行 ACPI/AML 方法、不调用 `acpi_call`/读写 `/proc/acpi/call`、不写 sysfs、不安装/恢复/启停旧 sv、不改系统配置/包/账号/`/root/sv1/**`、`design.md`、`.opencode/**`、不装依赖、不 push。`tasks/**` 仅 lead 维护。
+- **真机写 EC 授权状态**：**已预先授权**。用户原话（2026-12-22T22:54:25+08:00 lead 记录）：**“我先允许了真机写 ec”**；用户同时明确：**后续 M2 真机写 EC 不再等待逐项确认**，但**仍须先完成 M2-1 离线实现/离线门禁通过并交独立 verifier 复核，之后才进入真机写入**；当前离线任务不加载模块/不写 EC。真机阶段按本契约尾部逐项测试/回滚/停止条件执行，授权边界不放宽（仅 CFSV1-2/7.0.0-48-generic、旧 sv 已卸载不恢复、禁止 PL 0x00/0xFF/裸端口/任意 AML/acpi_call/改系统配置/旧仓库；异常立即交还固件并停止上报）。
+- **旧栈前置（当前事实）**：旧 `sv` 包 `2.1.3-1` 已 purge，旧二进制/units/timers/wants/udev/配置/`/var/lib/sv`/`/run/sv-*`/旧账号均已清理；当前无旧 `sv`/`sv-hw` 进程、无旧单元/包/账号，`panasonic_ec` 未加载/无 sysfs。旧栈快照/备份位于 `/root/sv-next/ec/evidence/m2/old-sv-backup/`（`BACKUP-README.txt`、`manifest.sha256`、`old-sv-files.tar`、`root/`、`accounts/`、`dpkg_status.txt`），恢复旧栈必须另行授权并按 README 执行（恢复文件/账号 + `systemctl daemon-reload` + `udevadm control --reload-rules` + `sudo sv autostart on && sudo sv on`；**不得在本轮执行**）。
+- **单一写者**：M2 真机写入前必须再次确认旧栈不存在/已卸载且无任何旧写者（无旧包/进程/unit/账号/udev 残留），新 `panasonic_ec` 模块是唯一 EC 写者；不得重启/修改旧栈（除非进入单独授权的回滚流程）。若选择恢复旧栈做回滚，必须先核对并停用其他写者，再按授权执行。
+- **M3 边界**：不实现临界温度独立保护/心跳看门狗/suspend-resume 回调（按 design 留 M3）；M2 的写路径保留基本归属状态机与安全回退，不引入 workqueue/timer/后台轮询。
+
+### 2. 冻结的硬件语义（引用 contract/decisions，不重开讨论）
+
+- DMI 白名单仅 `CFSV1*`，fail-closed（缺少/空/非前缀拒绝绑定，`-ENODEV`）；无参数可放宽。跨 SKU/BIOS 兼容性仍在 M2+ 验证清单。
+- 自定义 PL：仅 `[3,20] W` **整数瓦**，内部以 1 W 表示；PL1 = PL2 = 设定值；**永久拒绝 `0x00`**；`0xFF`（无限）不作为自定义值暴露/写入。EPLT 固定 `10`（`0xCA` 高字节 `0x0A`，`0xCB` 高字节 `0x00`）。越界/非法/0 写入必须在校验阶段拒绝且 **零 EC 写**。任何模块参数不得放宽安全上限。
+- 曲线仅 `cool`/`quiet`（`0x79` = `0x00`/`0x05`）；其他档位（含 `0x02` S0i3/`0x0D+`）不在 M2 写 ABI；线性/非法值拒绝且零 EC 写。
+- `pwm1`/`_FSL`：仅 1–100%（`_FSL n`，`n=0` 释放交回曲线）；拒绝负数/`>100`/解析失败，零 EC 写。
+- 顺序规则（必须内建为命名操作，不暴露裸寄存器写）：
+  1. 改曲线前先释放 `_FSL`（`_FSL != 0` 时 EC 忽略 `0x79`）；
+  2. `SEFM` 的 `REFM` 会重派生 `0x79` → 每个含 `SEFM` 的事务后必须重写期望曲线；
+  3. `SEPL` 的 `REPL` 会重派生 `0xCA/0xCB` → 每个含 `SEPL` 且存在自定义 PL 的事务后必须重发 `0xCA/0xCB`；
+  4. 唤醒 `WAK` 会重派生；M2 不实现 suspend/resume 回调，**唤醒后重发（PL/曲线）列入 M3/真机验证清单**（`_FSL` 覆盖跨唤醒保留，无需重发）。
+- 引用已定决策：`docs/contract.md §9.1`、`tests/behavior/decisions.md §C.1`（临界保护、EPLT=10、PL 0 拒绝、EC88、DMI、§B.1 基线）；未验证硬件项留对应里程碑清单。
+
+### 3. M2 ABI 与写路径实现（离线）
+
+- **显式解锁参数**：新增 `module_param_named(allow_writes, ...)`（或等价）**默认关闭**（`allow_writes=0`），只能加载时显式设为 1（`insmod ... allow_writes=1`）；参数本身不得改变 PL/DMI/曲线/温度等安全上限，不得提供其他放宽参数。`allow_writes=0` 时保持 M1 只读兼容：完全不暴露任何写属性（`pwm1`/`pwm1_enable`/`power1_cap*`/`panasonic_curve` 不存在；`panasonic_ownership` 为 0444 只读常显 `firmware\n`），且所有 store 路径/写回退路径不可达（双重锁定，写回调入口亦拒绝 `-EPERM`）。`init` 仍只做 DMI 检查 + ACPI 命名空间 `acpi_get_handle` + 注册（无 ACPI 方法评估）；`exit` 仅在 `allow_writes=1` 且处于 `MANAGED` 时执行一次 best-effort 交还，`allow_writes=0` 不调用任何 ACPI 写/评估。
+- **M2 写 ABI（`allow_writes=1` 时）**：
+  - `panasonic_ownership`（RW，0444 锁定/0664 解锁）：读 `firmware\n`|`managed\n`；写接受 `firmware`/`managed`（允许尾部换行），其他 `-EINVAL` 零写。启动默认 `FIRMWARE`。
+    - 写 `managed`：执行 takeover 序列 `Fsl(0) → SEFM(0x00) → SEPL(0x01) → EC88(B5,0x79,cool,0)`；进入 `MANAGED`、pwm 模式 `2(auto curve)`、curve=cool、override=0、PL 未激活；`last_pl_w` 保留上次声明值（初始 0；仅作读回展示，不伪造硬件读回）。
+    - 写 `firmware`：执行交还序列 `Fsl(0) → SEFM(0x00) → SEPL(0x01) → EC88(B5,0x79,cool,0)`；进入 `FIRMWARE`、pwm 模式 `3(firmware handback)`、curve=cool、override=0、PL 未激活（`last_pl_w` 保留上次声明值）。
+  - `pwm1_enable`（RW）：读 `1`=manual、`2`=auto curve、`3`=firmware handback；写仅接受 `1/2/3` 其余 `-EINVAL` 零写；写 `1` 需 MANAGED（切 manual，无 AML 写）；写 `2` 需 MANAGED，执行 `Fsl(0) → EC88(B5,0x79,current_curve,0)` 并回 auto、override=0；写 `3` 等同 `ownership=firmware` 交还序列并进入 FIRMWARE。
+  - `pwm1`（RW）：读为缓存的自定义百分比 `0–100`（0 表示无 override；非硬件读回）；写仅允许 `allow_writes=1` 且 `MANAGED`：`0` 释放 `_FSL` 并回 auto（`Fsl(0) → EC88(B5,0x79,current_curve,0)`）；`1–100` 需 manual 模式，执行 `TFN1._FSL(n)`（`_FSL` 仅 0 或 1–100；0 只用于释放）；`>100`/负/非法 `-EINVAL` 零写。**更新 M1 预留的 0–255 说明为用户要求的 0–100 百分比语义**。
+  - `power1_cap`（RW）：读返回上次声明的整数 W × `1,000,000` µW（非硬件读回；初始 0）；写仅允许 `allow_writes=1` 且 `MANAGED`，仅接受 `[3,20]` 整数瓦的精确 µW 值（`3,000,000` 的整数倍且 `3≤W≤20`）；`0`/越界/非整数瓦/解析失败 `-EINVAL` 且**零 EC 写**。有效写入序列：`SEFM(0x00) → SEPL(0x01) → EC88(B5,0x79,current_curve,0) → EC88(B5,0xCA,W,0x0A) → EC88(B5,0xCB,W,0x00)`（不调用 `Fsl(0)`，保留手动 fan override；PL1=PL2=W，EPLT=0x0A；SEFM 后重写曲线、SEPL 后重发 PL）；更新 `last_pl_w=W`、PL active=true。`power1_cap_min`=`3000000`、`power1_cap_max`=`20000000`（RW? 只读 0444，仅解锁时可见；输出 µW 整数）。
+  - `panasonic_curve`（RW）：读 `cool\n`|`quiet\n`；写仅接受 `cool`/`quiet`（允许尾部换行），其他 `-EINVAL` 零写；需 `allow_writes=1` 且 `MANAGED`，序列 `Fsl(0) → EC88(B5,0x79,curvebyte,0)`（`cool=0x00`,`quiet=0x05`）后 curve 更新、override=0、模式回 auto。
+  - `panasonic_heartbeat`：**M2 不实现**（M3 心跳看门狗一并实现）；不得伪造。
+  - 只读属性：保留 M1 `temp1..5_input/label`、`panasonic_cefm/eple/pen1/pen2/errors`（`panasonic_errors` 保持两行语义；任何 ACPI 评估/EC88 错误包括写失败计入 `acpi_errors`）。`panasonic_ownership` 在解锁时 RW，锁定 0444。
+  - 权限：只读属性 0444；解锁后的写属性 0664（由现有 udev `chgrp -R sv /sys%p` 使 `sv` 组可写；规则不调用脚本/服务/写 EC，`udevadm verify` 通过；M2 仍可按 root 测试；`sv` 组 M4 创建）。udev 规则如更新注释需保持只做组授权、不放宽其他属性。
+- **归属/状态机与失败回退**：
+  - 状态：`FIRMWARE`/`MANAGED`；仅显式写 `managed` 才进入 `MANAGED`；默认 `FIRMWARE`。M2 不设 watchdog（M3 加心跳超时与默认可用）。
+  - 所有 ACPI 读写在同一个 mutex 下串行化；多步写序列必须**整段持锁**，不可与读/其他写交错；读回调不得死锁。
+  - 只有命名操作可写：允许的 ACPI 调用仅 `EC50`/`CEFM`/`EPLE`/`PEN1`/`PEN2`（读）与 `EC88`/`SEFM`/`SEPL`/`TFN1._FSL`（写，`EC88` 仅 `0xB5` 命令与已定寄存器/值）；不暴露裸寄存器/任意 AML/`acpi_evaluate_object`；只使用 `acpi_evaluate_integer`（或既有白名单机制）并检查 ACPI status 与 `EC88` 错误 sentinel `0xFFFFFFFF`。
+  - **失败回退**：校验失败 `-EINVAL`/`-EPERM` 零 EC 写、状态不变；任意有效写序列中任一 AML 调用失败（包括 `EC88` 返回 `0xFFFFFFFF`）→ 立即标记 `FIRMWARE`、清 override/active PL、curve=cool、mode=firmware，尝试**一次** best-effort 交还 `Fsl(0) → SEFM(0x00) → SEPL(0x01) → EC88(B5,0x79,cool,0)`（不重试失败裸写；交还失败同样计数），返回 `-EIO` 并上报错误计数。`rmmod` 时若 `allow_writes=1` 且 `MANAGED` 执行一次 best-effort 交还。
+- **构建与测试预算**：C 总行数 ≤ 1500（当前 356）；新增写路径/状态机/序列实现保持单文件或清晰小头文件，纯逻辑可 host 编译。保持 `Makefile`/内核模块对象 `panasonic-ec.ko`、vermagic 当前内核 `7.0.0-48-generic`。
+
+### 4. 离线实现交付物（本轮实际执行，零真机写入）
+
+- `kernel/panasonic-ec/`：
+  - `panasonic-ec.c` 实现上述 M2 写 ABI、`allow_writes` 锁定、归属/序列/失败回退、锁串行化；不加入 M3 功能；保持只读默认零写能力。
+  - `panasonic-ec-core.h`（或新增可 host 编译的 M2 纯逻辑头文件）承载可测试的校验/序列/状态转换纯函数（无内核专用类型）；如需扩展仅限本模块。
+- `tests/m2/`（或经 lead 同意的 `tests/m1` 扩展）：
+  - host selftest（`gcc -std=c11 -Wall -Wextra -Werror` 可编译）：**必须覆盖**
+    - DMI `CFSV1*` 白名单正/反例；
+    - PL 校验/钳位：`0`、越界（如 `2,999,999`/`20,000,001`）、非整数瓦（如 `3,500,000`）拒绝，`3 W`/`20 W` 接受；PL1=PL2、EPLT=`0x0A`、`PL2 high=0x00`；**不产生 `0x00`/`0xFF` 自定义 PL 写入**；
+    - 非法曲线/`pwm1` 范围（0 释放、1/100 边界、101/非法拒绝）、`_FSL` 适用范围；
+    - 顺序与重发：改曲线前 `Fsl(0)`；含 `SEFM` 后重写曲线；含 `SEPL` 后重发 PL；takeover/handback/PL 写序列精确顺序；PL 写保留手动 override（不含 `Fsl(0)`）；
+    - 异常回退路径：模拟任一 AML 步骤失败 → 状态转 `FIRMWARE`、发出（一次）fail-safe 序列 `Fsl(0)→SEFM(0)→SEPL(1)→curve cool`、不重试原操作；
+    - 锁定模式默认无写能力/未 managed 拒绝写等（按纯状态层可测范围）。
+  - 静态检查脚本（新增 `tests/m2/check_static.py` 或等价并更新既有脚本以保持离线门禁）：验证白名单方法字符串/无裸寄存器/无 `acpi_evaluate_object`/无额外 module_param（仅 `allow_writes` 默认 0）/PL 范围与 EPLT 常量/曲线值/`_FSL` 范围/`allow_writes` 默认锁定与双保险/无 M3 workqueue/timer/heartbeat 等/只读模式 M1 属性兼容/行数 ≤1500/udev 规则安全/ABI 文档包含新契约。
+- `scripts/m2-offline-check.sh`（新增；如同时保留/更新 `scripts/m1-offline-check.sh` 需保持可运行并说明历史对应）：
+  - 有界、纯离线：`set -euo pipefail`，检查 `/lib/modules/$(uname -r)/build`，`make -C "$KDIR" M="$ROOT/kernel/panasonic-ec" modules`，编译并运行 host selftest（临时目录清理），运行静态检查，`udevadm verify systemd/70-panasonic-ec.rules`，`modinfo` 检查 name/license/vermagic，输出 `M2 OFFLINE CHECK: OK`。脚本中不得有 `insmod`/`modprobe`/`rmmod`/`insmod` 调用、`/proc/acpi/call`、sudo、系统服务或 EC 读写；不自动加载。
+- 证据（新文件到 `/root/sv-next/ec/evidence/m2/`，不得改既有证据）：`m2-offline-env.txt`、`m2-offline-build.log`、`m2-offline-modinfo.txt`、`m2-offline-selftest.txt`、`m2-offline-static.txt`、`m2-offline-udev-verify.txt`、`m2-offline-check.log`、`m2-offline-sha256sum.txt`、`m2-offline-git-check.txt`（原始命令/输出/exit code、时间戳）；确认模块 sha256、`/proc/modules` 仍无 `panasonic_ec`、`/sys/devices/panasonic_ec` 不存在、未调用 ACPI/EC/旧栈/系统配置未变、旧仓库 HEAD `4b517f6f6940b42837d98bcc883149b852dac50e`/status 空。
+- 文档更新（仅允许）：
+  - `docs/abi.md`：更新为 M2 ABI（`allow_writes` 默认锁定、归属状态、新属性范围/权限/读回语义、PL 范围/整数瓦/EPLT、曲线、`_FSL` 0/1–100、序列与失败回退、M3 延迟项；保留 M1 只读兼容说明；不得与用户硬要求矛盾）。
+  - `docs/gates.md`：顶部 M2 当前状态 = **M2 离线实现完成，真机写 EC 未授权/未执行/未验证**；M2 小节记录 M2-0 旧栈已卸载前置、M2 离线产物/命令结果/证据、未验证项；`## 3` 标题同步；§4 证据目录补列全部 M2 离线证据；M1 历史不变；不得标记 M2 真机通过/完成。
+  - `docs/contract.md §9.2`：同步 M2 离线实现状态（离线实现可用但真机写入未授权/未执行，M2 硬件验证项仍为未验证；保持四档证据等级格式，不改硬件契约/决定）。
+  - 不改 `design.md`、`.opencode/**`、`/root/sv1/**`、`tasks/TASKS.md`、`tests/behavior/**`、`docs/contract.md §1–8`。
+- 提交与检查：一个可回溯 commit（不改历史/不 amend）；`git diff --check` exit 0；`git status --porcelain` 空；`git diff --name-only <baseline>..HEAD` 仅允许路径；旧仓库未变；提交后更新证据 `m2-offline-git-check.txt`（证据忽略不提交）。返回 commit、改动摘要、所有检查命令/结果、证据路径、未验证/风险。
+
+## 后续阶段（M2 真机写 EC：**已预先授权**，待 M2-1 离线实现/门禁通过 + 独立 verifier 复核后执行；当前未执行/未验证）
+
+> 授权记录：用户 2026-12-22（2026-12-22T22:54:25+08:00 lead 记录）原话 **“我先允许了真机写 ec”**；后续不再逐项确认；执行前必须完成 M2-1 离线门禁与独立 verifier 复核；真机阶段严格按授权边界与下方测试/回滚/停止条件执行，不提前加载/写 EC。
+
+### 5. 真机测试逐项方案（已预授权但待离线+verifier 门禁；证据路径 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）
+
+**共同前置/停止条件**：
+- 旧栈状态核验：`dpkg-query -W sv` 无包、无 `/usr/bin/sv*`、无旧 unit/symlink/udev/账号/进程；旧栈备份仍存在且 manifest 校验通过；若测试需要恢复旧栈只能按 `old-sv-backup/BACKUP-README.txt` 在单独授权下执行；`panasonic_ec` 未加载；DMI `CFSV1-2`；内核 `7.0.0-48-generic`；待测模块 sha256 与离线证据一致；所有旧写者不存在。
+- 全程禁止：直接写 EC 端口/任意 AML/`acpi_call`/`/proc/acpi/call`、写 PL `0x00` 或 `0xFF`、停/启/改旧 `sv`（已卸载）、安装 udev 规则/改系统配置、修改 `/root/sv1/**`、`design.md`、`.opencode/**`；不执行非授权操作。
+- 停止条件（任一）：旧栈/写者条件不符；模块加载/卸载异常或 dmesg 出现 ACPI 错误/WARN/Oops；任一属性读取/写入失败或返回非预期值；`panasonic_errors` 非零/异常递增；AML 状态与预期不符；温度异常（测试应主动停止负载/交还固件，阈值不超过安全线，建议 skin≥42℃/VR≥51℃/die≥88℃ 提前中止）；RAPL 定窗功率明显超出测试目标或平台异常；需要写 PL `0x00` 或 `0xFF`；出现旧栈/其他写者。立即交还固件（`panasonic_ownership=firmware` 或 `pwm1_enable=3`；若不能，`rmmod panasonic_ec` 触发 best-effort 交还），记录并上报；不重试裸写/不绕过。
+- 证据：每步时间戳、命令、原始输出、exit code、温度/AML/RAPL 采样、dmesg、卸载状态；全部落 `real-write-*.txt`。
+
+**逐项（建议顺序；每条均先只读核对再执行；异常按共同停止条件）**：
+
+0. **预检与锁定模式（不写 EC）**：
+   - 检查旧栈/模块/DMI/内核/模块 sha256；记录既有 thermal zones/RAPL/`dmesg` 基线。
+   - 先 `insmod /root/sv-next/kernel/panasonic-ec/panasonic-ec.ko`（**默认 `allow_writes=0`**）；读 `/sys/devices/panasonic_ec/hwmon/hwmonN/`：确认 M1 只读属性正常、**不存在** `pwm1`/`pwm1_enable`/`power1_cap*`/`panasonic_curve`，`panasonic_ownership` 0444 且 `firmware`，`panasonic_errors` 0/0；`rmmod panasonic_ec` exit 0、无残留。预期：默认锁定零写能力，无 EC 写；失败即停止。
+   - 之后加载写测试实例：`insmod /root/sv-next/kernel/panasonic-ec/panasonic-ec.ko allow_writes=1`；确认模块加载、`/proc/modules`、`panasonic_ownership=firmware`、`pwm1_enable=3`、`pwm1=0`、`power1_cap=0`、`power1_cap_min=3000000`、`power1_cap_max=20000000`、`panasonic_curve=cool`、`panasonic_cefm/eple/pen1/pen2` 可取、errors 0/0、dmesg 无错误。
+1. **归属 MANAGED（takeover）与安全序列**：
+   - 命令：`printf 'managed\n' | sudo tee "$HWMON/panasonic_ownership"`（或等价 root 写）；
+   - 预期：write exit 0；读回 `managed`、`pwm1_enable=2`、`panasonic_curve=cool`、`pwm1=0`、`panasonic_pen1=0x0`、`panasonic_cefm=0x0`、`panasonic_eple=0x1`、`panasonic_pen2=0x0`；`panasonic_errors` 0/0；无 dmesg 错误；记录 RAPL 基线（firmware/eco 10W 预期后续负载对照）。
+   - 回滚：`printf 'firmware\n' | ... panasonic_ownership`（或 `pwm1_enable=3`）。
+2. **曲线 cool/quiet（顺序与可见效果）**：
+   - 命令：`printf 'quiet\n' > panasonic_curve` → 预期 exit 0、读回 `quiet`、`pwm1_enable=2`、`panasonic_pen1=0x0`、`panasonic_cefm=0x0`、errors 0/0；观察无 RPM 可读，记录温度/负载下曲线效果（与 cool 对比趋势，不伪造 RPM/`0x79` 读回）；再 `printf 'cool\n' > panasonic_curve` 读回 cool；非法 `printf 'hot\n' > panasonic_curve` 预期 `-EINVAL` 且状态/errors 不变。
+   - 预期额外：写曲线前先 `Fsl(0)`（PEN1 保持 0x0）；不声称从 `0x79` 读回。
+   - 回滚：`panasonic_ownership=firmware`。
+3. **`_FSL`/`pwm1` 手动覆盖范围**：
+   - 命令：`printf '1\n' > pwm1_enable`（manual）；`printf '50\n' > pwm1` → 预期 `panasonic_pen1=0x32`（50）、`pwm1=50`、`pwm1_enable=1`、errors 0/0；`printf '0\n' > pwm1` → 预期释放：`panasonic_pen1=0x0`、`pwm1=0`、`pwm1_enable=2`（按 ABI）；`printf '101\n' > pwm1`（或非法）预期 `-EINVAL` 且 PEN1/errors 不变（可先 manual 再试）；`printf '100\n' > pwm1` 边界可接受（预期 PEN1=0x64），再 `0` 释放。
+   - 回滚：`printf '0\n' > pwm1` 或 `panasonic_ownership=firmware`。
+4. **PL 自定义与 RAPL 定窗效果**：
+   - 命令：`printf '10000000\n' > power1_cap`（10W）→ 预期读回 `10000000`、`panasonic_eple=0x1`、`panasonic_cefm=0x0`、`panasonic_pen1` 保持（若手动保持）、errors 0/0；在受控满载/定窗 RAPL（沿用旧项目测量方法）下记录功率，期望接近 10W（参考旧实测 9.96W；按环境容差评审）；再测试 `printf '5000000\n' > power1_cap`（5W，参考旧 5.96W）或 `printf '20000000\n' > power1_cap`（20W，参考旧 17.01W，记录平台二级限制现象）；记录每步 RAPL/温度/AML/errors。
+   - 非法参数（不测 `0` 硬件写入！）：`printf '2999999\n'`、`printf '20000001\n'`、`printf '3500000\n'` 预期 `-EINVAL`、无状态/errors 改变、零 EC 写；`power1_cap_min/max` 只读 `3000000/20000000`。
+   - 回滚：`printf 'firmware\n' > panasonic_ownership`（SEPL(1) 恢复固件有界 eco 10W/cool）；或 `pwm1_enable=3`。
+5. **自动模式、重发与 firmware handback**：
+   - 命令：`printf '2\n' > pwm1_enable`（auto curve）；再设置 `10W` PL；然后 `printf '3\n' > pwm1_enable` 或 `printf 'firmware\n' > panasonic_ownership`；预期：所有权 `firmware`、`pwm1_enable=3`、`pwm1=0`、`panasonic_curve=cool`、`panasonic_cefm=0x0`、`panasonic_eple=0x1`、`panasonic_pen1=0x0`、errors 0/0，RAPL 回到固件有界 ~10W 基线（无自定义 PL 残留）；无 dmesg 错误。
+   - 回滚/终止：已是 firmware，可直接 `rmmod`。
+6. **卸载恢复**：
+   - 处于 `MANAGED` 并写入自定义 PL/override 后执行 `rmmod panasonic_ec` → 预期 exit 0、模块/sysfs 消失、dmesg 无 WARN/Oops、退出时 best-effort 交还固件（可通过 RAPL/温度基线观察；若无法验证记录未验证）；`panasonic_errors` 仅在加载期间可读；确认无残留。
+   - 回滚/异常：若 `rmmod` 失败或残留，停止并上报；不强制清理、不跳过。
+7. **suspend/resume、S0i3/曲线0x02/0x0D+、TFN2、电池80%、冷启动等**：按 M3/后续里程碑验证清单，不在本轮执行；保留为未验证项。
+- **操作者授权（已预先授权，原文/时间见本节顶部）**：用户已明确给出“我先允许了真机写 ec”；M2-1 离线实现/门禁通过并交独立 verifier 复核后，sv-executor 可不再逐项确认直接执行上述步骤，但仍必须遵守授权边界：“仅当前 CFSV1-2/7.0.0-48-generic、旧 sv 已卸载不恢复、模块 `panasonic-ec.ko`（sha256 以 M2 离线证据为准）、允许 `insmod allow_writes=0/1`、sysfs 列出的只读/写属性实验与 `rmmod`、RAPL/温度采样、证据写入 `/root/sv-next/ec/evidence/m2/real-write-*.txt`；禁止写 PL 0x00/0xFF、裸端口/任意 AML/acpi_call/`/proc/acpi/call`、恢复/启停旧 sv、改系统/udev/账号、改 `/root/sv1/**`/design/opencode；遇异常交还固件、卸载并停止上报”。
+
+### 6. 验收/返回（M2 离线本轮）
+- `bash scripts/m2-offline-check.sh` → exit 0、`M2 OFFLINE CHECK: OK`；模块构建/rebuilt；host selftest 全部覆盖上述项并 OK；static checks OK；`udevadm verify` exit 0；modinfo name/license/vermagic 正确。
+- 默认 `allow_writes=0` 的只读兼容/无写能力有代码/静态/单测证据；M2 写路径/状态机/顺序/回退有 host/静态证据；无 M3 功能。
+- `git diff --check` exit 0；工作树干净；仅允许路径改动；旧仓库未变；`/proc/modules` 无 `panasonic_ec`、无 sysfs、未调用 ACPI/EC/旧栈/系统配置未变；证据齐全。
+- 文档 `docs/abi.md`/`docs/gates.md`/`docs/contract.md §9.2` 一致；M2 仍标“离线实现完成，真机写 EC 未授权/未执行/未验证”；M1 不返工。
