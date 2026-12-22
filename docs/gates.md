@@ -2,8 +2,9 @@
 
 > M0 状态：**已完成首轮 + M0-2 + M0-3 收尾的文档、语料、脚本与证据**（零 EC 写入；未加载模块、未触碰服务、未改旧仓库；未实现 M1+ 代码）。
 > M1 当前状态：**M1 已完成（离线部分 + M1-7 可见性修复 + M1-8 真机只读验收全部通过）**（M1-1 决定落盘；M1-2 离线构建/静态检查/host 自检/udev verify 完成；M1-5 首次真机加载 `insmod` 返回 `EINVAL`/`Invalid parameters` 未加载；M1-7 补齐 `is_visible` 并离线重建/静态/host/udev 检查通过；M1-8 重试 `insmod` exit 0，`hwmon8`/5 路温度与标签/4 个 AML 状态/ownership/errors/0444 权限/无写属性全部符合预期，温度对照差值 0 m°C，`panasonic_errors` 两次均 `0/0`，`rmmod` exit 0 且无残留；未写 EC/未调用 `acpi_call`/未读写 `/proc/acpi/call`；M2–M5 未执行）。
-> 本文件中的“命令/输出摘要”均来自实际执行；原始输出保存在 `/root/sv-next/ec/evidence/m0/`（M0 历史）与 `/root/sv-next/ec/evidence/m1/`（M1-1 至 M1-8，均 git 忽略）。
+> 本文件中的“命令/输出摘要”均来自实际执行；原始输出保存在 `/root/sv-next/ec/evidence/m0/`（M0 历史）与 `/root/sv-next/ec/evidence/m1/`、`/root/sv-next/ec/evidence/m2/`（M1-1 至 M1-8、M2-0，均 git 忽略）。
 > M1 离线实现/构建/静态检查/host 自检/可见性修复与真机只读验收已完成并通过；**M2–M5 的内核实现与真机验收均未执行**，不得据此声称通过。
+> M2 当前状态：**未执行/离线待做、真机写入未授权**（M2-0 已完成旧 `sv` 自动启动关闭、完整备份与干净卸载清理，仅清理旧栈；未写 EC、未加载新 `panasonic_ec` 模块、未实现 M2 代码）。
 
 ## 0. 基线与范围
 
@@ -72,7 +73,7 @@ exit=0
 8. **已收口**：连续 PI 风扇环、skin trust voting、vendor 0xFF/staging、旧 shell 哨兵、JSON socket/root 执行器/acpi_call、EPP/platform_profile 管理、retired config keys、RPM/tach、S4 均为**丢弃**；旧 7-crate 结构丢弃；turbo thermal guard **适配保留**（旧 allow/deny 线属非 B.1 旧阈值，采用前按验证清单实测确认）。
 9. **M1-1 检查结果（本轮实际执行）**：`docs/contract.md` 关键 token 检查缺失 0、16 张含证据等级表 142 个证据单元非四档 0；`corpus.json` 39 cases（13 trace + 26 unit）decision 计数不变（retain 2 / adapt 25 / discard 12 / pending 0）；`EC88` 离线核对证据已写；`git diff --check` exit 0；旧仓库 status 空、HEAD 未变；最终 commit 后 `git status --porcelain` 为空（工作树干净；`.opencode` 已在 HEAD）。详见 `ec/evidence/m1/decision-checks.txt`。
 
-## 3. M1–M5 门禁骨架（M1 已完成；M2–M5 未执行）
+## 3. M1–M5 门禁骨架（M1 已完成；M2-0 旧栈清理前置完成，M2–M5 功能未执行）
 
 ### M1 — 只读内核模块（已完成）
 
@@ -105,22 +106,30 @@ exit=0
   - host 自检：`gcc -std=c11 -Wall -Wextra -Werror -I kernel/panasonic-ec tests/m1/test_panasonic_ec_core.c -o /tmp/... && ...` → `panasonic-ec core selftest: OK`（exit 0）。
   - 静态检查：`python3 tests/m1/check_static.py` → `STATIC CHECKS: OK`（exit 0；C 行数 303 + header 38 = 341 ≤ 1500；无写属性/写路径/module_param；仅只读 ACPI integer 调用；ABI/udev/Makefile 检查通过）。
   - udev：`udevadm verify systemd/70-panasonic-ec.rules` → exit 0（1 file Success 1 / Fail 0）。
-  - 环境（只读）：kernel `7.0.0-48-generic`，headers `/lib/modules/7.0.0-48-generic/build -> /usr/src/linux-headers-7.0.0-48-generic` 存在；`CONFIG_ACPI=y`/`CONFIG_DMI=y`/`CONFIG_HWMON=y`；`CONFIG_KUNIT` unset；`CONFIG_MODULE_SIG_FORCE` unset；`gcc 15.2.0`、`make 4.4.1`、`modinfo` kmod 34.2、`udevadm 259`、`python3 3.14.4`；`sv` 用户存在、组 `sv` 当前不存在（M4 建组；M1 验收可按 root 读）。
+  - 环境（只读）：kernel `7.0.0-48-generic`，headers `/lib/modules/7.0.0-48-generic/build -> /usr/src/linux-headers-7.0.0-48-generic` 存在；`CONFIG_ACPI=y`/`CONFIG_DMI=y`/`CONFIG_HWMON=y`；`CONFIG_KUNIT` unset；`CONFIG_MODULE_SIG_FORCE` unset；`gcc 15.2.0`、`make 4.4.1`、`modinfo` kmod 34.2、`udevadm 259`、`python3 3.14.4`；`sv` 用户存在、组 `sv` 当前不存在（M1 验收当时；M2-0 已按授权移除旧 `sv`/`sv-hw` 账号，M4 将创建新 `sv` 组；M1 验收按 root 读）。
 - **未验证/非阻塞（不影响 M1 完成；后续 M2+/M4）**：跨 SKU/BIOS 兼容性（M2+，白名单仅按 `CFSV1*` fail-closed，本机仅 `CFSV1-2` 正路径）；udev 规则实际安装/组权限与 `sv` 组创建（M4；`sv` 组仍未创建，本轮未安装规则）；M2+ 写属性/控制路径（M2/M3 未实现）；M1 写路径不存在（未创建任何写 EC 代码路径）。
 - **输入已落盘**：临界保护阈值（skin≥43/VR≥52/die≥90 连续 3 次 1 s；die 缺失降级 EC skin+VR 并报告）；DMI 白名单 `CFSV1*` fail-closed；`docs/abi.md` 与 udev 规则已冻结。
 - **证据**：`ec/evidence/m1/{env.txt,build.log,modinfo.txt,selftest.txt,static-checks.txt,udev-verify.txt,offline-check.log,sha256sum.txt,git-check.txt,ec88-aml-check.txt,decision-checks.txt,m1-3-check.txt,m1-4-check.txt,m1-6-check.txt,real-load-precheck.txt,real-load-insmod.txt,real-load-attrs.txt,real-load-temp-compare.txt,real-load-rmmod.txt,real-load-git-check.txt,real-load-offline-check.txt,real-load-commit-check.txt,real-load-sha256sum.txt,m1-7-fix-diff.txt,m1-7-fix-offline-check.txt,m1-7-fix-sha256sum.txt,m1-7-fix-modinfo.txt,m1-7-fix-git-check.txt,real-retry-precheck.txt,real-retry-insmod.txt,real-retry-attrs.txt,real-retry-temp-compare.txt,real-retry-zero-write-audit.txt,real-retry-rmmod.txt,real-retry-git-check.txt,real-retry-offline-check.txt,real-retry-commit-check.txt,real-retry-sha256sum.txt,external-sv-off-note.txt}`。
-- **M1 后记：外部会话 `sv off` 事件（2026-12-22T19:39:37，非 M1 命令）**：
-  - 事实（只读复核）：2026-12-22T19:39:37 另一个独立 opencode 会话（`PWD=/root/sv1`）执行了 `sudo /usr/bin/sv off`（`auth.log`：`PWD=/root/sv1 ; USER=root ; COMMAND=/usr/bin/sv off`），systemd 于同一秒停止 `sv-sentinel.timer`、`sv.service`、`sv-epp.path`、`sv-epp.timer`、`sv-soak.timer`、`sv-hw.service`。该事件发生在 M1-8 `rmmod panasonic_ec`（19:39:04）之后、M1 完成提交 `a9f9fd0`（19:40:58）之前；**非 M1 执行者/本模块命令**（非 M1）。
-  - 上文“未启停/修改旧 `sv` 服务”等表述仅指 **M1 执行者与 M1 模块自身动作**，不涵盖该外部会话操作。
-  - 当前只读状态（本轮复核）：旧栈 `sv.service`/`sv-hw.service`/`sv-sentinel.service`/`sv-sentinel.timer` 均 `inactive`；无 `sv/sv-hw` 进程；`/run/sv` 不存在；旧 unit 文件 mtime 仍为 2026-12-13 12:43:19，`multi-user.target.wants`/`timers.target.wants`/`paths.target.wants` 符号链接未改，`sv.service`/`sv-hw.service` 仍 `enabled`；`/var/lib/sv/mode=sv`。旧栈未被本轮（含本 M1 后记）重启或禁用。旧栈 `sv off` 自身已将 fan/PL 控制交还固件（cool），属旧栈既有行为。
-  - 对 M2 的影响：M2 真机写入前必须重新确认旧栈当前状态（inactive/enabled/mode），并在 M2 契约中明确停用/恢复/回滚步骤；**M1 零 EC 写入结论仅覆盖 M1 模块行为**，不对外部会话或旧栈自身操作背书。
-  - 证据：`ec/evidence/m1/external-sv-off-note.txt`（含 `auth.log`/`syslog` 原始摘录、`systemctl` 状态、`ps`、`/var/lib/sv/mode`、unit 文件 mtime 与时间线锚点）。
+- **M1 后记：用户本人 `sv off` 事件（2026-12-22T19:39:37，非 M1 命令）**：
+  - 事实（用户确认 + 只读复核）：2026-12-22T19:39:37 **用户本人**（`PWD=/root/sv1`）执行了 `sudo /usr/bin/sv off`（`auth.log`：`PWD=/root/sv1 ; USER=root ; COMMAND=/usr/bin/sv off`），systemd 于同一秒停止 `sv-sentinel.timer`、`sv.service`、`sv-epp.path`、`sv-epp.timer`、`sv-soak.timer`、`sv-hw.service`。该事件发生在 M1-8 `rmmod panasonic_ec`（19:39:04）之后、M1 完成提交 `a9f9fd0`（19:40:58）之前；**非 M1 执行者/本模块命令**（非 M1）；此前记录的“外部独立会话”措辞已按用户确认纠正为“用户本人执行”，M1 验收结论不返工。
+  - 上文“未启停/修改旧 `sv` 服务”等表述仅指 **M1 执行者与 M1 模块自身动作**，不涵盖该用户本人操作。
+  - M1 完成当时只读状态（历史记录；该状态已由本轮 M2-0 清理改变）：旧栈 `sv.service`/`sv-hw.service`/`sv-sentinel.service`/`sv-sentinel.timer` 均 `inactive`；无 `sv/sv-hw` 进程；`/run/sv` 不存在；旧 unit 文件 mtime 为 2026-12-13 12:43:19、旧 `sv.service`/`sv-hw.service` 曾为 `enabled`；`/var/lib/sv/mode=sv`。当前（M2-0 后）旧栈已 disabled/purged/清理，见 M2 小节。
+  - 对 M2 的影响：M2 真机写入前已由 M2-0 完成旧栈关闭自启、完整备份与卸载；M2 真机写入仍须单独授权并遵循契约停用/恢复/回滚步骤；**M1 零 EC 写入结论仅覆盖 M1 模块行为**，不对外部/用户操作的旧栈行为背书。
+  - 证据：`ec/evidence/m1/external-sv-off-note.txt`（含 `auth.log`/`syslog` 原始摘录、`systemctl` 状态、`ps`、`/var/lib/sv/mode`、unit 文件 mtime 与时间线锚点）；`ec/evidence/m2/step1-autostart-off.txt`。
 
-### M2 — 受控写入模块（未执行）
+### M2 — 受控写入模块（未执行；M2-0 旧栈清理前置完成）
+
+- **M2-0 旧栈清理前置（2026-12-22，按用户明确授权；不实现 M2 代码、不写 EC/不加载新模块）**：
+  - **步骤 A `sv autostart off` 核验**（`ec/evidence/m2/step1-autostart-off.txt`）：执行前只读预检确认六单元 `sv.service`/`sv-hw.service`/`sv-sentinel.timer`/`sv-epp.timer`/`sv-epp.path`/`sv-soak.timer` 均 `enabled`、`sv.service`/`sv-hw.service` 等均 `inactive`，无 `sv/sv-hw` 进程，`/run/sv` 不存在，`panasonic_ec` 未加载/无 sysfs；`sudo sv autostart off` → **exit 0**；之后 `sv autostart status`/`systemctl is-enabled` 六单元均 `disabled`（`is-enabled` exit 1 为预期），`is-active` 均 `inactive`（exit 3），无进程/无 `/run/sv`、无重启旧栈，unit 文件 mtime 与 preset 未改，`/etc/systemd/system/*wants/sv*` symlink 已移除。回滚文字（**未执行**，且卸载后需先按 `BACKUP-README.txt` 恢复包文件再执行）：`sudo sv autostart on && sudo sv on`。
+  - **步骤 B 只读盘点/备份**（`old-sv-inventory.txt`、`old-sv-backup-log.txt`、`ec/evidence/m2/old-sv-backup/`）：旧包 `sv 2.1.3-1 install ok installed`；盘点包文件、units/preset、udev/sysusers/tmpfiles、配置、`/var/lib/sv`、`/run/sv-platform`、`/run/sv-sentinel`、账号（`sv` uid973 gid974 `sv-ctl`、`sv-hw` uid972 gid972 `sv-hw`、`sv-ctl` gid974 成员 `mint`；无 `sv` 组）；维护脚本检查无 EC/ACPI 写。完整备份 `old-sv-backup/`（`root/` `cp -a --parents`、`old-sv-files.tar` xattrs/acls/numeric-owner、`accounts/{passwd,group,shadow,gshadow}.sv`、`dpkg_status.txt`、包元数据、`BACKUP-README.txt`）：共 82 文件入 `manifest.sha256`，`sha256sum -c manifest.sha256` 全部 OK（exit 0）。
+  - **卸载/残留清理与时间线**（`old-sv-uninstall.txt`、`old-sv-uninstall-verify.txt`、`old-sv-udev-ac-check.txt`）：`sudo DEBIAN_FRONTEND=noninteractive dpkg --purge sv` → **exit 0**（20:42:36 执行，20:42:38 完成；提示 `/var/lib/sv/evidence` 非空保留，随后清理）；确认无旧进程后清理旧专属残留：`/var/lib/sv`、`/run/sv-platform`、`/run/sv-sentinel`、`/run/sv`（原本不存在）；`userdel sv`、`userdel sv-hw`；`groupdel sv-ctl` 成功，`groupdel sv-hw`（`userdel sv-hw` 已随主组删除，exit 6 如实记录）、`groupdel sv`（组原本不存在，exit 6）；`systemctl daemon-reload`、`udevadm control --reload-rules`。**20:43:11 初检**时旧 udev 规则残留使 AC 设备的 `SYSTEMD_WANTS=sv-epp.service` 仍存在，已删 `sv-epp.service` 以 `not-found inactive dead` 形式留内存（`list-unit-files` 0 项，`list-units --all 'sv*'` 1 项；不视为运行）；20:43:41 `systemctl reset-failed sv-epp.service` 未清除；20:47:26 执行 `sudo udevadm trigger --action=change --settle /sys/class/power_supply/AC`（不写 EC、不启停服务）清除旧 `sv-epp` 属性并再次 `daemon-reload`，旧单元消失。**22:32:47 只读复核**（`old-sv-udev-ac-check.txt`）：`udevadm info --query=property --path=/sys/class/power_supply/AC` 输出无 `SYSTEMD_WANTS=sv-epp.service`（也无 `SYSTEMD_WANTS` 行；exit 0）结论无旧 `sv-epp` 残留。
+  - **卸载后干净核验**（`old-sv-uninstall-verify.txt` 20:43:11 初检 + 20:47:39 最终核验）：最终核验 `dpkg-query -W sv` 无匹配（exit 1）；`/var/lib/dpkg/info/sv.*` 不存在；`/var/lib/dpkg/status` 无 `Package: sv`；`systemctl list-unit-files 'sv*'` 0 项、`list-units --all 'sv*'` 0 项；`systemctl status sv.service` could not be found（exit 4）、`is-active` inactive（exit 4）；全部旧路径（units/ binaries/libexec/share/man/config/var/run/udev/sysusers/tmpfiles）ABSENT；无 sv/sv-hw 进程；无 `sv`/`sv-hw` 用户、无 `sv`/`sv-ctl`/`sv-hw` 组，`mint` 不再含 `sv-ctl`；`panasonic_ec` 仍未加载、无 sysfs；旧仓库 HEAD=`4b517f6f6940b42837d98bcc883149b852dac50e` 且 status 空；保留项 `/usr/local/bin/sv-open`（OpenCode helper）、`acpi-call-dkms`、`/usr/bin/svndiff*` 未动。
+  - 结论：旧栈已关闭自启、完整备份并干净卸载，无旧写者；**M2 代码/离线实现/真机写入仍未做/未授权，M1 结论不变**。恢复步骤见 `old-sv-backup/BACKUP-README.txt`（需用户另行授权）。
+  - 证据：`ec/evidence/m2/{step1-autostart-off.txt,old-sv-inventory.txt,old-sv-backup-log.txt,old-sv-backup/(BACKUP-README.txt,manifest.sha256,old-sv-files.tar,root/,accounts/,dpkg_status.txt),old-sv-uninstall.txt,old-sv-uninstall-verify.txt,old-sv-udev-ac-check.txt,old-sv-git-check.txt}`。
 - 实现归属状态机、曲线切换（cool/quiet）、`_FSL` 覆盖（1–100%）、`[3,20]` W 自定义 PL 写入与钳位、全部顺序规则与重派生重发；保留旧栈可回滚。
-- 真机测试前必须停用并禁用旧 `sv` 整套服务（单一写者）；每项写入有明确回滚步骤，先影子/只读核对再执行。
+- 旧 `sv` 整套服务已由 M2-0 关闭自启、完整备份并干净卸载（当前无旧写者）；若需回滚旧栈，按 `ec/evidence/m2/old-sv-backup/BACKUP-README.txt` 恢复并重新停用/核对单一写者（需另行授权）。M2 真机写入前仍须按 M2 契约明确授权与回滚步骤，每项写入有明确回滚步骤，先影子/只读核对再执行。
 - 验收：真机逐项对照旧项目已实测现象（RAPL 定窗功率对 PL、温度/曲线可观测效果、`CEFM/EPLE/PEN1` 一致、suspend/resume 后行为）；错误路径测试覆盖非法参数；旧栈恢复演练通过。
-- 验证清单输入：`EPLT` 固定 10/`0x0A` 受控观测（不改值）；PL `0x00` 仅拒绝路径验证（不硬件测试）；其余见 `docs/contract.md §9.2`；旧栈停用/恢复步骤待 M2 契约授权；不得重新引入已丢弃的 PI 风扇/skin trust/vendor 0xFF/旧 shell 哨兵。
+- 验证清单输入：`EPLT` 固定 10/`0x0A` 受控观测（不改值）；PL `0x00` 仅拒绝路径验证（不硬件测试）；其余见 `docs/contract.md §9.2`；旧栈已卸载（恢复步骤见备份 README，需另行授权）；不得重新引入已丢弃的 PI 风扇/skin trust/vendor 0xFF/旧 shell 哨兵。
 
 ### M3 — 安全硬化（未执行）
 - 心跳看门狗（默认 15 s，5–30 可配）、临界温度独立保护（skin≥43/VR≥52/die≥90 连续 3 次 1 s；die 缺失降级 EC skin+VR 并报告；参数不得放宽）、suspend/resume、模块卸载恢复、事务超时/错误路径全部实现并测试。
@@ -188,5 +197,18 @@ exit=0
 - `/root/sv-next/ec/evidence/m1/real-retry-commit-check.txt`
 - `/root/sv-next/ec/evidence/m1/real-retry-sha256sum.txt`
 - `/root/sv-next/ec/evidence/m1/external-sv-off-note.txt`
+- `/root/sv-next/ec/evidence/m2/step1-autostart-off.txt`
+- `/root/sv-next/ec/evidence/m2/old-sv-inventory.txt`
+- `/root/sv-next/ec/evidence/m2/old-sv-backup-log.txt`
+- `/root/sv-next/ec/evidence/m2/old-sv-backup/BACKUP-README.txt`
+- `/root/sv-next/ec/evidence/m2/old-sv-backup/manifest.sha256`
+- `/root/sv-next/ec/evidence/m2/old-sv-backup/old-sv-files.tar`
+- `/root/sv-next/ec/evidence/m2/old-sv-backup/root/`
+- `/root/sv-next/ec/evidence/m2/old-sv-backup/accounts/`
+- `/root/sv-next/ec/evidence/m2/old-sv-backup/dpkg_status.txt`
+- `/root/sv-next/ec/evidence/m2/old-sv-uninstall.txt`
+- `/root/sv-next/ec/evidence/m2/old-sv-uninstall-verify.txt`
+- `/root/sv-next/ec/evidence/m2/old-sv-udev-ac-check.txt`
+- `/root/sv-next/ec/evidence/m2/old-sv-git-check.txt`
 
 （证据目录被 `.gitignore` 的 `ec/evidence/` 忽略，不进入 commit。）
