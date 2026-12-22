@@ -1,8 +1,8 @@
 # sv-next 任务账本 — M2（受控写入模块）
 
-> 持久化时间：2026-12-22（lead）；授权预更新记录时间：2026-12-22T22:54:25+08:00（lead）
-> 当前状态：**M2-0 旧栈清理/卸载完成；M2 离线实现执行中；M2 真机写 EC 已预先授权（用户原话：“我先允许了真机写 ec”），但须待 M2-1 离线实现/离线门禁通过并经独立 verifier 复核后才可进入真机写入；当前尚未执行真机加载/写 EC/未验证**
-> 基线 commit：`de625bf67be18205e63ba5dd1443e26b7da9085c`（`docs(gates): record M2-0 old stack autostart off backup and purge`）
+> 持久化时间：2026-12-22（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
+> 当前状态：**M2-0 旧栈清理/卸载完成；M2-1 离线实现完成（commit `86cf40fb2165b4ca1f8df1a5760a2132e1b068db`）；M2-2 规则顺滑/长期授权记录进行中；M2 真机写 EC 已预先授权（见 `docs/authorization.md`），须先经独立 verifier 复核 M2-1 离线实现/离线门禁后方可进入真机写入；当前真机写入尚未执行/未验证，不得标通过**
+> 基线 commit：`de625bf67be18205e63ba5dd1443e26b7da9085c`（M2-1 基线）；M2-1 最终：`86cf40fb2165b4ca1f8df1a5760a2132e1b068db`
 > M1 已完成且不返工；M1 结论仅覆盖 M1 模块只读行为。
 
 ## 本轮（M2 离线实现）契约
@@ -10,8 +10,8 @@
 ### 1. 范围、授权与红线
 
 - **本轮授权**：仅 M2 **纯离线**实现、构建、静态/host 自检、文档/证据收口与提交；不加载模块、不写 EC、不执行 ACPI/AML 方法、不调用 `acpi_call`/读写 `/proc/acpi/call`、不写 sysfs、不安装/恢复/启停旧 sv、不改系统配置/包/账号/`/root/sv1/**`、`design.md`、`.opencode/**`、不装依赖、不 push。`tasks/**` 仅 lead 维护。
-- **真机写 EC 授权状态**：**已预先授权**。用户原话（2026-12-22T22:54:25+08:00 lead 记录）：**“我先允许了真机写 ec”**；用户同时明确：**后续 M2 真机写 EC 不再等待逐项确认**，但**仍须先完成 M2-1 离线实现/离线门禁通过并交独立 verifier 复核，之后才进入真机写入**；当前离线任务不加载模块/不写 EC。真机阶段按本契约尾部逐项测试/回滚/停止条件执行，授权边界不放宽（仅 CFSV1-2/7.0.0-48-generic、旧 sv 已卸载不恢复、禁止 PL 0x00/0xFF/裸端口/任意 AML/acpi_call/改系统配置/旧仓库；异常立即交还固件并停止上报）。
-- **旧栈前置（当前事实）**：旧 `sv` 包 `2.1.3-1` 已 purge，旧二进制/units/timers/wants/udev/配置/`/var/lib/sv`/`/run/sv-*`/旧账号均已清理；当前无旧 `sv`/`sv-hw` 进程、无旧单元/包/账号，`panasonic_ec` 未加载/无 sysfs。旧栈快照/备份位于 `/root/sv-next/ec/evidence/m2/old-sv-backup/`（`BACKUP-README.txt`、`manifest.sha256`、`old-sv-files.tar`、`root/`、`accounts/`、`dpkg_status.txt`），恢复旧栈必须另行授权并按 README 执行（恢复文件/账号 + `systemctl daemon-reload` + `udevadm control --reload-rules` + `sudo sv autostart on && sudo sv on`；**不得在本轮执行**）。
+- **真机写 EC 授权状态**：**已预先授权（唯一来源：`docs/authorization.md`）**。M2-1 离线实现/离线门禁（commit `86cf40fb...`）已完成，仍须**独立 verifier 复核**（L2 安全门禁不变）后才进入真机写入；不再逐项/逐轮请示。当前离线任务不加载模块/不写 EC。真机阶段按本契约尾部逐项测试/回滚/停止条件执行，技术安全边界不放宽（单一写者、白名单/钳位、失败交还固件、禁止 PL 0x00/0xFF/裸端口/任意 AML/`acpi_call`/改系统配置/旧仓库；异常立即交还固件并停止上报）。
+- **旧栈前置（当前事实）**：旧 `sv` 包 `2.1.3-1` 已 purge，旧二进制/units/timers/wants/udev/配置/`/var/lib/sv`/`/run/sv-*`/旧账号均已清理；当前无旧 `sv`/`sv-hw` 进程、无旧单元/包/账号，`panasonic_ec` 未加载/无 sysfs。旧栈快照/备份位于 `/root/sv-next/ec/evidence/m2/old-sv-backup/`（`BACKUP-README.txt`、`manifest.sha256`、`old-sv-files.tar`、`root/`、`accounts/`、`dpkg_status.txt`），旧栈恢复属长期授权覆盖的旧栈改动/回滚，须按 `docs/authorization.md`、`BACKUP-README.txt` 及单一写者/独立 verifier 安全门禁执行（恢复文件/账号 + `systemctl daemon-reload` + `udevadm control --reload-rules` + `sudo sv autostart on && sudo sv on`；**不得在本离线轮执行**）。
 - **单一写者**：M2 真机写入前必须再次确认旧栈不存在/已卸载且无任何旧写者（无旧包/进程/unit/账号/udev 残留），新 `panasonic_ec` 模块是唯一 EC 写者；不得重启/修改旧栈（除非进入单独授权的回滚流程）。若选择恢复旧栈做回滚，必须先核对并停用其他写者，再按授权执行。
 - **M3 边界**：不实现临界温度独立保护/心跳看门狗/suspend-resume 回调（按 design 留 M3）；M2 的写路径保留基本归属状态机与安全回退，不引入 workqueue/timer/后台轮询。
 
@@ -68,16 +68,16 @@
 - 证据（新文件到 `/root/sv-next/ec/evidence/m2/`，不得改既有证据）：`m2-offline-env.txt`、`m2-offline-build.log`、`m2-offline-modinfo.txt`、`m2-offline-selftest.txt`、`m2-offline-static.txt`、`m2-offline-udev-verify.txt`、`m2-offline-check.log`、`m2-offline-sha256sum.txt`、`m2-offline-git-check.txt`（原始命令/输出/exit code、时间戳）；确认模块 sha256、`/proc/modules` 仍无 `panasonic_ec`、`/sys/devices/panasonic_ec` 不存在、未调用 ACPI/EC/旧栈/系统配置未变、旧仓库 HEAD `4b517f6f6940b42837d98bcc883149b852dac50e`/status 空。
 - 文档更新（仅允许）：
   - `docs/abi.md`：更新为 M2 ABI（`allow_writes` 默认锁定、归属状态、新属性范围/权限/读回语义、PL 范围/整数瓦/EPLT、曲线、`_FSL` 0/1–100、序列与失败回退、M3 延迟项；保留 M1 只读兼容说明；不得与用户硬要求矛盾）。
-  - `docs/gates.md`：顶部 M2 当前状态 = **M2 离线实现完成，真机写 EC 未授权/未执行/未验证**；M2 小节记录 M2-0 旧栈已卸载前置、M2 离线产物/命令结果/证据、未验证项；`## 3` 标题同步；§4 证据目录补列全部 M2 离线证据；M1 历史不变；不得标记 M2 真机通过/完成。
-  - `docs/contract.md §9.2`：同步 M2 离线实现状态（离线实现可用但真机写入未授权/未执行，M2 硬件验证项仍为未验证；保持四档证据等级格式，不改硬件契约/决定）。
+  - `docs/gates.md`：顶部 M2 当前状态 = **M2 离线实现完成，M2 真机写 EC 已预先授权（见 `docs/authorization.md`）/未执行/未验证，不得标通过**；M2 小节记录 M2-0 旧栈已卸载前置、M2 离线产物/命令结果/证据、未验证项；`## 3` 标题同步；§4 证据目录补列全部 M2 离线证据；M1 历史不变；不得标记 M2 真机通过/完成。
+  - `docs/contract.md §9.2`：同步 M2 离线实现状态（离线实现可用；真机写 EC 已预先授权（见 `docs/authorization.md`）但尚未执行/未验证，M2 硬件验证项仍为未验证；保持四档证据等级格式，不改硬件契约/决定）。
   - 不改 `design.md`、`.opencode/**`、`/root/sv1/**`、`tasks/TASKS.md`、`tests/behavior/**`、`docs/contract.md §1–8`。
 - 提交与检查：一个可回溯 commit（不改历史/不 amend）；`git diff --check` exit 0；`git status --porcelain` 空；`git diff --name-only <baseline>..HEAD` 仅允许路径；旧仓库未变；提交后更新证据 `m2-offline-git-check.txt`（证据忽略不提交）。返回 commit、改动摘要、所有检查命令/结果、证据路径、未验证/风险。
 
-## 后续阶段（M2 真机写 EC：**已预先授权**，待 M2-1 离线实现/门禁通过 + 独立 verifier 复核后执行；当前未执行/未验证）
+## 后续阶段（M2 真机写 EC：**已预先授权（见 `docs/authorization.md`）**，待独立 verifier 复核 M2-1 离线实现后执行；当前未执行/未验证）
 
-> 授权记录：用户 2026-12-22（2026-12-22T22:54:25+08:00 lead 记录）原话 **“我先允许了真机写 ec”**；后续不再逐项确认；执行前必须完成 M2-1 离线门禁与独立 verifier 复核；真机阶段严格按授权边界与下方测试/回滚/停止条件执行，不提前加载/写 EC。
+> 授权唯一来源与范围见 `/root/sv-next/docs/authorization.md`。M2-1 离线实现/门禁已完成，真机阶段仍须独立 verifier 复核；不提前加载/写 EC。
 
-### 5. 真机测试逐项方案（已预授权但待离线+verifier 门禁；证据路径 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）
+### 5. 真机测试逐项方案（已预先授权（见 `docs/authorization.md`），待独立 verifier 复核后执行；证据路径 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）
 
 **共同前置/停止条件**：
 - 旧栈状态核验：`dpkg-query -W sv` 无包、无 `/usr/bin/sv*`、无旧 unit/symlink/udev/账号/进程；旧栈备份仍存在且 manifest 校验通过；若测试需要恢复旧栈只能按 `old-sv-backup/BACKUP-README.txt` 在单独授权下执行；`panasonic_ec` 未加载；DMI `CFSV1-2`；内核 `7.0.0-48-generic`；待测模块 sha256 与离线证据一致；所有旧写者不存在。
@@ -113,10 +113,10 @@
    - 处于 `MANAGED` 并写入自定义 PL/override 后执行 `rmmod panasonic_ec` → 预期 exit 0、模块/sysfs 消失、dmesg 无 WARN/Oops、退出时 best-effort 交还固件（可通过 RAPL/温度基线观察；若无法验证记录未验证）；`panasonic_errors` 仅在加载期间可读；确认无残留。
    - 回滚/异常：若 `rmmod` 失败或残留，停止并上报；不强制清理、不跳过。
 7. **suspend/resume、S0i3/曲线0x02/0x0D+、TFN2、电池80%、冷启动等**：按 M3/后续里程碑验证清单，不在本轮执行；保留为未验证项。
-- **操作者授权（已预先授权，原文/时间见本节顶部）**：用户已明确给出“我先允许了真机写 ec”；M2-1 离线实现/门禁通过并交独立 verifier 复核后，sv-executor 可不再逐项确认直接执行上述步骤，但仍必须遵守授权边界：“仅当前 CFSV1-2/7.0.0-48-generic、旧 sv 已卸载不恢复、模块 `panasonic-ec.ko`（sha256 以 M2 离线证据为准）、允许 `insmod allow_writes=0/1`、sysfs 列出的只读/写属性实验与 `rmmod`、RAPL/温度采样、证据写入 `/root/sv-next/ec/evidence/m2/real-write-*.txt`；禁止写 PL 0x00/0xFF、裸端口/任意 AML/acpi_call/`/proc/acpi/call`、恢复/启停旧 sv、改系统/udev/账号、改 `/root/sv1/**`/design/opencode；遇异常交还固件、卸载并停止上报”。
+- **操作者授权**：已预先授权，长期授权唯一来源与范围见 `docs/authorization.md`；M2-1 离线实现/门禁完成并经独立 verifier 复核后，sv-executor 可不再逐项确认直接执行上述步骤，同时必须遵守技术安全边界（仅当前 CFSV1-2/7.0.0-48-generic、旧 sv 已卸载不恢复、`insmod allow_writes=0/1`、列出的只读/写属性实验与 `rmmod`、RAPL/温度采样、证据 `/root/sv-next/ec/evidence/m2/real-write-*.txt`；禁止写 PL 0x00/0xFF、裸端口/任意 AML/acpi_call/`/proc/acpi/call`、恢复/启停旧 sv、改系统/udev/账号、改 `/root/sv1/**`/design/opencode；遇异常交还固件、卸载并停止上报）。
 
 ### 6. 验收/返回（M2 离线本轮）
 - `bash scripts/m2-offline-check.sh` → exit 0、`M2 OFFLINE CHECK: OK`；模块构建/rebuilt；host selftest 全部覆盖上述项并 OK；static checks OK；`udevadm verify` exit 0；modinfo name/license/vermagic 正确。
 - 默认 `allow_writes=0` 的只读兼容/无写能力有代码/静态/单测证据；M2 写路径/状态机/顺序/回退有 host/静态证据；无 M3 功能。
 - `git diff --check` exit 0；工作树干净；仅允许路径改动；旧仓库未变；`/proc/modules` 无 `panasonic_ec`、无 sysfs、未调用 ACPI/EC/旧栈/系统配置未变；证据齐全。
-- 文档 `docs/abi.md`/`docs/gates.md`/`docs/contract.md §9.2` 一致；M2 仍标“离线实现完成，真机写 EC 未授权/未执行/未验证”；M1 不返工。
+- 文档 `docs/abi.md`/`docs/gates.md`/`docs/contract.md §9.2` 一致；M2 仍标“离线实现完成，真机写 EC 已预先授权（见 `docs/authorization.md`）/未执行/未验证，不得标通过”；M1 不返工。

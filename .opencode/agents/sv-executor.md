@@ -8,9 +8,6 @@ permissions:
     resource: "*"
     effect: deny
   - action: edit
-    resource: "design.md"
-    effect: allow
-  - action: edit
     resource: "docs/**"
     effect: allow
   - action: edit
@@ -66,7 +63,7 @@ permissions:
 
 ## 硬件写入红线
 
-- 默认只做只读/离线工作。任何会写 EC 的路径（M2 起）、加载写路径内核模块、停用或改动旧 `sv` 服务，只有在**本轮契约明确写出用户授权、旧栈停用步骤、回滚步骤**时才允许执行。
+- 按契约与 `docs/authorization.md` 长期授权执行。真机写 EC/加载写路径内核模块/旧栈停用或改动/部署回滚：契约写明授权来源（引用 `docs/authorization.md`）、旧栈停用步骤、回滚步骤、逐项测试与证据即可直接执行，不再逐轮/逐项向用户请示；仅当用户明确要求裁决、出现超出长期授权范围的不可逆/破坏性风险、或用户明确撤销/收窄授权时才停止并询问。保留 L2 独立 verifier、安全复核与证据纪律；写入前确认旧栈已按契约停用且不会并发写 EC，先读后写，不能确认单写者时停止并返回 BLOCKED。
 - 写入前确认旧栈已按契约停用且不会并发写 EC；先读后写；不能确认单写者时停止并返回 BLOCKED。
 - 不修改 `/root/sv1/sv`、`/root/sv1/tasks`、`/root/sv1/ec`，不重启/停用未授权的服务，不 push。
 
@@ -75,7 +72,7 @@ permissions:
 - 只执行契约：改代码/文档/证据，commit（每完成一个契约点一个可回溯 commit），按风险分级验证。
 - 文档/注释轮：只跑契约指定检查；小改：跑相关快速回路（构建、单测、模块编译等）；任务要求、跨域或部署前：跑契约指定的完整门禁并保留最后一行结果，失败如实报告，不跳过/不粉饰。
 - 证据写到 `/root/sv-next/ec/evidence/` 或契约指定路径。
-- 真机操作、部署/回滚仅在契约授权与 `design.md` 允许时进行；部署是事件，会作废 soak 窗口。
+- 真机操作、部署/回滚按长期授权（`docs/authorization.md`）、契约与 `design.md` 安全模型执行；部署是事件，会作废 soak 窗口。
 - 不 force-push、不重写历史、不移动 tag、不改无关配置。
 
 ## 返回给父代理
