@@ -1,64 +1,6 @@
 #!/usr/bin/env bash
-# M2 offline check: build the module and run pure host selftests/static checks.
-# Pure offline: no module loading, no EC/ACPI access, no system service changes,
-# no privilege escalation. Makes no EC/ACPI mailbox access.
+# M2 historical gate now delegates to the unified M3 offline check.
 set -euo pipefail
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-KDIR="${KDIR:-/lib/modules/$(uname -r)/build}"
-MODDIR="$ROOT/kernel/panasonic-ec"
-MOD="$MODDIR/panasonic-ec.ko"
-
-if [ ! -e "$KDIR" ]; then
-  echo "missing kernel build directory: $KDIR" >&2
-  exit 1
-fi
-
-echo "== module build =="
-make -C "$KDIR" M="$MODDIR" modules
-if [ ! -f "$MOD" ]; then
-  echo "module output missing: $MOD" >&2
-  exit 1
-fi
-echo "module build OK: $MOD"
-
-echo "== host selftests =="
-tmpdir="$(mktemp -d)"
-trap 'rm -rf "$tmpdir"' EXIT
-gcc -std=c11 -Wall -Wextra -Werror -I "$MODDIR" \
-  "$ROOT/tests/m1/test_panasonic_ec_core.c" -o "$tmpdir/m1-selftest"
-"$tmpdir/m1-selftest"
-gcc -std=c11 -Wall -Wextra -Werror -I "$MODDIR" \
-  "$ROOT/tests/m2/test_panasonic_ec_m2.c" -o "$tmpdir/m2-selftest"
-"$tmpdir/m2-selftest"
-echo "host selftests OK"
-
-echo "== static checks =="
-python3 "$ROOT/tests/m2/check_static.py"
-
-echo "== udev verify =="
-udevadm verify "$ROOT/systemd/70-panasonic-ec.rules"
-echo "udev verify OK"
-
-echo "== modinfo =="
-name="$(modinfo -F name "$MOD")"
-license="$(modinfo -F license "$MOD")"
-vermagic="$(modinfo -F vermagic "$MOD")"
-echo "name=$name"
-echo "license=$license"
-echo "vermagic=$vermagic"
-if [ "$name" != "panasonic_ec" ]; then
-  echo "unexpected module name: $name" >&2
-  exit 1
-fi
-if [ "$license" != "GPL" ]; then
-  echo "unexpected license: $license" >&2
-  exit 1
-fi
-kernel="$(uname -r)"
-case "$vermagic" in
-  *"$kernel"*) echo "vermagic contains $kernel: OK" ;;
-  *) echo "vermagic does not contain $kernel: $vermagic" >&2; exit 1 ;;
-esac
-
-echo "M2 OFFLINE CHECK: OK"
+bash "$ROOT/scripts/m3-offline-check.sh" "$@"
+echo "M2 OFFLINE CHECK: OK (delegated to M3 unified offline checks)"

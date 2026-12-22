@@ -1,10 +1,41 @@
-# sv-next 任务账本 — M2（受控写入模块）
+# sv-next 任务账本 — M2 历史 / M3 安全硬化（离线实现）
 
-> 持久化时间：2026-12-22（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
-> 当前状态：**M2-0 旧栈清理/卸载完成；M2-1/M2-2/M2-3 完成并经独立 verifier 快速复核 PASS（接受 `86cf40f` + `d3dd9ac` + `40a85b0`）；M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（证据 `ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口已提交（`35c737c`），README/`docs/authorization.md §5` 状态一致性补齐随 M2-4C 提交（`4bcd49e`）；M2-5 纯文档/临时清理同步；M2 完整门禁仍未全关（旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 归 M3 未执行；其余 M2 硬件验证项未验证），不标 M2 全量通过/完成；M3–M5 未执行**
-> 基线 commit：`de625bf67be18205e63ba5dd1443e26b7da9085c`（M2-1 基线）；M2-1 最终：`86cf40fb2165b4ca1f8df1a5760a2132e1b068db`；M2-4A 测试基线：`40a85b08881800e8daf7b99672e9491238bf143c`
+> 持久化时间：2026-12-23（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
+> M2 收口状态（历史）：**M2-0 旧栈清理/卸载完成；M2-1/M2-2/M2-3 完成并经独立 verifier 快速复核 PASS（接受 `86cf40f` + `d3dd9ac` + `40a85b0`）；M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（证据 `ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口已提交（`35c737c`），README/`docs/authorization.md §5` 状态一致性补齐随 M2-4C 提交（`4bcd49e`）；M2-5 纯文档/临时清理同步；M2 完整门禁仍未全关（旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 归 M3 未执行；其余 M2 硬件验证项未验证），不标 M2 全量通过/完成；当时 M3–M5 未执行（当前 M3 状态见上方 M3 当前状态/契约；M4–M5 未执行）**
+> M3 当前状态：**M3 离线实现/自检本轮交付（基线 `946aca4435e74c83bfef4248446e47a35d7480e4`）；未加载模块、未写 EC/ACPI/AML、未执行 suspend/resume 真机操作；真机演练方案已列出但未执行；不标 M3 通过/完成；M4–M5 未执行**
+> M2 carry-over（不改写历史）：旧栈恢复演练 carry-over 到 M4 回滚/soak 演练；suspend/resume 验证归 M3（本轮仅离线自检，真机未执行）；其余 M2 硬件验证项（EPLT、0x79 不可读回、曲线 0x02 S0i3/0x0D+、冷启动、电池 80%、TFN2、跨 SKU/BIOS、自动档/电池基线、其余旧阈值等）作为 carry-over 风险保留；不将 M2 标为全量通过，不宣称未验证项已通过。
+> 基线 commit：`de625bf67be18205e63ba5dd1443e26b7da9085c`（M2-1 基线）；M2-1 最终：`86cf40fb2165b4ca1f8df1a5760a2132e1b068db`；M2-4A 测试基线：`40a85b08881800e8daf7b99672e9491238bf143c`；M3 基线：`946aca4435e74c83bfef4248446e47a35d7480e4`
 > M2-4A 摘要：模块 sha256=`12702a9ce2c4292646b9c9fdfc434aa02a1bf1784470b47c662e6bd6943173da`；锁定默认无写属性只读正常、解锁 takeover/曲线/pwm/_FSL/PL 10/5/20W（EPLT=0x0A、override 保留、RAPL 9.962/4.963/14.670W，20W 偏低但在容差内）/非法值零写/auto+handback（RAPL 9.964W）/rmmod 交还（RAPL 9.962W）均通过；errors 全程 0/0、dmesg 无错、最高温度 skin 21150/VR 26750/die 39000 m°C；未触发 fail-safe；旧栈恢复演练未执行；无 M3/suspend-resume；详见 `docs/gates.md` M2-4A–C 与 `real-write-summary.txt`。
 > M1 已完成且不返工；M1 结论仅覆盖 M1 模块只读行为。
+
+## 本轮（M3 安全硬化离线实现）契约
+
+> 持久化：2026-12-23（lead）；基线 commit `946aca4435e74c83bfef4248446e47a35d7480e4`；授权唯一来源 `docs/authorization.md` 长期全权 + 预授权真机写 EC（本轮**仅离线**，不加载模块、不写 EC/ACPI/AML、不执行 suspend/resume 真机操作；真机演练方案返回后再执行）。
+
+### 1. 范围、授权与 M2 carry-over
+
+- **M3 范围**：心跳看门狗（默认 15 s，5–30 s 可配；越界拒绝/不得放宽；delayed work，不依赖用户态）；临界温度独立保护（1 s 采样；skin≥43°C、VR≥52°C、die≥90°C，连续 3 次触发；die 源缺失降级只读 EC skin+VR 并报告；模块始终启用）；suspend/resume、关机/重启、模块卸载恢复/交还；默认写路径可用（移除 M2 的 `allow_writes` 解锁参数，安全功能始终生效）；保留统一 mutex/白名单/钳位/零写拒绝/失败一次 best-effort 交还；无 M4 daemon/CLI/IPC/打包。
+- **M2 carry-over 记录**：M2 完整门禁未全关项——旧栈恢复演练 carry-over 到 M4 回滚/soak 演练；suspend/resume 验证归 M3（本轮仅离线自检，真机未执行）；其余 M2 硬件验证项（EPLT、0x79 不可读回、曲线 0x02/0x0D+ S0i3、冷启动、电池 80%、TFN2、跨 SKU/BIOS、自动档/电池基线、其余旧阈值等）作为 carry-over 风险保留；不将 M2 标为全量通过，不宣称未验证项已通过。
+- **红线**：不改 `design.md`/`.opencode/**`/`/root/sv1/**`/`.gitignore`/系统配置/旧栈；禁止裸 EC 端口/任意 AML/`acpi_call`/`/proc/acpi/call`；不写 PL `0x00`/`0xFF`；不装依赖；不改历史证据；不 force push/amend/rewrite；不加载/卸载模块、不调用 ACPI/AML、不执行 suspend/resume 真机操作。
+- **代码预算**：内核 C 总行数（`panasonic-ec.c` + `panasonic-ec-core.h`）≤1500；若无法在预算内完成必须停止并返回 orchestrator，不得超预算或灌水。测试/脚本另计但保持精简。
+
+### 2. M3 ABI / 行为定稿
+
+- **默认可用**：移除 `allow_writes` module param；默认加载即暴露 M2 写属性（0664）与只读属性（0444），仍默认 `FIRMWARE`，未显式 `MANAGED` 不写 EC；M3 安全功能始终启用、无关闭/放宽参数。M1/M2 历史证据不返工；M1/M2 只读属性与 `panasonic_errors` 前两行兼容保留。
+- **心跳看门狗**：新增 `panasonic_heartbeat`（0664）：读 `1` 表示 MANAGED/心跳生效、`0` 表示非 MANAGED；写仅接受 `1`（可带单个尾随换行），需 MANAGED；非法 `-EINVAL`、未 MANAGED `-EPERM`、零 EC 写；成功刷新截止时间并在写 `managed` 接管后启动 15 s 截止。新增 `heartbeat_timeout` 模块参数（int 0444，默认 15，允许 5–30；越界/0/关闭值 init 返回 `-EINVAL`，无其他放宽参数）。超时由独立 watchdog delayed work best-effort 交还 `Fsl(0)→SEFM(0)→SEPL(1)→EC88(B5,0x79,0,0)`，进入 FIRMWARE、清 override/PL、计数/原因。
+- **临界温度保护**：独立 thermal delayed work 每 1 s 采样有效温度；skin 取 skin1/skin2 有效最大值、VR 取 vr；die 取 thermal zone `x86_pkg_temp`/`TCPU` 有效最大值；任一阈值（skin≥43000 m°C、VR≥52000 m°C、die≥90000 m°C）连续 3 次触发一次 best-effort 交还（即使 FIRMWARE 也强制 cool+firmware 安全姿态）、清 override/PL、进入 FIRMWARE、计数/原因；die 源缺失或读取失败降级只用 EC skin+VR 并报告（`die_source=degraded`，日志警告）；阈值/连续次数硬编码/不可放宽；模块始终启用。
+- **suspend/resume/关机/卸载**：`register_pm_notifier`：`PM_SUSPEND_PREPARE` 取消工作、若 MANAGED 交还 cool+firmware（失败计错并保持 FIRMWARE）；`PM_POST_SUSPEND` 保持/强制 FIRMWARE，不自动 MANAGED，重置 streak/心跳并恢复工作。`register_reboot_notifier`：关机/重启交还固件并取消工作。`exit` 反注册 notifier、取消工作、反注册 sysfs、若 MANAGED 先 best-effort 交还，无 work 竞态。
+- **错误计数/原因**：`panasonic_errors` 保留前两行 `acpi_errors=`/`invalid_temp=`，追加 `watchdog_timeouts=`、`thermal_trips=`、`die_source=ok|degraded`、`last_reason=none|watchdog|thermal|suspend|resume|acpi_fail|reboot|exit`（实际字符串以 ABI 文档为准）；AML 失败原因计 `last_reason=acpi_fail`，失败序列不重试原操作。
+- **测试注入**：host 自检用 mock exec 覆盖任一 AML 步失败、watchdog 超时/刷新、临界三连/边界/单次不触发/die 缺失降级、suspend/resume 状态、卸载/工作取消、M1/M2 回归；不引入真机放宽/后门参数；真机 AML 失败注入说明放入演练方案（不执行）。
+
+### 3. 离线交付、检查与文档
+
+- **允许修改**：`kernel/panasonic-ec/**`；`tests/m3/**`（可新增/扩展；保留并运行 M1/M2 host 自检回归）；`scripts/m3-offline-check.sh` 及 `scripts/m1-offline-check.sh`/`scripts/m2-offline-check.sh`（可委托 M3 统一检查并注明历史）；`docs/abi.md`、`docs/gates.md`、`docs/contract.md §9.2`、`kernel/panasonic-ec/README.md`、`tasks/TASKS.md`（lead 维护）；新增证据 `ec/evidence/m3/m3-offline-*.txt`。不改 `design.md`、`.opencode/**`、`tests/behavior/**`、`docs/contract.md §1–8/§9.1`、旧仓库、历史证据。
+- **离线检查**：`bash scripts/m3-offline-check.sh` 纯离线（只 `make`/`gcc`/`python3`/`udevadm verify`/`modinfo`；禁止 `insmod`/`modprobe`/`rmmod`/`sudo`/`systemctl`/ACPI/EC/`acpi_call` 等）；构建模块、运行 M1/M2/M3 host 自检、M3 静态检查、udev verify、modinfo；输出 `M3 OFFLINE CHECK: OK`。
+- **证据**（`/root/sv-next/ec/evidence/m3/`）：`m3-offline-env.txt`、`m3-offline-build.log`、`m3-offline-modinfo.txt`、`m3-offline-selftest.txt`、`m3-offline-static.txt`、`m3-offline-udev-verify.txt`、`m3-offline-check.log`、`m3-offline-sha256sum.txt`、`m3-offline-git-check.txt`（环境/构建/自检/静态/udev/门禁/模块 sha/git/当前无模块无 sysfs/旧仓库状态）。
+- **文档**：`docs/abi.md`（M3 ABI/状态/未验证）；`docs/gates.md`（M3 离线实现/检查结果/证据索引/未验证/真机演练方案与 M2 carry-over）；`docs/contract.md §9.2`（M3 离线实现/自检完成、真机演练未执行、不标 M3 通过/完成；保留 M1/M2 历史）；`kernel/panasonic-ec/README.md`；如实状态：M3 离线实现/自检完成、真机演练未执行、不标 M3 通过/完成。
+- **提交与推送**：独立可回溯 commit（基于 `946aca4`，不改历史/不 amend）；`git diff --check` exit 0；`git status --porcelain` 空；仅允许路径；旧仓库未变；非 force push `origin master` 并核对远端 SHA；若权限阻止返回 orchestrator。
+- **验收**：模块构建/离线门禁/自检/静态/udev/证据通过；未加载模块、未写 EC/ACPI/AML、未执行 suspend/resume；C 总行数 ≤1500；文档如实未标 M3 通过/完成；真机演练方案已记录（watchdog 不写心跳/杀用户态模拟、非法参数、AML 失败注入、suspend/resume 循环、卸载重载循环；含命令/预期/停止/回滚/证据/风险）。
 
 ## 本轮（M2 离线实现）契约
 
@@ -78,7 +109,7 @@
 
 ## 后续阶段（M2 真机写 EC：**已预先授权（见 `docs/authorization.md`）**；M2-4A 步骤 0–6 已于 2026-12-22 执行并全部通过；M2-4A/B/4C 独立 verifier 最终复核 PASS（`4bcd49e`）；M2-4B/M2-4C/M2-5 文档收口完成）
 
-> 授权唯一来源与范围见 `/root/sv-next/docs/authorization.md`。M2-3 verifier 已 PASS；M2-4A 真机写 EC 步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2-4A 真机写 EC 步骤 0–6 已执行并通过（证据 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口已提交（`35c737c`），M2-4C 补齐 README/`docs/authorization.md §5` 状态一致性（`4bcd49e`）；旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 等归 M3 未执行；M2 完整门禁仍未全关，保留未验证风险，不标 M2 全量通过/完成；M3–M5 未执行。
+> 授权唯一来源与范围见 `/root/sv-next/docs/authorization.md`。M2-3 verifier 已 PASS；M2-4A 真机写 EC 步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2-4A 真机写 EC 步骤 0–6 已执行并通过（证据 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口已提交（`35c737c`），M2-4C 补齐 README/`docs/authorization.md §5` 状态一致性（`4bcd49e`）；旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 等归 M3 未执行；M2 完整门禁仍未全关，保留未验证风险，不标 M2 全量通过/完成；当时 M3–M5 未执行（当前 M3 见上方 M3 契约/当前状态）。
 
 ### 5. 真机测试逐项方案（执行前契约；M2-4A 已于 2026-12-22 按长期授权执行并全部通过，结果见 `docs/gates.md` M2-4A–C 与 `ec/evidence/m2/real-write-*.txt`；证据路径 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）
 

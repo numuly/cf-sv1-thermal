@@ -1,16 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PANASONIC_EC_CORE_H
 #define PANASONIC_EC_CORE_H
-
 /*
  * Pure helpers/state machine shared by the kernel module and host self-tests.
  * No kernel-only types or headers are used here.
  */
-
 #define PANASONIC_EC_RET_EPERM	(-1)
 #define PANASONIC_EC_RET_EIO	(-5)
 #define PANASONIC_EC_RET_EINVAL	(-22)
-
 #define PANASONIC_EC_PL_MIN_W		3
 #define PANASONIC_EC_PL_MAX_W		20
 #define PANASONIC_EC_PL_MIN_UW		3000000ULL
@@ -25,26 +22,39 @@
 #define PANASONIC_EC_EC88_ERR		0xFFFFFFFFULL
 #define PANASONIC_EC_AML_ERR_SENTINEL	0xFFFFFFFFULL
 #define PANASONIC_EC_MAX_PLAN_OPS	8
-
+#define PANASONIC_EC_HEARTBEAT_MIN_S	5
+#define PANASONIC_EC_HEARTBEAT_MAX_S	30
+#define PANASONIC_EC_HEARTBEAT_DEFAULT_S	15
+#define PANASONIC_EC_THERMAL_STREAK	3
+#define PANASONIC_EC_SKIN_CRIT_MC	43000L
+#define PANASONIC_EC_VR_CRIT_MC	52000L
+#define PANASONIC_EC_DIE_CRIT_MC	90000L
 #define PANASONIC_EC_CURVE_COOL		0x00
 #define PANASONIC_EC_CURVE_QUIET	0x05
-
 enum panasonic_ec_owner {
 	PANASONIC_EC_OWNER_FIRMWARE = 0,
 	PANASONIC_EC_OWNER_MANAGED = 1,
 };
-
 enum panasonic_ec_pwm_mode {
 	PANASONIC_EC_PWM_MANUAL = 1,
 	PANASONIC_EC_PWM_AUTO = 2,
 	PANASONIC_EC_PWM_FIRMWARE = 3,
 };
-
 enum panasonic_ec_op_kind {
 	PANASONIC_EC_OP_FSL = 0,
 	PANASONIC_EC_OP_SEFM = 1,
 	PANASONIC_EC_OP_SEPL = 2,
 	PANASONIC_EC_OP_EC88 = 3,
+};
+enum panasonic_ec_reason {
+	PANASONIC_EC_REASON_NONE = 0,
+	PANASONIC_EC_REASON_WATCHDOG,
+	PANASONIC_EC_REASON_THERMAL,
+	PANASONIC_EC_REASON_SUSPEND,
+	PANASONIC_EC_REASON_RESUME,
+	PANASONIC_EC_REASON_ACPI_FAIL,
+	PANASONIC_EC_REASON_REBOOT,
+	PANASONIC_EC_REASON_EXIT,
 };
 
 struct panasonic_ec_state {
@@ -54,6 +64,14 @@ struct panasonic_ec_state {
 	int override_pct;
 	int pl_active;
 	int last_pl_w;
+	unsigned long heartbeat_deadline;
+	unsigned long watchdog_timeouts;
+	unsigned long thermal_trips;
+	int skin_streak;
+	int vr_streak;
+	int die_streak;
+	int die_degraded;
+	int last_reason;
 };
 
 struct panasonic_ec_op {
@@ -76,7 +94,6 @@ static inline int panasonic_ec_dmi_allowed(const char *name)
 {
 	static const char prefix[] = "CFSV1";
 	int i;
-
 	if (!name)
 		return 0;
 	for (i = 0; i < 5; i++) {
@@ -90,7 +107,6 @@ static inline int panasonic_ec_decode_ec50(unsigned long long raw,
 					   long *millideg)
 {
 	unsigned long long value;
-
 	if (!millideg)
 		return -1;
 	if (raw == 0xFFFFULL || raw >= 0x1088ULL)
@@ -108,6 +124,14 @@ static inline void panasonic_ec_state_init(struct panasonic_ec_state *st)
 	st->override_pct = 0;
 	st->pl_active = 0;
 	st->last_pl_w = 0;
+	st->heartbeat_deadline = 0;
+	st->watchdog_timeouts = 0;
+	st->thermal_trips = 0;
+	st->skin_streak = 0;
+	st->vr_streak = 0;
+	st->die_streak = 0;
+	st->die_degraded = 0;
+	st->last_reason = PANASONIC_EC_REASON_NONE;
 }
 
 /* Trim at most one trailing newline; reject empty/embedded NUL lengths. */
@@ -128,7 +152,6 @@ static inline int panasonic_ec_match(const char *buf, unsigned long len,
 				     const char *tok)
 {
 	unsigned long i = 0;
-
 	if (!buf || !tok)
 		return 0;
 	if (panasonic_ec_trim(buf, len, &len) != 0)
@@ -147,12 +170,10 @@ static inline int panasonic_ec_parse_u64(const char *buf, unsigned long len,
 	unsigned long long val = 0;
 	unsigned long i;
 	const unsigned long long max = (unsigned long long)-1;
-
 	if (!out || panasonic_ec_trim(buf, len, &len) != 0)
 		return -1;
 	for (i = 0; i < len; i++) {
 		unsigned int d;
-
 		if (buf[i] < '0' || buf[i] > '9')
 			return -1;
 		d = (unsigned int)(buf[i] - '0');
@@ -182,11 +203,62 @@ static inline int panasonic_ec_parse_curve(const char *buf, unsigned long len)
 	return -1;
 }
 
+static inline int panasonic_ec_heartbeat_timeout_valid(int timeout)
+{
+	return timeout >= PANASONIC_EC_HEARTBEAT_MIN_S &&
+	       timeout <= PANASONIC_EC_HEARTBEAT_MAX_S;
+}
+
+static inline void panasonic_ec_heartbeat_touch(struct panasonic_ec_state *st, unsigned long now, unsigned long timeout)
+{
+	if (st && timeout)
+		st->heartbeat_deadline = now + timeout;
+}
+
+static inline void panasonic_ec_heartbeat_clear(struct panasonic_ec_state *st)
+{
+	if (st)
+		st->heartbeat_deadline = 0;
+}
+
+static inline int panasonic_ec_heartbeat_expired(const struct panasonic_ec_state *st, unsigned long now)
+{
+	return st && st->ownership == PANASONIC_EC_OWNER_MANAGED &&
+	       st->heartbeat_deadline && now >= st->heartbeat_deadline;
+}
+
+static inline int panasonic_ec_write_heartbeat(struct panasonic_ec_state *st, int allow_writes, const char *buf, unsigned long len, unsigned long now, unsigned long timeout)
+{
+	if (!allow_writes || !st)
+		return PANASONIC_EC_RET_EPERM;
+	if (!panasonic_ec_match(buf, len, "1"))
+		return PANASONIC_EC_RET_EINVAL;
+	if (st->ownership != PANASONIC_EC_OWNER_MANAGED)
+		return PANASONIC_EC_RET_EPERM;
+	panasonic_ec_heartbeat_touch(st, now, timeout);
+	return 0;
+}
+
+static inline const char *panasonic_ec_reason_name(int reason)
+{
+	static const char *const names[] = {
+		"none", "watchdog", "thermal", "suspend", "resume",
+		"acpi_fail", "reboot", "exit"
+	};
+	if (reason < 0 || reason >= (int)(sizeof(names) / sizeof(names[0])))
+		return "none";
+	return names[reason];
+}
+
+static inline const char *panasonic_ec_die_source_name(int degraded)
+{
+	return degraded ? "degraded" : "ok";
+}
+
 static inline int panasonic_ec_parse_pwm_pct(const char *buf,
 					     unsigned long len)
 {
 	unsigned long long val;
-
 	if (panasonic_ec_parse_u64(buf, len, &val) != 0 ||
 	    val > PANASONIC_EC_PWM_PCT_MAX)
 		return -1;
@@ -197,7 +269,6 @@ static inline int panasonic_ec_parse_pwm_mode(const char *buf,
 					      unsigned long len)
 {
 	unsigned long long val;
-
 	if (panasonic_ec_parse_u64(buf, len, &val) != 0 ||
 	    val < PANASONIC_EC_PWM_MANUAL || val > PANASONIC_EC_PWM_FIRMWARE)
 		return -1;
@@ -208,7 +279,6 @@ static inline int panasonic_ec_parse_pl_uw(const char *buf, unsigned long len)
 {
 	unsigned long long val;
 	unsigned long long watts;
-
 	if (panasonic_ec_parse_u64(buf, len, &val) != 0)
 		return -1;
 	if (val < PANASONIC_EC_PL_MIN_UW || val > PANASONIC_EC_PL_MAX_UW)
@@ -305,6 +375,10 @@ static inline void panasonic_ec_mark_firmware(struct panasonic_ec_state *st)
 	st->curve = PANASONIC_EC_CURVE_COOL;
 	st->override_pct = 0;
 	st->pl_active = 0;
+	st->heartbeat_deadline = 0;
+	st->skin_streak = 0;
+	st->vr_streak = 0;
+	st->die_streak = 0;
 }
 
 /* Execute a best-effort handback once; each failed op is counted. */
@@ -314,7 +388,6 @@ static inline void panasonic_ec_fail_safe(struct panasonic_ec_state *st,
 {
 	struct panasonic_ec_plan plan;
 	int i;
-
 	panasonic_ec_mark_firmware(st);
 	if (panasonic_ec_plan_handback(&plan) != 0)
 		return;
@@ -327,21 +400,100 @@ static inline void panasonic_ec_fail_safe(struct panasonic_ec_state *st,
 }
 
 static inline int panasonic_ec_exec_plan(struct panasonic_ec_state *st,
-					 const struct panasonic_ec_plan *plan,
-					 panasonic_ec_exec_fn exec, void *ctx,
-					 unsigned long *errors)
+						 const struct panasonic_ec_plan *plan,
+						 panasonic_ec_exec_fn exec, void *ctx,
+						 unsigned long *errors)
 {
 	int i;
-
 	for (i = 0; i < plan->count; i++) {
 		if (!exec || exec(&plan->ops[i], ctx) != 0) {
 			if (errors)
 				(*errors)++;
+			if (st)
+				st->last_reason = PANASONIC_EC_REASON_ACPI_FAIL;
 			panasonic_ec_fail_safe(st, exec, ctx, errors);
 			return PANASONIC_EC_RET_EIO;
 		}
 	}
 	return 0;
+}
+
+static inline int panasonic_ec_thermal_step(struct panasonic_ec_state *st, int skin_valid, long skin_mc, int vr_valid, long vr_mc, int die_valid, long die_mc)
+{
+	int hit = 0;
+	if (!st)
+		return 0;
+	if (skin_valid && skin_mc >= PANASONIC_EC_SKIN_CRIT_MC) {
+		if (++st->skin_streak >= PANASONIC_EC_THERMAL_STREAK)
+			hit = 1;
+	} else {
+		st->skin_streak = 0;
+	}
+	if (vr_valid && vr_mc >= PANASONIC_EC_VR_CRIT_MC) {
+		if (++st->vr_streak >= PANASONIC_EC_THERMAL_STREAK)
+			hit = 1;
+	} else {
+		st->vr_streak = 0;
+	}
+	if (die_valid && die_mc >= PANASONIC_EC_DIE_CRIT_MC) {
+		if (++st->die_streak >= PANASONIC_EC_THERMAL_STREAK)
+			hit = 1;
+	} else {
+		st->die_streak = 0;
+	}
+	if (hit)
+		st->skin_streak = st->vr_streak = st->die_streak = 0;
+	return hit;
+}
+
+static inline void panasonic_ec_watchdog_timeout_event(struct panasonic_ec_state *st, panasonic_ec_exec_fn exec, void *ctx, unsigned long *errors)
+{
+	if (!st)
+		return;
+	st->watchdog_timeouts++;
+	st->last_reason = PANASONIC_EC_REASON_WATCHDOG;
+	panasonic_ec_fail_safe(st, exec, ctx, errors);
+}
+
+static inline void panasonic_ec_thermal_trip(struct panasonic_ec_state *st, panasonic_ec_exec_fn exec, void *ctx, unsigned long *errors)
+{
+	if (!st)
+		return;
+	st->thermal_trips++;
+	st->last_reason = PANASONIC_EC_REASON_THERMAL;
+	panasonic_ec_fail_safe(st, exec, ctx, errors);
+}
+
+static inline void panasonic_ec_suspend_enter(struct panasonic_ec_state *st, panasonic_ec_exec_fn exec, void *ctx, unsigned long *errors)
+{
+	if (!st)
+		return;
+	st->last_reason = PANASONIC_EC_REASON_SUSPEND;
+	if (st->ownership == PANASONIC_EC_OWNER_MANAGED)
+		panasonic_ec_fail_safe(st, exec, ctx, errors);
+	else
+		panasonic_ec_mark_firmware(st);
+	st->heartbeat_deadline = 0;
+}
+
+static inline void panasonic_ec_resume_state(struct panasonic_ec_state *st)
+{
+	if (!st)
+		return;
+	panasonic_ec_mark_firmware(st);
+	st->heartbeat_deadline = 0;
+	st->last_reason = PANASONIC_EC_REASON_RESUME;
+}
+
+static inline void panasonic_ec_reboot_event(struct panasonic_ec_state *st, panasonic_ec_exec_fn exec, void *ctx, unsigned long *errors)
+{
+	if (!st)
+		return;
+	st->last_reason = PANASONIC_EC_REASON_REBOOT;
+	if (st->ownership == PANASONIC_EC_OWNER_MANAGED)
+		panasonic_ec_fail_safe(st, exec, ctx, errors);
+	else
+		panasonic_ec_mark_firmware(st);
 }
 
 static inline int panasonic_ec_write_ownership(struct panasonic_ec_state *st,
@@ -352,7 +504,6 @@ static inline int panasonic_ec_write_ownership(struct panasonic_ec_state *st,
 {
 	struct panasonic_ec_plan plan;
 	int owner, ret;
-
 	if (!allow_writes || !st)
 		return PANASONIC_EC_RET_EPERM;
 	owner = panasonic_ec_parse_owner(buf, len);
@@ -366,13 +517,15 @@ static inline int panasonic_ec_write_ownership(struct panasonic_ec_state *st,
 	if (owner == PANASONIC_EC_OWNER_MANAGED) {
 		st->ownership = PANASONIC_EC_OWNER_MANAGED;
 		st->pwm_mode = PANASONIC_EC_PWM_AUTO;
+		st->curve = PANASONIC_EC_CURVE_COOL;
+		st->override_pct = 0;
+		st->pl_active = 0;
+		st->skin_streak = 0;
+		st->vr_streak = 0;
+		st->die_streak = 0;
 	} else {
-		st->ownership = PANASONIC_EC_OWNER_FIRMWARE;
-		st->pwm_mode = PANASONIC_EC_PWM_FIRMWARE;
+		panasonic_ec_mark_firmware(st);
 	}
-	st->curve = PANASONIC_EC_CURVE_COOL;
-	st->override_pct = 0;
-	st->pl_active = 0;
 	return 0;
 }
 
@@ -384,7 +537,6 @@ static inline int panasonic_ec_write_pwm_enable(struct panasonic_ec_state *st,
 {
 	struct panasonic_ec_plan plan;
 	int mode, ret;
-
 	if (!allow_writes || !st)
 		return PANASONIC_EC_RET_EPERM;
 	mode = panasonic_ec_parse_pwm_mode(buf, len);
@@ -426,7 +578,6 @@ static inline int panasonic_ec_write_pwm(struct panasonic_ec_state *st,
 {
 	struct panasonic_ec_plan plan;
 	int pct, ret;
-
 	if (!allow_writes || !st)
 		return PANASONIC_EC_RET_EPERM;
 	pct = panasonic_ec_parse_pwm_pct(buf, len);
@@ -466,7 +617,6 @@ static inline int panasonic_ec_write_power_cap(struct panasonic_ec_state *st,
 {
 	struct panasonic_ec_plan plan;
 	int watts, ret;
-
 	if (!allow_writes || !st)
 		return PANASONIC_EC_RET_EPERM;
 	watts = panasonic_ec_parse_pl_uw(buf, len);
@@ -492,7 +642,6 @@ static inline int panasonic_ec_write_curve(struct panasonic_ec_state *st,
 {
 	struct panasonic_ec_plan plan;
 	int curve, ret;
-
 	if (!allow_writes || !st)
 		return PANASONIC_EC_RET_EPERM;
 	curve = panasonic_ec_parse_curve(buf, len);
