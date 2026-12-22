@@ -1,0 +1,42 @@
+# sv.service - non-privileged Panasonic CF-SV1 thermal/power governor.
+# ProtectSystem=strict keeps /sys writable unless ProtectKernelTunables=yes is
+# set (it must NOT be enabled: hwmon and intel_pstate/no_turbo are written).
+# ReadWritePaths=/run/sv requires sv.tmpfiles.conf to create /run/sv first.
+[Unit]
+Description=Panasonic CF-SV1 thermal and power governor
+After=systemd-modules-load.service systemd-sysusers.service systemd-tmpfiles-setup.service
+ConditionPathExists=/sys/devices/panasonic_ec
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=sv
+Group=sv
+ExecStart=/usr/bin/sv daemon
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+KillSignal=SIGTERM
+UMask=0022
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/run/sv
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

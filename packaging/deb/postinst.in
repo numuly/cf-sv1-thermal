@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+case "$1" in
+  configure)
+    if command -v systemd-sysusers >/dev/null 2>&1; then
+      systemd-sysusers /usr/lib/sysusers.d/sv.conf || true
+    fi
+    if command -v systemd-tmpfiles >/dev/null 2>&1; then
+      systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || true
+    fi
+    kver="$(uname -r)"
+    if [ -d "/lib/modules/$kver" ] && [ -f "/lib/modules/$kver/extra/panasonic-ec.ko" ] && command -v depmod >/dev/null 2>&1; then
+      depmod -a "$kver" || true
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl daemon-reload || true
+    fi
+    if command -v udevadm >/dev/null 2>&1; then
+      udevadm control --reload-rules || true
+    fi
+    ;;
+esac
+exit 0

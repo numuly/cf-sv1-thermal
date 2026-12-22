@@ -1,0 +1,15 @@
+[sv]
+version = 1
+firmware_handback = false
+
+[governor]
+tier = "auto"
+
+[fan]
+mode = "auto"
+
+[pl]
+mode = "auto"
+
+[turbo]
+mode = "auto"

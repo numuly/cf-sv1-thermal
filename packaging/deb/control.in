@@ -1,0 +1,10 @@
+Package: sv
+Version: 0.1.0-1
+Architecture: amd64
+Maintainer: sv-next maintainers <sv-next@localhost>
+Depends: systemd
+Section: admin
+Priority: optional
+Description: Panasonic CF-SV1 thermal and power governor
+ Non-privileged userspace daemon and CLI for Panasonic CF-SV1 thermal and
+ power control, with an out-of-tree kernel module and systemd/udev rules.
