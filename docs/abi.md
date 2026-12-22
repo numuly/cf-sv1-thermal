@@ -1,6 +1,6 @@
 # panasonic-ec ABI（M1 冻结 + M2 受控写入 + M3 安全硬化）
 
-> 状态：M1 只读接口已完成并通过真机只读验收（`docs/gates.md` M1-8）；M2-1/M2-2/M2-3 完成并获独立 verifier 快速复核 PASS（接受 `86cf40f`+`d3dd9ac`+`40a85b0`）；M2-4A 真机写 EC 步骤 0–6 已通过，M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2 完整门禁仍未全关（旧栈恢复演练未执行、suspend/resume 归 M3；曲线短窗热差有限、20W 实测偏低但容差内观察项），不标 M2 全量通过/完成。**M3 离线实现与 host/静态自检本轮完成（证据 `ec/evidence/m3/m3-offline-*.txt`）；M3 真机演练未执行（仅方案，见 `docs/gates.md` M3），不标 M3 通过/完成；M4–M5 未执行**。M2 carry-over 未验证项（EPLT 受控观测、`0x79` 不可读回、曲线 `0x02` S0i3/`0x0D+`、冷启动、电池 80%、TFN2、跨 SKU/BIOS、自动档/电池基线、其余旧阈值等）保持未验证；旧栈恢复演练 carry-over 到 M4。
+> 状态：M1 只读接口已完成并通过真机只读验收（`docs/gates.md` M1-8）；M2-1/M2-2/M2-3 完成并获独立 verifier 快速复核 PASS（接受 `86cf40f`+`d3dd9ac`+`40a85b0`）；M2-4A 真机写 EC 步骤 0–6 已通过，M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2 完整门禁仍未全关（旧栈恢复演练未执行、suspend/resume 归 M3；曲线短窗热差有限、20W 实测偏低但容差内观察项），不标 M2 全量通过/完成。**M3 离线实现与 host/静态自检已获独立 verifier PASS（接受 `81ec1d7`；证据 `ec/evidence/m3/m3-offline-*.txt`）；M3-3 真机前文档/方案澄清完成；M3 真机低风险子集尚未执行（后续 M3-4 按 `docs/gates.md` M3 方案执行），M3 真机演练未执行、不标 M3 通过/完成（不标完整通过/完成）；M4–M5 未执行**。M2 carry-over 未验证项（EPLT 受控观测、`0x79` 不可读回、曲线 `0x02` S0i3/`0x0D+`、冷启动、电池 80%、TFN2、跨 SKU/BIOS、自动档/电池基线、其余旧阈值等）保持未验证；旧栈恢复演练 carry-over 到 M4。
 > 依据：`design.md §3.1/§4/§7`；`docs/contract.md §1–§6/§8.4/§9`；`docs/gates.md` M1/M2/M3 状态；`tasks/TASKS.md` M3 契约。
 > 当前加载默认即暴露 M2 写属性（0664）与只读属性（0444），归属仍默认 `FIRMWARE`（未显式写 `managed` 不写 EC）；M2 的 `allow_writes` 解锁参数已移除（M1/M2 历史 ABI 保留说明，不返工历史证据）。
 
@@ -41,6 +41,8 @@
 - 心跳看门狗：独立 delayed work 每 1 s 检查；超过 `heartbeat_timeout`（默认 15，允许 5–30 秒）后 best-effort 交还 `Fsl(0)→SEFM(0)→SEPL(1)→EC88(B5,0x79,0,0)`，进入 `FIRMWARE`、清 override/PL、`watchdog_timeouts` 递增、原因 `watchdog`；交还失败逐项计入 `acpi_errors`。watchdog 不依赖用户态。
 - 所有 AML 操作白名单仅 `EC50`/`CEFM`/`EPLE`/`PEN1`/`PEN2`（读）、`SEFM`/`SEPL`/`EC88`（命令仅 `0xB5`，目标仅 `0x79`/`0xCA`/`0xCB`）/`TFN1._FSL`（0 或 1–100）；只经 `acpi_evaluate_integer`，检查 ACPI status 与 `0xFFFFFFFF` sentinel；禁止裸端口/任意 AML/`acpi_call`/`/proc/acpi/call`。所有操作由单一 mutex 串行化（整段写序列持锁）。
 
+- **零 EC 写/交还语义（M3-3 澄清）**：默认加载本身零 EC 写；`panasonic_ownership=firmware`、`pwm1_enable=3` 是有效交还写命令（会写 EC，执行 handback 序列），`panasonic_ownership=managed` takeover 也会写 EC。临界温度触发时即使当前 `FIRMWARE` 也可强制 best-effort handback 写 EC；thermal work 每秒执行 `EC50` **读**（非写）。因此“未 MANAGED 拒绝写”只指普通控制写（`panasonic_heartbeat`、`pwm1_enable=1/2`、`pwm1`、`power1_cap`、`panasonic_curve` 等），不包含有效 `firmware`/`pwm1_enable=3` 交还命令或 `managed` takeover；零写验证应使用不执行交还写入的方式（只读加载/读取属性/校验 errors 等），不能以向 ownership/pwm1_enable 写交还命令声称“未 MANAGED 零写”。
+
 ## 5. 临界温度独立保护、错误计数与原因
 
 - 独立 thermal delayed work 每 1 s 采样：skin 取 EC `skin1`（`temp2`/`0x60`）与 `skin2`（`temp3`/`0x61`）有效最大值；VR 取 EC `vr`（`temp4`/`0x70`）；die 取 thermal zone `x86_pkg_temp` 与 `TCPU` 的有效最大值；无效/越界样本视为缺失。
@@ -60,7 +62,8 @@
 ## 7. 安全边界汇总与 M3 未验证项
 
 - DMI `CFSV1*` fail-closed，白名单不放宽；PL 整数瓦 `[3,20]`、EPLT=`0x0A`、曲线仅 cool/quiet、`_FSL` 仅 0/1–100；仅 `heartbeat_timeout`（5–30，默认 15）一个参数，无放宽/关闭安全保护的参数；单 mutex、零写拒绝、失败交还固件不变；无 M4 daemon/CLI/IPC/打包功能。
-- **M3 真机演练未执行**：watchdog 超时/强杀模拟、非法参数实测、AML 失败注入真机（无安全注入器则不执行）、suspend/resume 循环、卸载/重载循环等仅列为 `docs/gates.md` M3 方案，尚未在真机执行；host 自检已覆盖阈值/连续 3 次/降级/suspend-resume 状态/AML 失败注入等纯逻辑。**不标 M3 通过/完成**；M3 完整门禁待后续真机演练与独立 verifier 复核。
+- **M3 真机演练未执行 / M3-3 文档澄清**：M3 离线实现/自检已获独立 verifier PASS（接受 `81ec1d7`）；M3-3 真机前文档/方案澄清完成；M3 真机低风险子集尚未执行（后续 M3-4 按 `docs/gates.md` M3 执行）。真机跳过项与残余风险：真实超温不人为加热（host/static 覆盖阈值/连续 3 次/边界/降级；真机仅验证 `die_source` 与 `thermal_trips=0`/无 false trip）；真机 AML 失败注入无安全非后门注入器则 `SKIPPED` 并记录（host mock 覆盖，不得新增放宽/调试参数）；reboot/shutdown notifier 真机不触发→记录未验证；suspend/resume 本轮 `SKIPPED`（当前 `/sys/power/mem_sleep=[s2idle]`，无本地控制台且未验证可靠 RTC 唤醒保障，禁止经 SSH/无恢复保障强行 `echo mem`，保留未验证）；**不标 M3 通过/完成（不标完整通过/完成）**；M3 完整门禁待后续真机演练与独立 verifier 复核。
+- **M3-2 init 修正与已知非阻塞项**：`panasonic_ec_init()` 仅通过 `thermal_zone_get_zone_by_name("x86_pkg_temp"/"TCPU")` 检查 die thermal zone 存在性，不读取温度/不调用 `thermal_zone_get_temp`、不评估 ACPI（仅 DMI、`acpi_get_handle` 命名空间解析、注册、notifier/work 初始化）；历史证据与代码不变。已知非阻塞：verifier 指出的 `tests/m3/check_static.py` 空检查/弱检查本轮不修改（保持已验证模块/测试哈希），留后续清理轮。
 - M2 carry-over 未验证项（EPLT、`0x79` 不可读回、曲线 `0x02` S0i3/`0x0D+`、冷启动、电池 80%、TFN2、跨 SKU/BIOS、自动档/电池基线、其余旧阈值等）保持未验证；旧栈恢复演练 carry-over 到 M4；M4–M5 未执行。
 
 ## 8. M2 真机写 EC 步骤 0–6 验收摘要（历史，2026-12-22）
