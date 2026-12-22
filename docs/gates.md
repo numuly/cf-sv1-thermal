@@ -6,6 +6,7 @@
 > M1 离线实现/构建/静态检查/host 自检/可见性修复与真机只读验收已完成并通过；**M2-1/M2-2/M2-3 完成并获独立 verifier 快速复核 PASS（接受 `86cf40f`+`d3dd9ac`+`40a85b0`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（`real-write-*.txt`）；M2-4B 文档收口（`35c737c`）、M2-4C 状态一致性补齐（`4bcd49e`）；M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2-5 纯文档与临时清理；M2 完整门禁仍未全关（旧栈恢复演练未执行、suspend/resume 归 M3/未执行；曲线短窗热差有限、20W 实测偏低但容差内为观察项），不标 M2 全量通过/完成；M3 离线实现/自检已获独立 verifier PASS（接受 `81ec1d7`）、M3-3 文档澄清（`046c15b`）、M3-4A 真机低风险子集 A/B/C/E/F 已通过且 G 项 SKIPPED；M3 真机演练未执行完整全量、不标 M3 完整通过/完成；M4–M5 未执行**。
 > M2 当前状态：**M2-1/M2-2/M2-3 完成并获独立 verifier 快速复核 PASS（接受 `86cf40f`+`d3dd9ac`+`40a85b0`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（模块 sha256=`12702a9c...`；锁定只读/解锁 ABI、curve/pwm/_FSL、PL 10/5/20W、auto+handback、rmmod 交还；RAPL 9.962/4.963/14.670/9.964/9.962 W；PEN1 0x1/0x32/0x64 与 0x32 保留、PEN2=0x0/CEFM=0x0/EPLE=0x1；errors 全程 0/0；最高 skin 21150/VR 26750/die 39000 m°C；无 fail-safe）；M2-4B 文档收口（`35c737c`）、M2-4C 状态一致性补齐（`4bcd49e`）；M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2-5 纯文档与临时清理；M2 完整门禁仍未全关（旧栈恢复演练未执行、suspend/resume 归 M3/未执行；曲线短窗热差有限/20W 实测偏低但容差内观察项），不标 M2 全量通过/完成；最终无模块/无 sysfs、旧 `sv` 无残留；M3 离线实现/自检已获 verifier PASS、M3-3 文档澄清、M3-4A 真机低风险子集 A/B/C/E/F 通过/G SKIPPED（见下）**。
 > M3 当前状态：**M3 离线实现/host 自检/静态/脚本已获独立 verifier PASS（接受 `81ec1d7`；C 780 + header 675 = 1455 ≤ 1500；模块 sha256=`6bcea743f6f4b322e3b10e9d6eb740c8f8cd151a3e74aa82346ca0229c5948df` 不变；唯一参数 `heartbeat_timeout` 默认 15、5–30；证据 `ec/evidence/m3/m3-offline-*.txt`）；M3-3 真机前文档/方案澄清已提交（`046c15b`）；M3-4A 真机低风险子集 A/B/C/E/F 已执行并通过（gates/contract/abi/README/任务已记录实际值；证据 `ec/evidence/m3/real-*.txt`）；G 项（真实超温、AML 真机注入、reboot/shutdown、suspend/resume）`SKIPPED` 并保留未验证；M3 真机演练未执行完整全量、不标 M3 完整通过/完成；M3-5 文档残留修正已获独立 verifier 快速复核 PASS（接受 `044cc85`）；M2 carry-over 保留、不标 M2 全量通过；M4–M5 未执行**。
+> M4 当前状态：**M4 离线实现（配置/策略/daemon/CLI/sysfs/systemd/udev/打包骨架）与离线门禁/证据已完成（M4-0 `a02aac0`、M4-1 `75ff9e2`、M4-2 `cc829b0`、M4-2b `1a46508`、M4-3 `54d006b`、M4-4 见 git log），待独立 verifier 复核；M4 真机安装/服务/udev/模块/daemon/`systemd-analyze security`/soak/故障演练/回滚未执行；M4 完整门禁未关（不标 M4 完整通过/完成）；M2/M3 仍未关（M3 G 项 SKIPPED、M2 carry-over 保留）；M5 未执行。**
 
 ## 0. 基线与范围
 
@@ -74,7 +75,7 @@ exit=0
 8. **已收口**：连续 PI 风扇环、skin trust voting、vendor 0xFF/staging、旧 shell 哨兵、JSON socket/root 执行器/acpi_call、EPP/platform_profile 管理、retired config keys、RPM/tach、S4 均为**丢弃**；旧 7-crate 结构丢弃；turbo thermal guard **适配保留**（旧 allow/deny 线属非 B.1 旧阈值，采用前按验证清单实测确认）。
 9. **M1-1 检查结果（本轮实际执行）**：`docs/contract.md` 关键 token 检查缺失 0、16 张含证据等级表 142 个证据单元非四档 0；`corpus.json` 39 cases（13 trace + 26 unit）decision 计数不变（retain 2 / adapt 25 / discard 12 / pending 0）；`EC88` 离线核对证据已写；`git diff --check` exit 0；旧仓库 status 空、HEAD 未变；最终 commit 后 `git status --porcelain` 为空（工作树干净；`.opencode` 已在 HEAD）。详见 `ec/evidence/m1/decision-checks.txt`。
 
-## 3. M1–M5 门禁骨架（M1 已完成；M2-1/M2-2/M2-3 verifier PASS、M2-4A 步骤 0–6 通过、M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（`4bcd49e`），但完整门禁保留未验证项/未全关；M2-5 文档/清理；M3 离线实现/自检已获独立 verifier PASS（`81ec1d7`）、M3-3 文档澄清（`046c15b`）、M3-4A 真机低风险子集 A/B/C/E/F 通过/G SKIPPED、M3-5 文档残留修正 verifier PASS（`044cc85`）、不标 M3 完整通过/完成；M4–M5 未执行）
+## 3. M1–M5 门禁骨架（M1 已完成；M2-1/M2-2/M2-3 verifier PASS、M2-4A 步骤 0–6 通过、M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（`4bcd49e`），但完整门禁保留未验证项/未全关；M2-5 文档/清理；M3 离线实现/自检已获独立 verifier PASS（`81ec1d7`）、M3-3 文档澄清（`046c15b`）、M3-4A 真机低风险子集 A/B/C/E/F 通过/G SKIPPED、M3-5 文档残留修正 verifier PASS（`044cc85`）、不标 M3 完整通过/完成；M4 离线实现/打包/门禁/证据完成待独立 verifier、M4 真机部署/soak/回滚未执行、M4 完整门禁未关；M5 未执行）
 
 ### M1 — 只读内核模块（已完成）
 
@@ -187,13 +188,31 @@ exit=0
   - 6) **卸载/重载循环**：默认加载 5 次（不写 managed；只读预检/读属性/校验 `panasonic_errors`，以只读方式验证默认加载本身零 EC 写；不得写交还命令冒充零写验证）与 MANAGED 状态下 `sudo rmmod panasonic_ec` 交还一次（可加载 `heartbeat_timeout=5`；预期 exit 0、交还 FIRMWARE/清 override/PL、无模块/无 sysfs、hwmon 恢复基线、dmesg 无 WARN/Oops/错误）；默认加载预期 `ownership=firmware`、`pwm1_enable=3`、`panasonic_heartbeat=0`、普通控制写拒绝且零写、`panasonic_errors` 前两行 0/0、`last_reason` 合理；每次记录模块 sha256/状态/证据；最后卸载、恢复 hwmon 基线、清理临时脚本、确认无模块/无 sysfs、旧仓库未变；停止/回滚同上；证据 `real-stepF-reload.txt`。风险：反复加载/卸载只影响本驱动，不改变旧栈/系统配置。
   - **M3 门禁判断**：M3 离线实现/构建/host 自检/静态/udev 已通过并获独立 verifier PASS（接受 `81ec1d7`）；M3-3 文档/方案澄清完成（`046c15b`）；**M3-4A 真机低风险子集 A/B/C/E/F 已执行并通过，G 项 SKIPPED；M3 真机演练未执行完整全量，不标 M3 完整通过/完成**；真实超温、AML 注入、reboot/shutdown、suspend/resume 等跳过项保留未验证；M2 carry-over 未验证项继续保留；M4–M5 未执行。
 
-### M4 — 用户态守护进程、CLI 与打包替换（未执行）
-- 单 crate Rust：纯状态机 + sysfs 适配 + CLI + systemd 单元，非特权运行；心跳/归属/重载语义打通。
-- 打包 deb/rpm/arch：安装物仅内核模块（DKMS 过渡）、`sv` 二进制、systemd/udev 配置、文档；运行时依赖仅 systemd；无 Python/Bash 运行时依赖。
-- 用新栈替换旧栈的部署、回滚、长时 soak 方案；旧栈保持可回退直到 soak 通过。
-- 验收：完整门禁（测试、clippy、模块构建、包安装、真机 soak、故障演练）；`systemd-analyze security`；声明能力与旧 README 对齐。
-- 验证清单输入：配置 TOML schema；`/run/sv/state.json` 形状；`decisions.md §B.1` 基线值保留，按 `contract §9.2` 真机复核/调整，其余旧阈值采用前实测确认。
+### M4 — 用户态守护进程、CLI 与打包替换（离线实现/门禁/证据完成待独立 verifier；真机部署/回滚/soak 未执行；完整门禁未关）
 
+- **状态**：M4 离线实现、systemd/udev/sysusers/tmpfiles/modules-load、deb/rpm/arch/DKMS 打包骨架、离线 `.deb` 构建/检查、文档与全套离线门禁/证据已完成（提交链：M4-0 `a02aac0`；M4-1 `75ff9e2`；M4-2 `cc829b0`；M4-2b `1a46508`；M4-3 `54d006b`；M4-4 见 git log），**待独立 verifier 复核**。真机安装/启用服务/udev 规则生效/模块加载/daemon 实跑/`systemd-analyze security`/真机 soak/故障演练/回滚**未执行**；M4 完整门禁未关，不标 M4 完整通过/完成。M3 G 项（真机 suspend/resume、AML 注入、真实超温、reboot/shutdown notifier）SKIPPED 与 M2 carry-over（旧栈恢复演练等）仍保留未验证；M5 未执行。
+- **实现摘要**：
+  - 单 crate `userspace/`（lib+bin `sv`），std-only、无外部依赖/无自定义 socket/IPC/无 Python/Bash 运行时/无 EPP/platform_profile 管理；配置 `/etc/sv/config.toml` 严格解析（未知/重复/retired keys、version≠1、非法值 fail-closed；percent 1..=100 仅 percent 模式、PL watts 3..=20 仅 manual 模式、stale 字段拒绝），CLI 原子写 0644；策略核心/状态机与 mock/tempdir 行为测试；daemon 非特权逻辑（严格配置→handover/managed、每秒 heartbeat、遥测/CPU/thermal/RAPL/power_supply/PPD 只读检测、AutoTier/curve/fan/PL/no_turbo、sensor loss（skin/vr/die 任一缺失）hold/cool/release/no_turbo=1、ownership/心跳/state 写失败 fail-safe 交还 firmware、漂移重声明并重置缓存重施全部控制且本次 drift 只计 1、SIGHUP 重载/非法配置 fail-safe、SIGTERM/SIGINT 交还）；CLI `status/doctor/tier/fan/pl/turbo/firmware`、`--dry-run`、`--json`、退出码 0/1/2/3 与稳定错误码；systemd 非特权单元（`ProtectSystem=strict`、`ReadWritePaths=/run/sv`、不启用 `ProtectKernelTunables`）、sysusers/tmpfiles/modules-load、权限-only udev 规则（hwmon `chgrp -R sv /sys%p`；`no_turbo` `chgrp sv`+`chmod 0664`，无值写/脚本/服务/EC 写；真机时序未验证）；deb（`Depends: systemd` 仅依赖）、RPM/Arch 骨架与 DKMS 源（rpmbuild/makepkg 缺失，仅静态检查不伪造构建）。
+  - 预算/哈希：生产 Rust **2315** 行（≤2500），测试 **1361** 行，合计 **3676** 行（≤6000）；内核 C 780 + 头 675 = 1455（≤1500）；模块 sha256=`6bcea743f6f4b322e3b10e9d6eb740c8f8cd151a3e74aa82346ca0229c5948df`（M4 不改变模块/ABI）。离线 `.deb` 13 个 payload 文件（`/usr/bin/sv` 0755、`/etc/sv/config.toml` 0644、模块 0644 sha 与离线一致、systemd/udev/sysusers/tmpfiles/modules-load/DKMS 源/README），无 scripts/tests/evidence/target；最终离线门禁重建 `.deb` sha256=`8dacfd5c5e93132033510bf050f848a130a4b48b0ae844600189ba21b8362563`（M4-3 证据记录当时 sha=`13d26b5664d25f1964da20eca0f594013190dfcfbf0367328464c85a12f5cf64`；重建时间戳导致包哈希变化，属预期）。
+- **离线验证（实际执行；未执行真机/系统写入）**：
+  - `bash scripts/m4-offline-check.sh` → exit 0，末行 `M4 OFFLINE CHECK: OK`；内部依次执行 M3 回归（末行 `M3 OFFLINE CHECK: OK`）、userspace `cargo test/clippy/build --offline --locked`（24 tests passed、clippy `-D warnings`、release build）、行数/内核行数/模块 sha 硬门禁、std-only/无网络/socket/EC/EPP/unsafe 白名单与 systemd/udev/packaging 静态审计、`udevadm verify`（exit 0）、临时 root `systemd-analyze verify`（exit 0，无 `sv.service:` 错误；标准 unit symlink 警告为宿主标准单元噪声）、临时 root `systemd-sysusers --dry-run`（真实 `/etc/passwd`/`group` 哈希不变且无 `sv`）、临时 root `systemd-tmpfiles --cat-config`、`systemd/config.toml` 与默认配置静态/roundtrip 一致、`bash -n`/`sh -n` 语法、纯离线 `packaging/deb/build-deb.sh` + `dpkg-deb` 检查（`Depends: systemd`、payload 清单/模式/模块 sha/无脚本运行时）、rpmbuild/makepkg 缺失记录。
+  - `systemd-analyze security` **未执行**（需要运行/系统状态）；真机安装/服务/udev/模块/daemon/soak/rollback **未执行**。
+  - 证据索引（ignored `ec/evidence/m4/`）：M4-4：`m4-offline-env.txt`、`m4-cargo-test.log`、`m4-cargo-clippy.log`、`m4-cargo-build.log`、`m4-line-budget.txt`、`m4-static-checks.txt`、`m4-systemd-verify.txt`、`m4-udev-verify.txt`、`m4-packaging-tools.txt`、`m4-packaging-deb.txt`、`m4-sha256sum.txt`、`m4-offline-check.log`、`m4-m3-regression.txt`、`m4-git-check.txt`、`m4-no-system-change.txt`；M4-3：`m4-3-tools.txt`、`m4-3-systemd-verify.txt`、`m4-3-udev-verify.txt`、`m4-3-deb-build.txt`、`m4-3-deb-inspect.txt`、`m4-3-deb-sha256.txt`、`m4-3-static.txt`、`m4-3-git-check.txt`、`sv_0.1.0-1_amd64.deb`。
+- **M4 真机部署/回滚/soak/安全验收计划（仅文档，未执行）**：
+  - **授权/前置**：授权来源 `docs/authorization.md` 长期授权；必须等待 M4 离线独立 verifier PASS；当前旧栈仍卸载，备份 `ec/evidence/m2/old-sv-backup/` 保留不恢复；确认单一 EC 写者且无旧 `sv`/模块/服务/udev/账号残留；确认 DMI `CFSV1-2`、内核 `7.0.0-48-generic`、模块 sha256 与离线一致；备份 `/etc/sv/config.toml`；只读检查 PPD/平台状态；不写 EPP/platform_profile；本轮离线不安装任何规则/包/账号。
+  - **部署步骤（未来逐项记录证据 `ec/evidence/m4/real-*.txt`）**：
+    1. 用发行版包工具安装 `.deb`/DKMS 产物（先离线校验 deb 内容；不绕过包管理），不自动加载模块；确认包文件清单/权限/`Depends: systemd`。
+    2. 验证 `sv` 用户/组与 `/run/sv`（0755 sv:sv）、`/etc/sv` 与 `/etc/sv/config.toml`（0644）由 sysusers/tmpfiles/包正确创建（不得手工放宽/绕过）；验证无旧栈残留。
+    3. 重载 udev 规则后验证 hwmon 属性属组 `sv` 与写属性 0664/只读 0444；用 `stat`/`getfacl` 与 `sv` 组写权限测试验证 `intel_pstate/no_turbo` 为 `sv` 组 0664 且 `sv` 组可写；若规则因启动/驱动加载时序不生效，记录并修复后由独立 verifier 复核，**不得引入 root helper/自定义 socket**。
+    4. `depmod` 后按批准流程加载模块；校验 DMI 匹配、默认 `ownership=firmware`、默认加载本身零普通控制/EC 写（交还/接管命令的写 EC 边界按 `docs/abi.md`）；读取 hwmon/temps/errors 基线。
+    5. 启用并启动 `sv.service`（或先手动运行 daemon 观测），确认 `ExecStart=/usr/bin/sv daemon` 以 `sv` 用户/组运行、无 CAP；验证 `/run/sv/state.json`（`schema_version=1`、phase/ownership=managed/heartbeat、temps/errors/PL/no_turbo）、`sv status`/`sv doctor`、`sv --json` 形状与控制归位（curve/PL/no_turbo），确认无 EPP/platform_profile 写、PPD 仅报告。
+    6. 测试 CLI 写命令（root 改配置 → `systemctl reload sv` → SIGHUP 后重新 MANAGED 并重施控制；`--dry-run` 不写；非法值不覆盖/不写；reload 失败提示配置已更新）与 `doctor` 健康/故障输出。
+    7. 运行 `systemd-analyze security sv.service` 并保留完整输出，核对非特权/CapabilityBoundingSet 空/加固项与 `/sys` 可写边界。
+    8. 故障演练：杀进程/停止心跳超时验证内核 watchdog 交还 firmware；SIGTERM/SIGINT 主动交还；非法配置 SIGHUP fail-safe error 后合法 SIGHUP 恢复；模块重载/卸载交还；传感器缺失（缺 skin/vr/die 任一）hold/cool/释放 manual；外部 ownership/curve/PL 漂移重施且 `drift_count` 每次仅计 1。
+    9. Soak：拟至少 30 min（idle + 受控负载 + 温度变化 + CLI/reload 循环；具体时长/负载由真机契约与 verifier 确认），记录温度/RAPL/errors/state/无违规写；旧栈恢复演练**仍 carry-over 不默认执行**，需单独授权+备份校验+单一写者+回滚。
+    10. 任何失败立即停止、best-effort 交还 firmware、记录证据，不裸写/不绕过门禁。
+  - **回滚**：停止/disable `sv.service`（SIGTERM 主动交还）→确认 `ownership=firmware`/`pwm1_enable=3`/curve cool/heartbeat 0（若 daemon 失联由内核 watchdog 或经批准的 sysfs 写 `firmware`/`pwm1_enable=3` 交还，不裸写）→移除/停用 unit、udev 规则、sysusers/tmpfiles/modules-load、包与模块（按发行版工具）→恢复配置备份；确认无模块/sysfs/进程/旧残留；旧栈保持卸载/备份不恢复；全程记录证据。
+  - **M4 完整门禁判断**：离线实现/测试/静态/打包/证据已完成待独立 verifier；真机安装/daemon/soak/故障演练/`systemd-analyze security`/udev 权限验证/rollback 尚未执行 → **不标 M4 完整通过/完成**；M2/M3 维持未关（M3 G 跳过、M2 carry-over）。
 ### M5 — 上游与可选托盘（未执行）
 - 整理内核补丁提交通道与真机测试报告；不阻塞 M0–M4。
 - 托盘（可选，独立小二进制，仅读 sysfs/触发同样配置 reload）不进入核心验收。

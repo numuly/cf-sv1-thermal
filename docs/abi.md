@@ -3,6 +3,7 @@
 > 状态：M1 只读接口已完成并通过真机只读验收（`docs/gates.md` M1-8）；M2-1/M2-2/M2-3 完成并获独立 verifier 快速复核 PASS（接受 `86cf40f`+`d3dd9ac`+`40a85b0`）；M2-4A 真机写 EC 步骤 0–6 已通过，M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2 完整门禁仍未全关（旧栈恢复演练未执行、suspend/resume 归 M3；曲线短窗热差有限、20W 实测偏低但容差内观察项），不标 M2 全量通过/完成。**M3 离线实现与 host/静态自检已获独立 verifier PASS（接受 `81ec1d7`；证据 `ec/evidence/m3/m3-offline-*.txt`）；M3-3 真机前文档/方案澄清已提交（`046c15b`）；M3-4A 真机低风险子集 A/B/C/E/F 已执行并通过（G 项 SKIPPED，证据 `ec/evidence/m3/real-*.txt`）；M3 真机演练未执行完整全量（仅低风险子集；真实超温/AML 真机注入/reboot-shutdown/suspend-resume 未验证），不标 M3 通过/完成（不标完整通过/完成）；M4–M5 未执行**。M2 carry-over 未验证项（EPLT 受控观测、`0x79` 不可读回、曲线 `0x02` S0i3/`0x0D+`、冷启动、电池 80%、TFN2、跨 SKU/BIOS、自动档/电池基线、其余旧阈值等）保持未验证；旧栈恢复演练 carry-over 到 M4。
 > 依据：`design.md §3.1/§4/§7`；`docs/contract.md §1–§6/§8.4/§9`；`docs/gates.md` M1/M2/M3 状态；`tasks/TASKS.md` M3 契约。
 > 当前加载默认即暴露 M2 写属性（0664）与只读属性（0444），归属仍默认 `FIRMWARE`；默认加载本身零 EC 写；非 `MANAGED` 仅拒绝普通控制写（`heartbeat`/`pwm1_enable=1/2`/`pwm1`/`power1_cap`/`panasonic_curve` 等），`panasonic_ownership=firmware`、`pwm1_enable=3` 是有效交还写命令（会写 EC），`managed` takeover 也会写 EC；临界保护触发即使 FIRMWARE 也可 best-effort handback 写 EC；thermal work 每秒 `EC50` **读**（非写）；零写/交还详见 §4 末段。M2 的 `allow_writes` 解锁参数已移除（M1/M2 历史 ABI 保留说明，不返工历史证据）。
+> M4 当前状态：**M4 离线实现（daemon/CLI/sysfs/配置/策略）、systemd/udev 与打包骨架、离线门禁/证据已完成，待独立 verifier 复核；M4 真机安装/服务/udev/模块/daemon/soak/rollback 未执行；M4 完整门禁未关（不标 M4 完整通过/完成）。M4 不改变本文件冻结的内核模块 ABI 与模块 sha256=`6bcea743f6f4b322e3b10e9d6eb740c8f8cd151a3e74aa82346ca0229c5948df`；M3 G 跳过项与 M2 carry-over 保留；M5 未执行。**
 
 ## 1. 名称、模块参数与 sysfs 位置
 
@@ -14,7 +15,7 @@
 | hwmon 器件 `name` | `panasonic_ec` |
 | 父设备 | root device `panasonic_ec` |
 | sysfs 位置 | `/sys/devices/panasonic_ec/hwmon/hwmonN`（编号动态；M1-8 实测为 `hwmon8`） |
-| 属性权限 | 写属性 `0664`（root/组可写）；只读属性 `0444`。udev 规则仍仅 `chgrp -R sv /sys%p`，组 `sv` 由 M4 创建。 |
+| 属性权限 | 写属性 `0664`（root/组可写）；只读属性 `0444`。hwmon 规则仍仅 `chgrp -R sv /sys%p`，组 `sv` 由 M4 创建。M4 另加 `intel_pstate/no_turbo` 仅权限规则（`chgrp sv` + `chmod 0664`，因默认 `0644 root:root`；无值写/无脚本/无服务/无 EC 写）；真机启动/驱动加载时序与 `sv` 组写权限**未验证**。 |
 
 ## 2. DMI 白名单（fail-closed）
 
@@ -73,3 +74,10 @@
 - **结果**：M2-4A 按长期授权执行步骤 0–6 全部通过；默认锁定只读兼容、解锁 ABI、MANAGED takeover、曲线、`pwm1`/`_FSL`、PL 10/5/20 W、auto/handback 与 `rmmod` 交还均符合当时冻结 ABI；未触发 fail-safe。
 - **实测数值**：`pwm1=1/50/100` → `panasonic_pen1=0x1/0x32/0x64`；PL 10/5/20 W 保留 manual 50%；RAPL 10 W=`9.96219 W`、5 W=`4.96277 W`、20 W=`14.66970 W`；固件 handback 基线=`9.96368 W`，额外 20 W→handback=`15.34506 W`→`9.96382 W`，`rmmod` 后=`9.96249 W`。全程 `panasonic_errors` 当时 0/0，最高温度 skin=`21150`、VR=`26750`、die=`39000` m°C。
 - **观察项/未验证**：20 W 实测偏低但仍在约定容差 `[12.76,21.26] W` 内；quiet/cool 短窗/热惯性下热差有限（无 RPM/`0x79` 读回，不声称读回/RPM）；M2 旧栈恢复演练未执行、suspend/resume 归 M3；M2 完整门禁仍未全关，不标 M2 全量通过/完成。
+
+
+## 9. M4 用户态对接（离线实现；真机未验证）
+
+- M4 用户态作为只读/受控消费者使用上述 ABI，不新增/修改内核接口：发现 hwmon（`name=panasonic_ec`）并读取 `temp1..5_input` 与 `panasonic_errors`；读取 `panasonic_ownership`、`panasonic_heartbeat`、`panasonic_curve`、`power1_cap` 观测曲线/PL；按策略写 `panasonic_ownership`（`managed`/`firmware`）、`panasonic_heartbeat`（`1`）、`panasonic_curve`（`cool`/`quiet`）、`pwm1_enable`（manual `1`）、`pwm1`（`N` 或 `0` 释放）、`power1_cap`（整数瓦×1e6，3..=20，绝不 0/0xFF）；写 `intel_pstate/no_turbo`（0/1）；读 thermal `TCPU`/`x86_pkg_temp`、RAPL、power_supply、PPD 只读存在性。所有写路径仅此白名单；daemon 不直接访问 EC/ACPI/AML。
+- M4 不改变模块 ABI、默认 `FIRMWARE` 语义、M3 心跳/临界保护、模块 sha256（`6bcea743...`）；无自定义 socket/IPC；不写 EPP/platform_profile（PPD 只报告）；`/run/sv/state.json` 是用户态状态文件，不属于内核 ABI。
+- M3 G 跳过项（真机 suspend/resume、AML 注入、真实超温、reboot/shutdown notifier）与 M2 carry-over 保留；M4 真机部署/soak/rollback 未执行，不宣称 M2/M3/M4 完整通过。

@@ -1,0 +1,99 @@
+# sv-next — Panasonic CF-SV1 thermal/power control rewrite
+
+`sv-next` re-implements the CF-SV1 (CFSV1-2 target) thermal/power stack as a small
+out-of-tree kernel module plus a single non-privileged Rust crate (`sv` daemon +
+CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
+
+## Repository layout
+
+- `kernel/panasonic-ec/` — out-of-tree hwmon module (`panasonic-ec.ko`, modinfo
+  name `panasonic_ec`); M1/M2/M3 ABI and host/M3 tests.
+- `userspace/` — single std-only Rust crate: `model`/`config`/`json`/`policy`
+  core, `backend`/`sysfs`/`state`, `daemon`, `cli`, `sv` binary, and
+  `tests/{core_behavior,io_cli_daemon}.rs` (production 2315 lines / with tests
+  3676 lines, within the 2500/6000 budget).
+- `systemd/` — `sv.service`, sysusers/tmpfiles/modules-load, default
+  `config.toml`, permission-only udev rules.
+- `packaging/` — Debian maintainer/build files, RPM spec and Arch PKGBUILD
+  skeletons, DKMS source config, packaging/deployment notes.
+- `scripts/` — milestone offline gates (`m1/m2/m3/m4-offline-check.sh`, plus
+  read-only preflight); development/evidence only, not installed.
+- `docs/` — contract, ABI, gates, daemon/CLI references, authorization record.
+- `tests/behavior/` — M0 behavior corpus/decisions; `design.md` is the baseline
+  design document.
+
+## Current status (2026-12-23)
+
+- **M0/M1**: completed (contract/corpus; M1 read-only module built and
+  real-machine read-only acceptance passed earlier).
+- **M2**: offline implementation and real-machine steps 0–6 passed; **M2 complete
+  gate is still not closed** (old-stack recovery drill not executed; other
+  carry-over hardware checks remain unverified).
+- **M3**: offline implementation/self-check verifier PASS; real-machine
+  low-risk subset A/B/C/E/F passed, **G items SKIPPED** (real suspend/resume,
+  AML failure injection, real over-temperature, reboot/shutdown notifier);
+  **M3 is not marked completely passed**.
+- **M4**: offline implementation (core/config/daemon/CLI/sysfs), systemd/udev
+  files, packaging skeletons, offline `.deb` build, docs and offline gate are
+  complete and **await independent verifier review**. Real-machine install,
+  service enable/start, udev/module loading, daemon run, `systemd-analyze
+  security`, soak/fault drills and rollback are **not executed**; **M4 complete
+  gate is not closed**.
+- **M5**: not started.
+
+Do not claim M2/M3/M4 complete before the outstanding verifier/real-machine
+items in `docs/gates.md` are closed. The old `sv` stack remains uninstalled and
+its backup is kept untouched; it is not restored by these rounds.
+
+## Build and offline checks
+
+```sh
+# Userspace (offline, locked; std-only)
+cd userspace
+CARGO_NET_OFFLINE=true cargo test --offline --locked
+CARGO_NET_OFFLINE=true cargo clippy --offline --locked --all-targets -- -D warnings
+CARGO_NET_OFFLINE=true cargo build --offline --locked --release
+cd ..
+
+# Module/host/static/udev regression (offline)
+bash scripts/m3-offline-check.sh
+
+# Full M4 offline gate: M3 regression + cargo + budgets + static checks +
+# systemd/udev verification + offline .deb build/inspect (no system writes)
+bash scripts/m4-offline-check.sh
+```
+
+The M4 gate ends with `M4 OFFLINE CHECK: OK` and writes ignored evidence under
+`ec/evidence/m4/`; it never installs packages, loads modules, starts services,
+runs the daemon, touches `/etc`/`/run`/`/usr`/`/sys`/`/lib/modules` or uses the
+network. `rpmbuild`/`makepkg` are absent in this environment; RPM/Arch files are
+syntax/static checked only.
+
+## Documentation map
+
+- `design.md` — architecture, safety model, milestones and code budgets.
+- `docs/contract.md` — hardware/behavior contract, evidence levels and
+  verification checklist (§9.2).
+- `docs/abi.md` — frozen kernel module sysfs ABI and M4 consumer mapping.
+- `docs/gates.md` — milestone acceptance records, evidence index and the
+  **unexecuted** M4 real-machine deployment/rollback/soak plan.
+- `docs/daemon.md` — configuration schema, daemon lifecycle/policy, state JSON
+  and safety boundaries.
+- `docs/cli.md` — CLI commands, exit codes, JSON shapes, dry-run and config
+  write/reload flow.
+- `docs/authorization.md` — long-term authorization and safety boundaries.
+- `packaging/README.md` — package contents, DKMS/MOK notes, deployment plan and
+  `no_turbo` permission-rule risk.
+
+## Safety boundaries
+
+- Single EC writer; the old `sv` stack stays uninstalled and is not restored.
+- Kernel module owns EC/ACPI and is the fail-safe backstop; daemon is
+  non-privileged, communicates only via sysfs (no custom socket/IPC), and
+  backs off to firmware on heartbeat/control/state failures.
+- No direct EC/ACPI/AML access from userspace; no `/proc/acpi/call`; no EPP or
+  platform-profile management; PPD is detection/report only; PL never 0/0xFF;
+  no Python/Bash runtime dependency.
+- `no_turbo` permission-only udev rule timing is unverified on real hardware;
+  `systemd-analyze security`, real deployment/soak/rollback and M3/M2
+  carry-over items remain open.

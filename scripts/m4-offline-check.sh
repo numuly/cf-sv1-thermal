@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# M4 pure-offline check: M3 regression, userspace cargo checks, line/static
+# gates, systemd/udev verification, offline .deb build/inspect.
+# No system writes, no installs, no module load, no daemon run, no network.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export CARGO_NET_OFFLINE=true
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT HUP INT TERM
+EXPECTED_MODULE_SHA="6bcea743f6f4b322e3b10e9d6eb740c8f8cd151a3e74aa82346ca0229c5948df"
+fail() {
+  echo "M4 OFFLINE CHECK: FAILED: $*" >&2
+  exit 1
+}
+echo "== M4 offline check =="
+echo "root=$ROOT cwd=$(pwd)"
+echo "kernel=$(uname -r) cargo_offline=$CARGO_NET_OFFLINE"
+echo "tools:"
+for tool in cargo rustc dpkg-deb systemd-analyze udevadm modinfo systemd-sysusers systemd-tmpfiles; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    echo "  $(command -v "$tool")"
+  else
+    fail "required tool missing: $tool"
+  fi
+done
+for tool in rpmbuild makepkg; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    echo "  optional tool present: $tool -> $(command -v "$tool")"
+  else
+    echo "  optional tool missing (record only): $tool"
+  fi
+done
+echo "  cargo: $(cargo --version)"
+echo "  rustc: $(rustc --version)"
+echo "  dpkg-deb: $(dpkg-deb --version | head -n 1)"
+echo "  systemd-analyze: $(systemd-analyze --version | head -n 1)"
+echo "  udevadm: $(udevadm --version)"
+echo "  modinfo: $(modinfo -V | head -n 1)"
+
+echo "== 1. M3 offline regression =="
+M3_LOG="$TMP/m3.log"
+if ! bash "$ROOT/scripts/m3-offline-check.sh" >"$M3_LOG" 2>&1; then
+  cat "$M3_LOG"
+  fail "m3-offline-check.sh failed"
+fi
+cat "$M3_LOG"
+[ "$(tail -n 1 "$M3_LOG")" = "M3 OFFLINE CHECK: OK" ] || fail "M3 last line mismatch"
+
+echo "== 2. userspace cargo test/clippy/build (offline locked) =="
+(
+  cd "$ROOT/userspace"
+  cargo test --offline --locked
+  cargo clippy --offline --locked --all-targets -- -D warnings
+  cargo build --offline --locked --release
+)
+
+echo "== 3. line budgets and module hash =="
+prod_lines="$(find "$ROOT/userspace/src" -type f -name '*.rs' -exec wc -l {} + | awk 'END {print $1}')"
+test_lines="$(find "$ROOT/userspace/tests" -type f -name '*.rs' -exec wc -l {} + | awk 'END {print $1}')"
+total_lines=$((prod_lines + test_lines))
+echo "production Rust lines: $prod_lines (limit 2500)"
+echo "test Rust lines: $test_lines; combined: $total_lines (limit 6000)"
+[ "$prod_lines" -le 2500 ] || fail "production line budget exceeded"
+[ "$total_lines" -le 6000 ] || fail "combined line budget exceeded"
+c_lines="$(wc -l < "$ROOT/kernel/panasonic-ec/panasonic-ec.c")"
+h_lines="$(wc -l < "$ROOT/kernel/panasonic-ec/panasonic-ec-core.h")"
+k_total=$((c_lines + h_lines))
+echo "kernel C+header lines: $c_lines + $h_lines = $k_total (limit 1500)"
+[ "$k_total" -le 1500 ] || fail "kernel line budget exceeded"
+actual_sha="$(sha256sum "$ROOT/kernel/panasonic-ec/panasonic-ec.ko" | awk '{print $1}')"
+echo "module sha256: $actual_sha"
+[ "$actual_sha" = "$EXPECTED_MODULE_SHA" ] || fail "module sha256 mismatch"
+
+echo "== 4. static safety checks =="
+if grep -Eq '^[[:space:]]*\[[^]]*dependencies[^]]*\]' "$ROOT/userspace/Cargo.toml"; then
+  fail "Cargo.toml has a dependencies section"
+fi
+lock_pkgs="$(grep -c '^\[\[package\]\]' "$ROOT/userspace/Cargo.lock" || true)"
+[ "$lock_pkgs" -eq 1 ] || fail "Cargo.lock has unexpected package count: $lock_pkgs"
+[ "$(grep '^name = ' "$ROOT/userspace/Cargo.lock" || true)" = 'name = "sv"' ] || fail "Cargo.lock package is not sv only"
+if grep -Eq '^dependencies[[:space:]]*=' "$ROOT/userspace/Cargo.lock"; then fail "Cargo.lock has dependencies"; fi
+if grep -RnE '\b(serde|toml_edit|libc)\b' "$ROOT/userspace/src" "$ROOT/userspace/tests" "$ROOT/userspace/Cargo.toml"; then
+  fail "external crate token found in userspace"
+fi
+echo "  crate dependencies: none (std-only, Cargo.lock only sv)"
+if grep -RnE 'std::net|UnixListener|TcpListener|UdpSocket|TcpStream|UnixStream|socket\(' "$ROOT/userspace/src" "$ROOT/userspace/tests"; then
+  fail "network/socket token found in userspace"
+fi
+echo "  network/socket APIs: none"
+cmd_hits="$(grep -Rn 'Command::new' "$ROOT/userspace/src" "$ROOT/userspace/tests" || true)"
+if [ -z "$cmd_hits" ] || [ "$(printf '%s\n' "$cmd_hits" | wc -l)" -ne 1 ] || ! printf '%s\n' "$cmd_hits" | grep -Fq 'Command::new("systemctl")'; then
+  fail "Command::new must be only systemctl reload"
+fi
+echo "  external command: only $cmd_hits"
+noexec_re='py''thon|ba''sh|/bin/s''h'
+if grep -RnE "$noexec_re" "$ROOT/userspace/src" "$ROOT/userspace/tests"; then
+  fail "script command token found in userspace"
+fi
+echo "  script command tokens: none"
+acpi_re='/proc/a''cpi|acpi_''call|/dev/port|ioperm|outb\(|inb\(|ec_sys'
+if grep -RnE "$acpi_re" "$ROOT/userspace/src" "$ROOT/userspace/tests"; then
+  fail "ACPI/EC direct access token found in userspace"
+fi
+echo "  ACPI/EC direct access tokens: none"
+ppd_ok="$(grep -Rn 'platform_profile' "$ROOT/userspace/src" "$ROOT/userspace/tests" || true)"
+if [ -z "$ppd_ok" ] || printf '%s\n' "$ppd_ok" | grep -v 'pub const PPD_PROFILE' | grep -v 'backend.exists(PPD_PID) || backend.exists(PPD_PROFILE)'; then
+  fail "platform_profile must only be the read-only PPD existence check"
+fi
+if grep -RniE '\bepp\b|energy_performance_preference' "$ROOT/userspace/src" "$ROOT/userspace/tests"; then
+  fail "EPP write/use token found in userspace"
+fi
+echo "  PPD platform_profile: existence check only; EPP writes: none"
+unsafe_hits="$(grep -Rn '\bunsafe\b' "$ROOT/userspace/src" "$ROOT/userspace/tests" || true)"
+if [ -n "$unsafe_hits" ]; then
+  if printf '%s\n' "$unsafe_hits" | grep -vE '^.*/userspace/src/main\.rs:[0-9]+:(unsafe extern "C" \{|[[:space:]]*unsafe \{)$'; then
+    fail "unsafe outside the main.rs signal allowlist"
+  fi
+fi
+echo "  unsafe: main.rs signal declaration/block allowlist only"
+# systemd unit/rule safety and sysusers/tmpfiles/modules-load config
+for needle in \
+  'After=systemd-modules-load.service systemd-sysusers.service systemd-tmpfiles-setup.service' \
+  'ConditionPathExists=/sys/devices/panasonic_ec' 'User=sv' 'Group=sv' \
+  'ExecStart=/usr/bin/sv daemon' 'Restart=on-failure' 'ProtectSystem=strict' \
+  'ReadWritePaths=/run/sv' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' \
+  'ProtectKernelModules=yes' 'SystemCallArchitectures=native'; do
+  grep -Fqx "$needle" "$ROOT/systemd/sv.service" || fail "missing unit directive: $needle"
+done
+if grep -Eq '^[[:space:]]*ProtectKernelTunables=' "$ROOT/systemd/sv.service"; then
+  fail "ProtectKernelTunables must not be enabled"
+fi
+echo "  sv.service directives: required set present; ProtectKernelTunables absent"
+active_rules="$(grep -v '^[[:space:]]*#' "$ROOT/systemd/70-panasonic-ec.rules" | grep -v '^[[:space:]]*$')"
+if printf '%s\n' "$active_rules" | grep -Eq 'ATTR\{[^}]+\}=([^=]|$)'; then
+  fail "udev rule contains an ATTR value write"
+fi
+if printf '%s\n' "$active_rules" | grep -Eq 'PROGRAM|IMPORT|ENV\{|ENV\+=|RUN\+="[^"]*(/bin/sh|ba''sh|py''thon|systemctl|acpi|/proc)'; then
+  fail "udev rule contains forbidden script/service/EC action"
+fi
+while IFS= read -r run_cmd; do
+  [ -n "$run_cmd" ] || continue
+  case "$run_cmd" in
+    "/usr/bin/chgrp "*|"/usr/bin/chmod "*) ;;
+    *) fail "unexpected udev RUN command: $run_cmd" ;;
+  esac
+done < <(printf '%s\n' "$active_rules" | grep -o 'RUN+="[^"]*"' | sed 's/^RUN+="//; s/"$//')
+echo "  udev rules active audit: permission-only chgrp/chmod, no value write/script/EC"
+tmp_active="$(grep -v '^[[:space:]]*#' "$ROOT/systemd/sv.tmpfiles.conf" | grep -v '^[[:space:]]*$')"
+expected_tmp="$(printf 'd /run/sv 0755 sv sv -\nd /etc/sv 0755 root root -')"
+[ "$tmp_active" = "$expected_tmp" ] || fail "sv.tmpfiles.conf content mismatch"
+grep -Fqx 'panasonic-ec' "$ROOT/systemd/modules-load.d/panasonic-ec.conf" || fail "modules-load entry missing"
+grep -Fq 'modinfo name is' "$ROOT/systemd/modules-load.d/panasonic-ec.conf" || fail "modules-load naming comment missing"
+echo "  tmpfiles/modules-load config: OK"
+cat > "$TMP/expected-config.toml" <<'CFG'
+[sv]
+version = 1
+firmware_handback = false
+
+[governor]
+tier = "auto"
+
+[fan]
+mode = "auto"
+
+[pl]
+mode = "auto"
+
+[turbo]
+mode = "auto"
+CFG
+cmp -s "$ROOT/systemd/config.toml" "$TMP/expected-config.toml" || fail "systemd/config.toml differs from Config::default() to_toml output"
+echo "  systemd/config.toml default-config roundtrip: OK"
+pack_forbidden='py''thon|acpi_''call|/proc/a''cpi|platform_''profile|ins''mod|mod''probe|rm''mod|su''do|dpkg[[:space:]]+-i|cu''rl|wg''et|https?://'
+if grep -RniE "$pack_forbidden" "$ROOT/packaging"; then
+  fail "forbidden token found in packaging tree"
+fi
+sysctl_re='sys''temctl|udev''adm'
+sys_udev_hits="$(grep -RniE "$sysctl_re" "$ROOT/packaging" --exclude=README.md || true)"
+if [ -n "$sys_udev_hits" ]; then
+  sys_udev_bad="$(printf '%s\n' "$sys_udev_hits" | grep -Ev 'command -v|systemctl daemon-reload|udevadm control --reload-rules' || true)"
+  if [ -n "$sys_udev_bad" ]; then
+    printf '%s\n' "$sys_udev_bad"
+    fail "packaging contains a disallowed service/udev command"
+  fi
+fi
+echo "  packaging static scan: no forbidden runtime/system-write tokens (maintenance reload/reload-rules text only)"
+
+echo "== 5. udev / systemd verify =="
+udevadm verify "$ROOT/systemd/70-panasonic-ec.rules"
+echo "udev verify OK"
+SYSD_ROOT="$TMP/sysd-root"
+mkdir -p "$SYSD_ROOT/usr/bin" "$SYSD_ROOT/etc/systemd/system" "$SYSD_ROOT/usr/lib/systemd"
+install -m 0755 "$ROOT/userspace/target/release/sv" "$SYSD_ROOT/usr/bin/sv"
+install -m 0644 "$ROOT/systemd/sv.service" "$SYSD_ROOT/etc/systemd/system/sv.service"
+ln -s /usr/lib/systemd/system "$SYSD_ROOT/usr/lib/systemd/system"
+VERIFY_OUT="$TMP/systemd-verify.out"
+if ! systemd-analyze verify --root="$SYSD_ROOT" sv.service >"$VERIFY_OUT" 2>&1; then
+  cat "$VERIFY_OUT"
+  fail "systemd-analyze verify failed"
+fi
+cat "$VERIFY_OUT"
+if grep -q 'sv\.service:' "$VERIFY_OUT"; then
+  fail "systemd-analyze verify reported an sv.service error"
+fi
+echo "systemd-analyze verify OK (temporary root; symlink warnings from host standard units are non-sv)"
+SYS_ROOT="$TMP/sysusers-root"
+mkdir -p "$SYS_ROOT/usr/lib/sysusers.d"
+install -m 0644 "$ROOT/systemd/sv.sysusers.conf" "$SYS_ROOT/usr/lib/sysusers.d/sv.conf"
+before_pw="$(sha256sum /etc/passwd | awk '{print $1}')"
+before_gr="$(sha256sum /etc/group | awk '{print $1}')"
+SYS_OUT="$TMP/sysusers.out"
+if ! systemd-sysusers --root="$SYS_ROOT" --dry-run >"$SYS_OUT" 2>&1; then
+  cat "$SYS_OUT"
+  fail "systemd-sysusers dry-run failed"
+fi
+cat "$SYS_OUT"
+grep -Fq "Creating group 'sv'" "$SYS_OUT" || fail "sysusers dry-run did not create group sv"
+grep -Fq "Creating user 'sv'" "$SYS_OUT" || fail "sysusers dry-run did not create user sv"
+[ "$before_pw" = "$(sha256sum /etc/passwd | awk '{print $1}')" ] || fail "real /etc/passwd changed"
+[ "$before_gr" = "$(sha256sum /etc/group | awk '{print $1}')" ] || fail "real /etc/group changed"
+if grep -Eq '^sv:' /etc/passwd /etc/group 2>/dev/null; then
+  fail "real /etc/passwd or /etc/group contains sv"
+fi
+echo "systemd-sysusers dry-run OK (temporary root; real /etc unchanged, no sv account)"
+TMP_ROOT="$TMP/tmpfiles-root"
+mkdir -p "$TMP_ROOT/usr/lib/tmpfiles.d"
+install -m 0644 "$ROOT/systemd/sv.tmpfiles.conf" "$TMP_ROOT/usr/lib/tmpfiles.d/sv.conf"
+TMPF_OUT="$TMP/tmpfiles.out"
+if ! systemd-tmpfiles --root="$TMP_ROOT" --cat-config /usr/lib/tmpfiles.d/sv.conf >"$TMPF_OUT" 2>&1; then
+  cat "$TMPF_OUT"
+  fail "systemd-tmpfiles --cat-config failed"
+fi
+cat "$TMPF_OUT"
+grep -Fq 'd /run/sv 0755 sv sv -' "$TMPF_OUT" || fail "tmpfiles output missing /run/sv line"
+grep -Fq 'd /etc/sv 0755 root root -' "$TMPF_OUT" || fail "tmpfiles output missing /etc/sv line"
+echo "systemd-tmpfiles cat-config OK (temporary root)"
+echo "NOTE: systemd-analyze security not executed (requires running/system state; unverified in this offline gate)"
+
+echo "== 6. packaging syntax and offline .deb =="
+bash -n "$ROOT/packaging/deb/build-deb.sh" "$ROOT/packaging/arch/PKGBUILD"
+sh -n "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/postrm.in"
+echo "packaging syntax checks OK (bash -n / sh -n)"
+for tool in rpmbuild makepkg; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    echo "  $tool present: $(command -v "$tool") (not built in this gate)"
+  else
+    echo "  $tool missing: recorded, static checks only, no build claimed"
+  fi
+done
+bash "$ROOT/packaging/deb/build-deb.sh"
+DEB="$ROOT/ec/evidence/m4/sv_0.1.0-1_amd64.deb"
+[ -f "$DEB" ] || fail ".deb output missing: $DEB"
+deps="$(dpkg-deb -f "$DEB" Depends)"
+[ "$deps" = "systemd" ] || fail "unexpected .deb Depends: $deps"
+echo "deb Depends: $deps"
+deb_list="$(dpkg-deb -c "$DEB")"
+kver="$(uname -r)"
+for path in \
+  "./usr/bin/sv" \
+  "./lib/modules/$kver/extra/panasonic-ec.ko" \
+  "./usr/src/panasonic-ec-0.1.0/Makefile" \
+  "./usr/src/panasonic-ec-0.1.0/panasonic-ec.c" \
+  "./usr/src/panasonic-ec-0.1.0/panasonic-ec-core.h" \
+  "./usr/src/panasonic-ec-0.1.0/dkms.conf" \
+  "./usr/lib/systemd/system/sv.service" \
+  "./usr/lib/sysusers.d/sv.conf" \
+  "./usr/lib/tmpfiles.d/sv.conf" \
+  "./usr/lib/modules-load.d/panasonic-ec.conf" \
+  "./usr/lib/udev/rules.d/70-panasonic-ec.rules" \
+  "./etc/sv/config.toml" \
+  "./usr/share/doc/sv/README.md"; do
+  printf '%s\n' "$deb_list" | grep -Fq "$path" || fail "deb missing payload file: $path"
+done
+if printf '%s\n' "$deb_list" | awk '{print $NF}' | grep -E '^\./(scripts|tests|evidence|target|\.git)(/|$)|\.(py|sh)$'; then
+  fail "deb contains forbidden payload path"
+fi
+echo "deb payload manifest: all expected files present; no scripts/tests/evidence/target/.git"
+DEB_ROOT="$TMP/deb-root"
+mkdir -p "$DEB_ROOT"
+dpkg-deb -x "$DEB" "$DEB_ROOT"
+[ -x "$DEB_ROOT/usr/bin/sv" ] || fail "deb /usr/bin/sv not executable"
+[ "$(stat -c '%a' "$DEB_ROOT/usr/bin/sv")" = "755" ] || fail "deb /usr/bin/sv mode not 755"
+[ "$(stat -c '%a' "$DEB_ROOT/etc/sv/config.toml")" = "644" ] || fail "deb config mode not 644"
+module_path="$DEB_ROOT/lib/modules/$kver/extra/panasonic-ec.ko"
+deb_mod_sha="$(sha256sum "$module_path" | awk '{print $1}')"
+[ "$deb_mod_sha" = "$EXPECTED_MODULE_SHA" ] || fail "deb module sha mismatch: $deb_mod_sha"
+execs="$(find "$DEB_ROOT" -type f -perm /111)"
+[ "$execs" = "$DEB_ROOT/usr/bin/sv" ] || fail "deb contains unexpected executable files: $execs"
+if find "$DEB_ROOT" -type f \( -name '*.py' -o -name '*.sh' \) | grep -q .; then
+  fail "deb contains Python/Bash runtime files"
+fi
+echo "deb payload modes/module sha/no runtime OK"
+echo "deb sha256: $(sha256sum "$DEB" | awk '{print $1}')"
+
+echo "M4 OFFLINE CHECK: OK"
