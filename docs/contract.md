@@ -47,9 +47,9 @@
 | 规则 | 内容 | 来源 | 证据等级 |
 |---|---|---|---|
 | 原值 | `EC50(reg) = EC44(reg,0,0) & 0xFFFF`，单位 deci-Kelvin | `sv-spec.md §1`；`FINDINGS.md §1` | 实测 |
-| 丢弃 | `== 0xFFFF` 或 `>= 0x1088`（150 °C）→ 丢弃该样本 | 同上（F7 精确化） | 实测 |
-| 低温回退 | `< 0x0AAC`（0 °C）→ 替换为 `0x0B10`（10 °C） | 同上 | 实测 |
-| 有效输出 | 有效输出范围 `[10 °C, 150 °C]` | 同上 | 实测 |
+| 丢弃 | `== 0xFFFF` 或 `>= 0x1088`（`0x1088`=4232→150050 m°C / 150.05 °C 起无效）→ 丢弃该样本 | 同上（F7 精确化） | 实测 |
+| 低温回退 | `< 0x0AAC`（`0x0AAC`=2732→50 m°C / 0.05 °C；以下）→ 替换为 `0x0B10`（10050 m°C / 10.05 °C） | 同上 | 实测 |
+| 有效输出 | 可输出有效范围 `[50, 149950]` m°C（`0.05–149.95 °C`，按 raw 步进；低温替换得 `10050 m°C / 10.05 °C`；`0x1087`→149950 m°C / 149.95 °C） | 同上 | 实测 |
 
 ### 2.3 `EC89` RAM 直读（推断/待验证）
 
@@ -243,18 +243,18 @@
 
 ### 9.2 M1/M2 验证清单（非阻塞；后续轮次按授权执行）
 
-**M1（离线/待授权真机）**：内核头文件/编译、静态无写路径审计、ABI/udev 冻结、真机加载/卸载、hwmon/vendor 只读属性、与现有只读工具温度对照、零 EC 写入审计、DMI fail-closed 行为验证。**M2（受控写入/验证）**：EPLT 语义受控观测（值固定 10）、0x79 不可读回、曲线 0x02 S0i3/0x0D+、冷启动窗口、电池 80% 充电阈值、TFN2、跨 SKU/BIOS 兼容性、自动档/电池基线真机复核、其余旧阈值采用前实测确认、PL 0x00 仅拒绝路径验证、旧文档 S0i1/S0i3 分支。
+**M1 离线部分（已完成）**：内核头文件/编译、静态无写路径审计、ABI/udev 冻结。**M1 真机部分（已授权尝试，加载失败/未通过）**：真机 `insmod` 返回 `EINVAL`（模块未加载），hwmon/vendor 只读属性、温度对照、真机零 EC 写入审计未执行；DMI 仅离线反例自检 + 真机预检 `product_name=CFSV1-2`，未验证绑定。**M2（受控写入/验证）**：EPLT 语义受控观测（值固定 10）、0x79 不可读回、曲线 0x02 S0i3/0x0D+、冷启动窗口、电池 80% 充电阈值、TFN2、跨 SKU/BIOS 兼容性、自动档/电池基线真机复核、其余旧阈值采用前实测确认、PL 0x00 仅拒绝路径验证、旧文档 S0i1/S0i3 分支。
 
 | 清单项 | 里程碑 | 方法与说明 | 来源 | 证据等级 |
 |---|---|---|---|---|
-| 内核头文件/编译 | M1 | `/lib/modules/7.0.0-48-generic/build` 本轮只读确认存在；后续只读模块编译 | 本轮 `ec/evidence/m1/ec88-aml-check.txt`；`design.md §6 M1` | 未验证（待 M1） |
-| 静态无写路径审计 | M1 | 审阅/静态检查模块无任何 EC/AML 写路径（M1 仅只读） | `design.md §3.1/§6 M1` | 未验证（待 M1） |
-| ABI / udev 冻结 | M1 | 冻结 `docs/abi.md` 与 udev 规则 | `design.md §3.1/§6 M1` | 未验证（待 M1） |
-| 真机加载/卸载 | M1 | 后续轮/授权后加载只读模块并 `rmmod` 干净 | `design.md §6 M1` | 未验证（待 M1） |
-| hwmon/vendor 只读属性 | M1 | 各有效温度/AML 状态经 hwmon/vendor 只读属性暴露 | `design.md §3.1/§6 M1` | 未验证（待 M1） |
-| 与现有只读工具温度对照 | M1 | 与现有只读工具/thermal zone 逐项对照 | `design.md §6 M1` | 未验证（待 M1） |
-| 零 EC 写入审计 | M1 | 代码审阅/静态审计无写 EC/ACPI 方法 | `design.md §4/§6 M1` | 未验证（待 M1） |
-| DMI fail-closed 行为验证 | M1 | 非 `CFSV1*`/空/缺失拒绝绑定，白名单不放宽 | `platform.rs`；用户决定 | 未验证（待 M1） |
+| 内核头文件/编译 | M1 | `/lib/modules/7.0.0-48-generic/build` 离线构建通过，生成 `panasonic-ec.ko`（vermagic 匹配内核） | `ec/evidence/m1/build.log`、`ec/evidence/m1/modinfo.txt`；`design.md §6 M1` | 实测（离线构建） |
+| 静态无写路径审计 | M1 | 静态检查无写属性/写路径/module 参数，仅只读 ACPI integer 调用；无后台轮询 | `ec/evidence/m1/static-checks.txt`；`design.md §3.1/§6 M1` | 实测（离线静态检查） |
+| ABI / udev 冻结 | M1 | `docs/abi.md` 冻结 + `udevadm verify` 语法通过（udev 规则未安装/未真机验证） | `ec/evidence/m1/udev-verify.txt`；`docs/abi.md` | 实测（离线检查） |
+| 真机加载/卸载 | M1 | 2026-12-22 授权真机加载尝试：`insmod` 返回 `Invalid parameters`（`EINVAL`），模块未加载、无 sysfs；`rmmod` 无需执行（回滚确认无残留） | `ec/evidence/m1/real-load-{precheck,insmod,rmmod}.txt`；`design.md §6 M1` | 未验证（真机加载失败：EINVAL） |
+| hwmon/vendor 只读属性 | M1 | 因模块未加载未执行；属性实现仅离线静态检查 | `ec/evidence/m1/real-load-attrs.txt`；`design.md §3.1/§6 M1` | 未验证（模块未加载） |
+| 与现有只读工具温度对照 | M1 | 因模块未加载未执行；预检记录了既有 thermal zone 列表 | `ec/evidence/m1/real-load-temp-compare.txt`；`design.md §6 M1` | 未验证（模块未加载） |
+| 零 EC 写入审计 | M1 | 离线静态审计无写 EC/ACPI 路径；真机加载未成功，无真机写入行为（未调用 ACPI/EC、未读 `/proc/acpi/call`） | `ec/evidence/m1/static-checks.txt`、`real-load-insmod.txt`；`design.md §4/§6 M1` | 未验证（真机未执行；仅离线静态） |
+| DMI fail-closed 行为验证 | M1 | host 自检覆盖非 `CFSV1*`/空/NULL 反例；真机预检 `product_name=CFSV1-2`；因加载失败未验证模块实际绑定；跨 SKU/BIOS 未验证 | `tests/m1/test_panasonic_ec_core.c`、`ec/evidence/m1/real-load-precheck.txt`；`platform.rs`；用户决定 | 未验证（加载失败；仅离线反例+真机预检） |
 | `EPLT` 语义受控观测（值固定 10） | M2 | 经授权停旧栈后受控对照，固定 PL1/PL2/负载只观察 EPLT；自定义 PL 高字节保持 `0x0A` | `sv-spec.md §3`；用户决定 | 未验证（待 M2） |
 | `0x79` 不可读回验证 | M2 | 只做写入顺序审查 + 受控负载外部效果；不得声称读回 | `sv-spec.md §1/§4/§10` | 未验证（待 M2） |
 | 曲线 `0x02` S0i3 / `0x0D+` | M2 | 受控 S0i3/热基准会话，看温度/曲线外部效果（无 RPM） | `sv-spec.md §4/§7/§8 T4.2/§9` | 未验证（待 M2） |
@@ -267,7 +267,7 @@
 | PL `0x00` 仅拒绝路径验证 | M2+ | 代码校验/单测拒绝路径；不硬件测试 | `design.md §2/§3.1`；用户决定 | 未验证（待 M2+） |
 | 旧文档 `S0i1/S0i3` 分支 | M2 | 受控电源态读回分支效果（只读观测） | `sv-spec.md §3/§5` | 未验证（待 M2） |
 
-> 以上清单均为后续轮次/授权后的验证项，不是 M1 阻塞的人类决定项；M1-1 本轮仅落盘决定、完成 `EC88` 离线 DSDT 核对与文档/证据更新，未写内核代码、未加载模块、未调用 ACPI/EC。
+> 以上清单均为后续轮次/授权后的验证项，不是 M1 阻塞的人类决定项；M1-1 已落盘决定与 `EC88` 离线 DSDT 核对，M1-2 已完成离线构建/静态检查/host 自检/ABI 与 udev 冻结；M1-5 已按授权尝试真机加载，但 `insmod` 返回 `EINVAL`（模块未加载、无 sysfs），M1 真机验收未通过，hwmon/vendor/温度对照/真机零写审计均未执行；M2–M5 未执行。
 
 ## 10. 来源索引
 

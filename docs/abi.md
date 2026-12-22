@@ -1,6 +1,6 @@
 # panasonic-ec ABI（M1 冻结）
 
-> 状态：M1 只读接口冻结版（2026-12-22）。本轮离线构建验证，**未加载模块、未执行 ACPI/EC 读取、未做真机验收**。
+> 状态：M1 只读接口冻结版（2026-12-22）。M1-2 离线构建/静态检查/host 自检/udev verify 已完成；2026-12-22 授权真机加载验收尝试 `insmod` 返回 `EINVAL`（`Invalid parameters`），模块未加载、真机验收**未通过**；未执行任何 ACPI/EC 方法读取；M2+ 写接口仍未实现（详见 `docs/gates.md` 与 `ec/evidence/m1/real-load-*.txt`）。
 > 依据：`design.md §3.1/§4/§7`；`docs/contract.md §1–§6/§8.4/§9`；`docs/gates.md` M1 当前状态。
 > M1 模块只读；写属性和任何写 EC 路径属于 M2+，**在 M1 不存在**。
 
@@ -14,7 +14,7 @@
 | `modinfo -F license` | `GPL` |
 | hwmon 器件 `name` | `panasonic_ec`（hwmon 名称不能含 `-`） |
 | 父设备 | root device `panasonic_ec`（`root_device_register("panasonic_ec")`） |
-| 预期 sysfs 路径 | `/sys/devices/panasonic_ec/hwmon/hwmonN`（`hwmonN` 在注册时由内核分配；本轮未加载，实际编号以装载后为准） |
+| 预期 sysfs 路径 | `/sys/devices/panasonic_ec/hwmon/hwmonN`（`hwmonN` 在注册时由内核分配；本轮真机加载失败未加载，实际编号未观测） |
 | vendor 属性位置 | 与标准属性同在 `hwmonN/` 下，全部以 `panasonic_` 前缀命名，不伪装标准 hwmon |
 
 ## 2. DMI 白名单（fail-closed）
@@ -45,7 +45,7 @@ M1 只注册以下 5 路温度；全部只读（0444），**no write path**、**
 - 换算精确规则：
   - `raw == 0xFFFF` 或 `raw >= 0x1088`（`0x1088` 及以上，含 `0x1088`/`0x1089`/`0xFFFFFFFF`）视为**无效**；
   - `raw < 0x0AAC`（`0x0AAB` 及以下）替换为 `0x0B10`；
-  - 有效值：`millidegC = raw*100 - 273150`（有效输出范围 `[10 °C, 150 °C]`）。
+  - 有效值：`millidegC = raw*100 - 273150`（可输出有效范围 `[50, 149950]` m°C，即 `0.05–149.95 °C`；按 raw 步进；`0x1088`=4232→`150050 m°C / 150.05 °C` 起无效；`raw<0x0AAC` 替换为 `0x0B10`→`10050 m°C / 10.05 °C`；`0x1087`→`149950 m°C / 149.95 °C`）。
   - 示例：`0x1087` → `149950`；`0x0AAC` → `50`；`0x0AAB` → 替换 `0x0B10` → `10050`；`0x0B10` → `10050`；raw `3000` → `26850`。
 - 无效样本不返回伪造值，返回 `-EIO` 并累加 `invalid_temp`；ACPI 评估失败返回 `-EIO` 并累加 `acpi_errors`。
 - M1 不注册任何可写 hwmon 属性（`pwm1`/`pwm1_enable`/`power1_cap*` 仅见 §5）。
@@ -93,4 +93,4 @@ M1 只注册以下 5 路温度；全部只读（0444），**no write path**、**
 - 所有 M1 只读属性：无效样本、ACPI 失败或未初始化返回 `-EIO`；不返回伪造值；错误计数单调累加。
 - M1 不存在写属性/写路径；所有属性 0444，只读。
 - 权限/安全：`sysfs` 由内核按属性组创建；udev 规则仅变更 `sv` 组所有权；不依赖 SELinux/权限放宽；不提供任意 AML 字符串执行、不引用旧栈、不调用服务。
-- M1 模块不自动加载、不在 init/exit 触发任何 EC/ACPI 方法调用；真机加载与验收需后续单独授权。
+- M1 模块不自动加载、不在 init/exit 触发任何 EC/ACPI 方法调用；本轮真机加载未成功（`insmod` 返回 `EINVAL`），真机加载与验收未通过。

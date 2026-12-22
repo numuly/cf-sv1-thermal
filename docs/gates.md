@@ -1,9 +1,9 @@
 # sv-next 里程碑门禁与 M0 记录
 
 > M0 状态：**已完成首轮 + M0-2 + M0-3 收尾的文档、语料、脚本与证据**（零 EC 写入；未加载模块、未触碰服务、未改旧仓库；未实现 M1+ 代码）。
-> M1 当前状态：**M1 离线部分已完成，待用户授权真机加载与验收**（M1-1 决定落盘；M1-2 离线构建、静态检查、host 自检、udev verify 已完成；未加载模块、未调用 ACPI/EC、未做真机温度对照/零写审计；**M1 未完成，真机验收未执行/未通过**）。
-> 本文件中的“命令/输出摘要”均来自实际执行；原始输出保存在 `/root/sv-next/ec/evidence/m0/`（M0 历史）与 `/root/sv-next/ec/evidence/m1/`（M1-1/M1-2，均 git 忽略）。
-> M1 离线实现/构建/静态检查/host 自检已完成，但真机加载/验收**未执行且未通过**；M2–M5 的内核实现与真机验收**均未执行**，不得据此声称通过。
+> M1 当前状态：**M1 离线部分已完成；真机加载验收已按授权尝试但失败，M1 未完成/未通过**（M1-1 决定落盘；M1-2 离线构建、静态检查、host 自检、udev verify 完成；M1-5 真机 `insmod` 返回 `EINVAL`/`Invalid parameters`，模块未加载、无 sysfs，仅完成预检与回滚确认；未执行 ACPI/EC 读取；真机温度对照/零写审计未执行）。
+> 本文件中的“命令/输出摘要”均来自实际执行；原始输出保存在 `/root/sv-next/ec/evidence/m0/`（M0 历史）与 `/root/sv-next/ec/evidence/m1/`（M1-1/M1-2/M1-3/M1-4/M1-5，均 git 忽略）。
+> M1 离线实现/构建/静态检查/host 自检已完成，但真机加载失败、真机验收**未执行/未通过**；M2–M5 的内核实现与真机验收**均未执行**，不得据此声称通过。
 
 ## 0. 基线与范围
 
@@ -72,11 +72,17 @@ exit=0
 8. **已收口**：连续 PI 风扇环、skin trust voting、vendor 0xFF/staging、旧 shell 哨兵、JSON socket/root 执行器/acpi_call、EPP/platform_profile 管理、retired config keys、RPM/tach、S4 均为**丢弃**；旧 7-crate 结构丢弃；turbo thermal guard **适配保留**（旧 allow/deny 线属非 B.1 旧阈值，采用前按验证清单实测确认）。
 9. **M1-1 检查结果（本轮实际执行）**：`docs/contract.md` 关键 token 检查缺失 0、16 张含证据等级表 142 个证据单元非四档 0；`corpus.json` 39 cases（13 trace + 26 unit）decision 计数不变（retain 2 / adapt 25 / discard 12 / pending 0）；`EC88` 离线核对证据已写；`git diff --check` exit 0；旧仓库 status 空、HEAD 未变；最终 commit 后 `git status --porcelain` 为空（工作树干净；`.opencode` 已在 HEAD）。详见 `ec/evidence/m1/decision-checks.txt`。
 
-## 3. M1–M5 门禁骨架（M1 真机验收与 M2–M5 未执行）
+## 3. M1–M5 门禁骨架（M1 离线完成/真机加载失败未通过；M2–M5 未执行）
 
-### M1 — 只读内核模块（离线部分已完成，待用户授权真机加载与验收）
+### M1 — 只读内核模块（离线部分完成；真机加载失败，未通过）
 
-- **状态**：离线部分已完成；真机加载/验收未执行、未通过，等待用户/lead 单独授权。本轮未加载/卸载模块、未调用任何 ACPI/EC 方法、未读取 `/proc/acpi/call` 内容、未触碰旧服务。
+- **状态**：离线部分已完成；M1-5 已按用户授权执行真机只读验收，但 `insmod` 返回 `Invalid parameters`（`EINVAL`），模块未加载、未注册 hwmon/vendor sysfs，**真机验收失败、M1 未完成/未通过**。未执行任何 ACPI/EC 方法调用/读取、未读取 `/proc/acpi/call`、未触碰或启停旧 `sv` 服务、未安装 udev 规则/修改系统配置。
+- **M1-5 真机加载结果（实际执行）**：
+  - 预检（`real-load-precheck.txt`）：`uname -r`=`7.0.0-48-generic`；`modinfo` name=`panasonic_ec`、license=`GPL`、vermagic 含 `7.0.0-48-generic`；`/sys/class/dmi/id/product_name`=`CFSV1-2`；`grep -w panasonic_ec /proc/modules` 无输出、`/sys/devices/panasonic_ec` 不存在；既有 hwmon 8 个（`AC`,`acpi_fan`×2,`acpitz`,`BAT1`,`nvme`,`iwlwifi_1`,`coretemp`）；`dmesg` 基线已录；旧服务只读记录（`sv.service`/`sv-hw.service` running，但未改动）；模块 sha256=`a8a733dc0f9dcb33d04abda55a53381293f182c426cfd587f7d1ab88df2ffd73`；源码 HEAD=`0d39405fe8c2cad9c9ddd232cd20294cfeb7cb06`。
+  - 加载（`real-load-insmod.txt`）：`insmod /root/sv-next/kernel/panasonic-ec/panasonic-ec.ko` → exit 1，`insmod: ERROR: could not insert module ...: Invalid parameters`；其后 `grep -w panasonic_ec /proc/modules`/`lsmod` 无输出，`/sys/devices/panasonic_ec` 不存在；`dmesg -T | tail -n 40` 无新增错误/WARN/Oops；既有 hwmon 列表未变。失败原因未进一步重试/绕过；只读诊断见 `real-load-rmmod.txt`（`CONFIG_MODULE_SIG_FORCE` unset、`CONFIG_MODULE_SIG=y`、`CONFIG_MODVERSIONS=y`、`modules_disabled=0`、lockdown `[none]`、SecureBoot disabled、AppArmor unconfined、模块 ELF 未解析符号清单）。
+  - 属性/温度验收（`real-load-attrs.txt`、`real-load-temp-compare.txt`）：因加载失败**未执行（SKIPPED）**；`panasonic_ownership`/`panasonic_cefm`/`panasonic_eple`/`panasonic_pen1`/`panasonic_pen2`/`panasonic_errors`、5 路 `tempN_input/label` 与 thermal zone 对照、0444 权限及无写属性检查均无真机数据。
+  - 回滚（`real-load-rmmod.txt`、`real-load-git-check.txt`）：模块从未加载，无需 `rmmod`；确认 `/proc/modules` 无 `panasonic_ec`、`/sys/devices/panasonic_ec` 不存在、hwmon 列表恢复/保持基线、旧服务状态未变；`git -C /root/sv-next status --porcelain` 空；旧仓库 HEAD 仍为 `4b517f6f6940b42837d98bcc883149b852dac50e` 且 status 空。
+  - 零写审计：本轮仅预检只读命令与尝试加载；未写 EC、未调用/读写 `/proc/acpi/call`、未执行非授权 AML 方法；无可用 EC 写 tracepoint 记录（依赖离线静态审计与操作记录）。
 - **离线产物**：`docs/abi.md`（M1 只读接口冻结 + M2+ 预留说明）；`systemd/70-panasonic-ec.rules`；`kernel/panasonic-ec/{Makefile,panasonic-ec.c,panasonic-ec-core.h,.gitignore,README.md}`；`tests/m1/{test_panasonic_ec_core.c,check_static.py}`；`scripts/m1-offline-check.sh`。
 - **实际检查命令/结果（M1-2）**：
   - `bash scripts/m1-offline-check.sh` → exit 0，末尾 `M1 OFFLINE CHECK: OK`。
@@ -86,9 +92,9 @@ exit=0
   - 静态检查：`python3 tests/m1/check_static.py` → `STATIC CHECKS: OK`（exit 0；C 行数 303 + header 38 = 341 ≤ 1500；无写属性/写路径/module_param；仅只读 ACPI integer 调用；ABI/udev/Makefile 检查通过）。
   - udev：`udevadm verify systemd/70-panasonic-ec.rules` → exit 0（1 file Success 1 / Fail 0）。
   - 环境（只读）：kernel `7.0.0-48-generic`，headers `/lib/modules/7.0.0-48-generic/build -> /usr/src/linux-headers-7.0.0-48-generic` 存在；`CONFIG_ACPI=y`/`CONFIG_DMI=y`/`CONFIG_HWMON=y`；`CONFIG_KUNIT` unset；`CONFIG_MODULE_SIG_FORCE` unset；`gcc 15.2.0`、`make 4.4.1`、`modinfo` kmod 34.2、`udevadm 259`、`python3 3.14.4`；`sv` 用户存在、组 `sv` 当前不存在（M4 建组；M1 验收可按 root 读）。
-- **未执行（待授权/后续）**：模块加载/卸载、`/sys` 实际枚举、ACPI/EC 读取、hwmon/vendor 只读属性实测、与现有只读工具温度对照、真机零 EC 写入审计、`rmmod` 干净性；M1 验收未通过。M1 写路径不存在（未创建任何写 EC 代码路径）。
+- **未执行/未通过（后续）**：真机模块加载（`insmod` 失败 `EINVAL`）、`/sys` 实际枚举、ACPI/EC 读取、hwmon/vendor 只读属性实测、与现有只读工具温度对照、真机零 EC 写入审计、`rmmod` 干净性均未完成，M1 真机验收未通过。失败根因待查（本轮未重试/未绕过）；M1 写路径不存在（未创建任何写 EC 代码路径）。
 - **输入已落盘**：临界保护阈值（skin≥43/VR≥52/die≥90 连续 3 次 1 s；die 缺失降级 EC skin+VR 并报告）；DMI 白名单 `CFSV1*` fail-closed；`docs/abi.md` 与 udev 规则已冻结。
-- **证据**：`ec/evidence/m1/{env.txt,build.log,modinfo.txt,selftest.txt,static-checks.txt,udev-verify.txt,offline-check.log,sha256sum.txt,git-check.txt,ec88-aml-check.txt,decision-checks.txt}`。
+- **证据**：`ec/evidence/m1/{env.txt,build.log,modinfo.txt,selftest.txt,static-checks.txt,udev-verify.txt,offline-check.log,sha256sum.txt,git-check.txt,ec88-aml-check.txt,decision-checks.txt,m1-3-check.txt,m1-4-check.txt,real-load-precheck.txt,real-load-insmod.txt,real-load-attrs.txt,real-load-temp-compare.txt,real-load-rmmod.txt,real-load-git-check.txt,real-load-offline-check.txt,real-load-sha256sum.txt}`。
 
 ### M2 — 受控写入模块（未执行）
 - 实现归属状态机、曲线切换（cool/quiet）、`_FSL` 覆盖（1–100%）、`[3,20]` W 自定义 PL 写入与钳位、全部顺序规则与重派生重发；保留旧栈可回滚。
@@ -134,5 +140,15 @@ exit=0
 - `/root/sv-next/ec/evidence/m1/offline-check.log`
 - `/root/sv-next/ec/evidence/m1/sha256sum.txt`
 - `/root/sv-next/ec/evidence/m1/git-check.txt`
+- `/root/sv-next/ec/evidence/m1/m1-3-check.txt`
+- `/root/sv-next/ec/evidence/m1/m1-4-check.txt`
+- `/root/sv-next/ec/evidence/m1/real-load-precheck.txt`
+- `/root/sv-next/ec/evidence/m1/real-load-insmod.txt`
+- `/root/sv-next/ec/evidence/m1/real-load-attrs.txt`
+- `/root/sv-next/ec/evidence/m1/real-load-temp-compare.txt`
+- `/root/sv-next/ec/evidence/m1/real-load-rmmod.txt`
+- `/root/sv-next/ec/evidence/m1/real-load-git-check.txt`
+- `/root/sv-next/ec/evidence/m1/real-load-offline-check.txt`
+- `/root/sv-next/ec/evidence/m1/real-load-sha256sum.txt`
 
 （证据目录被 `.gitignore` 的 `ec/evidence/` 忽略，不进入 commit。）
