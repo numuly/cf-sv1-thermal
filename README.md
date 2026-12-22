@@ -35,15 +35,18 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   **M3 is not marked completely passed**.
 - **M4**: offline implementation (core/config/daemon/CLI/sysfs), systemd/udev
   files, packaging skeletons, offline `.deb` build, docs and offline gate are
-  complete. The M4 offline independent verifier initially returned FAIL; M4-5
-  fixes ExecReload + `RestartPreventExitStatus=2`, daemon safety handback gate
-  and explicit SIGHUP acknowledgement, dynamic auto-PL envelope/skin backstop,
-  doctor error/reason checks, udev `no_turbo` permission rule and strict
-  packaging cleanup scripts, and path-independent/clean-copy offline gate
-  checks. These fixes **await verifier re-review**. Real-machine install,
-  service enable/start, udev/module loading, daemon run, `systemd-analyze
-  security`, soak/fault drills and rollback are **not executed**; **M4 complete
-  gate is not closed**.
+  complete; M4-5 verifier fixes (`7e2e076`) were accepted by the offline
+  verifier (`a141b1f`). M4-6A/6B real-machine deployment, permissions, service,
+  CLI smoke, `systemd-analyze security` (3.9 OK), fault drills (invalid-config
+  SIGHUP, stop/start, SIGKILL clean restart, watchdog handback + safety gate +
+  explicit SIGHUP, module reload cleanup), 33.2 min soak (1994 s, 384 samples,
+  0 alerts, MainPID/NRestarts stable, errors clean), rollback/purge, reinstall
+  and 3 min post-reinstall observation were executed and passed. The new `sv`
+  stack is currently enabled/active, managed with clean errors; the old stack
+  remains uninstalled and was not restored. **Final independent verifier
+  review is still pending; M4 is not marked completely passed/complete**
+  (cold-boot udev timing, higher-load thermal soak, M3 G skipped items and M2
+  carry-over remain open).
 - **M5**: not started.
 
 Do not claim M2/M3/M4 complete before the outstanding verifier/real-machine
