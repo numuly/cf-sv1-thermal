@@ -72,7 +72,7 @@ exit=0
 8. **已收口**：连续 PI 风扇环、skin trust voting、vendor 0xFF/staging、旧 shell 哨兵、JSON socket/root 执行器/acpi_call、EPP/platform_profile 管理、retired config keys、RPM/tach、S4 均为**丢弃**；旧 7-crate 结构丢弃；turbo thermal guard **适配保留**（旧 allow/deny 线属非 B.1 旧阈值，采用前按验证清单实测确认）。
 9. **M1-1 检查结果（本轮实际执行）**：`docs/contract.md` 关键 token 检查缺失 0、16 张含证据等级表 142 个证据单元非四档 0；`corpus.json` 39 cases（13 trace + 26 unit）decision 计数不变（retain 2 / adapt 25 / discard 12 / pending 0）；`EC88` 离线核对证据已写；`git diff --check` exit 0；旧仓库 status 空、HEAD 未变；最终 commit 后 `git status --porcelain` 为空（工作树干净；`.opencode` 已在 HEAD）。详见 `ec/evidence/m1/decision-checks.txt`。
 
-## 3. M1–M5 门禁骨架（全部未执行）
+## 3. M1–M5 门禁骨架（M1 真机验收与 M2–M5 未执行）
 
 ### M1 — 只读内核模块（离线部分已完成，待用户授权真机加载与验收）
 
