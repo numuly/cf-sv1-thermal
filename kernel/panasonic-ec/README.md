@@ -1,8 +1,10 @@
 # panasonic-ec (M1 read-only + M2 controlled-write offline build)
 
 离线构建目录；**不自动加载模块、不安装、不调用任何 ACPI/EC 方法**。M2 真机
-写 EC 已由用户长期预先授权（见 `docs/authorization.md`），但尚未执行/未验证；
-真机阶段按 M2 契约前置/安全门禁执行，不再逐项请示。
+写 EC 已由用户长期预先授权（见 `docs/authorization.md`），M2-4A 真机写 EC
+步骤 0–6 已于 2026-12-22 执行并通过（证据 `ec/evidence/m2/real-write-*.txt`）；
+M2 完整门禁未全关（旧栈恢复演练未执行、suspend/resume 归 M3/未执行；观察项
+见 `docs/gates.md` M2-4），不标 M2 全量通过，待独立 verifier 最终复核。
 
 ## 离线编译
 
@@ -27,7 +29,7 @@ make -C /lib/modules/$(uname -r)/build M="$PWD/kernel/panasonic-ec" modules
   FIRMWARE 并尝试一次 best-effort 交还；不实现 M3 心跳/看门狗/临界保护/
   suspend-resume。
 - 仅 `allow_writes` 一个模块参数，无任何放宽 DMI/PL/曲线/安全上限的参数。
-- M1 真机只读验收已完成；M2 真机写 EC 已由用户长期预先授权（见 `docs/authorization.md`），尚未执行/未验证（按契约/安全门禁，不再逐项请示）；udev 规则下发/组权限待 M4。
+- M1 真机只读验收已完成；M2 真机写 EC 步骤 0–6 已按长期授权执行并通过（见 `docs/gates.md` M2-4 与 `ec/evidence/m2/real-write-*.txt`），M2 完整门禁未全关（旧栈恢复演练未执行、suspend/resume 归 M3；观察项），不标 M2 全量通过，待独立 verifier 最终复核；udev 规则下发/组权限待 M4。
 
 ## 离线检查
 

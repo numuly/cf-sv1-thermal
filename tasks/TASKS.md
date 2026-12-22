@@ -1,7 +1,7 @@
 # sv-next 任务账本 — M2（受控写入模块）
 
 > 持久化时间：2026-12-22（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
-> 当前状态：**M2-0 旧栈清理/卸载完成；M2-1/M2-2/M2-3 完成并经独立 verifier 快速复核 PASS（接受 `86cf40f` + `d3dd9ac` + `40a85b0`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（证据 `ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口进行中；M2 完整门禁未全关（旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 归 M3/未执行，列未验证风险），不标 M2 全量完成，待独立 verifier 复核**
+> 当前状态：**M2-0 旧栈清理/卸载完成；M2-1/M2-2/M2-3 完成并经独立 verifier 快速复核 PASS（接受 `86cf40f` + `d3dd9ac` + `40a85b0`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（证据 `ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口已提交（`35c737c`），README/`docs/authorization.md §5` 状态一致性补齐随 M2-4C 提交；M2 完整门禁未全关（旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 归 M3/未执行，列未验证风险），不标 M2 全量完成，待独立 verifier 最终复核**
 > 基线 commit：`de625bf67be18205e63ba5dd1443e26b7da9085c`（M2-1 基线）；M2-1 最终：`86cf40fb2165b4ca1f8df1a5760a2132e1b068db`；M2-4A 测试基线：`40a85b08881800e8daf7b99672e9491238bf143c`
 > M2-4A 摘要：模块 sha256=`12702a9ce2c4292646b9c9fdfc434aa02a1bf1784470b47c662e6bd6943173da`；锁定默认无写属性只读正常、解锁 takeover/曲线/pwm/_FSL/PL 10/5/20W（EPLT=0x0A、override 保留、RAPL 9.962/4.963/14.670W，20W 偏低但在容差内）/非法值零写/auto+handback（RAPL 9.964W）/rmmod 交还（RAPL 9.962W）均通过；errors 全程 0/0、dmesg 无错、最高温度 skin 21150/VR 26750/die 39000 m°C；未触发 fail-safe；旧栈恢复演练未执行；无 M3/suspend-resume；详见 `docs/gates.md` M2-4 与 `real-write-summary.txt`。
 > M1 已完成且不返工；M1 结论仅覆盖 M1 模块只读行为。
@@ -74,9 +74,9 @@
   - 不改 `design.md`、`.opencode/**`、`/root/sv1/**`、`tasks/TASKS.md`、`tests/behavior/**`、`docs/contract.md §1–8`。
 - 提交与检查：一个可回溯 commit（不改历史/不 amend）；`git diff --check` exit 0；`git status --porcelain` 空；`git diff --name-only <baseline>..HEAD` 仅允许路径；旧仓库未变；提交后更新证据 `m2-offline-git-check.txt`（证据忽略不提交）。返回 commit、改动摘要、所有检查命令/结果、证据路径、未验证/风险。
 
-## 后续阶段（M2 真机写 EC：**已预先授权（见 `docs/authorization.md`）**；M2-4A 步骤 0–6 已于 2026-12-22 执行并全部通过；M2-4B 文档收口进行中）
+## 后续阶段（M2 真机写 EC：**已预先授权（见 `docs/authorization.md`）**；M2-4A 步骤 0–6 已于 2026-12-22 执行并全部通过；M2-4B/M2-4C 文档收口完成）
 
-> 授权唯一来源与范围见 `/root/sv-next/docs/authorization.md`。M2-3 verifier 已 PASS；M2-4A 真机写 EC 步骤 0–6 已执行并通过（证据 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）；旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 等归 M3/未执行；M2 完整门禁未全关，保留未验证风险，不标 M2 全量完成。
+> 授权唯一来源与范围见 `/root/sv-next/docs/authorization.md`。M2-3 verifier 已 PASS；M2-4A 真机写 EC 步骤 0–6 已执行并通过（证据 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口已提交（`35c737c`），M2-4C 补齐 README/`docs/authorization.md §5` 状态一致性；旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 等归 M3/未执行；M2 完整门禁未全关，保留未验证风险，不标 M2 全量完成。
 
 ### 5. 真机测试逐项方案（执行前契约；M2-4A 已于 2026-12-22 按长期授权执行并全部通过，结果见 `docs/gates.md` M2-4 与 `ec/evidence/m2/real-write-*.txt`；证据路径 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）
 
