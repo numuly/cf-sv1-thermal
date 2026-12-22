@@ -119,7 +119,22 @@ static int panasonic_ec_hwmon_read_string(struct device *dev,
 	return 0;
 }
 
+static umode_t panasonic_ec_hwmon_is_visible(const void *drvdata,
+					     enum hwmon_sensor_types type,
+					     u32 attr, int channel)
+{
+	(void)drvdata;
+	if (type != hwmon_temp)
+		return 0;
+	if (channel < 0 || channel >= PANASONIC_EC_TEMP_COUNT)
+		return 0;
+	if (attr == hwmon_temp_input || attr == hwmon_temp_label)
+		return 0444;
+	return 0;
+}
+
 static const struct hwmon_ops panasonic_ec_hwmon_ops = {
+	.is_visible = panasonic_ec_hwmon_is_visible,
 	.read = panasonic_ec_hwmon_read,
 	.read_string = panasonic_ec_hwmon_read_string,
 };

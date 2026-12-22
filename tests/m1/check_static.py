@@ -94,6 +94,78 @@ check('panasonic_ownership_show' in c_text and '"firmware\\n"' in c_text,
       "ownership firmware output missing")
 check("0x%llx\\n" in c_text, "hex state output format missing")
 
+# 2b) hwmon visibility callback and channel configuration.
+ops_match = re.search(
+    r"static\s+const\s+struct\s+hwmon_ops\s+panasonic_ec_hwmon_ops\s*=\s*\{(.*?)\n\};",
+    c_text, re.S)
+check(ops_match is not None, "panasonic_ec_hwmon_ops definition missing")
+visibility_mode = None
+if ops_match:
+    ops_body = ops_match.group(1)
+    check(".write" not in ops_body, "hwmon_ops must not define .write")
+    has_is_visible = re.search(
+        r"\.is_visible\s*=\s*panasonic_ec_hwmon_is_visible\b", ops_body)
+    visible_match = re.search(r"\.visible\s*=\s*([^,\n]+)", ops_body)
+    static_visible = None
+    if visible_match:
+        raw_visible = visible_match.group(1).strip()
+        static_visible = raw_visible not in ("", "0", "0x0")
+        if static_visible:
+            check(raw_visible in ("0444", "0x1a4", "S_IRUGO"),
+                  f"unexpected static hwmon visibility: {raw_visible!r}")
+    check(bool(has_is_visible) or bool(static_visible),
+          "panasonic_ec_hwmon_ops must set non-zero .visible or register .is_visible")
+    if has_is_visible:
+        visibility_mode = "is_visible"
+        fn_match = re.search(
+            r"static\s+umode_t\s+panasonic_ec_hwmon_is_visible\s*\(([^)]*)\)\s*\{(.*?)\n\}",
+            c_text, re.S)
+        check(fn_match is not None, "panasonic_ec_hwmon_is_visible callback missing")
+        if fn_match:
+            params, body = fn_match.group(1), fn_match.group(2)
+            for token in ("const void *drvdata", "enum hwmon_sensor_types type",
+                          "u32 attr", "int channel"):
+                check(token in params,
+                      f"is_visible signature missing {token!r}")
+            check("(void)drvdata;" in body,
+                  "is_visible must suppress unused drvdata warning")
+            check(re.search(
+                r"if\s*\(\s*type\s*!=\s*hwmon_temp\s*\)\s*(?:\{\s*)?return\s+0\s*;",
+                body), "is_visible must reject non-temp sensor types")
+            check(re.search(
+                r"if\s*\(\s*channel\s*<\s*0\s*\|\|\s*channel\s*>=\s*"
+                r"PANASONIC_EC_TEMP_COUNT\s*\)\s*(?:\{\s*)?return\s+0\s*;",
+                body), "is_visible must reject out-of-range channels")
+            check(re.search(
+                r"if\s*\(\s*attr\s*==\s*hwmon_temp_input\s*\|\|\s*"
+                r"attr\s*==\s*hwmon_temp_label\s*\)\s*(?:\{\s*)?return\s+0444\s*;",
+                body), "is_visible must allow only temp input/label")
+            returns = [r.strip() for r in re.findall(r"\breturn\s+([^;]+);", body)]
+            check(len(returns) == 4 and sorted(returns) == ["0", "0", "0", "0444"],
+                  f"is_visible returns must be three 0 and one 0444, got {returns}")
+    elif static_visible:
+        visibility_mode = "visible"
+
+check(c_text.count("HWMON_CHANNEL_INFO") == 1,
+      "expected exactly one HWMON_CHANNEL_INFO definition")
+ci_match = re.search(
+    r"HWMON_CHANNEL_INFO\s*\(\s*temp\s*,([^)]*)\)", c_text, re.S)
+check(ci_match is not None,
+      "HWMON_CHANNEL_INFO must declare temp channel info")
+if ci_match:
+    cfg = ci_match.group(1)
+    entries = [e.strip() for e in cfg.split(",") if e.strip()]
+    check(len(entries) == 5,
+          f"expected exactly 5 temp channels, got {len(entries)}")
+    check(all(e == "HWMON_T_INPUT | HWMON_T_LABEL" for e in entries),
+          f"temp channels must be exactly INPUT|LABEL, got {entries}")
+    check("HWMON_" not in cfg.replace("HWMON_T_INPUT", "").replace("HWMON_T_LABEL", ""),
+          "unexpected HWMON_* attribute bits in temp channel config")
+check(re.search(r"\.ops\s*=\s*&panasonic_ec_hwmon_ops\b", c_text) is not None,
+      "chip info must reference panasonic_ec_hwmon_ops")
+check(re.search(r"\.info\s*=\s*panasonic_ec_hwmon_info\b", c_text) is not None,
+      "chip info must reference panasonic_ec_hwmon_info")
+
 # 3) No write path / no module parameters in the C source.
 for bad in ["DEVICE_ATTR_RW", "DEVICE_ATTR_WO", "DEVICE_ATTR(",
             "pwm1_enable", "power1_cap_min", "platform_profile"]:
@@ -145,5 +217,6 @@ if errors:
 
 print(f"C lines: {c_lines} + header {h_lines} = {total_lines} (<= 1500)")
 print("No write attributes/paths, no module parameters, only read-only ACPI integer calls")
+print(f"hwmon visibility: {visibility_mode}; 5 temp channels, INPUT|LABEL only (0444)")
 print("ABI/udev/Makefile checks: OK")
 print("STATIC CHECKS: OK")
