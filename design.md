@@ -206,7 +206,8 @@ sv-next/
 
 ## 9. 给 sv-orchestrator 的执行起点
 
-- 新工作区：`/root/sv1/sv-next`（独立 git 仓库）；旧仓库 `/root/sv1/sv` 与 `/root/sv1/tasks` 只读，不得修改。
+- 新工作区：`/root/sv-next`（独立 git 仓库，OpenCode 项目级配置在本目录 `opencode.jsonc` 与 `.opencode/agents/`）；旧仓库 `/root/sv1/sv`、`/root/sv1/tasks`、`/root/sv1/ec` 全部只读，不得修改。
+- 证据写到 `/root/sv-next/ec/evidence/`（git 忽略）；契约要求持久化时任务账本为 `/root/sv-next/tasks/TASKS.md`，否则不依赖它。
 - 首个任务只做 **M0**。在 M0 验收前不创建写 EC 的代码路径，不加载任何会写 EC 的模块，不改动正在运行的旧 `sv` 服务。
 - M2 起的每个真机写入里程碑，任务契约必须写明：旧栈停用步骤、回滚步骤、操作者授权、证据路径；风险按旧项目定义属 L2，需独立 verifier 按原始证据复核。
-- 旧 `.opencode/agents` 与 skills 里的路径/流程默认指向旧项目；调度时以本文件的阶段门禁与任务契约为准，任何冲突以本文件为准。
+- 本项目 agent 不加载旧项目 skills（`sv-ops` / `sv-project-review` 等默认指向旧仓库）；一律以本文件与任务契约为准。旧项目资料只在契约指定的追溯点按需只读。

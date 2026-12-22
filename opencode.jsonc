@@ -1,0 +1,12 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // sv-next 控制面（项目级，仅 /root/sv-next 生效）：
+  // - 默认进入 sv-orchestrator；
+  // - 四个 agent 定义在 /root/sv-next/.opencode/agents/；
+  // - 设计基线是 /root/sv-next/design.md，旧仓库 /root/sv1/sv 只读参考。
+  "default_agent": "sv-orchestrator",
+  "experimental": {
+    "subagent_depth": 2
+  }
+}
