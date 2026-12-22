@@ -33,7 +33,7 @@
 - 仅当出现以下情形时才停止并向用户发问：用户明确要求裁决；出现超出长期授权范围的不可逆/破坏性风险；或用户明确撤销/收窄授权。
 - 其余里程碑推进、真机写 EC/加载写路径模块/旧栈停用或改动/部署回滚，在契约写明授权来源（引用本文件）、旧栈停用步骤、回滚步骤、逐项测试与证据路径后直接执行，不再逐项/逐轮向用户请示；L2 独立 verifier 复核仍为前置门禁（见下）。
 
-## 5. 当前状态（M2 历史快照 + M3-4B 更新）
+## 5. 当前状态（M2/M3 历史快照 + M4 最终收口 + M5 收尾）
 
 - **历史快照（2026-12-22 早期，离线/文档阶段；后由 M2-4A 实测与 M2-4C 文档更新）**：
   - M2 真机写 EC **已由用户预先授权**（原话“我先允许了真机写 ec”；另见“以后不要问我，默认都是给你全权执行”“把能改的规则都改改顺，以后不要来一直问我了。”）。
@@ -44,31 +44,38 @@
   - M2-4A 真机写 EC 步骤 0–6 已于 2026-12-22 按本授权执行并全部通过（模块 sha256=`12702a9ce2c4292646b9c9fdfc434aa02a1bf1784470b47c662e6bd6943173da`；证据 `ec/evidence/m2/real-write-summary.txt` 与 `real-write-*.txt`；全程 errors 0/0、无 fail-safe、最终无模块/无 sysfs、旧 `sv` 无残留）。
   - M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）。
   - 观察项：20W 实测 14.66970 W（额外 20W 15.34506 W）低于旧参考 17.01 W，但仍在约定 `[12.76,21.26] W` 容差内；quiet/cool 短窗热惯性下热差有限，无 RPM/`0x79` 读回，不声称读回/RPM。
-  - M2 完整门禁仍未全关：`design.md §6 M2` 旧栈恢复演练未执行（按 M2 契约默认不恢复旧栈）；suspend/resume 归 M3/未执行；其余 M2 硬件验证项保持未验证；不标 M2 全量通过/全部完成；当时 M3–M5 未执行（当前 M3 见下；M4–M5 未执行）。
+  - M2 完整门禁仍未全关：`design.md §6 M2` 旧栈恢复演练未执行（按 M2 契约默认不恢复旧栈）；suspend/resume 归 M3/未执行；其余 M2 硬件验证项保持未验证；不标 M2 全量通过/全部完成；当时 M3–M5 未执行（M2 历史时点快照；当前 M3 见下；M4 最终 PASS/M5 收尾见下）。
   - 上述执行不改变 §1–4 的授权范围、原话与技术安全边界。
 - **M3 当前状态（M3-3 更新）**：
-  - M3 离线实现/自检已获独立 verifier PASS（接受 `81ec1d7`；证据 `ec/evidence/m3/m3-offline-*.txt`）；M3-3 真机前文档/方案澄清已提交（`046c15b`）；M3-4A 真机低风险子集 A/B/C/E/F 已按本授权执行并通过（G 项 SKIPPED；证据 `ec/evidence/m3/real-*.txt`）；M3 真机演练未执行完整全量，不标 M3 完整通过/完成；M4–M5 未执行。
+  - M3 离线实现/自检已获独立 verifier PASS（接受 `81ec1d7`；证据 `ec/evidence/m3/m3-offline-*.txt`）；M3-3 真机前文档/方案澄清已提交（`046c15b`）；M3-4A 真机低风险子集 A/B/C/E/F 已按本授权执行并通过（G 项 SKIPPED；证据 `ec/evidence/m3/real-*.txt`）；M3 真机演练未执行完整全量，不标 M3 完整通过/完成；M4–M5 未执行（M3 历史时点快照，后续 M4 最终 PASS/M5 收尾见下）。
   - M3-4A 低风险子集结果（2026-12-23，详见 `docs/gates.md` M3）：A 默认加载/零写通过（HWMON=hwmon8、firmware/mode3/cool/hb0/errors 两次 0/0，未执行 sysfs 写；rmmod exit0 无残留）；B 参数/心跳边界通过（合法 5/30 加载/回读、非法 4/31/0/-1 加载 exit1 无模块/sysfs/EC 读写；非 MANAGED 普通 heartbeat 写 exit1 状态不变；managed takeover/heartbeat/有效 handback firmware 均 exit0 且读回一致）；C 心跳保持 8 次成功、停止 sleep 8 后 watchdog 交还通过（firmware/mode3/cool/hb0/watchdog_timeouts=1/thermal_trips=0/acpi_errors=0/invalid_temp=0/die_source=ok/last_reason=watchdog，+1s 稳定）；E 临界低风险观察通过（die_source=ok/thermal_trips=0/acpi=0/invalid=0/last_reason=none，未加热/未改阈值/无 false trip）；F 默认 5 次加载卸载通过 + 1 次 MANAGED rmmod 交还 exit0 无残留（卸载后无法读回 handback 结果，以 rmmod exit0/无残留/无 dmesg 异常为证，exit handback 为 best-effort 写 EC）。G 跳过项在 M3-4A 中 `SKIPPED`：suspend/resume（mem_sleep=[s2idle]、无本地控制台/未验证可靠 RTC 唤醒，禁止经 SSH 强行 echo mem）、真机 AML 失败注入（无安全非后门注入器，host mock 覆盖）、真实超温（不人为加热/改阈值/越安全线，host/static 覆盖）、reboot/shutdown notifier（未触发未验证）；最终无模块/无 sysfs、hwmon 恢复 8 项、旧 `sv` 无包/无 unit、旧仓库未变、无 rollback、模块 sha256 不变；历史证据未改。
   - M3-3 澄清摘要已写入 `docs/contract.md §9.2`（详见 `docs/abi.md §4` 与 `docs/gates.md` M3-3）：默认加载本身零 EC 写；`panasonic_ownership=firmware`、`pwm1_enable=3` 是有效交还写命令（会写 EC）；`managed` takeover 也写 EC；thermal 触发即使当前 `FIRMWARE` 也可 best-effort handback 写 EC；thermal work 每秒执行 `EC50` 读（非写）；未 `MANAGED` 拒绝写仅指普通控制写，零写验证不得执行交还写入。M3-2 init 仅通过 `thermal_zone_get_zone_by_name("x86_pkg_temp"/"TCPU")` 检查 die zone 存在性，不读温度/不调用 `thermal_zone_get_temp`/不评估 ACPI；已知 `tests/m3/check_static.py` 空检查/弱检查本轮不修改（保持已验证模块/测试哈希），留后续清理轮。
-  - M3 真机跳过项/残余风险：真实超温不人为加热（host/static 覆盖阈值/连续 3 次/边界/降级；真机仅低风险验证 `die_source` 与 `thermal_trips=0`/无 false trip）；真机 AML 失败注入无安全非后门注入器 → 本轮 `SKIPPED` 并记录（host mock 覆盖，不得新增放宽/调试参数）；reboot/shutdown notifier 真机不触发 → 记录未验证；suspend/resume 本轮 `SKIPPED`（当前 `/sys/power/mem_sleep=[s2idle]`，只走 s2idle、不用 S4/deep；本轮无本地控制台且未验证可靠 RTC 唤醒保障，禁止经 SSH/无恢复保障强行 `echo mem`，保留未验证）；M2 carry-over 未验证项保留；M4–M5 未执行。
+  - M3 真机跳过项/残余风险：真实超温不人为加热（host/static 覆盖阈值/连续 3 次/边界/降级；真机仅低风险验证 `die_source` 与 `thermal_trips=0`/无 false trip）；真机 AML 失败注入无安全非后门注入器 → 本轮 `SKIPPED` 并记录（host mock 覆盖，不得新增放宽/调试参数）；reboot/shutdown notifier 真机不触发 → 记录未验证；suspend/resume 本轮 `SKIPPED`（当前 `/sys/power/mem_sleep=[s2idle]`，只走 s2idle、不用 S4/deep；本轮无本地控制台且未验证可靠 RTC 唤醒保障，禁止经 SSH/无恢复保障强行 `echo mem`，保留未验证）；M2 carry-over 未验证项保留；M4–M5 未执行（M3 历史时点快照，后续 M4 最终 PASS/M5 收尾见下）。
 - **M4 历史阶段快照（M4-4 更新；后续结果见 M4-6A/6B、M4-6D、M4-6E）**：
   - M4 离线实现（配置/策略/daemon/CLI/sysfs/state）、systemd/udev/sysusers/tmpfiles/modules-load、deb/rpm/arch/DKMS 打包骨架、离线 `.deb` 构建与检查、文档及全套离线门禁/证据已完成（提交链 M4-0 `a02aac0`、M4-1 `75ff9e2`、M4-2 `cc829b0`、M4-2b `1a46508`、M4-3 `54d006b`、M4-4 `519bf23`、M4-4b `980585e`、M4-5 `7e2e076`），**当时待独立 verifier 复核（历史阶段；后续 M4-5/M4-6/M4-6D 结果见下）**。
   - 本轮及 M4 离线门禁**未执行**真实包安装/卸载、服务启用/启动/停止、udev 规则安装/重载/触发、真实根 sysusers/tmpfiles 写入、模块加载/卸载、daemon 运行/发信号、EC/ACPI/AML 写入、soak 或回滚；仅离线构建/临时目录/mock 验证。
   - 长期授权（§1–4）不变，技术安全边界不变；M4 真机部署/回滚需按 `docs/gates.md` M4 方案执行，前提是 M4 离线独立 verifier PASS，并保留 L2 独立 verifier、单一 EC 写者、旧栈保持卸载不恢复（旧栈恢复演练 carry-over 需单独授权/回滚步骤）、安全门禁与证据纪律。
-  - 该阶段 M4 完整门禁未关（真机安装/daemon/soak/故障演练/`systemd-analyze security`/udev 权限验证/回滚未执行），不标 M4 完整通过/完成；M3 G 跳过项与 M2 carry-over 保留；M5 未执行。
+  - 该阶段 M4 完整门禁未关（真机安装/daemon/soak/故障演练/`systemd-analyze security`/udev 权限验证/回滚未执行），不标 M4 完整通过/完成；M3 G 跳过项与 M2 carry-over 保留；当时 M5 未执行（历史阶段快照）。
 
 - **M4-5 历史阶段快照（M4-5 更新；后续结果见 M4-6A/6B、M4-6D、M4-6E）**：
   - M4 离线独立 verifier 初核 FAIL 后，M4-5 `7e2e076` 已纯离线修复 ExecReload/RestartPreventExitStatus=2/退出码2、启动/漂移/显式 SIGHUP 安全交还 gate 与 `safety_ack`、动态 auto-PL 包络/skin backstop/manual 固定、doctor 新检查、udev `no_turbo` `cpu*` 权限规则、严格 packaging postinst/postrm/RPM/Arch 清理与路径无关/clean-copy 门禁，并补离线测试与证据（`ec/evidence/m4/m4-5-*`）；该阶段后续获 verifier PASS（接受 `7e2e076`+`a141b1f`）；不标 M4 完整通过/完成（历史阶段快照）。
-  - 该阶段未执行真实安装/启用/udev 触发/模块加载/daemon/EC/ACPI/soak/rollback；M4 真机部署/回滚当时须 verifier PASS 后按 `docs/gates.md` M4 方案与本授权执行，保留 L2 verifier、单一写者、旧栈不恢复、安全门禁与证据纪律；M3 G 跳过项与 M2 carry-over 保留；M5 未执行。
+  - 该阶段未执行真实安装/启用/udev 触发/模块加载/daemon/EC/ACPI/soak/rollback；M4 真机部署/回滚当时须 verifier PASS 后按 `docs/gates.md` M4 方案与本授权执行，保留 L2 verifier、单一写者、旧栈不恢复、安全门禁与证据纪律；M3 G 跳过项与 M2 carry-over 保留；当时 M5 未执行（历史阶段快照）。
 
 - **M4-6A/6B 真机执行摘要（历史时点快照，M4-6B 更新）**：
   - 按本长期授权与 M4-6 指令完成：真机 precheck（DMI `CFSV1-2`、内核 `7.0.0-48-generic`、systemd degraded 基线、旧栈/备份检查 OK）；构建并安装新 deb `m4-6-sv_0.1.0-1_amd64.deb`（sha `dfb77afa...`），创建 `sv` 用户/组（UID/GID 974）、`/run/sv`、config 0644；udev 权限实测 hwmon 写 0664 root:sv/读 0444、`no_turbo` 0664 root:sv 且 sv 组写 access 通过；启用服务 active/enabled、MainPID `sv:sv` 无 CAP、state managed/heartbeat1/errors clean、doctor exit0、`systemd-analyze security` 3.9 OK（ProtectKernelTunables 按设计未启等记录）；CLI smoke 通过；故障演练通过（非法配置 SIGHUP fail-safe/恢复、stop/start、SIGKILL 约 6s clean restart、SIGSTOP 15–16s watchdog 交还+安全 gate FIRMWARE+显式 SIGHUP+doctor 历史保留、模块重载清零）；**soak 实际 elapsed 1994 s（≥1800 s）/384 样本 0 alert、MainPID 436592 恒定、NRestarts 0、errors 全程 clean、RAPL Δ=3,383,753,240 µJ、RSS 2908 kB/CPU 0.5% 恒定**；完成 disable/stop→rmmod→`dpkg --purge sv` 回滚清理（无包/无用户组/无路径残留、旧 backup/旧仓库/旧 deb 未变）；用同一新 deb 重装并重新启用 active/managed（MainPID 440540）后完成 184 s/36 样本短观察，最终新栈 enabled+active managed/errors clean、config 默认 sha `c2b9c0b1...`、旧栈未恢复。
-  - 证据：`ec/evidence/m4/m4-6-*`（precheck/deb/install/permissions/service/security/cli/fault-*/module-reload/a-summary/soak/rollback/reinstall/post-reinstall 及 m4-6 deb）；未改历史证据/旧 deb/代码/内核；该时点后最终独立 verifier 已确认 M4-6 真机/代码/证据/当前活机状态 PASS；随后 M4-6D 文档/索引/缓存清理修订已提交 `fb6c934` 并推送，快速复核指出 2 处文档残留与次要时点/措辞（M4-6E 修订待快速复核）；cold boot/重启后 udev 时序、真实高负载热变化、M3 G 跳过项、M2 carry-over/旧栈恢复 waiver 保留；M5 未执行。
+  - 证据：`ec/evidence/m4/m4-6-*`（precheck/deb/install/permissions/service/security/cli/fault-*/module-reload/a-summary/soak/rollback/reinstall/post-reinstall 及 m4-6 deb）；未改历史证据/旧 deb/代码/内核；该时点后最终独立 verifier 已确认 M4-6 真机/代码/证据/当前活机状态 PASS；随后 M4-6D 文档/索引/缓存清理修订已提交 `fb6c934` 并推送，快速复核指出 2 处文档残留与次要时点/措辞；M4-6E 修订随后完成并获最终 verifier PASS（接受 `916ff70`/M4-6E 文档收口），M4 按“通过 + 保留 waivers/carry-over”收口；cold boot/重启后 udev 时序、真实高负载热变化、M3 G 跳过项、M2 carry-over/旧栈恢复 waiver 保留；M5 收尾见下。
 
 - **M4-6D 文档/缓存收口（历史已执行；提交 `fb6c934` 已推送）**：
-  - 最终独立 verifier 已确认 M4-6 真机/代码/证据/当前活机状态 PASS；M4-6D 修订了文档状态/索引残留与指定 `/tmp` 缓存（修改 `docs/daemon.md`、`docs/cli.md`、`docs/gates.md`、`docs/contract.md`、`docs/abi.md`、`docs/authorization.md`、`README.md`，`tasks/TASKS.md` 原样提交；清理 `/tmp/__pycache__/m4-6-soak*` 1 个与 `/tmp/sv-io-test-*` 19 个；证据 `ec/evidence/m4/m4-6d-doc-fix.txt`）；提交 `fb6c934` 已推送（`origin/master`，远端以 `git ls-remote` 为准；push 记录已补记于 `m4-6d-doc-fix.txt`）；其快速复核指出 2 处文档残留（`docs/daemon.md` H1 过期、本文件 M4-6A/6B 历史快照“待 verifier”与当前 PASS 矛盾）与次要时点/措辞，M4-6E 纯文档收口修订待快速复核。
-  - 当前新 `sv` 栈 enabled+active、managed/heartbeat1/errors clean/doctor healthy，运行用户 `sv:sv` 无 CAP；旧 `sv` 栈保持卸载/备份未改/未恢复。M4 完整门禁待 M4-6E 快速复核通过后收口，目前不声称 M4 完整完成；M2/M3 carry-over 与 M3 G 跳过项、旧栈恢复 waiver 保留；M5 未执行。长期授权（§1–4）与安全边界不变。
+  - 最终独立 verifier 已确认 M4-6 真机/代码/证据/当前活机状态 PASS；M4-6D 修订了文档状态/索引残留与指定 `/tmp` 缓存（修改 `docs/daemon.md`、`docs/cli.md`、`docs/gates.md`、`docs/contract.md`、`docs/abi.md`、`docs/authorization.md`、`README.md`，`tasks/TASKS.md` 原样提交；清理 `/tmp/__pycache__/m4-6-soak*` 1 个与 `/tmp/sv-io-test-*` 19 个；证据 `ec/evidence/m4/m4-6d-doc-fix.txt`）；提交 `fb6c934` 已推送（`origin/master`，远端以 `git ls-remote` 为准；push 记录已补记于 `m4-6d-doc-fix.txt`）；其快速复核指出 2 处文档残留（`docs/daemon.md` H1 过期、本文件 M4-6A/6B 历史快照“待 verifier”与当前 PASS 矛盾）与次要时点/措辞；M4-6E 随后提交 `916ff70` 并获最终 verifier PASS（接受 `916ff70`/M4-6E 文档收口）。
+  - 后续 M4 最终独立 verifier PASS（接受 `916ff70`/M4-6E 文档收口；M4-6 真机证据/活机状态 PASS），M4 按“通过 + 明确保留 waivers/carry-over（逐项不宣称通过）”收口（见下）；M2/M3 carry-over 与 M3 G 跳过项、旧栈恢复 waiver 保留；M5 收尾见下。长期授权（§1–4）与安全边界不变。
 
-- **M4-6E 当前状态（文档收口修订；待快速复核）**：
-  - 纯文档修订 M4-6D 快速复核指出的 2 处残留（`docs/daemon.md` H1 稳定标题与当前状态；M4-6A/6B 历史快照与本文件历史/当前分界）及次要时点/推送措辞；提交到 `origin/master`（push 结果由 lead 推送后补记于 `ec/evidence/m4/m4-6e-doc-fix.txt`，远端以 `git ls-remote` 为准）。
-  - 当前新 `sv` 栈 enabled+active、managed/heartbeat1/errors clean/doctor healthy，运行用户 `sv:sv` 无 CAP；旧 `sv` 栈保持卸载/备份未改/未恢复。M4 完整门禁待 M4-6E 快速复核通过后收口，目前不声称 M4 完整完成；cold boot/重启后 udev 权限时序、真实高负载/长时热变化 soak、M3 G 跳过项、M2 carry-over、旧栈恢复 waiver、RPM/Arch 静态、security 暴露项保留；M5 未执行。长期授权（§1–4）与安全边界不变。
+- **M4-6E 文档收口（历史已执行；提交 `916ff70` 已推送；最终 verifier PASS 接受 `916ff70`/M4-6E 文档收口）**：
+  - 纯文档修订 M4-6D 快速复核指出的 2 处残留（`docs/daemon.md` H1 稳定标题与当前状态；M4-6A/6B 历史快照与本文件历史/当前分界）及次要时点/推送措辞；提交到 `origin/master` 并已推送（远端以 `git ls-remote` 为准；push 记录补记于 `ec/evidence/m4/m4-6e-doc-fix.txt`）；最终独立 verifier PASS 接受 `916ff70`/M4-6E 文档收口。
+  - 保留全部未验证/carry-over（逐项不宣称通过）：cold boot/重启后 udev 权限时序、真实高负载/长时热变化 soak、M3 G 跳过项、M2 carry-over/旧栈恢复 waiver（旧栈未恢复）、RPM/Arch 静态、security 暴露项、PPD/真实电源状态、`tests/m3/check_static.py` 弱检查、其余 M2 硬件验证项；长期授权（§1–4）与安全边界不变。
+
+- **M4 最终收口（最终独立 verifier PASS）**：
+  - **M4 最终独立 verifier PASS（接受 `916ff70`/M4-6E 文档收口；M4-6 真机证据/活机状态 PASS）；M4 里程碑按“通过 + 明确保留以下 waiver/carry-over（逐项列出，不宣称已通过）”收口**：cold boot/重启后 udev/no_turbo 时序；真实高负载/长时热 soak；M3 G 跳过项（真机 suspend/resume、AML 注入、真实超温、reboot/shutdown notifier）；M2 carry-over/旧栈恢复演练 waiver（旧栈未恢复）；RPM/Arch 仅静态检查未实际构建；security 暴露项（`ProtectKernelTunables` 按设计未启用等）；PPD/真实电源状态未验证；`tests/m3/check_static.py` 弱检查；其余 M2 硬件验证项。当前新 `sv` 栈 enabled+active、managed/heartbeat1/errors clean/doctor healthy，运行用户 `sv:sv` 无 CAP；旧 `sv` 栈保持卸载/备份未改/未恢复；M2/M3 仍未完整通过（历史/waivers 保留，不宣称通过）。
+
+- **M5 当前状态（文档/报告收尾完成；待最终 verifier 快速复核）**：
+  - 交付物：`docs/upstream.md`（内核补丁提交通道/patch series/提交清单/已知缺口；**未实际提交 upstream/未执行账号或邮件流程**）、`docs/test-report.md`（2026-12-23 真机测试报告，CFSV1-2/7.0.0-48-generic/`sv 0.1.0-1`/模块与 deb sha，M1–M4 实测摘要与既有证据引用）、M4 收口文档同步；可选 `sv-tray` 决定 **defer/not implemented**（理由：可选、不进入核心验收、避免新增 GUI/系统依赖与维护/安全面；不声称交付）。
+  - 证据 `ec/evidence/m5/m5-completion.txt`（push 结果由 lead 追加）；待最终 verifier 快速复核；未改代码/系统/服务/历史证据；M4 保留 waivers/carry-over 全部沿用，不宣称通过；长期授权（§1–4）与安全边界不变。

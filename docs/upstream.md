@@ -1,0 +1,77 @@
+# Panasonic CF-SV1 内核补丁上游通道与提交通道整理（M5，2026-12-23）
+
+> **状态边界**：本文件仅整理上游提交通道、路径选项、提交清单与已知缺口；**尚未向上游提交任何 patch、未创建/发送邮件、未执行 upstream 账号或补丁提交流程，也未修改内核树/Kconfig/MAINTAINERS**。当前工作仍是 out-of-tree 模块与 `sv-next` 用户态/打包栈；M4 已按“通过 + 保留 waiver/carry-over”收口（见 `docs/gates.md`、`docs/authorization.md §5`），M5 文档/报告待最终 verifier 快速复核。
+
+## 1. 当前 out-of-tree 实现事实
+
+### 1.1 目录与预算
+
+- `kernel/panasonic-ec/panasonic-ec.c`：780 行；`kernel/panasonic-ec/panasonic-ec-core.h`：675 行；合计 **1455 行 ≤ 1500 行预算**。
+- `kernel/panasonic-ec/Makefile`：Kbuild 文件（15 行），构建 out-of-tree `panasonic-ec.ko`；无 RPM 实现（当前设计不暴露 RPM 接口）。
+- `kernel/panasonic-ec/README.md`：41 行，out-of-tree 构建/约束说明。
+- 证据：`ec/evidence/m1/`、`ec/evidence/m2/`、`ec/evidence/m3/`、`docs/abi.md`、`docs/contract.md`。
+
+### 1.2 模块与 ABI 边界
+
+- 模块文件：`panasonic-ec.ko`；`modinfo`：`name=panasonic_ec`、`license=GPL`、`vermagic=7.0.0-48-generic SMP preempt mod_unload modversions`；M3 引入唯一模块参数 `heartbeat_timeout`（5–30，默认 15）；description 为 CF-SV1 EC telemetry / managed-write driver；源码/模块 sha256 在 M3 后保持
+  `6bcea743f6f4b322e3b10e9d6eb740c8f8cd151a3e74aa82346ca0229c5948df`。
+- hwmon 标准遥测：5 路 `tempN_input` + `tempN_label`（`memory`/`skin1`/`skin2`/`vr`/`charger1`），只读属性；实际平台位于 `/sys/devices/panasonic_ec/hwmon/hwmon8`（真机）。
+- vendor/控制属性：`panasonic_ownership`、`panasonic_errors`、`pwm1`、`pwm1_enable`、`power1_cap`、`panasonic_curve`、`panasonic_heartbeat`、`panasonic_pen1`/`panasonic_pen2`/`panasonic_cefm`/`panasonic_eple` 等（详见 `docs/abi.md`）；默认加载归属 `FIRMWARE` 且默认加载零普通控制写；受控写由 M2/M3 ABI 与安全门控约束。
+- ACPI/AML/EC 边界：仅对白名单 DMI `CFSV1*`（真机 `CFSV1-2`）工作；模块通过既有 ACPI EC 命名空间/AML 对象只读遥测与受控写入，不调用 `acpi_call`、不使用裸 EC/任意 AML、不做 `/proc/acpi/call` 访问；单 mutex 串行化状态/写入，失败/交还路径为 best-effort 交还 `FIRMWARE`；M3 安全硬化包括心跳/看门狗、临界温度独立保护、suspend/resume 保持 `FIRMWARE`、reboot/exit 交还与 `panasonic_errors` 扩展（详见 `docs/abi.md`、`docs/contract.md`）。
+- 测试/证据：M1 只读真机验收、M2 真机写 EC 步骤 0–6、M3 离线 PASS 与真机低风险子集 A/B/C/E/F（G SKIPPED）、M4 离线/部署/soak/回滚/重装均记录在 `ec/evidence/` 与 `docs/gates.md`；详见 `docs/test-report.md`。
+
+### 1.3 DKMS 过渡与打包/M4 部署事实
+
+- DKMS 过渡：`packaging/dkms/dkms.conf`（`PACKAGE_NAME="panasonic-ec"`、`PACKAGE_VERSION="0.1.0"`、`BUILT_MODULE_NAME[0]="panasonic-ec"`、`DEST_MODULE_LOCATION[0]="/updates"`、`AUTOINSTALL="yes"`，通过 `make -C /lib/modules/${kernelver}/build M=...` 构建/清理）；DKMS 是 out-of-tree 过渡方案，不是上游最终形态。
+- 打包骨架：`packaging/deb/{build-deb.sh,control.in,postinst.in,postrm.in,conffiles}`、`packaging/rpm/sv.spec`、`packaging/arch/{PKGBUILD,sv.install}`、`packaging/README.md`；RPM/Arch 因 `rpmbuild`/`makepkg` 缺失仅做静态检查，未实际构建。
+- 实际部署事实（M4-6A/6B，证据 `ec/evidence/m4/m4-6-*`）：新 deb `m4-6-sv_0.1.0-1_amd64.deb` sha256=
+  `dfb77afa72bedef41eb5c8765672e83275431a684561ad5fbe42e55159557ea3`；`sv 0.1.0-1` 安装成功（`Depends: systemd`），`sv` 用户/组 UID/GID 974、`/run/sv` 0755 `sv:sv`、config 0644 root:root（默认 sha `c2b9c0b1...`）；udev 规则安装并实测 hwmon 写属性 0664 `root:sv`/读属性 0444、`intel_pstate/no_turbo` 0664 `root:sv` 且 `sv` 组写 access 通过（cold boot/重启时序仍为 waiver）；`sv.service` enabled+active、`sv:sv` 无 CAP、state `managed/heartbeat1/errors clean`、`sv doctor --json` exit 0；`systemd-analyze security` 3.9 OK（`ProtectKernelTunables` 按设计未启用等暴露项已记录）；soak 1994 s/384 样本、回滚/purge、重装与 184 s/36 样本短观察通过；旧 `sv` 栈保持卸载/备份未改/未恢复。
+
+## 2. 上游路径选项（未决；不替用户/上游做决定）
+
+> 以下比较按 `design.md §3.1` 与已知约束整理；未与 upstream maintainers 沟通，未做最终选型。所有“待确认/未决”点均保留，不假定上游接受任一方案。
+
+| 比较维度 | 选项 A：扩展现有 `panasonic-laptop` | 选项 B：新驱动 `panasonic-ec` | 未决点 |
+|---|---|---|---|
+| ACPI EC 访问与命名空间 | 复用现有平台驱动/EC 命名空间的可讨论路径，需确认对象重叠/冲突与回归影响 | 独立 out-of-tree 驱动/ABI 路径清晰（当前实现），但需定义与现有 `panasonic-laptop` 的共存/互斥与 EC 访问边界 | 是否允许与现有驱动共存、`panasonic_ec` 命名空间/设备节点归属、AML 对象所有权待上游确认 |
+| hwmon ABI / 标准属性 vs vendor attrs | 可能倾向复用标准 hwmon/power 接口；现有 vendor 属性映射需重审 | 当前 5 路标准 temp/label + vendor 控制属性，迁移/兼容与消费者影响需评审 | 上游是否接受 vendor attrs；标准 `pwm1`/`power1_cap`/`fan1`/温度接口映射与命名待确认 |
+| DMI 白名单 / 平台覆盖 | 现有驱动覆盖策略可能更广；`CFSV1*` 专用行为需放入平台表 | 当前 DMI 白名单仅 `CFSV1*`（`CFSV1-2` 实测）；跨 SKU/BIOS 未验证、白名单不放宽 | 上游 DMI 表范围、跨 SKU/BIOS 兼容与 fail-closed 策略待确认 |
+| power/platform_profile/PPD 仲裁 | 与 power/platform 框架的交互需重新设计 | 当前明确不写 EPP/platform_profile，仅报告 `ppd_maybe` 检测；PPD/真实电源状态未验证 | 上游 `platform_profile`/EPP/PPD 仲裁与用户态策略接口未决 |
+| 维护责任 / ABI 稳定性 | 可借助既有维护者/路径，但需承担扩展维护与回归风险 | 新驱动需明确维护者、ABI 承诺与兼容策略（当前 vendor ABI 有过 M1–M3 演进） | 维护者/提交者责任、ABI 稳定边界待用户与上游讨论 |
+| Kconfig/Makefile 集成 | 需在现有驱动 Kconfig/Makefile 内增加配置/依赖 | 当前仅 out-of-tree Kbuild `Makefile`；上游需新 Kconfig/Makefile 接入 | 内核树 Kconfig 依赖、目标架构/配置矩阵待确认 |
+| 无 RPM | 现有驱动/平台代码与无 RPM 约束需核对 | 当前驱动不暴露 RPM；上游可能期望/质疑缺少 RPM 遥测 | 是否必须提供 RPM/其他接口，或明确记录为范围外，待评审 |
+| 测试方式 | 需回归现有驱动测试并增加 CFSV1 真机测试 | 当前有 host/mock/static + 真机只读/受控/故障/soak 证据；内核版本/MOK 矩阵未全验证 | 上游 CI、KUnit/内核版本矩阵、真机验收与签名矩阵待确认 |
+
+**结论**：两条路径均保留，不在本文件内决定；建议在提交 patch 前先与 hwmon、platform-x86、ACPI/power 维护者确认命名空间/ABI/PPD 仲裁与维护责任，再展开所选路径的系列补丁。
+
+## 3. 提交清单（准备项；本轮未发送）
+
+1. **Patch series 划分**（按逻辑可回溯拆分）：
+   - 读遥测/只读 ABI（hwmon 5 路 temp/label、只读 sysfs/错误计数、DMI 白名单/fail-closed）。
+   - 受控写/PL/curve/_FSL 等控制路径与顺序/失败交还语义（依据 M2 ABI 与测试）。
+   - watchdog/thermal/PM（suspend/resume）/reboot/exit fail-safe 与 `panasonic_errors` 扩展（依据 M3）。
+   - 文档/测试/示例（含 `docs/abi.md` 对应上游文档摘要、宿主/静态测试与真机报告引用、Kconfig/Makefile 目标形态说明）。
+2. **Commit message / 元数据**：每个 patch 说明问题、硬件范围（`CFSV1-2` DMI）、ACPI/hwmon/安全边界、测试结果与证据路径；附 `Signed-off-by`（DCO）；运行/准备 `checkpatch.pl` 检查；按上游要求处理 `Reported-by`/`Tested-by`/`Reviewed-by`（当前无上游评审，不虚构）。
+3. **MAINTAINERS / subsystem 归属**：`hwmon` 与 `platform-x86` 的可能归属待确认；涉及 ACPI EC/AML 命名空间、`power/platform_profile`/PPD 仲裁的接口需 ACPI/power/platform 维护者评审。
+4. **需上游评审的接口**：ACPI EC/AML 访问与命名空间共享；hwmon 标准属性与 vendor attrs 去留；`platform_profile`/EPP/PPD 仲裁与只读检测边界；DMI 表范围/跨 SKU 策略；Kconfig/Makefile/依赖；模块参数与 sysfs ABI 稳定性；无 RPM 约束。
+5. **随附真机测试报告与证据索引**：`docs/test-report.md`（2026-12-23，CFSV1-2/7.0.0-48-generic/`sv 0.1.0-1`）及对应 `ec/evidence/m1..m5` 清单（证据为本地 git-ignored 文件，上游提交时需按上游格式脱敏/附摘要）。
+6. **内核版本 / MOK 签名矩阵**：当前真机仅 `7.0.0-48-generic`；MOK/签名流程未执行；DKMS 过渡（`packaging/dkms/dkms.conf`）仅覆盖 out-of-tree 装载，不是上游最终形态；目标内核版本范围、config 依赖（`CONFIG_ACPI`/`CONFIG_DMI`/`CONFIG_HWMON` 等）与签名矩阵待确认。
+7. **实际操作状态**：**未执行 `git format-patch` 发送、未发邮件、未使用 upstream 账号/流程、未 push 到任何上游仓库**；本文件只是提交通道整理。
+
+## 4. 已知上游缺口 / 未验证 / waivers（逐项，不宣称通过）
+
+- **PPD / `platform_profile` 仲裁未决**：当前不写 EPP/platform_profile，仅 `ppd_maybe` 检测报告；真实电源状态/PPD 实际行为未验证。
+- **die 源 / `coretemp`**：die 温度来自 `x86_pkg_temp`/`TCPU` 最大值的已知 fallback 语义，跨平台/上游 `coretemp` 对接未决/未验证。
+- **真机 suspend/resume**：M3 G 跳过（当前 `mem_sleep=[s2idle]`、无本地控制台/可靠 RTC 唤醒保障，未执行 `echo mem`）。
+- **真机 AML 失败注入**：无安全非后门注入器，M3 G 跳过；host/mock 覆盖。
+- **真实超温**：不人为加热/改阈值/越安全线；M3 G 跳过，仅 host/static 与低风险 `die_source`/`thermal_trips=0` 观察。
+- **reboot/shutdown notifier**：不执行 reboot/shutdown/poweroff；M3 G 跳过，notifier 未触发/未验证。
+- **高负载/长时热 soak**：M4 soak 为 idle/轻载稳定场景（1994 s/384 样本），真实高负载/长时热变化未验证。
+- **cold boot/重启后 udev/no_turbo 时序**：M4 仅验证 reload/模块重载路径，cold boot 时序未验证。
+- **旧栈恢复 waiver**：旧 `sv` 栈保持卸载/备份未改，未执行恢复演练；M2 carry-over/旧栈恢复 waiver 保留。
+- **RPM/Arch 实际构建缺失**：`rpmbuild`/`makepkg` 不可用，仅静态检查；未实际构建/安装 RPM/Arch 包。
+- **security 暴露项**：`systemd-analyze security` 3.9 OK 但 `ProtectKernelTunables` 按设计未启用（需 sysfs 写）及其他暴露项已记录，不宣称完全加固。
+- **`tests/m3/check_static.py` 弱检查**：已知空/弱检查保留，未在本轮修改。
+- **M2 其余硬件验证项**：EPLT 受控观测、`0x79` 不可读回、曲线 `0x02` S0i3/`0x0D+`、冷启动窗口、电池 80% 阈值、`TFN2`、跨 SKU/BIOS、自动档/电池基线、其余旧阈值等仍未验证/未确认。
+- **M2/M3 完整通过**：M2/M3 仍未标完整通过（历史/waivers 保留）；M4 按“通过 + 保留上述 waivers/carry-over”收口，不把 waivers 写成通过。
+- **托盘**：可选 `sv-tray` 决定 defer/not implemented（不进入核心验收，不声称交付）。

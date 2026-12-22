@@ -41,24 +41,34 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   SIGHUP, stop/start, SIGKILL clean restart, watchdog handback + safety gate +
   explicit SIGHUP, module reload cleanup), 33.2 min soak (1994 s, 384 samples,
   0 alerts, MainPID/NRestarts stable, errors clean), rollback/purge, reinstall
-  and 3 min post-reinstall observation were executed and passed. The new `sv`
-  stack is currently enabled/active, managed with clean errors/doctor healthy;
-  the old stack remains uninstalled and was not restored. **The final
-  independent verifier confirmed the M4-6 real-machine/code/evidence/current
-  live state PASS. M4-6D document/index and /tmp cleanup changes were
-  committed (`fb6c934`) and pushed (`origin/master`, remote as per
-  `git ls-remote`; push record appended to `m4-6d-doc-fix.txt`); its quick
-  review found 2 documentation residues and minor timing/wording issues, so
-  M4-6E pure-document revision is pending quick re-review (evidence
-  `m4-6e-doc-fix.txt`; push result recorded by lead after push). M4 complete
-  gate will close after that M4-6E quick re-review and is not yet marked
-  completely passed** (cold-boot udev timing, higher-load thermal soak, M3 G
-  skipped items and M2 carry-over remain open).
-- **M5**: not started.
+  and 3 min post-reinstall observation were executed and passed. **The final
+  independent verifier PASSED M4 (accepting `916ff70`/M4-6E document closure;
+  M4-6 real-machine/code/evidence/current live state PASS). M4 is closed as
+  "passed with explicitly retained waivers/carry-over" (waivers are not
+  claimed as passed)**: cold-boot/reboot udev/`no_turbo` timing; real
+  higher-load/long-duration thermal soak; M3 G skipped items (real
+  suspend/resume, AML injection, real over-temperature, reboot/shutdown
+  notifier); M2 carry-over/old-stack recovery-drill waiver (old stack not
+  restored); RPM/Arch static-only (not actually built); security exposure items
+  (`ProtectKernelTunables` disabled by design etc.); PPD/real power-state
+  unverified; `tests/m3/check_static.py` weak check; other M2 hardware items.
+  The new `sv` stack is currently enabled/active, managed with clean
+  errors/doctor healthy; the old stack remains uninstalled and was not
+  restored. **M2/M3 are still not marked completely passed** (M3 G items and
+  M2 carry-over remain open).
+- **M5**: document/report closeout completed — added `docs/upstream.md`
+  (upstream kernel patch-channel organization; not submitted upstream, no
+  upstream account/email flow executed) and `docs/test-report.md`
+  (2026-12-23 real-machine test report; M1–M4 based on existing evidence);
+  optional `sv-tray` decided **deferred/not implemented** (optional/non-core;
+  avoids new GUI/system dependencies and maintenance/security surface).
+  **Pending final verifier quick re-review**; no code/system changes.
 
-Do not claim M2/M3/M4 complete before the outstanding verifier/real-machine
-items in `docs/gates.md` are closed. The old `sv` stack remains uninstalled and
-its backup is kept untouched; it is not restored by these rounds.
+M4 is closed as passed with the explicit waivers/carry-over listed above; do
+not claim those waivers passed or M2/M3 complete before the outstanding
+verifier/real-machine items in `docs/gates.md` are closed. The old `sv` stack
+remains uninstalled and its backup is kept untouched; it is not restored by
+these rounds.
 
 ## Build and offline checks
 
@@ -92,13 +102,17 @@ environment; RPM/Arch files are syntax/static checked only.
 - `docs/contract.md` — hardware/behavior contract, evidence levels and
   verification checklist (§9.2).
 - `docs/abi.md` — frozen kernel module sysfs ABI and M4 consumer mapping.
-- `docs/gates.md` — milestone acceptance records, evidence index and the
-  **unexecuted** M4 real-machine deployment/rollback/soak plan.
+- `docs/gates.md` — milestone acceptance records, evidence index, M4 final
+  PASS closure with retained waivers/carry-over, and M5 closeout status.
 - `docs/daemon.md` — configuration schema, daemon lifecycle/policy, state JSON
   and safety boundaries.
 - `docs/cli.md` — CLI commands, exit codes, JSON shapes, dry-run and config
   write/reload flow.
 - `docs/authorization.md` — long-term authorization and safety boundaries.
+- `docs/upstream.md` — M5 upstream kernel patch-channel organization, path
+  options, submission checklist, known gaps (not submitted upstream).
+- `docs/test-report.md` — M5 2026-12-23 real-machine test report (M1–M4
+  summaries, evidence index and retained waivers/carry-over).
 - `packaging/README.md` — package contents, DKMS/MOK notes, deployment plan and
   `no_turbo` permission-rule risk.
 
@@ -120,7 +134,7 @@ environment; RPM/Arch files are syntax/static checked only.
 - No direct EC/ACPI/AML access from userspace; no `/proc/acpi/call`; no EPP or
   platform-profile management; PPD is detection/report only; PL never 0/0xFF;
   no Python/Bash runtime dependency.
-- `no_turbo` permission-only udev rule timing is unverified on real hardware
-  (real deployment must check `stat`/`getfacl` + sv-group write access and
-  re-trigger/reload if needed); `systemd-analyze security`, real deployment/
-  soak/rollback and M3/M2 carry-over items remain open.
+- `no_turbo` permission-only udev rule timing remains unverified across cold
+  boot/reboot (M4 real reload/module-reload deployment checked `stat`/`getfacl`
+  + sv-group write access and passed); M4 passed with the explicit waivers
+  listed above, and M3/M2 carry-over items remain open.
