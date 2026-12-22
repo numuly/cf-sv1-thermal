@@ -15,8 +15,8 @@
 | `discard` | design.md 明确非目标或旧架构包袱，不移植；`corpus.json` 保留 expected 作为历史留档，不要求新实现复刻 |
 | `pending` | 旧行为存在但证据/design 不足以定去留；当前 M0 收口后**无 pending case**（枚举保留供未来使用）；若未来出现，`pending` 不进入必须通过的验收 |
 
-当前计数（39 cases）：trace 13 = `retain` 1 / `adapt` 10 / `discard` 2 / `pending` 0；unit 26 = `retain` 1 / `adapt` 16 / `discard` 9 / `pending` 0。
-已按 `design.md §1/§3.1/§3.2/§7` 丢弃的旧包袱：连续 PI 风扇环、skin trust voting、vendor 0xFF/perf staging（以及旧 shell 哨兵/JSON socket/root 执行器/acpi_call/EPP/retired keys/RPM/S4 等，见 `decisions.md`）。
+当前计数（39 cases）：trace 13 = `retain` 1 / `adapt` 10 / `discard` 2 / `pending` 0；unit 26 = `retain` 1 / `adapt` 15 / `discard` 10 / `pending` 0（合计 retain 2 / adapt 25 / discard 12 / pending 0）。
+已按 `design.md §1/§3.1/§3.2/§7` 丢弃的旧包袱：连续 PI 风扇环、skin trust voting、vendor 0xFF/perf staging（以及旧 policy lever/EPP 矩阵、旧 shell 哨兵/JSON socket/root 执行器/acpi_call/EPP/platform_profile 管理/retired keys/RPM/S4 等，见 `decisions.md`）。
 
 ## `corpus.json` schema（`schema_version: 1`）
 
@@ -54,8 +54,8 @@
 
 ## 后续如何消费
 
-- **M1（只读内核模块）**：用 `kind:"unit"` 中与只读/常量相关的 `adapt/retain` 项（`model` 边界、`platform` DMI 白名单等）核对内核只读路径的常量与值域；`decision:"discard"` 项仅作历史参考，不要求复刻（例如旧 PI 风扇、skin trust、vendor 0xFF、旧 INI）。
-- **M4（Rust 守护进程）**：把 `corpus.json` 的 `kind:"unit"` 作为纯状态机单测向量，把 `kind:"trace"` 的 `expected` 作为旧行为回归对照（重建确定性输入或直接比对 reducer 输出）；`decision:"discard"` 的条目只做决策留档，不要求新实现复刻（例如旧 INI、连续 PI 风扇、skin trust、vendor 0xFF、JSON socket、shell 哨兵）。
+- **M1（只读内核模块）**：用 `kind:"unit"` 中与只读/常量相关的 `adapt/retain` 项（`model` 边界、`platform` DMI 白名单等）核对内核只读路径的常量与值域；`decision:"discard"` 项仅作历史参考，不要求复刻（例如旧 PI 风扇、skin trust、vendor 0xFF、policy lever/EPP、旧 INI）。
+- **M4（Rust 守护进程）**：把 `corpus.json` 的 `kind:"unit"` 作为纯状态机单测向量，把 `kind:"trace"` 的 `expected` 作为旧行为回归对照（重建确定性输入或直接比对 reducer 输出）；`decision:"discard"` 的条目只做决策留档，不要求新实现复刻（例如旧 INI、连续 PI 风扇、skin trust、vendor 0xFF、policy lever/EPP、JSON socket、shell 哨兵）。
 - **`pending` 处理**：当前无 `pending` case；如未来新增，门禁必须标记 `NOT EXERCISED/PENDING`，不得用“通过旧语料”冒充新架构已实现。真正未决项（临界阈值/传感器来源、EPLT/PL 0x00/0x79 等未验证项）见 `docs/contract.md §9` 与 `decisions.md §C`。
 - 旧 trace 文件只读；不要在测试中修改 `/root/sv1/**`，如需注入旧 trace 输入，复制到测试临时目录或只读加载。
 - 所有旧阈值来自旧实现/旧测试/旧配置（证据等级见 `docs/contract.md §8`），不是新内核临界温度结论；新临界阈值由人类决定（`docs/gates.md`）。

@@ -2042,8 +2042,8 @@
       "id": "unit-policy-lever",
       "kind": "unit",
       "module": "policy",
-      "decision": "adapt",
-      "behavior": "EPP/turbo 杠杆矩阵（旧行为记录）：sv+手动 tier 在 AC/电池按矩阵，auto 忽略手动 turbo 档，未知 AC 走 battery 安全侧，system 模式 manual turbo 仍生效，turbo guard 只能拒绝不能放行。",
+      "decision": "discard",
+      "behavior": "EPP/turbo 杠杆矩阵（旧行为记录）：sv+手动 tier 在 AC/电池按矩阵，auto 忽略手动 turbo 档，未知 AC 走 battery 安全侧，system 模式 manual turbo 仍生效，turbo guard 只能拒绝不能放行。 【决策=discard：旧 EPP/platform_profile/turbo 杠杆矩阵按 design §1/§7 非目标丢弃；新架构 turbo 开关按 design §3.2 另行设计，本期望仅历史留档。】",
       "source": "crates/sv-core/src/policy.rs tests the_os_lever_never_runs_performance_on_battery, the_turbo_policy_follows_the_mode_power_and_tier, the_auto_tier_ignores_the_manual_turbo_request, an_invalid_mode_file_keeps_turbo_off, an_unknown_ac_state_never_yields_the_performance_lever, the_guarded_lever_only_denies, system_mode_still_uses_the_manual_turbo_on_the_auto_tier @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "input": {
         "epp_for": [

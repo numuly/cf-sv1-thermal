@@ -1,7 +1,7 @@
 # 旧 `sv-core` 模块覆盖与 trace 映射（M0）
 
 > 旧仓库 `/root/sv1/sv` commit `4b517f6f6940b42837d98bcc883149b852dac50e`，目录 `crates/sv-core/src/`。
-> 统计：20 个 `.rs` 模块，共 288 个 `#[test]`（源码静态计数）；M0 抽取 `tests/behavior/corpus.json` 共 39 个 case（13 trace + 26 unit；decision 计数：retain 2 / adapt 26 / discard 11 / pending 0）。
+> 统计：20 个 `.rs` 模块，共 288 个 `#[test]`（源码静态计数）；M0 抽取 `tests/behavior/corpus.json` 共 39 个 case（13 trace + 26 unit；decision 计数：retain 2 / adapt 25 / discard 12 / pending 0）。
 > decision 收口：连续 PI fan、skin trust voting、vendor 0xFF/perf staging 等已按 `design.md §1/§3.1/§3.2/§7` 标 `discard`（仅历史向量留档，不要求复刻）。
 > 抽取是**代表性行为向量**，不是逐条移植全部 288 个旧测试；旧代码结构不照搬（`design.md §2`）。
 
@@ -21,7 +21,7 @@
 | `observe.rs` | 6 | `unit-observe` | 新架构无执行器 JSON status 协议；保留 claim 语义/配置覆盖检查作行为参考 |
 | `platform.rs`（`sv-core`）+ `sv-hw/src/platform.rs` | 2 + detect_tests | `unit-platform-dmi`（来源 `crates/sv-hw/src/platform.rs detect_tests` + `sv-core/src/platform.rs` allowlist tests） | 旧 DMI `CFSV1` 前缀接受/拒绝；白名单依据/跨 SKU/BIOS 未验证（见 contract §9） |
 | `pl.rs` | 4 | `unit-pl-staging-gate`、`unit-pl-vendor-fallback`（均 `discard`，旧 vendor 0xFF/staging 历史留档） | vendor 0xFF 路径按 design 丢弃；PL 包络核心在 governor adapt case |
-| `policy.rs` | 23 | `unit-policy-classifiers`、`unit-policy-lever` | 旧 EPP/turbo 杠杆矩阵：EPP/platform_profile 管理为丢弃项，分类器行为保留作 fail-safe 参考 |
+| `policy.rs` | 23 | `unit-policy-classifiers`（`adapt`）、`unit-policy-lever`（`discard`，旧 EPP/platform_profile/turbo 杠杆矩阵历史留档） | EPP/platform_profile 管理为丢弃项；分类器行为保留作 fail-safe 参考；新架构 turbo 开关按 design §3.2 另行设计 |
 | `policy_state.rs` | 13 | `unit-policy-state-auto` | 自动档阈值/保持条件已覆盖 |
 | `port.rs` | 0 | （无 case） | 旧端口 trait（socket/trait 抽象）属架构包袱，丢弃；无 `#[test]` |
 | `publish_state.rs` | 6 | `unit-publish-state` | 状态发布去重/刷新/失败重试；新架构用 `/run/sv/state.json`，机制按 design §3.2 重做 |
@@ -62,7 +62,7 @@
 | pl: VR/die 52/50/47、92/88/85、-3/-1/+1、floor 3、battery 10、tier 10/17/20 | `governor.rs`/`pl.rs` tests | `unit-governor-pl-envelope-step`, `unit-governor-battery-and-tier`, `unit-pl-staging-gate`, `unit-pl-vendor-fallback` |
 | fan: 7/10 W、30/5 s、boot grace | `fan.rs` tests | `unit-fan-gate`（discard，旧连续风扇门控历史留档） |
 | policy_state: auto 10/60/5/60、battery/system/sensor unknown | `policy_state.rs` tests | `unit-policy-state-auto`（基线保留） |
-| policy: corrupt/missing/auto/battery/turbo/manual marker | `policy.rs` tests | `unit-policy-classifiers`, `unit-policy-lever` |
+| policy: corrupt/missing/auto/battery/turbo/manual marker | `policy.rs` tests | `unit-policy-classifiers`（adapt 分类器）；`unit-policy-lever`（discard，旧 EPP/platform_profile/turbo 杠杆矩阵历史留档） |
 | turbo_guard: deny/allow/recover 30 s、battery/system/missing | `turbo_guard.rs` tests | `unit-turbo-guard` |
 | vendor: decision table 顺序 | `vendor.rs` test | `unit-vendor-decision`, `unit-vendor-truth-reset`（discard，历史留档） |
 | skin_trust: 受控票行为 | `skin_trust.rs` tests | `unit-skin-trust-votes`（discard，历史留档） |

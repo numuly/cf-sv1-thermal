@@ -27,7 +27,7 @@
 
 | 行为组 | 结论 | 依据（design + 旧来源） | 去向 |
 |---|---|---|---|
-| 2-curve fan gate/hysteresis（cool/quiet + skin 42/hyst 3 等） | 适配 | design §1 目标保留 cool/quiet 档 + §3.2 移植行为语料；旧来源 `model.rs`、`governor.rs` tests、`traces`；旧 42/43/39 阈值见 contract §8 | 语料 `unit-governor-skin-red-line` 等；新 ABI 在 M1 冻结 |
+| 2-curve skin gate/hysteresis（cool/quiet + skin 42/hyst 3） | 适配 | design §1 目标保留 cool/quiet 档 + §3.2 移植行为语料；旧来源 `model.rs`、`governor.rs` tests、`traces`；旧 42/43/39 阈值见 contract §8 | 语料 `unit-governor-skin-red-line` 等；新 ABI 在 M1 冻结 |
 | manual `_FSL` override（0=释放，1–100%） | 适配 | design §1 目标 + §3.1 hwmon `pwm1` 映射 `TFN1._FSL`；旧 `sv-spec.md §4/§10`、`platform.rs` `fan_speed_actions`；`design.md §3.1` 规定命名操作/不暴露裸写 | 语料 `unit-model-curve-bytes`、`unit-engine-handback` 等；新 ABI 在 M1 冻结 |
 | custom PL bounded fallback（[3,20]、步进/下限/回退） | 适配 | design §1 自定义 PL 能力 + §3.1 内核钳位/校验 + §4 非法写拒绝；旧 `model.rs`、`governor.rs pl_envelope_step`/`pl_skin_backstop`、`pl.rs`；旧 10/17/20、-3/-1/+1、floor 3、battery 10 见 contract §8 | 语料 `unit-governor-pl-envelope-step`、`unit-governor-battery-and-tier` |
 | firmware handback（交还固件/`mode=system`/`release_to_firmware`） | 适配 | design §1 目标、§3.1 默认 `FIRMWARE`/显式接管、§4 安全模型；旧 `platform.rs release_to_firmware_actions`（用 `SEPL(1)` 非 0）、`engine.rs` handback tests、trace `system-handback`/`corrupt-policy` | 语料 `unit-engine-handback`、`trace-system-handback`；内核命名操作 |
@@ -35,15 +35,15 @@
 | battery forced power-saver / 10 W cap | 保留 | design §3.2 电池强制省电；M0 提取基线：电池强制 power-saver、`BATTERY_PL_CAP_W=10`、AC unknown=fail-safe battery（`governor.rs effective_tier`/`battery_failsafe`；旧 tests/traces） | 语料 `unit-governor-battery-and-tier`、`unit-policy-state-auto`、trace `auto-battery`；基线值见 §B.1 |
 | manual override priority（manual fan/tier） | 保留 | design §3.2 手动覆盖优先；旧 `engine.rs` tests、`policy.rs` manual marker 6 cases、trace `auto-manual`/`external-release` | 语料 `unit-policy-classifiers`、`trace-auto-manual`；旧 vendor 0xFF 手动交互部分随 vendor 丢弃 |
 | invalid config fail-safe（missing/invalid 三态） | 适配 | design §4 非法/异常回安全；旧 `policy.rs` classifiers + `sv.conf.example` retired 告警、trace `corrupt-policy` | 语料 `unit-policy-classifiers`、`unit-config`、`trace-corrupt-policy`；新配置为 TOML |
-| missing sensor/telemetry fail-safe | 保留 | design §3.1/§4 临界保护/失败回固件、§3.2 失败回退；M0 提取基线：缺遥测保持/安全姿态（skin 缺失→cool、风扇门控功率缺失保持、传感器丢失→cool+release，旧 `governor.rs`/`fan.rs`/trace `sensor-loss`） | 语料 `unit-governor-skin-red-line`、`trace-sensor-loss`/`trace-auto-telemetry-none`；旧 skin trust voting 丢弃 |
+| missing sensor/telemetry fail-safe | 保留 | design §3.1/§4 临界保护/失败回固件、§3.2 失败回退；M0 提取基线：缺失 skin/遥测时保持当前安全姿态、缺失遥测不升级/不释放已有安全状态；传感器丢失→cool+release（旧 probe/`sensor-loss` 保留）；不依赖已丢弃的旧 fan 7/10 W、30/5 s gate | 语料 `unit-governor-skin-red-line`、`trace-sensor-loss`/`trace-auto-telemetry-none`；旧 skin trust voting 与旧 fan gate 丢弃 |
 | external writer drift re-pin | 适配 | design §3.1 外部事件感知并恢复、§3.2 不写 platform_profile；旧 `OWNERSHIP.md`、`curve.rs FirmwareState`、trace `claim-mismatch`/`firmware-eple`/`external-release` | 语料 `trace-claim-mismatch`/`trace-firmware-eple`/`trace-external-release`；保留恢复意图，丢弃旧 claim 机制 |
 | continuous PI fan loop & release bleed（Kp=6/Ki=20/bleed=500/idle gate 7-10 W/30-5 s） | 丢弃 | design §1/§3.1/§3.2/§7 目标只要求 cool/quiet、1–100% override、[3,20] W、自动档/电池/交还/手动优先；旧 PI/bleed/idle-gate 控制律是实现包袱；旧 `fan.rs`/`governor.rs fan_duty`/`sv.conf.example`、trace `load-step`/`battery-clamp` | 历史向量留档（`unit-fan-gate`、`trace-load-step` = `discard`）；不进入新实现 |
 | skin trust voting（margin/settle/debounce/freeze/domain 等） | 丢弃 | design 未要求旧投票器；旧 46 tests/复杂域投票是实现包袱；旧 `skin_trust.rs`、`sensor_runtime.rs`、`GATES.md §3`、trace `auto-telemetry-none` | 历史向量留档（`unit-skin-trust-votes`、`unit-sensor-runtime` = `discard`）；缺遥测 fail-safe 仍保留 |
 | vendor 0xFF perf + staging（busy≥50%×2, duty≥90%×5 & VR≤48, timeout 90 s, retry block 300 s） | 丢弃 | design 未把 vendor 0xFF 列入目标；与自定义 PL 硬边界 [3,20] W 冲突；旧 `pl.rs`、`engine.rs`、`sv.conf.example`、trace `vendor-refusal` | 历史向量留档（`unit-pl-staging-gate`、`unit-pl-vendor-fallback`、`unit-vendor-decision`、`unit-vendor-truth-reset`、`unit-engine-vendor-order`、`trace-vendor-refusal` = `discard`） |
-| turbo thermal guard（allow/deny 线、30 s 恢复） | 适配 | design §1 turbo 开关、§3.1 临界保护、§3.2 写 `intel_pstate/no_turbo`；旧 `turbo_guard.rs` 8 tests、`policy.rs` lever tests；旧线 78/85/40/43/48/52 见 contract §8 | 语料 `unit-turbo-guard`、`unit-policy-lever`；最终 allow/deny 线并入 §C 临界阈值决定 |
+| turbo thermal guard（allow/deny 线、30 s 恢复） | 适配 | design §1 turbo 开关、§3.1 临界保护、§3.2 写 `intel_pstate/no_turbo`；旧 `turbo_guard.rs` 8 tests、`policy.rs` lever tests；旧线 78/85/40/43/48/52 见 contract §8 | 语料 `unit-turbo-guard`；旧 `unit-policy-lever`（EPP/platform_profile 杠杆矩阵）随 EPP 丢弃，仅历史留档；最终 allow/deny 线并入 §C 临界阈值决定 |
 | sentinel shell / grace / cooldown（90 °C×3、grace 90 < stale 150、cooldown 300） | 丢弃 | design §0/§2/§7：无 root shell 哨兵、无运行时 Bash；安全改由内核临界保护 + 看门狗（`design.md §3.1/§4`）；旧 `sentinel/sv-sentinel.sh`、`GATES.md §2` 仅作旧标定/风险参考 | 历史留档；旧 shell 不移植；90 °C×3 仅作为临界候选线（未选定） |
 | custom JSON socket / root executor / acpi_call | 丢弃 | design §0/§2/§3.2/§7：无自定义 IPC、无 root 执行器、无 `acpi_call`；改为内核模块走内核 ACPI 解释器 + sysfs/hwmon + 配置/SIGHUP；旧 7-crate、`sv-ipc`、`sv-hw` JSON socket、`/proc/acpi/call` | 历史留档；不创建对应结构 |
-| EPP / platform_profile management | 丢弃 | design §1 非目标（不替代 PPD/thermald，EPP 留给内核/PPD，不竞争写 platform_profile）、§3.2 只报告 PPD；旧 `sv-epp`/`policy.rs epp_for`/`platform_profile` | 旧行为向量留档；新栈不实现 EPP/平台档位写入 |
+| EPP / platform_profile management | 丢弃 | design §1 非目标（不替代 PPD/thermald，EPP 留给内核/PPD，不竞争写 platform_profile）、§3.2 只报告 PPD；旧 `sv-epp`/`policy.rs epp_for`/`platform_profile` | `unit-policy-lever` = `discard`（旧 EPP/turbo 杠杆矩阵仅历史留档；新架构 turbo 开关按 design §3.2 重新设计，不作为旧 EPP 矩阵验收） |
 | boot bootstrap / reassert timers（45/180 s、300/1800 s、60 s backoff） | 适配 | design §3.2 心跳语义；旧 `governor.rs`、`engine.rs` boot tests、`sv.conf.example`；新内核心跳看门狗 15 s（5–30 可配）见 design §3.1，用户态定时策略在 M4 按此行为适配 | 语料 `unit-engine-bootstrap`、`unit-governor-params-heartbeat`、trace `auto-*`/`firmware-eple` |
 | retired config keys（high/reset_band/quiet_hold/skin_band_c/ambient_* 等） | 丢弃 | design §3.2 唯一配置 `/etc/sv/config.toml`，无旧 INI 兼容负担；旧 `config.rs RETIRED_KEYS`、`sv.conf.example` 注释、`ini.rs` tests | 历史向量留档（`unit-ini` = `discard`）；新配置不沿用 |
 | RPM/tach | 丢弃 | design §1 目标无 RPM、§3.1 明确无 `fan1_input`、§7 不伪造 RPM；旧 `sv-spec.md §4/§9` 无 RPM（负结论） | 历史留档；语料无 RPM 期望 |
@@ -57,7 +57,7 @@
 - 自动档：入口 all cores busy 10 s、出口 60 s、min_up 5 s、min_down 60 s、busy_core 阈值 >50%、全核 busy 才升级、`mode=system`/sensor_loss hold。
 - 电池/AC：电池强制 power-saver、`BATTERY_PL_CAP_W=10`（10 W cap）、AC unknown=fail-safe battery。
 - 手动优先：manual fan/tier 覆盖自动档与自动策略。
-- 缺遥测：缺 skin 读数 → cool fail-safe；风扇门控功率读数缺失保持；传感器丢失 → cool + release + fail 保持（旧 trace/测试）。
+- 缺遥测：缺 skin 读数 → cool fail-safe；缺失遥测不升级/不释放已有安全状态、保持当前安全姿态；传感器丢失 → cool + release（旧 probe/`sensor-loss` 保留）；不保留旧 fan 7/10 W、30/5 s gate。
 
 其余旧标定阈值仍记录于 `docs/contract.md §8` 作为旧实现值，供 M1+ 参数选择与真机复核参考。
 
