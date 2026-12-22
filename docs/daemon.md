@@ -19,7 +19,7 @@
 
 ## 2. 配置 `/etc/sv/config.toml`
 
-严格解析，fail-closed；未知 section、未知 key、重复 section/key、retired key、非法值、缺 `[sv]`（若缺省 section 仍取默认；文件可空/仅注释）等按解析器实现拒绝或默认处理。缺失 section/key 使用默认值。默认值如下，示例文件 `systemd/config.toml` 与 `Config::default().to_toml()` 完全一致：
+严格解析，fail-closed：未知 section、未知 key、重复 section/key、retired key、非法值、`version != 1` 等一律拒绝；缺失 section/key（包括整个 `[sv]` 缺失）使用默认值；空文件/仅注释返回默认值。默认值如下，示例文件 `systemd/config.toml` 与 `Config::default().to_toml()` 完全一致：
 
 | section | key | 允许值与默认 | 说明 |
 |---|---|---|---|

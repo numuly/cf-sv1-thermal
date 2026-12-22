@@ -213,6 +213,7 @@ exit=0
     10. 任何失败立即停止、best-effort 交还 firmware、记录证据，不裸写/不绕过门禁。
   - **回滚**：停止/disable `sv.service`（SIGTERM 主动交还）→确认 `ownership=firmware`/`pwm1_enable=3`/curve cool/heartbeat 0（若 daemon 失联由内核 watchdog 或经批准的 sysfs 写 `firmware`/`pwm1_enable=3` 交还，不裸写）→移除/停用 unit、udev 规则、sysusers/tmpfiles/modules-load、包与模块（按发行版工具）→恢复配置备份；确认无模块/sysfs/进程/旧残留；旧栈保持卸载/备份不恢复；全程记录证据。
   - **M4 完整门禁判断**：离线实现/测试/静态/打包/证据已完成待独立 verifier；真机安装/daemon/soak/故障演练/`systemd-analyze security`/udev 权限验证/rollback 尚未执行 → **不标 M4 完整通过/完成**；M2/M3 维持未关（M3 G 跳过、M2 carry-over）。
+
 ### M5 — 上游与可选托盘（未执行）
 - 整理内核补丁提交通道与真机测试报告；不阻塞 M0–M4。
 - 托盘（可选，独立小二进制，仅读 sysfs/触发同样配置 reload）不进入核心验收。
