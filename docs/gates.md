@@ -108,7 +108,13 @@ exit=0
   - 环境（只读）：kernel `7.0.0-48-generic`，headers `/lib/modules/7.0.0-48-generic/build -> /usr/src/linux-headers-7.0.0-48-generic` 存在；`CONFIG_ACPI=y`/`CONFIG_DMI=y`/`CONFIG_HWMON=y`；`CONFIG_KUNIT` unset；`CONFIG_MODULE_SIG_FORCE` unset；`gcc 15.2.0`、`make 4.4.1`、`modinfo` kmod 34.2、`udevadm 259`、`python3 3.14.4`；`sv` 用户存在、组 `sv` 当前不存在（M4 建组；M1 验收可按 root 读）。
 - **未验证/非阻塞（不影响 M1 完成；后续 M2+/M4）**：跨 SKU/BIOS 兼容性（M2+，白名单仅按 `CFSV1*` fail-closed，本机仅 `CFSV1-2` 正路径）；udev 规则实际安装/组权限与 `sv` 组创建（M4；`sv` 组仍未创建，本轮未安装规则）；M2+ 写属性/控制路径（M2/M3 未实现）；M1 写路径不存在（未创建任何写 EC 代码路径）。
 - **输入已落盘**：临界保护阈值（skin≥43/VR≥52/die≥90 连续 3 次 1 s；die 缺失降级 EC skin+VR 并报告）；DMI 白名单 `CFSV1*` fail-closed；`docs/abi.md` 与 udev 规则已冻结。
-- **证据**：`ec/evidence/m1/{env.txt,build.log,modinfo.txt,selftest.txt,static-checks.txt,udev-verify.txt,offline-check.log,sha256sum.txt,git-check.txt,ec88-aml-check.txt,decision-checks.txt,m1-3-check.txt,m1-4-check.txt,m1-6-check.txt,real-load-precheck.txt,real-load-insmod.txt,real-load-attrs.txt,real-load-temp-compare.txt,real-load-rmmod.txt,real-load-git-check.txt,real-load-offline-check.txt,real-load-commit-check.txt,real-load-sha256sum.txt,m1-7-fix-diff.txt,m1-7-fix-offline-check.txt,m1-7-fix-sha256sum.txt,m1-7-fix-modinfo.txt,m1-7-fix-git-check.txt,real-retry-precheck.txt,real-retry-insmod.txt,real-retry-attrs.txt,real-retry-temp-compare.txt,real-retry-zero-write-audit.txt,real-retry-rmmod.txt,real-retry-git-check.txt,real-retry-offline-check.txt,real-retry-commit-check.txt,real-retry-sha256sum.txt}`。
+- **证据**：`ec/evidence/m1/{env.txt,build.log,modinfo.txt,selftest.txt,static-checks.txt,udev-verify.txt,offline-check.log,sha256sum.txt,git-check.txt,ec88-aml-check.txt,decision-checks.txt,m1-3-check.txt,m1-4-check.txt,m1-6-check.txt,real-load-precheck.txt,real-load-insmod.txt,real-load-attrs.txt,real-load-temp-compare.txt,real-load-rmmod.txt,real-load-git-check.txt,real-load-offline-check.txt,real-load-commit-check.txt,real-load-sha256sum.txt,m1-7-fix-diff.txt,m1-7-fix-offline-check.txt,m1-7-fix-sha256sum.txt,m1-7-fix-modinfo.txt,m1-7-fix-git-check.txt,real-retry-precheck.txt,real-retry-insmod.txt,real-retry-attrs.txt,real-retry-temp-compare.txt,real-retry-zero-write-audit.txt,real-retry-rmmod.txt,real-retry-git-check.txt,real-retry-offline-check.txt,real-retry-commit-check.txt,real-retry-sha256sum.txt,external-sv-off-note.txt}`。
+- **M1 后记：外部会话 `sv off` 事件（2026-12-22T19:39:37，非 M1 命令）**：
+  - 事实（只读复核）：2026-12-22T19:39:37 另一个独立 opencode 会话（`PWD=/root/sv1`）执行了 `sudo /usr/bin/sv off`（`auth.log`：`PWD=/root/sv1 ; USER=root ; COMMAND=/usr/bin/sv off`），systemd 于同一秒停止 `sv-sentinel.timer`、`sv.service`、`sv-epp.path`、`sv-epp.timer`、`sv-soak.timer`、`sv-hw.service`。该事件发生在 M1-8 `rmmod panasonic_ec`（19:39:04）之后、M1 完成提交 `a9f9fd0`（19:40:58）之前；**非 M1 执行者/本模块命令**（非 M1）。
+  - 上文“未启停/修改旧 `sv` 服务”等表述仅指 **M1 执行者与 M1 模块自身动作**，不涵盖该外部会话操作。
+  - 当前只读状态（本轮复核）：旧栈 `sv.service`/`sv-hw.service`/`sv-sentinel.service`/`sv-sentinel.timer` 均 `inactive`；无 `sv/sv-hw` 进程；`/run/sv` 不存在；旧 unit 文件 mtime 仍为 2026-12-13 12:43:19，`multi-user.target.wants`/`timers.target.wants`/`paths.target.wants` 符号链接未改，`sv.service`/`sv-hw.service` 仍 `enabled`；`/var/lib/sv/mode=sv`。旧栈未被本轮（含本 M1 后记）重启或禁用。旧栈 `sv off` 自身已将 fan/PL 控制交还固件（cool），属旧栈既有行为。
+  - 对 M2 的影响：M2 真机写入前必须重新确认旧栈当前状态（inactive/enabled/mode），并在 M2 契约中明确停用/恢复/回滚步骤；**M1 零 EC 写入结论仅覆盖 M1 模块行为**，不对外部会话或旧栈自身操作背书。
+  - 证据：`ec/evidence/m1/external-sv-off-note.txt`（含 `auth.log`/`syslog` 原始摘录、`systemctl` 状态、`ps`、`/var/lib/sv/mode`、unit 文件 mtime 与时间线锚点）。
 
 ### M2 — 受控写入模块（未执行）
 - 实现归属状态机、曲线切换（cool/quiet）、`_FSL` 覆盖（1–100%）、`[3,20]` W 自定义 PL 写入与钳位、全部顺序规则与重派生重发；保留旧栈可回滚。
@@ -181,5 +187,6 @@ exit=0
 - `/root/sv-next/ec/evidence/m1/real-retry-offline-check.txt`
 - `/root/sv-next/ec/evidence/m1/real-retry-commit-check.txt`
 - `/root/sv-next/ec/evidence/m1/real-retry-sha256sum.txt`
+- `/root/sv-next/ec/evidence/m1/external-sv-off-note.txt`
 
 （证据目录被 `.gitignore` 的 `ec/evidence/` 忽略，不进入 commit。）
