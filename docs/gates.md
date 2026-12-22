@@ -1,8 +1,8 @@
 # sv-next 里程碑门禁与 M0 记录
 
 > M0 状态：**已完成首轮 + M0-2 + M0-3 收尾的文档、语料、脚本与证据**（零 EC 写入；未加载模块、未触碰服务、未改旧仓库；未实现 M1+ 代码）。
-> M1 当前状态：**M1 决定已落盘；离线内核实现/真机加载待后续轮/授权**（M1-1 本轮仅文档/语料/离线只读 DSDT 字节核对；未写内核代码、未加载模块、未调用 ACPI 方法/EC；**M1 未完成，真机验收未执行/未通过**）。
-> 本文件中的“命令/输出摘要”均来自实际执行；原始输出保存在 `/root/sv-next/ec/evidence/m0/`（M0 历史）与 `/root/sv-next/ec/evidence/m1/`（M1-1，均 git 忽略）。
+> M1 当前状态：**M1 离线部分已完成，待用户授权真机加载与验收**（M1-1 决定落盘；M1-2 离线构建、静态检查、host 自检、udev verify 已完成；未加载模块、未调用 ACPI/EC、未做真机温度对照/零写审计；**M1 未完成，真机验收未执行/未通过**）。
+> 本文件中的“命令/输出摘要”均来自实际执行；原始输出保存在 `/root/sv-next/ec/evidence/m0/`（M0 历史）与 `/root/sv-next/ec/evidence/m1/`（M1-1/M1-2，均 git 忽略）。
 > M1–M5 的内核实现与真机验收**全部未执行**，不得据此声称通过。
 
 ## 0. 基线与范围
@@ -74,12 +74,21 @@ exit=0
 
 ## 3. M1–M5 门禁骨架（全部未执行）
 
-### M1 — 只读内核模块（未执行）
-- 模块在目标内核（当前部署机 Debian 13 内核）编译并加载，仅只读路径：读温度/AML 状态，经 hwmon/vendor 属性暴露；`rmmod` 干净。
-- 写路径不存在，或构建期/模块参数双重锁定且文档写明；缺 DMI 白名单支持时拒绝绑定。
-- 冻结 `docs/abi.md` 与 udev 规则。
-- 验收：真机加载/卸载日志、温度与现有只读工具对照、`docs/gates.md` 记录；零 EC 写入（审计/代码审阅确认）。
-- 输入已落盘：临界保护阈值（skin≥43/VR≥52/die≥90 连续 3 次 1 s；die 缺失降级 EC skin+VR 并报告）；DMI 白名单 `CFSV1*` fail-closed；ABI 细节（`pwm1_enable`/`pwm1`/vendor 属性名）待 M1 冻结。**M1 离线内核实现/真机加载待后续轮/授权**。
+### M1 — 只读内核模块（离线部分已完成，待用户授权真机加载与验收）
+
+- **状态**：离线部分已完成；真机加载/验收未执行、未通过，等待用户/lead 单独授权。本轮未加载/卸载模块、未调用任何 ACPI/EC 方法、未读取 `/proc/acpi/call` 内容、未触碰旧服务。
+- **离线产物**：`docs/abi.md`（M1 只读接口冻结 + M2+ 预留说明）；`systemd/70-panasonic-ec.rules`；`kernel/panasonic-ec/{Makefile,panasonic-ec.c,panasonic-ec-core.h,.gitignore,README.md}`；`tests/m1/{test_panasonic_ec_core.c,check_static.py}`；`scripts/m1-offline-check.sh`。
+- **实际检查命令/结果（M1-2）**：
+  - `bash scripts/m1-offline-check.sh` → exit 0，末尾 `M1 OFFLINE CHECK: OK`。
+  - 模块构建：`make -C /lib/modules/7.0.0-48-generic/build M=/root/sv-next/kernel/panasonic-ec modules` → exit 0，产物 `kernel/panasonic-ec/panasonic-ec.ko`（仅内核构建环境提示 compiler/pahole 版本与构建内核时不同，无编译错误）。
+  - `modinfo -F name` = `panasonic_ec`；`modinfo -F license` = `GPL`；`modinfo -F vermagic` = `7.0.0-48-generic SMP preempt mod_unload modversions`（包含 `7.0.0-48-generic`）。
+  - host 自检：`gcc -std=c11 -Wall -Wextra -Werror -I kernel/panasonic-ec tests/m1/test_panasonic_ec_core.c -o /tmp/... && ...` → `panasonic-ec core selftest: OK`（exit 0）。
+  - 静态检查：`python3 tests/m1/check_static.py` → `STATIC CHECKS: OK`（exit 0；C 行数 303 + header 38 = 341 ≤ 1500；无写属性/写路径/module_param；仅只读 ACPI integer 调用；ABI/udev/Makefile 检查通过）。
+  - udev：`udevadm verify systemd/70-panasonic-ec.rules` → exit 0（1 file Success 1 / Fail 0）。
+  - 环境（只读）：kernel `7.0.0-48-generic`，headers `/lib/modules/7.0.0-48-generic/build -> /usr/src/linux-headers-7.0.0-48-generic` 存在；`CONFIG_ACPI=y`/`CONFIG_DMI=y`/`CONFIG_HWMON=y`；`CONFIG_KUNIT` unset；`CONFIG_MODULE_SIG_FORCE` unset；`gcc 15.2.0`、`make 4.4.1`、`modinfo` kmod 34.2、`udevadm 259`、`python3 3.14.4`；`sv` 用户存在、组 `sv` 当前不存在（M4 建组；M1 验收可按 root 读）。
+- **未执行（待授权/后续）**：模块加载/卸载、`/sys` 实际枚举、ACPI/EC 读取、hwmon/vendor 只读属性实测、与现有只读工具温度对照、真机零 EC 写入审计、`rmmod` 干净性；M1 验收未通过。M1 写路径不存在（未创建任何写 EC 代码路径）。
+- **输入已落盘**：临界保护阈值（skin≥43/VR≥52/die≥90 连续 3 次 1 s；die 缺失降级 EC skin+VR 并报告）；DMI 白名单 `CFSV1*` fail-closed；`docs/abi.md` 与 udev 规则已冻结。
+- **证据**：`ec/evidence/m1/{env.txt,build.log,modinfo.txt,selftest.txt,static-checks.txt,udev-verify.txt,offline-check.log,sha256sum.txt,git-check.txt,ec88-aml-check.txt,decision-checks.txt}`。
 
 ### M2 — 受控写入模块（未执行）
 - 实现归属状态机、曲线切换（cool/quiet）、`_FSL` 覆盖（1–100%）、`[3,20]` W 自定义 PL 写入与钳位、全部顺序规则与重派生重发；保留旧栈可回滚。
@@ -116,5 +125,14 @@ exit=0
 - `/root/sv-next/ec/evidence/m0/allowed-paths-check.txt`
 - `/root/sv-next/ec/evidence/m1/ec88-aml-check.txt`
 - `/root/sv-next/ec/evidence/m1/decision-checks.txt`
+- `/root/sv-next/ec/evidence/m1/env.txt`
+- `/root/sv-next/ec/evidence/m1/build.log`
+- `/root/sv-next/ec/evidence/m1/modinfo.txt`
+- `/root/sv-next/ec/evidence/m1/selftest.txt`
+- `/root/sv-next/ec/evidence/m1/static-checks.txt`
+- `/root/sv-next/ec/evidence/m1/udev-verify.txt`
+- `/root/sv-next/ec/evidence/m1/offline-check.log`
+- `/root/sv-next/ec/evidence/m1/sha256sum.txt`
+- `/root/sv-next/ec/evidence/m1/git-check.txt`
 
 （证据目录被 `.gitignore` 的 `ec/evidence/` 忽略，不进入 commit。）
