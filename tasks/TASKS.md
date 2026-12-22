@@ -1,17 +1,19 @@
 # sv-next 任务账本 — M2（受控写入模块）
 
 > 持久化时间：2026-12-22（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
-> 当前状态：**M2-0 旧栈清理/卸载完成；M2-1/M2-2/M2-3 完成并经独立 verifier 快速复核 PASS（接受 `86cf40f` + `d3dd9ac` + `40a85b0`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（证据 `ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口已提交（`35c737c`），README/`docs/authorization.md §5` 状态一致性补齐随 M2-4C 提交；M2 完整门禁未全关（旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 归 M3/未执行，列未验证风险），不标 M2 全量完成，待独立 verifier 最终复核**
+> 当前状态：**M2-0 旧栈清理/卸载完成；M2-1/M2-2/M2-3 完成并经独立 verifier 快速复核 PASS（接受 `86cf40f` + `d3dd9ac` + `40a85b0`）；M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（证据 `ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口已提交（`35c737c`），README/`docs/authorization.md §5` 状态一致性补齐随 M2-4C 提交（`4bcd49e`）；M2-5 纯文档/临时清理同步；M2 完整门禁仍未全关（旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 归 M3 未执行；其余 M2 硬件验证项未验证），不标 M2 全量通过/完成；M3–M5 未执行**
 > 基线 commit：`de625bf67be18205e63ba5dd1443e26b7da9085c`（M2-1 基线）；M2-1 最终：`86cf40fb2165b4ca1f8df1a5760a2132e1b068db`；M2-4A 测试基线：`40a85b08881800e8daf7b99672e9491238bf143c`
-> M2-4A 摘要：模块 sha256=`12702a9ce2c4292646b9c9fdfc434aa02a1bf1784470b47c662e6bd6943173da`；锁定默认无写属性只读正常、解锁 takeover/曲线/pwm/_FSL/PL 10/5/20W（EPLT=0x0A、override 保留、RAPL 9.962/4.963/14.670W，20W 偏低但在容差内）/非法值零写/auto+handback（RAPL 9.964W）/rmmod 交还（RAPL 9.962W）均通过；errors 全程 0/0、dmesg 无错、最高温度 skin 21150/VR 26750/die 39000 m°C；未触发 fail-safe；旧栈恢复演练未执行；无 M3/suspend-resume；详见 `docs/gates.md` M2-4 与 `real-write-summary.txt`。
+> M2-4A 摘要：模块 sha256=`12702a9ce2c4292646b9c9fdfc434aa02a1bf1784470b47c662e6bd6943173da`；锁定默认无写属性只读正常、解锁 takeover/曲线/pwm/_FSL/PL 10/5/20W（EPLT=0x0A、override 保留、RAPL 9.962/4.963/14.670W，20W 偏低但在容差内）/非法值零写/auto+handback（RAPL 9.964W）/rmmod 交还（RAPL 9.962W）均通过；errors 全程 0/0、dmesg 无错、最高温度 skin 21150/VR 26750/die 39000 m°C；未触发 fail-safe；旧栈恢复演练未执行；无 M3/suspend-resume；详见 `docs/gates.md` M2-4A–C 与 `real-write-summary.txt`。
 > M1 已完成且不返工；M1 结论仅覆盖 M1 模块只读行为。
 
 ## 本轮（M2 离线实现）契约
 
+> 历史说明：本节为 M2 离线轮次历史契约（当时状态；后续真机结果见 `docs/gates.md` M2-4A–C）。M2-5 仅做纯文档/状态同步与临时残留清理，不改变本历史契约内容。
+
 ### 1. 范围、授权与红线
 
 - **本轮授权**：仅 M2 **纯离线**实现、构建、静态/host 自检、文档/证据收口与提交；不加载模块、不写 EC、不执行 ACPI/AML 方法、不调用 `acpi_call`/读写 `/proc/acpi/call`、不写 sysfs、不安装/恢复/启停旧 sv、不改系统配置/包/账号/`/root/sv1/**`、`design.md`、`.opencode/**`、不装依赖、不 push。`tasks/**` 仅 lead 维护。
-- **真机写 EC 授权状态**：**已预先授权（唯一来源：`docs/authorization.md`）**。M2-1 离线实现/离线门禁与 M2-2/M2-3 规则/文档小修已获独立 verifier PASS（`86cf40f`+`d3dd9ac`+`40a85b0`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（证据 `real-write-*.txt`）；不再逐项/逐轮请示。M2 完整门禁未全关（旧栈恢复演练未执行、suspend/resume 归 M3/未执行）；当前无模块加载、无 EC 写入残留。真机阶段技术安全边界不放宽（单一写者、白名单/钳位、失败交还固件、禁止 PL 0x00/0xFF/裸端口/任意 AML/`acpi_call`/改系统配置/旧仓库；异常立即交还固件并停止上报）。
+- **真机写 EC 授权状态**：**已预先授权（唯一来源：`docs/authorization.md`）**。M2-1 离线实现/离线门禁与 M2-2/M2-3 规则/文档小修已获独立 verifier PASS（`86cf40f`+`d3dd9ac`+`40a85b0`）；M2-4A 真机写 EC 步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（证据 `real-write-*.txt`）；不再逐项/逐轮请示。M2 完整门禁仍未全关（旧栈恢复演练未执行、suspend/resume 归 M3 未执行、其余 M2 硬件验证项未验证）；当前无模块加载、无 EC 写入残留。真机阶段技术安全边界不放宽（单一写者、白名单/钳位、失败交还固件、禁止 PL 0x00/0xFF/裸端口/任意 AML/`acpi_call`/改系统配置/旧仓库；异常立即交还固件并停止上报）。
 - **旧栈前置（当前事实）**：旧 `sv` 包 `2.1.3-1` 已 purge，旧二进制/units/timers/wants/udev/配置/`/var/lib/sv`/`/run/sv-*`/旧账号均已清理；当前无旧 `sv`/`sv-hw` 进程、无旧单元/包/账号，`panasonic_ec` 未加载/无 sysfs。旧栈快照/备份位于 `/root/sv-next/ec/evidence/m2/old-sv-backup/`（`BACKUP-README.txt`、`manifest.sha256`、`old-sv-files.tar`、`root/`、`accounts/`、`dpkg_status.txt`），旧栈恢复属长期授权覆盖的旧栈改动/回滚，须按 `docs/authorization.md`、`BACKUP-README.txt` 及单一写者/独立 verifier 安全门禁执行（恢复文件/账号 + `systemctl daemon-reload` + `udevadm control --reload-rules` + `sudo sv autostart on && sudo sv on`；**不得在本离线轮执行**）。历史 M2-0 备份证据 `old-sv-backup/BACKUP-README.txt` 的 “explicit/fresh user authorization” 措辞是当时历史快照，不修改该证据，已由 `docs/authorization.md` 长期授权及上述安全门禁取代。
 - **单一写者**：M2 真机写入前必须再次确认旧栈不存在/已卸载且无任何旧写者（无旧包/进程/unit/账号/udev 残留），新 `panasonic_ec` 模块是唯一 EC 写者；不得重启/修改旧栈，除非按 `docs/authorization.md` 长期授权、`old-sv-backup/BACKUP-README.txt` 与单一写者/独立 verifier 安全门禁执行回滚；若选择恢复旧栈做回滚，必须先核对并停用其他写者。
 - **M3 边界**：不实现临界温度独立保护/心跳看门狗/suspend-resume 回调（按 design 留 M3）；M2 的写路径保留基本归属状态机与安全回退，不引入 workqueue/timer/后台轮询。
@@ -74,13 +76,17 @@
   - 不改 `design.md`、`.opencode/**`、`/root/sv1/**`、`tasks/TASKS.md`、`tests/behavior/**`、`docs/contract.md §1–8`。
 - 提交与检查：一个可回溯 commit（不改历史/不 amend）；`git diff --check` exit 0；`git status --porcelain` 空；`git diff --name-only <baseline>..HEAD` 仅允许路径；旧仓库未变；提交后更新证据 `m2-offline-git-check.txt`（证据忽略不提交）。返回 commit、改动摘要、所有检查命令/结果、证据路径、未验证/风险。
 
-## 后续阶段（M2 真机写 EC：**已预先授权（见 `docs/authorization.md`）**；M2-4A 步骤 0–6 已于 2026-12-22 执行并全部通过；M2-4B/M2-4C 文档收口完成）
+## 后续阶段（M2 真机写 EC：**已预先授权（见 `docs/authorization.md`）**；M2-4A 步骤 0–6 已于 2026-12-22 执行并全部通过；M2-4A/B/4C 独立 verifier 最终复核 PASS（`4bcd49e`）；M2-4B/M2-4C/M2-5 文档收口完成）
 
-> 授权唯一来源与范围见 `/root/sv-next/docs/authorization.md`。M2-3 verifier 已 PASS；M2-4A 真机写 EC 步骤 0–6 已执行并通过（证据 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口已提交（`35c737c`），M2-4C 补齐 README/`docs/authorization.md §5` 状态一致性；旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 等归 M3/未执行；M2 完整门禁未全关，保留未验证风险，不标 M2 全量完成。
+> 授权唯一来源与范围见 `/root/sv-next/docs/authorization.md`。M2-3 verifier 已 PASS；M2-4A 真机写 EC 步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2-4A 真机写 EC 步骤 0–6 已执行并通过（证据 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口已提交（`35c737c`），M2-4C 补齐 README/`docs/authorization.md §5` 状态一致性（`4bcd49e`）；旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 等归 M3 未执行；M2 完整门禁仍未全关，保留未验证风险，不标 M2 全量通过/完成；M3–M5 未执行。
 
-### 5. 真机测试逐项方案（执行前契约；M2-4A 已于 2026-12-22 按长期授权执行并全部通过，结果见 `docs/gates.md` M2-4 与 `ec/evidence/m2/real-write-*.txt`；证据路径 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）
+### 5. 真机测试逐项方案（执行前契约；M2-4A 已于 2026-12-22 按长期授权执行并全部通过，结果见 `docs/gates.md` M2-4A–C 与 `ec/evidence/m2/real-write-*.txt`；证据路径 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）
 
-> 历史说明：以下为执行前逐项方案/停止条件；执行结果已记录于 `docs/gates.md` M2-4。旧栈恢复演练未执行（按契约默认不恢复），suspend/resume 等归 M3/未执行。M2 完整门禁未全关，列未验证风险。
+> 历史说明：以下为执行前逐项方案/停止条件；执行结果已记录于 `docs/gates.md` M2-4A–C。旧栈恢复演练未执行（按契约默认不恢复），suspend/resume 等归 M3/未执行。M2 完整门禁未全关，列未验证风险。
+>
+> **勘误（M2-5）：下方历史计划中 5W 参考值“5.96W”系旧 6W 设定值的笔误；旧 5W 实测约 4.96/4.97W（见 `docs/contract.md §4.2`、旧 `sv-spec.md §3`）。M2-4A 5W 实际 RAPL=`4.96277W`（参考 4.96/4.97W，PASS）；历史步骤主体按原样保留。**
+>
+> **后续 M3+ 契约要求（M2-5 记录）：含 RAPL 验收的 M3+ 契约必须在测试前预先写明数值容差/窗口，不得事后解释；M2-4A 20W 实测偏低及约定容差仅作观察项保留，不因此改写已通过的实测值。**
 
 **共同前置/停止条件**：
 - 旧栈状态核验：`dpkg-query -W sv` 无包、无 `/usr/bin/sv*`、无旧 unit/symlink/udev/账号/进程；旧栈备份仍存在且 manifest 校验通过；若测试需要恢复旧栈，按 `docs/authorization.md` 与 `old-sv-backup/BACKUP-README.txt` 及单一写者/独立 verifier 安全门禁执行（本测试阶段默认不恢复；历史 README 中 explicit/fresh user authorization 措辞为 M2-0 历史快照，已由 `docs/authorization.md` 取代，不改历史证据）；`panasonic_ec` 未加载；DMI `CFSV1-2`；内核 `7.0.0-48-generic`；待测模块 sha256 与离线证据一致；所有旧写者不存在。
