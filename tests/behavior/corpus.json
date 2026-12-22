@@ -1,0 +1,3587 @@
+{
+  "schema_version": 1,
+  "source_commit": "4b517f6f6940b42837d98bcc883149b852dac50e",
+  "old_repo": "/root/sv1/sv",
+  "legacy_traces_dir": "/root/sv1/sv/crates/sv-sim/traces",
+  "decision_values": [
+    "retain",
+    "adapt",
+    "discard",
+    "pending"
+  ],
+  "cases": [
+    {
+      "id": "trace-auto-battery",
+      "kind": "trace",
+      "trace": "auto-battery.json",
+      "decision": "adapt",
+      "behavior": "AC/battery 切换：自动档在电池上折为 power-saver，PL 立刻降到 10/10 W；储备心跳/曲线/风扇门控保持。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/auto-battery.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [
+          "quiet",
+          "quiet",
+          "quiet"
+        ],
+        "clear_curves": [],
+        "fan_source": "ec",
+        "fan_calls": [],
+        "pl_writes": [
+          17,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10
+        ],
+        "heartbeat_writes": 60,
+        "journal_contains": [
+          "effective tier: power-saver (base balanced -- on battery; the OS lever is forced to the power-saver personality)",
+          "temp=36C pl=17/17W (with curve write)",
+          "temp=29C pl=10/10W (tier changed)",
+          "temp=29C bootstrap@45s: forcing desired=quiet",
+          "temp=56C pl=10/10W (heartbeat)"
+        ]
+      }
+    },
+    {
+      "id": "trace-auto-load",
+      "kind": "trace",
+      "trace": "auto-load.json",
+      "decision": "adapt",
+      "behavior": "自动档在 8 核忙 10 s 后升 performance（PL 17/20），负载消失 60 s 后降回 balanced（17/17）；风扇门控 idle/load 随功率切换。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/auto-load.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [
+          "quiet",
+          "quiet",
+          "quiet"
+        ],
+        "clear_curves": [],
+        "fan_source": "ec",
+        "fan_calls": [],
+        "pl_writes": [
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17
+        ],
+        "heartbeat_writes": 120,
+        "journal_contains": [
+          "auto: performance (load 17.0W; load)",
+          "temp=63C pl=17/20W (tier changed)",
+          "auto: balanced (load 0.0W; idle)",
+          "temp=29C pl=17/17W (tier changed)",
+          "fan gate: load -> idle (power=0.0W skin=31.9C die=29C)"
+        ]
+      }
+    },
+    {
+      "id": "trace-auto-manual",
+      "kind": "trace",
+      "trace": "auto-manual.json",
+      "decision": "retain",
+      "behavior": "手动 intent 覆盖自动档：切到 manual balanced 后保持 17/17 W，不再跟随负载升档。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/auto-manual.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [
+          "quiet",
+          "quiet",
+          "quiet"
+        ],
+        "clear_curves": [],
+        "fan_source": "ec",
+        "fan_calls": [],
+        "pl_writes": [
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17
+        ],
+        "heartbeat_writes": 60,
+        "journal_contains": [
+          "auto: performance (load 17.0W; load)",
+          "intent: balanced",
+          "effective tier: balanced",
+          "temp=64C pl=17/17W (tier changed)"
+        ]
+      }
+    },
+    {
+      "id": "trace-auto-telemetry-none",
+      "kind": "trace",
+      "trace": "auto-telemetry-none.json",
+      "decision": "adapt",
+      "behavior": "skin 读数低于 die 包络导致信任丢失时，曲线从 quiet 钉到 cool（fail-safe），PL 保持 17/17 W。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/auto-telemetry-none.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [
+          "quiet",
+          "quiet",
+          "quiet",
+          "cool"
+        ],
+        "clear_curves": [],
+        "fan_source": "ec",
+        "fan_calls": [],
+        "pl_writes": [
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17
+        ],
+        "heartbeat_writes": 60,
+        "journal_contains": [
+          "skin trust lost (skin below the die envelope): driving the fan from the die envelope",
+          "skin-first: skin=Some(59)C die=65C trusted=false: quiet -> cool",
+          "temp=65C reconcile: cur=quiet -> desired=cool"
+        ]
+      }
+    },
+    {
+      "id": "trace-battery-clamp",
+      "kind": "trace",
+      "trace": "battery-clamp.json",
+      "decision": "adapt",
+      "behavior": "电池 + manual performance 仍强制 power-saver 且 PL 10/10 W；连续风扇门控在 idle 释放 _FSL、load 重新获取并在 180 s bootstrap 时因连续风扇被推迟。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/battery-clamp.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [
+          "quiet",
+          "quiet",
+          "quiet",
+          "quiet"
+        ],
+        "clear_curves": [],
+        "fan_source": "continuous",
+        "fan_calls": [
+          0,
+          30,
+          25,
+          20,
+          15,
+          10,
+          5,
+          0,
+          5,
+          10,
+          13,
+          15,
+          18,
+          20,
+          23,
+          25,
+          27,
+          29,
+          31,
+          33,
+          35,
+          36,
+          38,
+          40,
+          41,
+          42,
+          44,
+          45,
+          46,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76
+        ],
+        "pl_writes": [
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10
+        ],
+        "heartbeat_writes": 180,
+        "journal_contains": [
+          "effective tier: power-saver (base performance -- on battery; the OS lever is forced to the power-saver personality)",
+          "temp=36C pl=10/10W (with curve write)",
+          "_FSL acquired: sv now owns the fan (duty 0% -> 30%)",
+          "_FSL released: the EC curve owns the fan again (duty -> 0%)",
+          "temp=57C bootstrap@180s deferred: the continuous fan owns the fan (duty 29%)"
+        ]
+      }
+    },
+    {
+      "id": "trace-claim-mismatch",
+      "kind": "trace",
+      "trace": "claim-mismatch.json",
+      "decision": "adapt",
+      "behavior": "外部写者移动 (CEFM,EPLE) 时重新钉 CEFM=0 并 reconcile；随后 skin=42 触发 red line 切 cool 并周期重断言。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/claim-mismatch.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [
+          "quiet",
+          "quiet",
+          "quiet",
+          "quiet",
+          "cool",
+          "cool"
+        ],
+        "clear_curves": [],
+        "fan_source": "ec",
+        "fan_calls": [],
+        "pl_writes": [],
+        "heartbeat_writes": 180,
+        "journal_contains": [
+          "fan gate: idle -> load (power=15.0W skin=31.0C die=58C)",
+          "firmware policy moved (CEFM=\"0x1\" EPLE=\"0x0\"); re-pinning and reconciling",
+          "durable curve pinned: CEFM=0 (ok=true)",
+          "skin-first: skin=Some(42)C die=62C trusted=true: quiet -> cool",
+          "temp=62C periodic re-assert: forcing desired=cool"
+        ]
+      }
+    },
+    {
+      "id": "trace-corrupt-policy",
+      "kind": "trace",
+      "trace": "corrupt-policy.json",
+      "decision": "adapt",
+      "behavior": "损坏的 intent/mode/manual-fan 标记全部 fail-safe：intent→balanced、mode→system、风扇释放/PL 交还、非法 marker 告警并保持不驱动。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/corrupt-policy.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [],
+        "clear_curves": [
+          "cool"
+        ],
+        "fan_source": "ec",
+        "fan_calls": [],
+        "pl_writes": [],
+        "heartbeat_writes": 60,
+        "journal_contains": [
+          "warn: intent file invalid: unknown intent \"turbo\"",
+          "warn: mode file invalid: \"s v\"; driving system mode (fail-safe)",
+          "effective tier: balanced",
+          "mode=system: fan released, PL ok; EPP handback requested (sv-epp applies)",
+          "warn: manual-fan marker invalid (empty); the governor keeps the fan"
+        ]
+      }
+    },
+    {
+      "id": "trace-external-release",
+      "kind": "trace",
+      "trace": "external-release.json",
+      "decision": "adapt",
+      "behavior": "外部写者把风扇 claim 改回 auto:quiet 后，治理器发现 claim 不匹配并重取 _FSL/fan，随后回到连续风扇跟踪。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/external-release.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [
+          "quiet",
+          "quiet",
+          "quiet",
+          "quiet"
+        ],
+        "clear_curves": [],
+        "fan_source": "continuous",
+        "fan_calls": [
+          0,
+          30,
+          25,
+          20,
+          23,
+          27,
+          31,
+          34,
+          37,
+          40,
+          43,
+          46,
+          49,
+          51,
+          54,
+          56,
+          58,
+          61,
+          63,
+          65,
+          66,
+          68,
+          70,
+          72,
+          73,
+          75,
+          76,
+          78,
+          79,
+          80,
+          81,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          5,
+          10,
+          15,
+          20,
+          25,
+          30,
+          35,
+          40,
+          45,
+          50,
+          55,
+          60,
+          65,
+          70,
+          75,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          98,
+          99,
+          100
+        ],
+        "pl_writes": [],
+        "heartbeat_writes": 120,
+        "journal_contains": [
+          "_FSL acquired: sv now owns the fan (duty 0% -> 30%)",
+          "claim no longer matches our duty (auto:quiet); re-acquiring the fan",
+          "_FSL acquired: sv now owns the fan (duty 0% -> 5%)",
+          "temp=60C bootstrap@180s: forcing desired=quiet"
+        ]
+      }
+    },
+    {
+      "id": "trace-firmware-eple",
+      "kind": "trace",
+      "trace": "firmware-eple.json",
+      "decision": "adapt",
+      "behavior": "启动时观察到固件策略 (CEFM,EPLE) 与记忆不同（0x0/0x0）时重新钉 CEFM=0 并重断言期望曲线；fan_source=released。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/firmware-eple.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [
+          "quiet",
+          "quiet",
+          "quiet",
+          "quiet"
+        ],
+        "clear_curves": [],
+        "fan_source": "released",
+        "fan_calls": [
+          0
+        ],
+        "pl_writes": [],
+        "heartbeat_writes": 80,
+        "journal_contains": [
+          "firmware policy moved (CEFM=\"0x0\" EPLE=\"0x0\"); re-pinning and reconciling",
+          "durable curve pinned: CEFM=0 (ok=true)",
+          "temp=32C periodic re-assert: forcing desired=quiet",
+          "temp=29C bootstrap@180s: forcing desired=quiet"
+        ]
+      }
+    },
+    {
+      "id": "trace-load-step",
+      "kind": "trace",
+      "trace": "load-step.json",
+      "decision": "adapt",
+      "behavior": "负载阶跃触发 idle->load 30% kick 与 _FSL 获取；连续风扇 PI 升到 100%，180 s bootstrap 在热/忙时推迟；降温后 bootstrap 释放连续风扇回 cool/idle。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/load-step.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [
+          "quiet",
+          "quiet",
+          "quiet",
+          "quiet"
+        ],
+        "clear_curves": [],
+        "fan_source": "released",
+        "fan_calls": [
+          0,
+          30,
+          25,
+          20,
+          23,
+          27,
+          31,
+          34,
+          37,
+          40,
+          43,
+          46,
+          49,
+          51,
+          54,
+          56,
+          58,
+          61,
+          63,
+          65,
+          66,
+          68,
+          70,
+          72,
+          73,
+          75,
+          76,
+          78,
+          79,
+          80,
+          81,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          98,
+          99,
+          100,
+          0
+        ],
+        "pl_writes": [],
+        "heartbeat_writes": 300,
+        "journal_contains": [
+          "fan gate: idle -> load (power=15.0W skin=30.2C die=58C)",
+          "idle->load kick: duty 0% -> 30% (skin=Some(30.16673))",
+          "temp=59C bootstrap@180s deferred: the continuous fan owns the fan (duty 72%)",
+          "temp=35C bootstrap@180s: released the continuous fan (cool/idle)",
+          "fan gate: -> idle (bootstrap@180s released the continuous fan; 35C)"
+        ]
+      }
+    },
+    {
+      "id": "trace-sensor-loss",
+      "kind": "trace",
+      "trace": "sensor-loss.json",
+      "decision": "adapt",
+      "behavior": "所有温度传感器丢失时 fail-safe：曲线 cool、释放风扇与 PL；传感器回来后在 resume 时重断言期望 quiet。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/sensor-loss.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [
+          "quiet",
+          "quiet",
+          "quiet",
+          "quiet",
+          "quiet",
+          "quiet"
+        ],
+        "clear_curves": [
+          "cool"
+        ],
+        "fan_source": "released",
+        "fan_calls": [
+          0,
+          0
+        ],
+        "pl_writes": [],
+        "heartbeat_writes": 144,
+        "journal_contains": [
+          "no temperature sensor; fail-safe cool + release",
+          "sensor lost: fail-safe cool + release",
+          "temperature sensor back",
+          "temp=29C resume: forcing desired=quiet"
+        ]
+      }
+    },
+    {
+      "id": "trace-system-handback",
+      "kind": "trace",
+      "trace": "system-handback.json",
+      "decision": "adapt",
+      "behavior": "mode=system 交还固件：释放风扇、保持 PL 安全、请求 EPP handback；切回 sv 后恢复闭环并重断言曲线并补 45/180 s bootstrap。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/system-handback.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [
+          "quiet",
+          "quiet",
+          "quiet",
+          "quiet",
+          "quiet"
+        ],
+        "clear_curves": [
+          "cool"
+        ],
+        "fan_source": "ec",
+        "fan_calls": [],
+        "pl_writes": [],
+        "heartbeat_writes": 120,
+        "journal_contains": [
+          "mode: system",
+          "mode=system: fan released, PL ok; EPP handback requested (sv-epp applies)",
+          "mode: sv",
+          "mode=sv: resuming the closed loop",
+          "temp=29C bootstrap@180s: forcing desired=quiet"
+        ]
+      }
+    },
+    {
+      "id": "trace-vendor-refusal",
+      "kind": "trace",
+      "trace": "vendor-refusal.json",
+      "decision": "pending",
+      "behavior": "vendor 0xFF perf 的 staging（duty≥90% ×5、VR≤48、busy≥50%）与拒绝进入 0xFF 时的有界重试/90 s 超时/300 s 冷却。旧行为保留为语料；是否在新架构暴露 vendor 0xFF 路径待人类决定。",
+      "source": "/root/sv1/sv/crates/sv-sim/traces/vendor-refusal.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "expected": {
+        "applies": [
+          "quiet",
+          "quiet"
+        ],
+        "clear_curves": [
+          "cool",
+          null,
+          null,
+          "cool",
+          null,
+          null,
+          "cool",
+          null,
+          null
+        ],
+        "fan_source": "continuous",
+        "fan_calls": [
+          0,
+          100,
+          100,
+          100,
+          95,
+          90,
+          85,
+          80,
+          75,
+          70,
+          65,
+          60,
+          55,
+          50,
+          45,
+          40,
+          35,
+          33,
+          36,
+          38,
+          40,
+          43,
+          45,
+          47,
+          49,
+          51,
+          53,
+          55,
+          56,
+          58,
+          59,
+          61,
+          62,
+          64,
+          65,
+          66,
+          67,
+          68,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          100,
+          100,
+          100,
+          95,
+          90,
+          85,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          100,
+          100,
+          100
+        ],
+        "pl_writes": [
+          17,
+          17,
+          17
+        ],
+        "heartbeat_writes": 180,
+        "journal_contains": [
+          "vendor perf: staging (eco -> 17/20 until the fan is in position: duty >= 90 % x5 and VR <= 48)",
+          "warn: vendor perf: entering the 0xFF policy was refused; staying staged (retrying in 60 s)",
+          "vendor perf: staging timed out (duty 100%, VR 45C); staying at the tier envelope",
+          "temp=53C bootstrap@45s deferred: the continuous fan owns the fan (duty 100%)"
+        ]
+      }
+    },
+    {
+      "id": "unit-model-power-limits-envelope",
+      "kind": "unit",
+      "module": "model",
+      "decision": "adapt",
+      "behavior": "PowerLimits 只接受闭区间 [3,20] 的整数对；越界 new() 按字段拒绝，clamped() 用于控制器内部夹到边界。",
+      "source": "crates/sv-core/src/model.rs tests power_limits_reject_out_of_envelope, power_limits_accept_the_envelope_edges, power_limits_clamped_stays_inside_and_new_still_refuses, power_limit_error_message_matches_the_executor_wording @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "new": [
+          [
+            3,
+            3
+          ],
+          [
+            20,
+            20
+          ],
+          [
+            3,
+            20
+          ],
+          [
+            20,
+            3
+          ],
+          [
+            2,
+            6
+          ],
+          [
+            6,
+            21
+          ],
+          [
+            0,
+            6
+          ],
+          [
+            6,
+            255
+          ]
+        ],
+        "clamped": [
+          0,
+          7,
+          255
+        ]
+      },
+      "expected": {
+        "accepted": [
+          [
+            3,
+            3
+          ],
+          [
+            20,
+            20
+          ],
+          [
+            3,
+            20
+          ],
+          [
+            20,
+            3
+          ]
+        ],
+        "rejected": [
+          {
+            "pl1": 2,
+            "pl2": 6,
+            "error": {
+              "which": "pl1",
+              "watts": 2
+            }
+          },
+          {
+            "pl1": 6,
+            "pl2": 21,
+            "error": {
+              "which": "pl2",
+              "watts": 21
+            }
+          },
+          {
+            "pl1": 0,
+            "pl2": 6,
+            "which": "pl1"
+          },
+          {
+            "pl1": 6,
+            "pl2": 255,
+            "which": "pl2"
+          }
+        ],
+        "min_watts": 3,
+        "max_watts": 20,
+        "clamped": {
+          "0": {
+            "pl1": 3,
+            "pl2": 3
+          },
+          "7": {
+            "pl1": 7,
+            "pl2": 7
+          },
+          "255": {
+            "pl1": 20,
+            "pl2": 20
+          }
+        },
+        "error_text": "pl1=2 W is outside the safe envelope [3, 20] W"
+      }
+    },
+    {
+      "id": "unit-model-curve-bytes",
+      "kind": "unit",
+      "module": "model",
+      "decision": "retain",
+      "behavior": "曲线档映射：quiet=0x05，cool=0x00；Spp 三档名与序列化一致。",
+      "source": "crates/sv-core/src/model.rs test curve_bytes_match_the_ec (and Curve/Spp display tests) @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "curve_bytes": [
+          [
+            "quiet",
+            5
+          ],
+          [
+            "cool",
+            0
+          ]
+        ],
+        "spp": [
+          "performance",
+          "balanced",
+          "power-saver"
+        ]
+      },
+      "expected": {
+        "quiet_byte": 5,
+        "cool_byte": 0,
+        "spp_names": [
+          "performance",
+          "balanced",
+          "power-saver"
+        ]
+      }
+    },
+    {
+      "id": "unit-governor-skin-red-line",
+      "kind": "unit",
+      "module": "governor",
+      "decision": "adapt",
+      "behavior": "skin 安全规则：die>=92 或 skin 缺失 → cool；skin>=gate(42) 立即 cool；hyst=3 时 release=39，区间 [39,42) 保持上一曲线；无 gate 时不因皮肤变 cool。",
+      "source": "crates/sv-core/src/governor.rs tests the_skin_red_line_pins_cool_at_or_above_the_gate, the_skin_gate_hysteresis_holds_the_previous_curve, the_skin_rule_orders_safety_and_fails_safe, the_skin_hard_line_fires_at_raw_43 @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": [
+        {
+          "die": 92,
+          "skin": 30,
+          "gate": 42,
+          "hyst": 3,
+          "prev": "quiet"
+        },
+        {
+          "die": 40,
+          "skin": null,
+          "gate": 42,
+          "hyst": 3,
+          "prev": "quiet"
+        },
+        {
+          "die": 40,
+          "skin": 43,
+          "gate": 42,
+          "hyst": 3,
+          "prev": "quiet"
+        },
+        {
+          "die": 40,
+          "skin": 42,
+          "gate": 42,
+          "hyst": 3,
+          "prev": "quiet"
+        },
+        {
+          "die": 40,
+          "skin": 41,
+          "gate": 42,
+          "hyst": 3,
+          "prev": "cool"
+        },
+        {
+          "die": 40,
+          "skin": 41,
+          "gate": 42,
+          "hyst": 3,
+          "prev": "quiet"
+        },
+        {
+          "die": 40,
+          "skin": 39,
+          "gate": 42,
+          "hyst": 3,
+          "prev": "cool"
+        },
+        {
+          "die": 40,
+          "skin": 41,
+          "gate": 42,
+          "hyst": 0,
+          "prev": "cool"
+        },
+        {
+          "die": 40,
+          "skin": 46,
+          "gate": null,
+          "hyst": 3,
+          "prev": "quiet"
+        },
+        {
+          "die": 40,
+          "skin": null,
+          "gate": null,
+          "hyst": 3,
+          "prev": "quiet"
+        }
+      ],
+      "expected": [
+        "cool",
+        "cool",
+        "cool",
+        "cool",
+        "cool",
+        "quiet",
+        "quiet",
+        "quiet",
+        "quiet",
+        "cool"
+      ]
+    },
+    {
+      "id": "unit-governor-skin-backstop",
+      "kind": "unit",
+      "module": "governor",
+      "decision": "adapt",
+      "behavior": "PL skin backstop 只在 skin>=43 时每步下压 3 W，不直接掉到地板；≤42 或缺读数放行。",
+      "source": "crates/sv-core/src/governor.rs test the_pl_skin_backstop_only_steps_at_the_line @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": [
+        {
+          "after_vr": 12,
+          "skin": 41
+        },
+        {
+          "after_vr": 12,
+          "skin": 42
+        },
+        {
+          "after_vr": 12,
+          "skin": 43
+        },
+        {
+          "after_vr": 5,
+          "skin": 43
+        },
+        {
+          "after_vr": 3,
+          "skin": 43
+        },
+        {
+          "after_vr": 12,
+          "skin": null
+        }
+      ],
+      "expected": [
+        12,
+        12,
+        9,
+        3,
+        3,
+        12
+      ]
+    },
+    {
+      "id": "unit-governor-pl-envelope-step",
+      "kind": "unit",
+      "module": "governor",
+      "decision": "adapt",
+      "behavior": "VR/die 包络步进：VR≥52 或 die≥92 → -3 W；VR≥50 或 die≥88 → -1 W；room（VR≤47 且 die≤85）且 up_allowed → +1 W；未知保持；下限/上限夹紧；下压后滞回把 room 线降到 45。",
+      "source": "crates/sv-core/src/governor.rs tests the_pl_envelope_loop_watches_vr_and_die, the_pl_envelope_follows_the_tier @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": [
+        {
+          "ceiling": 20,
+          "current": 20,
+          "vr": 52,
+          "die": 70,
+          "floor": 3,
+          "up": true,
+          "hyst": false
+        },
+        {
+          "ceiling": 20,
+          "current": 20,
+          "vr": 50,
+          "die": 70,
+          "floor": 3,
+          "up": true,
+          "hyst": false
+        },
+        {
+          "ceiling": 20,
+          "current": 17,
+          "vr": 48,
+          "die": 70,
+          "floor": 3,
+          "up": true,
+          "hyst": false
+        },
+        {
+          "ceiling": 20,
+          "current": 20,
+          "vr": 45,
+          "die": 92,
+          "floor": 3,
+          "up": true,
+          "hyst": false
+        },
+        {
+          "ceiling": 20,
+          "current": 20,
+          "vr": 45,
+          "die": 88,
+          "floor": 3,
+          "up": true,
+          "hyst": false
+        },
+        {
+          "ceiling": 20,
+          "current": 10,
+          "vr": 45,
+          "die": 70,
+          "floor": 3,
+          "up": true,
+          "hyst": false
+        },
+        {
+          "ceiling": 20,
+          "current": 10,
+          "vr": 45,
+          "die": 70,
+          "floor": 3,
+          "up": false,
+          "hyst": false
+        },
+        {
+          "ceiling": 20,
+          "current": 10,
+          "vr": 46,
+          "die": 70,
+          "floor": 3,
+          "up": true,
+          "hyst": true
+        },
+        {
+          "ceiling": 20,
+          "current": 10,
+          "vr": 44,
+          "die": 70,
+          "floor": 3,
+          "up": true,
+          "hyst": true
+        },
+        {
+          "ceiling": 20,
+          "current": 10,
+          "vr": null,
+          "die": null,
+          "floor": 3,
+          "up": true,
+          "hyst": false
+        },
+        {
+          "ceiling": 3,
+          "current": 10,
+          "vr": 52,
+          "die": 70,
+          "floor": 10,
+          "up": true,
+          "hyst": false
+        },
+        {
+          "ceiling": 20,
+          "current": 10,
+          "vr": 47,
+          "die": 70,
+          "floor": 3,
+          "up": true,
+          "hyst": false
+        },
+        {
+          "ceiling": 20,
+          "current": 10,
+          "vr": 45,
+          "die": 85,
+          "floor": 3,
+          "up": true,
+          "hyst": false
+        }
+      ],
+      "expected": [
+        17,
+        19,
+        17,
+        17,
+        19,
+        11,
+        10,
+        10,
+        11,
+        10,
+        3,
+        11,
+        11
+      ]
+    },
+    {
+      "id": "unit-governor-battery-and-tier",
+      "kind": "unit",
+      "module": "governor",
+      "decision": "adapt",
+      "behavior": "档位包络 10/17/20 W；电池把 envelope 夹到 ≤10 W 对称；applied_pl_limits(20,AC)=17/20；unknown AC 在控制路径按电池处理。",
+      "source": "crates/sv-core/src/governor.rs tests the_pl_envelope_follows_the_tier, the_battery_envelope_caps_at_ten_watts, the_loop_ceiling_and_applied_limits_respect_the_battery_cap, the_effective_tier_folds_control_mode_and_battery; policy_state.rs test an_unknown_power_source_reads_as_battery_not_as_ac @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "tier_envelope_w": {
+          "power-saver": 10,
+          "balanced": 17,
+          "performance": 20
+        },
+        "battery_envelope": [
+          {
+            "limits": [
+              20,
+              20
+            ],
+            "on_battery": true
+          },
+          {
+            "limits": [
+              20,
+              20
+            ],
+            "on_battery": false
+          },
+          {
+            "limits": [
+              8,
+              8
+            ],
+            "on_battery": true
+          }
+        ],
+        "applied_pl_limits": [
+          {
+            "w": 20,
+            "on_battery": false
+          },
+          {
+            "w": 20,
+            "on_battery": true
+          },
+          {
+            "w": 17,
+            "on_battery": false
+          }
+        ],
+        "effective_tier": [
+          {
+            "tier": "performance",
+            "on_battery": false,
+            "control": "sv"
+          },
+          {
+            "tier": "performance",
+            "on_battery": true,
+            "control": "sv"
+          },
+          {
+            "tier": "performance",
+            "on_battery": false,
+            "control": "system"
+          },
+          {
+            "tier": "performance",
+            "on_battery": true,
+            "control": "system"
+          }
+        ],
+        "battery_failsafe": [
+          [
+            "Some(true)",
+            true
+          ],
+          [
+            "Some(false)",
+            false
+          ],
+          [
+            "None",
+            true
+          ]
+        ]
+      },
+      "expected": {
+        "tier_envelope_w": {
+          "power-saver": 10,
+          "balanced": 17,
+          "performance": 20
+        },
+        "battery_envelope": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            20
+          ],
+          [
+            8,
+            8
+          ]
+        ],
+        "applied_pl_limits": [
+          [
+            17,
+            20
+          ],
+          [
+            10,
+            10
+          ],
+          [
+            17,
+            17
+          ]
+        ],
+        "pl_loop_ceiling": {
+          "20_battery": 10,
+          "20_ac": 20
+        },
+        "effective_tier": [
+          "performance",
+          "power-saver",
+          "balanced",
+          "balanced"
+        ],
+        "battery_failsafe": {
+          "Some(true)": true,
+          "Some(false)": false,
+          "None": true
+        }
+      }
+    },
+    {
+      "id": "unit-governor-params-heartbeat",
+      "kind": "unit",
+      "module": "governor",
+      "decision": "adapt",
+      "behavior": "治理器默认参数与校验：low=40、interval=5、gap_reset=30、reassert_cool=300、reassert_quiet=1800、bootstrap=[45,180]、pl_reassert=60、skin_gate=42/hyst=3、die_reflex=92；危险方向（cool 且不冷/未知）用 300 s，否则 1800 s。",
+      "source": "crates/sv-core/src/governor.rs tests defaults_are_valid, rejects_a_skin_hysteresis_outside_the_gate, rejects_write_storm_shapes, rejects_gap_reset_below_interval, rejects_unsorted_bootstrap, empty_bootstrap_is_allowed, the_heartbeat_boundary_is_validated, due_bootstrap_fires_each_point_once_in_order, reassert_period_tightens_toward_the_danger_direction @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "defaults": {},
+        "reassert_period": [
+          {
+            "desired": "cool",
+            "t": 40
+          },
+          {
+            "desired": "cool",
+            "t": 39
+          },
+          {
+            "desired": "cool",
+            "t": null
+          },
+          {
+            "desired": "quiet",
+            "t": 99
+          }
+        ],
+        "invalid_lows": [
+          0,
+          -1,
+          61,
+          999
+        ],
+        "valid_lows": [
+          1,
+          40,
+          60
+        ],
+        "write_storm": {
+          "gap_reset": 0,
+          "reassert_cool": 0,
+          "reassert_quiet": 0,
+          "interval": 0
+        },
+        "bootstrap_bad": [
+          [
+            180,
+            45
+          ],
+          [
+            45,
+            45
+          ]
+        ],
+        "bootstrap_due": [
+          {
+            "now": 10,
+            "done": []
+          },
+          {
+            "now": 45,
+            "done": []
+          },
+          {
+            "now": 100,
+            "done": [
+              45
+            ]
+          },
+          {
+            "now": 180,
+            "done": [
+              45
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "defaults": {
+          "low": 40,
+          "interval": 5,
+          "gap_reset": 30,
+          "reassert_cool": 300,
+          "reassert_quiet": 1800,
+          "bootstrap_at": [
+            45,
+            180
+          ],
+          "pl_reassert": 60,
+          "pl_step_interval": 20,
+          "skin_gate_c": 42,
+          "skin_gate_hyst_c": 3,
+          "die_reflex_c": 92
+        },
+        "reassert_period": [
+          300,
+          1800,
+          300,
+          1800
+        ],
+        "invalid_lows": [
+          0,
+          -1,
+          61,
+          999
+        ],
+        "valid_lows": [
+          1,
+          40,
+          60
+        ],
+        "write_storm_errors": 4,
+        "gap_reset_below_interval_error": ">= interval",
+        "bootstrap_bad_rejected": [
+          true,
+          true
+        ],
+        "empty_bootstrap_valid": true,
+        "bootstrap_due": [
+          null,
+          45,
+          null,
+          180
+        ]
+      }
+    },
+    {
+      "id": "unit-pl-staging-gate",
+      "kind": "unit",
+      "module": "pl",
+      "decision": "pending",
+      "behavior": "staging 进 0xFF 前需要 fan in position：连续 5 拍 duty>=90% 且 VR<=48；89% 或 VR=50 永不计数。",
+      "source": "crates/sv-core/src/pl.rs test the_staging_gate_waits_for_the_fan @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "calls": [
+          {
+            "duty": 85,
+            "vr": 46
+          },
+          {
+            "duty": 89,
+            "vr": 46
+          },
+          {
+            "duty": 89,
+            "vr": 46
+          },
+          {
+            "duty": 89,
+            "vr": 46
+          },
+          {
+            "duty": 89,
+            "vr": 46
+          },
+          {
+            "duty": 89,
+            "vr": 46
+          },
+          {
+            "duty": 89,
+            "vr": 46
+          },
+          {
+            "duty": 95,
+            "vr": 50
+          },
+          {
+            "duty": 95,
+            "vr": 50
+          },
+          {
+            "duty": 95,
+            "vr": 50
+          },
+          {
+            "duty": 95,
+            "vr": 50
+          },
+          {
+            "duty": 95,
+            "vr": 50
+          },
+          {
+            "duty": 95,
+            "vr": 50
+          },
+          {
+            "duty": 95,
+            "vr": 46
+          },
+          {
+            "duty": 95,
+            "vr": 46
+          },
+          {
+            "duty": 95,
+            "vr": 46
+          },
+          {
+            "duty": 95,
+            "vr": 46
+          },
+          {
+            "duty": 95,
+            "vr": 46
+          }
+        ]
+      },
+      "expected": {
+        "ready_after_call": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          true
+        ],
+        "ready_count": 1
+      }
+    },
+    {
+      "id": "unit-pl-vendor-fallback",
+      "kind": "unit",
+      "module": "pl",
+      "decision": "pending",
+      "behavior": "vendor 0xFF 路径：VR≥55 trip → clear cool + mode Staging；10 s 确认窗后用实测功率确认；若未切下功率则重取 fan 100%；clear 被拒时保持 VendorPerf 并每 60 s 才重试（非每 tick）。",
+      "source": "crates/sv-core/src/pl.rs tests the_vendor_fallback_is_a_real_eco_cut_confirmed_by_power, a_failed_vendor_fan_retake_is_reported, a_refused_vendor_cut_retries_on_the_bound_not_every_tick @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "trip": {
+          "vr": 55,
+          "die": 70,
+          "skin": 30,
+          "power_w": 27.9,
+          "now": 120
+        },
+        "confirm_early": {
+          "vr": 48,
+          "die": 70,
+          "skin": 30,
+          "power_w": 27.9,
+          "now": 125
+        },
+        "confirm_late": {
+          "vr": 48,
+          "die": 70,
+          "skin": 30,
+          "power_w": 9.8,
+          "now": 131
+        },
+        "failed_cut": [
+          {
+            "vr": 56,
+            "die": 70,
+            "skin": 30,
+            "power_w": 27.0,
+            "now": 200
+          },
+          {
+            "vr": 48,
+            "die": 70,
+            "skin": 30,
+            "power_w": 27.0,
+            "now": 215
+          }
+        ],
+        "refused_clear_ticks_s": [
+          100,
+          105,
+          110,
+          115,
+          120,
+          125,
+          130,
+          135,
+          140,
+          145,
+          150,
+          155
+        ],
+        "retry_at": 160
+      },
+      "expected": {
+        "trip": {
+          "returned": true,
+          "clear_calls": [
+            "clear cool"
+          ],
+          "mode": "Staging",
+          "eco_confirm_pending": true
+        },
+        "confirm_early_pending": true,
+        "confirm_late_pending": false,
+        "vendor_mode_envelope_limits": null,
+        "failed_cut_fan100_taken": true,
+        "failed_cut_warned": true,
+        "refused_clear": {
+          "attempts_after_12_ticks": 1,
+          "mode_after_12_ticks": "VendorPerf",
+          "attempts_at_160": 2,
+          "warns": 2,
+          "fatals": 0
+        }
+      }
+    },
+    {
+      "id": "unit-fan-gate",
+      "kind": "unit",
+      "module": "fan",
+      "decision": "adapt",
+      "behavior": "idle/load 门控（shipped 7/10 W、idle 30 s、load 5 s、kick 30%、boot grace 60 s 内两 dwell 均 5 s）：首拍冷且低功耗→Idle，否则 Load；功率未知保持不释放；hot skin>idle+2 强制 Load。",
+      "source": "crates/sv-core/src/fan.rs tests the_gate_needs_a_dwell_on_both_edges_and_kicks_once, the_first_valid_tick_is_idle_when_cool_and_idle, the_first_valid_tick_is_load_when_warm_busy_or_blind, the_boot_grace_shortens_both_dwells_to_five_seconds, a_hot_skin_forces_load_without_the_power_dwell, an_unknown_power_reading_never_releases_the_fan @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "first_gate": [
+          {
+            "power": 6.9,
+            "skin": 33,
+            "die": 42
+          },
+          {
+            "power": 7.0,
+            "skin": 33,
+            "die": 42
+          },
+          {
+            "power": 3.0,
+            "skin": 30,
+            "die": 42
+          },
+          {
+            "power": 8.0,
+            "skin": 34,
+            "die": 42
+          },
+          {
+            "power": 3.0,
+            "skin": 38,
+            "die": 42
+          },
+          {
+            "power": 3.0,
+            "skin": 30,
+            "die": 90
+          },
+          {
+            "power": 3.0,
+            "skin": null,
+            "die": 42
+          }
+        ],
+        "boot_load_shaped": [
+          {
+            "power": 8.0,
+            "skin": 34,
+            "die": 42
+          },
+          {
+            "power": 10.0,
+            "skin": 34,
+            "die": 42
+          },
+          {
+            "power": 8.0,
+            "skin": 37,
+            "die": 42
+          }
+        ],
+        "dwell_steady": {
+          "first_load_at": 0,
+          "idle_at_100": 3.0,
+          "check_129": "load",
+          "check_130": "idle"
+        },
+        "dwell_grace": {
+          "first_load_at": 0,
+          "idle_at_10": 3.0,
+          "check_15": "idle",
+          "load_at_20": 12.0,
+          "check_25": "load_with_kick_30"
+        },
+        "unknown_power": {
+          "first_at_1000": null,
+          "skin": 30,
+          "die": 42,
+          "check_at_5000": "idle",
+          "from_load_none": "load"
+        }
+      },
+      "expected": {
+        "first_gate": [
+          "Idle",
+          "Load",
+          "Idle",
+          "Load",
+          "Load",
+          "Load",
+          "Load"
+        ],
+        "boot_load_shaped": [
+          false,
+          true,
+          true
+        ],
+        "dwell_steady": {
+          "at_129": "Load",
+          "at_130": "Idle"
+        },
+        "dwell_grace": {
+          "at_15": "Idle",
+          "at_25": "Load",
+          "kick": 30
+        },
+        "unknown_power": {
+          "stays": "Idle",
+          "from_load_stays": "Load"
+        },
+        "shipped_gate_constants": {
+          "idle_power_w": 7.0,
+          "load_power_w": 10.0,
+          "idle_dwell_s": 30,
+          "load_dwell_s": 5,
+          "kick_pct": 30,
+          "boot_grace_s": 60,
+          "boot_grace_idle_dwell_s": 5
+        }
+      }
+    },
+    {
+      "id": "unit-policy-state-auto",
+      "kind": "unit",
+      "module": "policy_state",
+      "decision": "adapt",
+      "behavior": "自动档：1..7 核忙（>50% 计为 busy core）保持 balanced；8/8 持续 10 s 升 performance；任一核空闲 60 s 且 min_down 60 s 降回；battery/system/sensor_loss/manual/missing busy/missing cores 都不升级（hold）。",
+      "source": "crates/sv-core/src/policy_state.rs tests one_to_seven_busy_cores_stay_balanced_and_eight_enters, eight_to_seven_cores_exits_after_sixty_seconds, auto_min_dwell_blocks_a_fast_bounce, a_missing_average_busy_holds_even_with_cores, battery_system_sensor_loss_and_manual_still_win_over_cores, an_unknown_power_source_reads_as_battery_not_as_ac @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "seven_cores": {
+          "cores": 7,
+          "ncpu": 8,
+          "times": [
+            0,
+            5,
+            20,
+            40,
+            60
+          ]
+        },
+        "eight_cores": {
+          "ncpu": 8,
+          "times": [
+            0,
+            5,
+            10
+          ]
+        },
+        "exit": {
+          "perf_at": [
+            0,
+            10
+          ],
+          "free_from": 15,
+          "free_cores": 7,
+          "checks": [
+            15,
+            74,
+            75
+          ]
+        },
+        "min_dwell": {
+          "enter_at": 0,
+          "all_busy_30": 30,
+          "free_from": 61,
+          "checks": [
+            61,
+            121
+          ]
+        },
+        "holds": [
+          {
+            "kind": "mode_system",
+            "cores": 8,
+            "ncpu": 8
+          },
+          {
+            "kind": "battery",
+            "cores": 8,
+            "ncpu": 8
+          },
+          {
+            "kind": "sensor_lost",
+            "cores": 8,
+            "ncpu": 8
+          },
+          {
+            "kind": "manual_power_saver",
+            "cores": 8,
+            "ncpu": 8
+          },
+          {
+            "kind": "missing_busy",
+            "cores": 8,
+            "ncpu": 8,
+            "busy": null
+          },
+          {
+            "kind": "missing_cores",
+            "busy": 50,
+            "busy_cores": null,
+            "ncpu": null
+          }
+        ],
+        "unknown_ac": {
+          "intent": "manual performance",
+          "effective_none": "power-saver",
+          "effective_some_false": "performance",
+          "effective_some_true": "power-saver"
+        },
+        "thresholds_s": {
+          "entry": 10,
+          "exit": 60,
+          "min_up": 5,
+          "min_down": 60
+        }
+      },
+      "expected": {
+        "seven_cores": "balanced",
+        "eight_cores": {
+          "at_0": "balanced",
+          "at_5": "balanced",
+          "at_10": {
+            "tier": "performance",
+            "changed": true,
+            "reason": "load",
+            "busy_cores": 8,
+            "ncpu": 8
+          }
+        },
+        "exit": {
+          "at_15": "performance",
+          "at_74": "performance",
+          "at_75": {
+            "tier": "balanced",
+            "changed": true,
+            "reason": "idle"
+          }
+        },
+        "min_dwell": {
+          "at_61": "performance",
+          "at_121": "balanced"
+        },
+        "holds": [
+          {
+            "reason": "hold (mode=system)",
+            "tier": "balanced"
+          },
+          {
+            "reason": "battery",
+            "tier": "balanced"
+          },
+          {
+            "reason": "hold (sensor lost)",
+            "tier": "balanced"
+          },
+          {
+            "reason": "manual",
+            "tier": "power-saver"
+          },
+          {
+            "reason": "hold (no busy)",
+            "tier": "balanced"
+          },
+          {
+            "reason": "hold (no cores)",
+            "tier": "balanced"
+          }
+        ],
+        "unknown_ac": {
+          "effective_none": "power-saver",
+          "effective_some_false": "performance",
+          "effective_some_true": "power-saver"
+        },
+        "thresholds_s": {
+          "entry": 10,
+          "exit": 60,
+          "min_up": 5,
+          "min_down": 60
+        }
+      }
+    },
+    {
+      "id": "unit-policy-classifiers",
+      "kind": "unit",
+      "module": "policy",
+      "decision": "adapt",
+      "behavior": "策略文件三态分类：missing=安全默认、invalid=可见错误/安全回退，valid=file；覆盖 mode/tier/turbo/manual marker/auto-tier/fan-gate。",
+      "source": "crates/sv-core/src/policy.rs tests control_reads_cover_missing_empty_garbage_valid_and_unreadable, tier_reads_follow_the_same_three_states, turbo_reads_cover_missing_valid_and_invalid, the_manual_marker_has_six_cases, auto_tier_needs_both_boot_keys_and_a_sane_clock, fan_gate_reads_cover_valid_stale_foreign_boot_and_invalid @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "control": {
+          "missing": {
+            "source": "Missing"
+          },
+          "empty": "  \n",
+          "garbage": "s v",
+          "valid": "sv\n"
+        },
+        "tier": {
+          "missing": "missing",
+          "empty": "",
+          "garbage": "turbo",
+          "manual": "performance",
+          "auto": "auto"
+        },
+        "turbo": {
+          "missing": "missing",
+          "on": "on\n",
+          "garbage": [
+            "of",
+            "  \n"
+          ],
+          "io_other": "is a directory"
+        },
+        "manual_fan": {
+          "missing": null,
+          "empty": "  \n",
+          "bad": "boottime=soon\n",
+          "other_boot": "boottime=50\nboot_id=old\n",
+          "future": "boottime=200\nboot_id=now\n",
+          "no_boot_id": "boottime=50\n",
+          "valid": "speed=50\nboottime=50\nboot_id=now\n",
+          "current_boot": "now",
+          "now": 100
+        },
+        "auto_tier": {
+          "good": "tier=performance\nboot_id=boot-a\nboottime=950\nload=20.0\nbusy=50\ncores=8/8\n",
+          "now": 1000,
+          "bad": {
+            "no_boot_id": "tier=performance\nboottime=950\n",
+            "future": "tier=performance\nboot_id=boot-a\nboottime=5000\n",
+            "other_boot": "tier=performance\nboot_id=boot-b\nboottime=950\n",
+            "stale": "tier=performance\nboot_id=boot-a\nboottime=100\n"
+          }
+        },
+        "fan_gate": {
+          "valid": "gate=idle\ntarget_c=34\nduty=0\nboottime=100\nboot_id=boot-a\n",
+          "old_without_target": "gate=load\nboottime=100\nboot_id=boot-a\n",
+          "now": 105,
+          "max_age": 180,
+          "boot": "boot-a",
+          "bad": {
+            "unknown_gate": "gate=nonsense\nboottime=100\nboot_id=boot-a\n",
+            "missing_gate": "target_c=34\nboottime=100\nboot_id=boot-a\n",
+            "no_boottime": "gate=idle\nboot_id=boot-a\n",
+            "bad_boottime": "gate=idle\nboottime=x\nboot_id=boot-a\n",
+            "no_boot_id": "gate=idle\nboottime=100\n"
+          }
+        }
+      },
+      "expected": {
+        "control": {
+          "missing": {
+            "source": "Missing",
+            "effective": "system",
+            "name": "system"
+          },
+          "empty": {
+            "source": "Invalid",
+            "value": null
+          },
+          "garbage": {
+            "source": "Invalid",
+            "value": null
+          },
+          "valid": {
+            "source": "File",
+            "name": "sv"
+          }
+        },
+        "tier": {
+          "missing": {
+            "source": "Missing",
+            "effective": "auto"
+          },
+          "empty": "Invalid",
+          "garbage": "Invalid",
+          "manual": {
+            "source": "File",
+            "effective": "manual:performance"
+          },
+          "auto": {
+            "source": "File",
+            "effective": "auto"
+          }
+        },
+        "turbo": {
+          "missing": {
+            "source": "Missing",
+            "value": "auto"
+          },
+          "on": {
+            "source": "File",
+            "value": "on"
+          },
+          "garbage": "Invalid -> Off",
+          "io_other": "Invalid -> Off",
+          "error_contains": "turbo file invalid"
+        },
+        "manual_fan": {
+          "missing": "Inactive",
+          "empty": "Invalid",
+          "bad": "Invalid",
+          "other_boot": "Inactive",
+          "future": "Inactive",
+          "no_boot_id": "Invalid(no boot_id)",
+          "valid": "Active(50)"
+        },
+        "auto_tier": {
+          "good": {
+            "tier": "performance",
+            "source": "File",
+            "busy": 50,
+            "cores": "8/8",
+            "age": 50
+          },
+          "bad": {
+            "no_boot_id": "Invalid(error contains boot_id)",
+            "future": "Invalid(error contains future)",
+            "other_boot": "Invalid(error contains different boot)",
+            "stale": "Invalid(error contains stale)"
+          }
+        },
+        "fan_gate": {
+          "valid": {
+            "source": "File",
+            "gate": "idle",
+            "target_c": 34,
+            "duty": 0
+          },
+          "old_without_target": {
+            "gate": "load",
+            "target_c": null
+          },
+          "bad_values": [
+            "Invalid",
+            "Invalid",
+            "Invalid",
+            "Invalid",
+            "Invalid"
+          ],
+          "stale_future_other_boot": {
+            "source": "Missing",
+            "gate": null
+          }
+        }
+      }
+    },
+    {
+      "id": "unit-policy-lever",
+      "kind": "unit",
+      "module": "policy",
+      "decision": "adapt",
+      "behavior": "EPP/turbo 杠杆矩阵（旧行为记录）：sv+手动 tier 在 AC/电池按矩阵，auto 忽略手动 turbo 档，未知 AC 走 battery 安全侧，system 模式 manual turbo 仍生效，turbo guard 只能拒绝不能放行。",
+      "source": "crates/sv-core/src/policy.rs tests the_os_lever_never_runs_performance_on_battery, the_turbo_policy_follows_the_mode_power_and_tier, the_auto_tier_ignores_the_manual_turbo_request, an_invalid_mode_file_keeps_turbo_off, an_unknown_ac_state_never_yields_the_performance_lever, the_guarded_lever_only_denies, system_mode_still_uses_the_manual_turbo_on_the_auto_tier @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "epp_for": [
+          {
+            "control": "sv",
+            "tier": "performance",
+            "on_ac": true,
+            "turbo": "auto"
+          },
+          {
+            "control": "sv",
+            "tier": "performance",
+            "on_ac": false,
+            "turbo": "auto"
+          },
+          {
+            "control": "sv",
+            "tier": "power-saver",
+            "on_ac": true,
+            "turbo": "auto"
+          },
+          {
+            "control": "sv",
+            "tier": "balanced",
+            "on_ac": true,
+            "turbo": "auto"
+          },
+          {
+            "control": "system",
+            "tier": "performance",
+            "on_ac": true,
+            "turbo": "auto"
+          },
+          {
+            "control": "system",
+            "tier": "performance",
+            "on_ac": false,
+            "turbo": "auto"
+          }
+        ],
+        "auto_tier": [
+          {
+            "tier": "balanced",
+            "on_ac": true,
+            "turbo": "on"
+          },
+          {
+            "tier": "balanced",
+            "on_ac": true,
+            "turbo": "off"
+          },
+          {
+            "tier": "performance",
+            "on_ac": true,
+            "turbo": "auto"
+          },
+          {
+            "tier": "power-saver",
+            "on_ac": true,
+            "turbo": "auto"
+          }
+        ],
+        "system_auto_manual_turbo": [
+          {
+            "turbo": "off",
+            "on_ac": true
+          },
+          {
+            "turbo": "on",
+            "on_ac": true
+          },
+          {
+            "turbo": "auto",
+            "on_ac": true
+          }
+        ],
+        "invalid_mode_ac": "invalid vs file vs missing",
+        "unknown_ac_none": true,
+        "guard": [
+          "Allow",
+          "Deny",
+          "Stale",
+          "Missing"
+        ]
+      },
+      "expected": {
+        "epp_for": [
+          [
+            0,
+            "performance"
+          ],
+          [
+            1,
+            "power"
+          ],
+          [
+            1,
+            "power"
+          ],
+          [
+            0,
+            "balance_performance"
+          ],
+          [
+            0,
+            "balance_performance"
+          ],
+          [
+            1,
+            "balance_performance"
+          ]
+        ],
+        "auto_tier": [
+          [
+            0,
+            "balance_performance"
+          ],
+          [
+            0,
+            "balance_performance"
+          ],
+          [
+            0,
+            "performance"
+          ],
+          [
+            1,
+            "power"
+          ]
+        ],
+        "system_auto_manual_turbo": [
+          [
+            1,
+            "balance_performance"
+          ],
+          [
+            0,
+            "balance_performance"
+          ],
+          [
+            0,
+            "balance_performance"
+          ]
+        ],
+        "invalid_mode_ac": {
+          "invalid": [
+            1,
+            "balance_performance"
+          ],
+          "file": [
+            0,
+            "balance_performance"
+          ],
+          "missing": [
+            0,
+            "balance_performance"
+          ]
+        },
+        "unknown_ac_none": [
+          1,
+          "power"
+        ],
+        "guard_no_turbo_guarded": {
+          "Allow": 0,
+          "Deny": 1,
+          "Stale": 1,
+          "Missing": 1
+        }
+      }
+    },
+    {
+      "id": "unit-turbo-guard",
+      "kind": "unit",
+      "module": "turbo_guard",
+      "decision": "adapt",
+      "behavior": "turbo 热保护：允许线 die 78 / skin 40 / VR 48；拒绝线 die 85 / skin 43 / VR 52（含 max(skin1,skin2)）；热拒绝后需连续 30 s 低于允许线才恢复；非热拒绝（battery/AC unknown/mode invalid/sensor missing）立即拒绝并立即清除；无 EC 写者时只看 die。",
+      "source": "crates/sv-core/src/turbo_guard.rs tests a_safe_machine_is_allowed_immediately, every_hard_line_denies_and_a_single_sensor_can_deny, non_thermal_denies_are_immediate_and_clear_immediately, thermal_recovery_needs_thirty_seconds_below_the_allow_lines, a_rise_during_recovery_restarts_the_window, a_manual_tier_on_battery_keeps_the_thermal_guard, without_an_ec_writer_turbo_follows_the_die_only_line @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "safe": {
+          "now": 100,
+          "skin": 42,
+          "vr": 51,
+          "die": 84
+        },
+        "hard_lines": [
+          {
+            "now": 1,
+            "skin": 43,
+            "vr": 40,
+            "die": 50
+          },
+          {
+            "now": 1,
+            "skin": 40,
+            "vr": 52,
+            "die": 50
+          },
+          {
+            "now": 1,
+            "skin": 40,
+            "vr": 40,
+            "die": 85
+          },
+          {
+            "now": 1,
+            "skin": 30,
+            "skin2": 43,
+            "vr": 40,
+            "die": 50
+          }
+        ],
+        "thermal_recovery": [
+          {
+            "now": 100,
+            "skin": 44,
+            "vr": 40,
+            "die": 50
+          },
+          {
+            "now": 110,
+            "skin": 41,
+            "vr": 40,
+            "die": 50
+          },
+          {
+            "now": 111,
+            "skin": 40,
+            "vr": 48,
+            "die": 78
+          },
+          {
+            "now": 140,
+            "skin": 40,
+            "vr": 48,
+            "die": 78
+          },
+          {
+            "now": 141,
+            "skin": 40,
+            "vr": 48,
+            "die": 78
+          }
+        ],
+        "non_thermal_denies": [
+          "battery",
+          "ac_unknown",
+          "mode_invalid",
+          "executor_unreachable",
+          "sensor_missing"
+        ],
+        "cleared_next_tick": {
+          "now": 101,
+          "skin": 30,
+          "vr": 40,
+          "die": 50
+        },
+        "manual_battery": [
+          {
+            "skin": 30,
+            "vr": 40,
+            "die": 60,
+            "on_battery": true,
+            "sv_manual_tier": true
+          },
+          {
+            "skin": 45,
+            "vr": 40,
+            "die": 60,
+            "on_battery": true,
+            "sv_manual_tier": true
+          },
+          {
+            "skin": null,
+            "vr": 40,
+            "die": 60,
+            "on_battery": true,
+            "sv_manual_tier": true
+          }
+        ],
+        "dark_die_only": [
+          {
+            "now": 100,
+            "die": 60
+          },
+          {
+            "now": 101,
+            "die": 85
+          },
+          {
+            "now": 110,
+            "die": 80
+          },
+          {
+            "now": 120,
+            "die": 78
+          },
+          {
+            "now": 149,
+            "die": 78
+          },
+          {
+            "now": 150,
+            "die": 78
+          },
+          {
+            "now": 100,
+            "die": null
+          }
+        ],
+        "constants": {
+          "die_deny": 85,
+          "die_allow": 78,
+          "skin_deny": 43,
+          "skin_allow": 40,
+          "vr_deny": 52,
+          "vr_allow": 48,
+          "recover_s": 30,
+          "refresh_s": 5,
+          "max_age_s": 15
+        },
+        "system_mode_invalid_mode": "mode_invalid (system/fail-safe)"
+      },
+      "expected": {
+        "safe": {
+          "allow": true,
+          "reason": "ok"
+        },
+        "hard_lines": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "thermal_recovery": [
+          false,
+          false,
+          false,
+          false,
+          true
+        ],
+        "non_thermal_denies": [
+          {
+            "allow": false
+          },
+          {
+            "allow": false
+          },
+          {
+            "allow": false
+          },
+          {
+            "allow": false
+          },
+          {
+            "allow": false
+          }
+        ],
+        "cleared_next_tick": {
+          "allow": true
+        },
+        "manual_battery": [
+          true,
+          false,
+          false
+        ],
+        "dark_die_only": [
+          true,
+          false,
+          false,
+          false,
+          false,
+          true,
+          false
+        ],
+        "dark_reason_missing_die": "sensor missing",
+        "dark_battery_reason": "battery",
+        "dark_invalid_mode_reason": "mode invalid",
+        "constants": {
+          "die_deny": 85,
+          "die_allow": 78,
+          "skin_deny": 43,
+          "skin_allow": 40,
+          "vr_deny": 52,
+          "vr_allow": 48,
+          "recover_s": 30,
+          "refresh_s": 5,
+          "max_age_s": 15
+        },
+        "system_mode_invalid_mode": {
+          "allow": false,
+          "reason_contains": "mode invalid"
+        }
+      }
+    },
+    {
+      "id": "unit-vendor-decision",
+      "kind": "unit",
+      "module": "vendor",
+      "decision": "pending",
+      "behavior": "vendor 决策表顺序（优先级）：exit_pending → manual/want → manual+not want → EC truth ReconcileLeft → staging/advance → want=false。",
+      "source": "crates/sv-core/src/vendor.rs test the_vendor_decision_table_is_the_order @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "cases": [
+          {
+            "exit_pending": true,
+            "want": false,
+            "mode": "staging"
+          },
+          {
+            "exit_pending": true,
+            "want": true,
+            "manual": 60,
+            "mode": "staging"
+          },
+          {
+            "exit_pending": true,
+            "want": false,
+            "mode": "staging"
+          },
+          {
+            "manual": 60,
+            "want": true,
+            "mode": "tier_envelope"
+          },
+          {
+            "manual": 60,
+            "want": true,
+            "mode": "staging"
+          },
+          {
+            "manual": 45,
+            "want": true,
+            "mode": "vendor_perf"
+          },
+          {
+            "manual": 60,
+            "want": false,
+            "mode": "vendor_perf"
+          },
+          {
+            "truth": "EPLE",
+            "want": true,
+            "mode": "vendor_perf"
+          },
+          {
+            "truth": "claim",
+            "want": true,
+            "mode": "vendor_perf"
+          },
+          {
+            "truth": "Inside",
+            "want": true,
+            "mode": "vendor_perf"
+          },
+          {
+            "truth": "Unknown",
+            "want": true,
+            "mode": "vendor_perf"
+          },
+          {
+            "want": true,
+            "mode": "staging"
+          },
+          {
+            "want": true,
+            "mode": "tier_envelope",
+            "staging_allowed": true
+          },
+          {
+            "want": true,
+            "mode": "tier_envelope",
+            "staging_allowed": false
+          },
+          {
+            "want": false,
+            "mode": "staging"
+          },
+          {
+            "want": false,
+            "mode": "vendor_perf"
+          },
+          {
+            "want": false,
+            "mode": "tier_envelope"
+          }
+        ]
+      },
+      "expected": {
+        "decisions": [
+          "RetryExit",
+          "LeaveManual(60)",
+          "RetryExit",
+          "ManualBlock",
+          "ManualBlock",
+          "LeaveManual(45)",
+          "Leave",
+          "ReconcileLeft(EPLE)",
+          "ReconcileLeft(claim)",
+          "Keep",
+          "Keep",
+          "Stage",
+          "BeginStaging",
+          "Keep",
+          "Leave",
+          "Leave",
+          "Keep"
+        ]
+      }
+    },
+    {
+      "id": "unit-vendor-truth-reset",
+      "kind": "unit",
+      "module": "vendor",
+      "decision": "pending",
+      "behavior": "vendor truth 优先级：EC EPLE 读值优先于 executor claim，unknown claim 惰性；reset 跟随 EC（EPLE=0 即固件 0xFF→performance；已离开则用 remembered 否则 balanced；Unknown 时 remembered 否则 CurveOnly）。",
+      "source": "crates/sv-core/src/vendor.rs tests the_ec_is_the_truth_and_an_unreadable_claim_changes_nothing, a_reset_follows_the_ec_and_never_guesses_into_0xff, must_leave_covers_inside_and_unknown_but_not_left, aml_values_parse_with_and_without_the_prefix @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "from_ec": [
+          {
+            "eple": 0,
+            "claim": {
+              "mode": "none",
+              "known": true
+            }
+          },
+          {
+            "eple": 1,
+            "claim": {
+              "mode": "vendor",
+              "known": true
+            }
+          },
+          {
+            "eple": null,
+            "claim": {
+              "mode": "vendor",
+              "known": true
+            }
+          },
+          {
+            "eple": null,
+            "claim": {
+              "mode": "none",
+              "known": true
+            }
+          },
+          {
+            "eple": null,
+            "claim": {
+              "mode": "envelope",
+              "known": true
+            }
+          },
+          {
+            "eple": null,
+            "claim": {
+              "mode": null,
+              "known": false
+            }
+          },
+          {
+            "eple": null,
+            "claim": {
+              "mode": "none",
+              "known": false
+            }
+          }
+        ],
+        "reset_profile": [
+          {
+            "truth": "Inside",
+            "remembered": null
+          },
+          {
+            "truth": "Inside",
+            "remembered": "balanced"
+          },
+          {
+            "truth": "Left(EPLE)",
+            "remembered": "power-saver"
+          },
+          {
+            "truth": "Left(claim)",
+            "remembered": null
+          },
+          {
+            "truth": "Unknown",
+            "remembered": "performance"
+          },
+          {
+            "truth": "Unknown",
+            "remembered": null
+          }
+        ],
+        "must_leave": [
+          "Inside",
+          "Unknown",
+          "Left(EPLE)",
+          "Left(claim)"
+        ],
+        "parse_aml_hex": [
+          "0x0",
+          "0X1",
+          "1",
+          "0x10",
+          "garbage",
+          "0x"
+        ]
+      },
+      "expected": {
+        "from_ec": [
+          "Inside",
+          "Left(EPLE)",
+          "Inside",
+          "Left(claim)",
+          "Left(claim)",
+          "Unknown",
+          "Unknown"
+        ],
+        "reset_profile": [
+          "Apply(performance)",
+          "Apply(performance)",
+          "Apply(power-saver)",
+          "Apply(balanced)",
+          "Apply(performance)",
+          "CurveOnly"
+        ],
+        "must_leave": [
+          true,
+          true,
+          false,
+          false
+        ],
+        "parse_aml_hex": [
+          0,
+          1,
+          1,
+          16,
+          null,
+          null
+        ]
+      }
+    },
+    {
+      "id": "unit-skin-trust-votes",
+      "kind": "unit",
+      "module": "skin_trust",
+      "decision": "pending",
+      "behavior": "皮肤信任投票（受控行为）：正常样本信任；缺失读数持续 3 拍才丢信任；settle 120 s 内不判定；瞬态 2 拍不丢；越界 (5..80) 丢；idle released / >21 W 域外跳过 die-envelope 票。",
+      "source": "crates/sv-core/src/skin_trust.rs tests a_healthy_skin_reads_as_trusted, a_missing_skin_reading_drops_trust_after_the_debounce, nothing_is_judged_during_the_settle_window, a_transient_failure_does_not_drop_trust, an_out_of_range_skin_drops_trust, the_die_envelope_vote_is_skipped_while_the_fan_is_released_at_idle, the_die_envelope_vote_is_skipped_outside_its_power_domain, the_envelopes_are_monotone_and_interpolate @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "healthy": {
+          "prime_at": 0,
+          "sample": {
+            "skin1": 36,
+            "skin2": 35,
+            "die": 45,
+            "vr": 44,
+            "power_w": 8.0
+          },
+          "drive_from": 200,
+          "drive_n": 4
+        },
+        "missing": {
+          "prime_at": 0,
+          "sample": {
+            "skin1": null,
+            "skin2": null,
+            "die": 45,
+            "vr": 44,
+            "power_w": 8.0
+          },
+          "drive_from": 200,
+          "drive_n": 3
+        },
+        "settle": {
+          "new_at": 0,
+          "bad_ticks": [
+            0,
+            60
+          ],
+          "bad_sample": {
+            "skin1": null,
+            "skin2": null,
+            "die": 45,
+            "vr": 44,
+            "power_w": 8.0
+          }
+        },
+        "transient": {
+          "prime_at": 0,
+          "good_n": 2,
+          "bad_from": 300,
+          "bad_n": 2,
+          "good_from": 400
+        },
+        "out_of_range": {
+          "prime_at": 0,
+          "sample": {
+            "skin1": 90,
+            "skin2": 89,
+            "die": 45,
+            "vr": 44,
+            "power_w": 8.0
+          },
+          "drive_from": 200,
+          "drive_n": 3
+        },
+        "idle_released": {
+          "skin1": 27,
+          "skin2": 27,
+          "die": 45,
+          "vr": 34,
+          "power_w": 3.0,
+          "idle_released": true
+        },
+        "running": {
+          "skin1": 27,
+          "skin2": 27,
+          "die": 45,
+          "vr": 34,
+          "power_w": 3.0,
+          "idle_released": false
+        },
+        "vendor_domain_28w": {
+          "skin1": 30,
+          "skin2": 30,
+          "die": 74,
+          "vr": 53,
+          "power_w": 28.0
+        },
+        "constants": {
+          "settle_s": 120,
+          "debounce_ticks": 3,
+          "recover_s": 300,
+          "range_c": [
+            5,
+            80
+          ],
+          "vr_valid_max_c": 42,
+          "die_steady_spread_c": 12,
+          "envelope_max_w": 21.0,
+          "freeze_s": 300,
+          "latch_max_s": 60,
+          "hi_margin_c": 2,
+          "vr_margin_c": 3,
+          "vr_still_s": 15,
+          "vr_tol_c": 6,
+          "die_margin_c": 2,
+          "lag_tau_s": 137.0,
+          "freeze_die_delta_c": 10,
+          "freeze_duty_delta_pct": 5.0,
+          "duty_none_ticks": 3
+        }
+      },
+      "expected": {
+        "healthy": {
+          "trusted": true
+        },
+        "missing": {
+          "trusted": false,
+          "reason": "skin unreadable"
+        },
+        "settle": {
+          "trusted_during_settle": true
+        },
+        "transient": {
+          "trusted_after_2_bad": true
+        },
+        "out_of_range": {
+          "trusted": false,
+          "reason": "skin out of range"
+        },
+        "idle_released": {
+          "trusted": true
+        },
+        "running": {
+          "trusted": false,
+          "reason": "skin below the die envelope"
+        },
+        "vendor_domain_28w": {
+          "trusted": true
+        },
+        "constants": {
+          "settle_s": 120,
+          "debounce_ticks": 3,
+          "recover_s": 300,
+          "range_c": [
+            5,
+            80
+          ],
+          "vr_valid_max_c": 42,
+          "die_steady_spread_c": 12,
+          "envelope_max_w": 21.0,
+          "freeze_s": 300,
+          "latch_max_s": 60,
+          "hi_margin_c": 2,
+          "vr_margin_c": 3,
+          "vr_still_s": 15,
+          "vr_tol_c": 6,
+          "die_margin_c": 2,
+          "lag_tau_s": 137.0,
+          "freeze_die_delta_c": 10,
+          "freeze_duty_delta_pct": 5.0,
+          "duty_none_ticks": 3
+        }
+      }
+    },
+    {
+      "id": "unit-engine-handback",
+      "kind": "unit",
+      "module": "engine",
+      "decision": "adapt",
+      "behavior": "交还固件顺序：需要交还 fan/PL 时，若 clear 成功则一次 clear 不再单独 Fsl(0)；clear 失败则用 fan release 兜底；只欠 fan 或只欠 PL 各自只做对应半；都不欠则零写。",
+      "source": "crates/sv-core/src/engine.rs tests the_hand_back_sends_one_sequence, the_engine_still_exports_the_fatal_error_and_the_backoff @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "cases": [
+          {
+            "release_fan": true,
+            "release_pl": true,
+            "fan_ok": true,
+            "clear_ok": true
+          },
+          {
+            "release_fan": true,
+            "release_pl": true,
+            "fan_ok": true,
+            "clear_ok": false
+          },
+          {
+            "release_fan": true,
+            "release_pl": false,
+            "fan_ok": true,
+            "clear_ok": true
+          },
+          {
+            "release_fan": false,
+            "release_pl": true,
+            "fan_ok": true,
+            "clear_ok": true
+          },
+          {
+            "release_fan": false,
+            "release_pl": false,
+            "fan_ok": true,
+            "clear_ok": true
+          }
+        ],
+        "retry_backoff_s": 60
+      },
+      "expected": {
+        "fan_calls_clear_calls": [
+          [
+            0,
+            1
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "retry_backoff_s": 60
+      }
+    },
+    {
+      "id": "unit-engine-vendor-order",
+      "kind": "unit",
+      "module": "engine",
+      "decision": "pending",
+      "behavior": "vendor 0xFF 完整 episode 的写入顺序：staging eco clear → tier cap set → 让 0xFF 生效的 clear → enter_vendor_perf → trip 的 eco clear。",
+      "source": "crates/sv-core/src/engine.rs test the_vendor_episode_writes_in_the_documented_order @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "entry": {
+          "manual_intent": "performance",
+          "mode": "sv",
+          "on_battery": false,
+          "busy_pct": 100,
+          "fan_duty": 95,
+          "power_w": 20.0,
+          "ticks": "100..107"
+        },
+        "steady": {
+          "now": 110,
+          "EPLE": "0x0",
+          "claim": {
+            "mode": "vendor",
+            "known": true
+          }
+        },
+        "trip": {
+          "now": 200,
+          "vr_c": 60
+        }
+      },
+      "expected": {
+        "mode_after_entry": "VendorPerf",
+        "mode_after_steady": "VendorPerf",
+        "mode_after_trip": "Staging",
+        "write_order": [
+          "clear_power_limits",
+          "set_power_limits",
+          "clear_power_limits",
+          "enter_vendor_perf",
+          "clear_power_limits"
+        ]
+      }
+    },
+    {
+      "id": "unit-engine-bootstrap",
+      "kind": "unit",
+      "module": "engine",
+      "decision": "adapt",
+      "behavior": "启动/重断言计时：首拍即写；45 s bootstrap 在第 10 拍（boottime 48，elapsed 45 s）触发，不被 60 s backoff 推迟；180 s bootstrap 仍在之后触发；PL 重断言只在写入落地时记一次 heartbeat。",
+      "source": "crates/sv-core/src/engine.rs tests the_first_boot_tick_writes_even_at_uptime_three, the_bootstrap_after_a_successful_first_tick_fires_at_45s, the_180_bootstrap_still_fires_on_a_normal_boot, a_landed_pl_reassert_records_one_heartbeat, a_refused_pl_reassert_records_no_heartbeat, a_dry_run_pl_reassert_records_no_heartbeat @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "boot_run_ticks": {
+          "1": 1,
+          "9": 9,
+          "10": 10,
+          "60": 60
+        },
+        "pl_reassert": {
+          "ok": {
+            "at": 1234
+          },
+          "refused": {
+            "at": 1234
+          },
+          "dry_run": {
+            "at": 1234
+          }
+        }
+      },
+      "expected": {
+        "boot_run": {
+          "1": {
+            "apply_calls": 1,
+            "has_reconcile": "temp=30C reconcile: cur=cool -> desired=quiet"
+          },
+          "9": {
+            "apply_calls": 1,
+            "has_45s": false
+          },
+          "10": {
+            "apply_calls": 2,
+            "has_45s": true,
+            "event": "bootstrap@45s: forcing desired=quiet"
+          },
+          "60": {
+            "apply_calls": 3,
+            "has_45s": true,
+            "has_180s": true
+          }
+        },
+        "pl_reassert_heartbeat_calls": {
+          "ok": 1,
+          "refused": 0,
+          "dry_run": 0
+        }
+      }
+    },
+    {
+      "id": "unit-observe",
+      "kind": "unit",
+      "module": "observe",
+      "decision": "adapt",
+      "behavior": "状态 claim 解析与协议检查：只有 auto:quiet/auto:cool 是曲线 claim，override:<n> n>0 是 manual，其它 unknown；每个 profile 必须 pin fan_profile；fingerprint 只看配置不看 fan claim。",
+      "source": "crates/sv-core/src/observe.rs tests only_auto_colon_curve_is_a_curve_claim, override_is_manual_only_for_a_positive_number, protocol_check_accepts_the_vocabulary_and_rejects_drift, every_profile_must_pin_a_fan_profile, an_empty_profile_config_is_not_coverage, the_fingerprint_changes_only_with_the_configuration @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "parse": [
+          "auto:quiet",
+          "auto:cool",
+          "auto",
+          "auto:turbo",
+          "",
+          "quiet",
+          "override:60",
+          "override",
+          "override:",
+          "override:0",
+          "override:abc"
+        ],
+        "protocol": {
+          "accept": [
+            "auto",
+            "auto:quiet",
+            "auto:cool",
+            "override:60"
+          ],
+          "reject": [
+            "",
+            "quiet",
+            "Cool",
+            "manual:60"
+          ]
+        },
+        "profiles": [
+          {
+            "performance": "cool",
+            "balanced": "cool"
+          },
+          {
+            "performance": "cool",
+            "balanced": null,
+            "power-saver": ""
+          }
+        ],
+        "empty_profiles": true,
+        "fingerprint": {
+          "same": true,
+          "fan_claim_change": "equal",
+          "profile_change": "different"
+        }
+      },
+      "expected": {
+        "parse": [
+          "Quiet",
+          "Cool",
+          "Unknown",
+          "Unknown",
+          "Unknown",
+          "Unknown",
+          "Manual(60)",
+          "Unknown",
+          "Unknown",
+          "Unknown",
+          "Unknown"
+        ],
+        "protocol": {
+          "accept": "Ok",
+          "reject_error_contains": "unexpected status.fan"
+        },
+        "profiles": [
+          {
+            "covered": true,
+            "missing": []
+          },
+          {
+            "covered": false,
+            "missing": [
+              "balanced",
+              "power-saver"
+            ]
+          }
+        ],
+        "empty_profiles": {
+          "covered": false,
+          "missing": []
+        },
+        "fingerprint": {
+          "same": true,
+          "fan_claim_change": "equal",
+          "profile_change": "different"
+        }
+      }
+    },
+    {
+      "id": "unit-platform-dmi",
+      "kind": "unit",
+      "module": "platform",
+      "decision": "adapt",
+      "behavior": "DMI product_name 白名单前缀 CFSV1；当前仅 CFSV1-2 实测，跨 SKU/BIOS 白名单依据列为未决（design §8）。",
+      "source": "crates/sv-core/src/platform.rs tests detect_tests::accepts_the_sv1_family_and_refuses_anything_else @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "products": [
+          "CFSV1-2\n",
+          "XPS-13-9310\n",
+          "   \n",
+          null
+        ]
+      },
+      "expected": {
+        "accepted": "CFSV1-2",
+        "rejected": [
+          "XPS-13-9310",
+          "blank",
+          "missing"
+        ],
+        "supported_prefix": "CFSV1",
+        "whitelist_basis": "pending-human-decision"
+      }
+    },
+    {
+      "id": "unit-config",
+      "kind": "unit",
+      "module": "config",
+      "decision": "adapt",
+      "behavior": "shipped sv.conf.example 是生产控制律：fan_continuous/pl_per_tier/skin_trust=true，kp=6/ki=20/target 34、perf/balanced 28，bleed=500；idle gate 34/7.0/10.0/30/5/30；vendor_perf 必须与 pl_per_tier 共存；旧 INI 键识别、retired 键告警。",
+      "source": "crates/sv-core/src/config.rs tests the_shipped_config_is_the_production_control_law, the_idle_gate_is_shipped_sane, a_zero_die_scale_is_reported_once, vendor_perf_without_the_tier_envelope_is_refused, the_fan_target_follows_the_effective_tier, every_shipped_key_is_recognised, custom_intent_and_turbo_paths_are_warned_about @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "shipped_values": {},
+        "idle_gate": {
+          "fan_target_idle_c": 34,
+          "fan_idle_power_w": 7.0,
+          "fan_load_power_w": 10.0,
+          "fan_idle_dwell_s": 30,
+          "fan_load_dwell_s": 5,
+          "fan_load_kick_pct": 30
+        },
+        "targets": {
+          "performance_ac": 28,
+          "balanced_ac": 28,
+          "power_saver": 34,
+          "battery_effective": 34
+        },
+        "vendor_perf_without_pl_per_tier": {
+          "vendor_perf": true,
+          "pl_per_tier": false
+        },
+        "retired_keys": [
+          "high",
+          "reset_band",
+          "quiet_hold",
+          "skin_band_c",
+          "ambient_gain_pct",
+          "ambient_ref_c",
+          "ambient_sysfs"
+        ]
+      },
+      "expected": {
+        "shipped": {
+          "fan_continuous": true,
+          "pl_per_tier": true,
+          "fan_kp_pct_c": 6,
+          "fan_ki_centi_pct_c": 20,
+          "fan_target_c": 34,
+          "fan_target_c_performance": 28,
+          "fan_target_c_balanced": 28,
+          "fan_release_bleed_centi_pct": 500,
+          "skin_trust": true,
+          "validate_ok": true,
+          "warnings_empty": true
+        },
+        "idle_gate": {
+          "fan_target_idle_c": 34,
+          "fan_idle_power_w": 7.0,
+          "fan_load_power_w": 10.0,
+          "fan_idle_dwell_s": 30,
+          "fan_load_dwell_s": 5,
+          "fan_load_kick_pct": 30,
+          "validate_ok": true
+        },
+        "targets": {
+          "performance": 28,
+          "balanced": 28,
+          "power_saver": 34,
+          "battery_effective": 34
+        },
+        "vendor_perf_without_pl_per_tier": {
+          "validate_error_contains": "vendor_perf requires pl_per_tier"
+        },
+        "retired_keys": [
+          "high",
+          "reset_band",
+          "quiet_hold",
+          "skin_band_c",
+          "ambient_gain_pct",
+          "ambient_ref_c",
+          "ambient_sysfs"
+        ],
+        "every_shipped_key_recognised": true
+      }
+    },
+    {
+      "id": "unit-ini",
+      "kind": "unit",
+      "module": "ini",
+      "decision": "discard",
+      "behavior": "旧 INI 解析器行为仅作历史参考；新架构配置为 /etc/sv/config.toml（design §3.2），旧 INI 格式不移植。",
+      "source": "crates/sv-core/src/ini.rs tests parses_sections_keys_and_inline_comments, lower_cases_option_names_like_configparser, a_hash_inside_a_value_is_not_a_comment, keys_and_sections_are_reportable, keys_before_any_section_land_in_the_empty_section @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "sections": "[governor]\nhigh = 50  # hot threshold\n# full line\nlow = 40\n",
+        "lowercase": "[daemon]\nSOCKET = /run/x.sock\n",
+        "hash_value": "[daemon]\nsocket = /run/a#b.sock\n",
+        "keys": "[daemon]\nsocket = /run/x\nunknown_key = 1\n\n[platform.x]\na = b\n",
+        "no_section": "top = level\n[daemon]\nsocket = /run/x\n"
+      },
+      "expected": {
+        "sections": {
+          "governor.high": "50",
+          "governor.low": "40",
+          "governor.absent": null
+        },
+        "lowercase": {
+          "daemon.socket": "/run/x.sock"
+        },
+        "hash_value": {
+          "daemon.socket": "/run/a#b.sock"
+        },
+        "keys": {
+          "daemon": [
+            "socket",
+            "unknown_key"
+          ],
+          "missing": [],
+          "sections": [
+            "",
+            "daemon",
+            "platform.x"
+          ]
+        },
+        "no_section": {
+          "empty_section.top": "level"
+        },
+        "port": "discard-old-format-use-TOML"
+      }
+    },
+    {
+      "id": "unit-publish-state",
+      "kind": "unit",
+      "module": "publish_state",
+      "decision": "adapt",
+      "behavior": "发布状态文件：guard 5 s 刷新、状态翻转立即写；source duty 变化即重写（同值去重）；失败下一拍重试；dry-run 不写。",
+      "source": "crates/sv-core/src/publish_state.rs tests the_guard_file_is_refreshed_every_five_seconds_and_the_flip_only_on_change, a_dry_run_publishes_nothing, a_duty_change_alone_republishes_the_source, the_gate_record_dedups_refreshes_and_retries, load_changes_refresh_at_most_every_ten_seconds, a_failed_publish_is_retried_on_the_next_tick @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "guard": [
+          {
+            "allow": true,
+            "reason": "ok",
+            "at": 100
+          },
+          {
+            "allow": true,
+            "reason": "ok",
+            "at": 104
+          },
+          {
+            "allow": true,
+            "reason": "ok",
+            "at": 105
+          },
+          {
+            "allow": false,
+            "reason": "battery",
+            "at": 101
+          },
+          {
+            "allow": false,
+            "reason": "battery",
+            "at": 104
+          },
+          {
+            "allow": false,
+            "reason": "battery",
+            "at": 106
+          },
+          {
+            "allow": true,
+            "reason": "ok",
+            "at": 107
+          }
+        ],
+        "source": [
+          {
+            "source": "continuous",
+            "duty": 30,
+            "at": 100
+          },
+          {
+            "source": "continuous",
+            "duty": 30,
+            "at": 101
+          },
+          {
+            "source": "continuous",
+            "duty": 31,
+            "at": 102
+          }
+        ],
+        "gate": [
+          {
+            "gate": "idle",
+            "target": 34,
+            "duty": 0,
+            "at": 100
+          },
+          {
+            "gate": "idle",
+            "target": 34,
+            "duty": 0,
+            "at": 101
+          },
+          {
+            "gate": "load",
+            "target": 28,
+            "duty": 30,
+            "at": 102
+          },
+          {
+            "gate": "idle",
+            "target": 34,
+            "duty": 0,
+            "at": 200
+          }
+        ],
+        "dry_run": true,
+        "failed_write_then_retry": {
+          "source": "released",
+          "duty": 0,
+          "fail_at": 100,
+          "retry_at": 101
+        }
+      },
+      "expected": {
+        "guard_writes": [
+          [
+            true,
+            "ok",
+            100,
+            true
+          ],
+          [
+            true,
+            "ok",
+            105,
+            false
+          ],
+          [
+            false,
+            "battery",
+            101,
+            true
+          ],
+          [
+            false,
+            "battery",
+            106,
+            false
+          ],
+          [
+            true,
+            "ok",
+            107,
+            true
+          ]
+        ],
+        "source_writes": [
+          [
+            "continuous",
+            30,
+            100
+          ],
+          [
+            "continuous",
+            31,
+            102
+          ]
+        ],
+        "gate_writes": [
+          [
+            "idle",
+            34,
+            0,
+            100
+          ],
+          [
+            "load",
+            28,
+            30,
+            102
+          ],
+          [
+            "idle",
+            34,
+            0,
+            200
+          ]
+        ],
+        "dry_run_writes": 0,
+        "failed_retry_writes": [
+          [
+            "released",
+            0,
+            101
+          ]
+        ]
+      }
+    },
+    {
+      "id": "unit-sensor-runtime",
+      "kind": "unit",
+      "module": "sensor_runtime",
+      "decision": "adapt",
+      "behavior": "sensor runtime load-edge：跨 21 W 域边界且功率步进 >=8 W 才重启 trust settle（双向）；域内抖动/2 W 跨线/21 W 边界不算；fan 从 0 重新获取也算 edge；稳态低 skin 在 die hot 时仍丢信任。",
+      "source": "crates/sv-core/src/sensor_runtime.rs tests a_load_edge_does_not_trip_the_die_envelope_vote, only_a_real_step_across_the_power_domain_is_a_load_edge, the_narrower_edge_rule_still_lets_a_real_sensor_fault_trip, a_crossing_restarts_the_settle_only_once, a_steady_low_skin_still_trips, a_fan_reacquire_restarts_the_settle @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "input": {
+        "load_edge_up": {
+          "warm": {
+            "samples": 30,
+            "skin": 30,
+            "die": 50,
+            "power": 17.0
+          },
+          "edge": {
+            "skin": 30,
+            "die": 90,
+            "power": 28.0,
+            "at": 200
+          },
+          "after": {
+            "n": 6,
+            "skin": 30,
+            "die": 93,
+            "power": 28.0,
+            "from": 205
+          }
+        },
+        "steps": [
+          {
+            "warm_power": 16.0,
+            "seq": [
+              10.0,
+              16.0,
+              10.0,
+              16.0
+            ]
+          },
+          {
+            "warm_power": 20.0,
+            "seq": [
+              22.0,
+              20.0,
+              22.0,
+              20.0
+            ]
+          },
+          {
+            "warm_power": 17.0,
+            "seq": [
+              28.0
+            ]
+          },
+          {
+            "warm_power": 28.0,
+            "seq": [
+              10.0
+            ]
+          },
+          {
+            "warm_power": 21.0,
+            "seq": [
+              10.0
+            ]
+          },
+          {
+            "warm_power": 21.0,
+            "seq": [
+              30.0
+            ]
+          }
+        ],
+        "fan_reacquire": {
+          "warm": {
+            "samples": 30,
+            "skin": 30,
+            "die": 45,
+            "power": 3.0,
+            "fan_source": "released",
+            "fan_duty": 0.0
+          },
+          "edge": {
+            "skin": 30,
+            "die": 60,
+            "power": 12.0,
+            "fan_source": "continuous",
+            "fan_duty": 50.0
+          }
+        },
+        "steady_low_skin": {
+          "warm": {
+            "samples": 30,
+            "skin": 30,
+            "die": 60,
+            "power": 17.0
+          },
+          "fault": {
+            "samples": 6,
+            "skin": 25,
+            "die": 60,
+            "power": 17.0
+          }
+        }
+      },
+      "expected": {
+        "load_edge_up": {
+          "edge": true,
+          "edge_trusted": true,
+          "after_all_trusted": true
+        },
+        "steps": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true
+          ],
+          [
+            true
+          ],
+          [
+            false
+          ],
+          [
+            true
+          ]
+        ],
+        "fan_reacquire": {
+          "edge": true
+        },
+        "steady_low_skin": {
+          "trusted": false
+        },
+        "constants": {
+          "load_edge_step_w": 8.0,
+          "envelope_max_w": 21.0
+        }
+      }
+    }
+  ]
+}
