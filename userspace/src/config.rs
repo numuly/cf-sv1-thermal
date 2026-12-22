@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 pub use crate::model::Config;
 use crate::model::{FanMode, PlMode, TierIntent, TurboMode, PL_MAX_W, PL_MIN_W};
@@ -319,6 +320,7 @@ impl Config {
                 .create(true)
                 .truncate(true)
                 .open(&tmp)?;
+            file.set_permissions(fs::Permissions::from_mode(0o644))?;
             file.write_all(data.as_bytes())?;
             file.sync_all()?;
             drop(file);

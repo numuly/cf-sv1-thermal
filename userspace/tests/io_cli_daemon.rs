@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -10,7 +11,7 @@ use sv::config::Config;
 use sv::daemon::{Daemon, Phase};
 use sv::json::Json;
 use sv::model::{Curve, FanMode, PlMode, Tier, TierIntent, TurboMode};
-use sv::state::read_state;
+use sv::state::{read_state, write_state_atomic};
 use sv::sysfs::{
     cpu_busy_delta, discover_hwmon, parse_proc_stat, read_telemetry, release_fan, write_curve,
     write_heartbeat, write_manual_fan, write_no_turbo, write_ownership, write_pl_watts,
@@ -703,5 +704,151 @@ fn fs_backend_tempdir_and_state_read_missing() {
     assert_eq!(read_state(&paths.state).expect("state").unwrap(), Json::parse("{\"a\":1}").unwrap());
     fs::write(&paths.state, "{bad").expect("write bad");
     assert!(read_state(&paths.state).is_err());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn manual_fan_pl_config() -> Config {
+    let mut cfg = Config::default();
+    cfg.set_fan(FanMode::Percent(80)).unwrap();
+    cfg.set_pl(PlMode::Manual(12)).unwrap();
+    cfg
+}
+fn simulate_takeover(state: &Rc<RefCell<MockState>>) {
+    let mut s = state.borrow_mut();
+    s.files.insert(hw("panasonic_ownership"), "firmware\n".into());
+    s.files.insert(hw("panasonic_curve"), "cool\n".into());
+    s.files.insert(hw("power1_cap"), "0\n".into());
+    s.files.insert(hw("pwm1"), "0\n".into());
+    s.files.insert(hw("pwm1_enable"), "2\n".into());
+    s.files.insert(hw("panasonic_heartbeat"), "0\n".into());
+    s.clear_writes();
+}
+#[test]
+fn drift_reapplies_manual_fan_and_pl_with_single_drift() {
+    let cfg = manual_fan_pl_config();
+    let (dir, paths, backend, state) = daemon_fixture("drift-reapply", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    simulate_takeover(&state);
+    d.tick_at(1).expect("drift tick");
+    assert_eq!(d.drift_count(), 1);
+    {
+        let s = state.borrow();
+        let writes = &s.writes;
+        assert_eq!(writes.iter().filter(|(p, _)| p == &hw("panasonic_ownership")).count(), 1);
+        assert!(writes.contains(&(hw("panasonic_ownership"), "managed\n".into())));
+        assert!(writes.iter().any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n"));
+        let en = writes.iter().position(|(p, v)| p == &hw("pwm1_enable") && v == "1\n").expect("pwm1_enable");
+        let pwm = writes.iter().position(|(p, v)| p == &hw("pwm1") && v == "80\n").expect("pwm1");
+        assert!(en < pwm);
+        assert!(writes.contains(&(hw("power1_cap"), "12000000\n".into())));
+        assert!(writes.iter().any(|(p, v)| p.as_str() == NO_TURBO && v == "0\n"));
+    }
+    assert_eq!(as_i64(get(&state_file_json(&paths), "drift_count")), 1);
+    assert_eq!(state.borrow().files.get(&hw("pwm1")).unwrap(), "80\n");
+    let _ = fs::remove_dir_all(&dir);
+
+    let cfg2 = manual_fan_pl_config();
+    let (dir, paths, backend, state) = daemon_fixture("drift-reapply-hbfail", &cfg2);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    simulate_takeover(&state);
+    state.borrow_mut().fail_writes.insert(hw("panasonic_heartbeat"), 1);
+    d.tick_at(2).expect("heartbeat drift tick");
+    assert_eq!(d.drift_count(), 1);
+    {
+        let s = state.borrow();
+        let writes = &s.writes;
+        assert_eq!(writes.iter().filter(|(p, _)| p == &hw("panasonic_ownership")).count(), 1);
+        assert!(writes.contains(&(hw("panasonic_ownership"), "managed\n".into())));
+        assert!(writes.iter().any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n"));
+        assert!(writes.contains(&(hw("pwm1_enable"), "1\n".into())));
+        assert!(writes.contains(&(hw("pwm1"), "80\n".into())));
+        assert!(writes.contains(&(hw("power1_cap"), "12000000\n".into())));
+    }
+    assert_eq!(as_i64(get(&state_file_json(&paths), "drift_count")), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+#[test]
+fn state_write_failure_triggers_handback() {
+    let (dir, mut paths) = tmp_paths("state-fail");
+    let (backend, state) = mock_base();
+    install_config(&state, &paths, &Config::default());
+    paths.state = dir.join("missing-parent").join("state.json").to_string_lossy().to_string();
+    let err = match Daemon::start(backend, paths.clone(), 7) {
+        Ok(_) => panic!("expected start failure"),
+        Err(e) => e.to_string(),
+    };
+    assert!(err.contains("state write failed"), "{err}");
+    {
+        let s = state.borrow();
+        let writes = &s.writes;
+        assert!(writes.contains(&(hw("panasonic_ownership"), "managed\n".into())));
+        assert!(writes.iter().any(|(p, _)| p == &hw("power1_cap")));
+        assert_eq!(writes.last(), Some(&(hw("panasonic_ownership"), "firmware\n".to_string())));
+    }
+    assert_eq!(read_state(&paths.state).expect("missing state"), None);
+    let _ = fs::remove_dir_all(&dir);
+}
+#[test]
+fn missing_skin_sensor_loss_holds_tier_releases_manual_and_recovers() {
+    let mut cfg = Config::default();
+    cfg.set_fan(FanMode::Percent(80)).unwrap();
+    let (dir, paths, backend, state) = daemon_fixture("skin-loss", &cfg);
+    let proc_text = |g: u64| -> String {
+        (0..4).map(|i| format!("cpu{i} {} 0 0 {} 0 0 0 0\n", g * 80, g * 20)).collect()
+    };
+    state.borrow_mut().files.insert(PROC_STAT.into(), proc_text(1));
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    {
+        let mut s = state.borrow_mut();
+        s.files.remove(&hw("temp2_input"));
+        s.files.remove(&hw("temp3_input"));
+        s.files.insert(PROC_STAT.into(), proc_text(2));
+        s.clear_writes();
+    }
+    d.tick_at(1).expect("loss tick 1");
+    {
+        let s = state.borrow();
+        let writes = &s.writes;
+        assert!(writes.iter().any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n"));
+        assert!(writes.iter().any(|(p, v)| p == &hw("pwm1") && v == "0\n"));
+        assert!(writes.iter().any(|(p, v)| p.as_str() == NO_TURBO && v == "1\n"));
+    }
+    let st = state_file_json(&paths);
+    assert_eq!(as_str(get(&st, "fan")), "auto:cool");
+    assert_eq!(as_str(get(&st, "effective_tier")), "balanced");
+    {
+        let mut s = state.borrow_mut();
+        s.files.insert(PROC_STAT.into(), proc_text(3));
+        s.clear_writes();
+    }
+    d.tick_at(11).expect("loss tick 11");
+    let st = state_file_json(&paths);
+    assert_eq!(as_str(get(&st, "effective_tier")), "balanced");
+    assert_eq!(as_i64(get(&st, "pl_w")), 17);
+    {
+        let mut s = state.borrow_mut();
+        s.files.insert(hw("temp2_input"), "40000\n".into());
+        s.files.insert(hw("temp3_input"), "41000\n".into());
+        s.clear_writes();
+    }
+    d.tick_at(12).expect("restore tick");
+    {
+        let s = state.borrow();
+        let writes = &s.writes;
+        assert!(writes.contains(&(hw("pwm1_enable"), "1\n".into())));
+        assert!(writes.contains(&(hw("pwm1"), "80\n".into())));
+    }
+    assert_eq!(as_str(get(&state_file_json(&paths), "fan")), "manual:80");
+    let _ = fs::remove_dir_all(&dir);
+}
+#[test]
+fn atomic_writes_set_0644_permissions() {
+    let (dir, paths) = tmp_paths("perms");
+    Config::default().write_atomic(&paths.config).expect("config write");
+    let cfg_mode = fs::metadata(&paths.config).expect("config meta").permissions().mode() & 0o777;
+    assert_eq!(cfg_mode, 0o644);
+    write_state_atomic(&paths.state, &Json::obj([("schema_version", Json::Num(1))])).expect("state write");
+    let state_mode = fs::metadata(&paths.state).expect("state meta").permissions().mode() & 0o777;
+    assert_eq!(state_mode, 0o644);
     let _ = fs::remove_dir_all(&dir);
 }

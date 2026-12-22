@@ -1,7 +1,7 @@
 //! State snapshot writer/reader (`schema_version=1` JSON, atomic 0644).
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use crate::json::Json;
 pub type StateSnapshot = Json;
@@ -24,8 +24,8 @@ pub fn write_state_atomic(path: impl AsRef<Path>, state: &StateSnapshot) -> Resu
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o644)
             .open(&tmp)?;
+        file.set_permissions(fs::Permissions::from_mode(0o644))?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         drop(file);

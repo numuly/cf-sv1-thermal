@@ -93,6 +93,9 @@ impl<B: Backend> Daemon<B> {
     pub fn phase(&self) -> Phase { self.phase }
     pub fn drift_count(&self) -> u64 { self.drift_count }
     pub fn hwmon(&self) -> &str { &self.hwmon }
+    fn reset_applied(&mut self) {
+        self.last_fan = None; self.last_curve = None; self.last_pl = None; self.last_no_turbo = None;
+    }
     fn fan_label(&self) -> String {
         match self.last_fan.unwrap_or(FanPlan::AutoCurve(self.curve)) {
             FanPlan::AutoCurve(c) => format!("auto:{}", c.as_str()), FanPlan::Manual(n) => format!("manual:{n}"),
@@ -135,7 +138,8 @@ impl<B: Backend> Daemon<B> {
             Err(e) => format!("{msg}; handback failed: {e}"),
         };
         self.last_error = Some(final_msg.clone());
-        let _ = self.persist(now);
+        let snapshot = self.state_json(now);
+        let _ = write_state_atomic(&self.paths.state, &snapshot);
         final_msg
     }
     fn apply_at(&mut self, now: u64) -> Result<Json, DaemonError> {
@@ -150,18 +154,20 @@ impl<B: Backend> Daemon<B> {
                 .and_then(|()| write_heartbeat(&mut self.backend, &self.hwmon, 1));
             self.chk(now, r).map_err(|e| DaemonError(format!("ownership drift reassert failed: {e}")))?;
             self.ownership = Some("managed".into()); self.heartbeat_ok = true; tel.ownership = Some("managed".into());
+            self.reset_applied();
         } else {
             self.ownership = Some("managed".into());
         }
         self.telemetry = tel;
         let tel = self.telemetry.clone();
+        let sensor_loss = tel.skin_c.is_none() || tel.vr_c.is_none() || tel.die_c.is_none();
         let manual = match self.config.tier { TierIntent::Fixed(t) => Some(t), TierIntent::Auto => None };
         let (busy_cores, ncpu) = match self.last_busy {
             Some(b) => (Some(b.busy_cores), Some(b.ncpu)), None => (None, None),
         };
-        let auto_out = self.auto.tick(now, busy_cores, ncpu, tel.on_battery, manual, false, tel.all_temps_missing());
+        let auto_out = self.auto.tick(now, busy_cores, ncpu, tel.on_battery, manual, false, sensor_loss);
         let eff_tier = effective_tier(manual, auto_out.tier, tel.on_battery, false);
-        let plan = effective_fan_plan(self.config.fan, tel.all_temps_missing(), self.curve, tel.skin_c, tel.die_c, tel.vr_c);
+        let plan = effective_fan_plan(self.config.fan, sensor_loss, self.curve, tel.skin_c, tel.die_c, tel.vr_c);
         match plan {
             FanPlan::AutoCurve(c) => {
                 let prev_plan = self.last_fan;
@@ -196,7 +202,7 @@ impl<B: Backend> Daemon<B> {
         let skin1 = tel.temps_mc[1].map(|mc| mc as f32 / 1000.0);
         let skin2 = tel.temps_mc[2].map(|mc| mc as f32 / 1000.0);
         let manual_tier = matches!(self.config.tier, TierIntent::Fixed(_));
-        let guard = self.turbo.step(now, skin1, skin2, tel.vr_c, tel.die_c, tel.on_battery, manual_tier, false, !tel.all_temps_missing());
+        let guard = self.turbo.step(now, skin1, skin2, tel.vr_c, tel.die_c, tel.on_battery, manual_tier, false, !sensor_loss);
         let desired_nt = desired_no_turbo(self.config.turbo, eff_tier, tel.on_battery, guard.allow);
         let nt_mismatch = tel.no_turbo.is_some_and(|v| v != desired_nt);
         if self.last_no_turbo == Some(desired_nt) && nt_mismatch { self.drift_count += 1; }
@@ -206,7 +212,10 @@ impl<B: Backend> Daemon<B> {
         }
         self.last_no_turbo = Some(desired_nt);
         self.effective_tier = eff_tier; self.heartbeat_ok = true;
-        self.persist(now)
+        match self.persist(now) {
+            Ok(snapshot) => Ok(snapshot),
+            Err(e) => { let msg = self.abort(now, format!("state write failed: {e}")); Err(msg.into()) }
+        }
     }
     pub fn tick_at(&mut self, now: u64) -> Result<Json, DaemonError> {
         if self.phase != Phase::Managed { return Err("daemon not managed".to_string().into()); }
@@ -220,6 +229,7 @@ impl<B: Backend> Daemon<B> {
                     return Err(self.abort(now, format!("heartbeat failed: {e}; reassert failed: {e2}")).into());
                 }
                 self.drift_count += 1; self.heartbeat_ok = true;
+                self.reset_applied();
             } else {
                 return Err(self.abort(now, format!("heartbeat failed: {e}")).into());
             }
@@ -236,7 +246,7 @@ impl<B: Backend> Daemon<B> {
             Err(msg) => { let final_msg = self.abort(now, msg); return Err(final_msg.into()); }
         };
         self.config = cfg; self.last_error = None;
-        self.last_curve = None; self.last_fan = None; self.last_pl = None; self.last_no_turbo = None;
+        self.reset_applied();
         if self.config.firmware_handback {
             let r = write_ownership(&mut self.backend, &self.hwmon, "firmware");
             self.chk(now, r)?;
