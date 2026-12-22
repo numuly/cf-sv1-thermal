@@ -2,13 +2,16 @@
 
 > 持久化时间：2026-12-23（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
 > M2 收口状态（历史）：**M2-0 旧栈清理/卸载完成；M2-1/M2-2/M2-3 完成并经独立 verifier 快速复核 PASS（接受 `86cf40f` + `d3dd9ac` + `40a85b0`）；M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（证据 `ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口已提交（`35c737c`），README/`docs/authorization.md §5` 状态一致性补齐随 M2-4C 提交（`4bcd49e`）；M2-5 纯文档/临时清理同步；M2 完整门禁仍未全关（旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 归 M3 未执行；其余 M2 硬件验证项未验证），不标 M2 全量通过/完成；当时 M3–M5 未执行（当前 M3 状态见上方 M3 当前状态/契约；M4–M5 未执行）**
-> M3 当前状态：**M3 离线实现/自检已获独立 verifier PASS（接受 `81ec1d7`）；M3-3 真机前文档澄清已提交（`046c15b`）；M3-4 真机低风险子集 A/B/C/E/F 已执行并通过（证据 `ec/evidence/m3/real-*.txt`），G 项（suspend/resume、真机 AML 失败注入、真实超温、reboot/shutdown notifier）`SKIPPED` 并保留未验证；不标 M3 完整通过/完成；M2 carry-over 未验证项保留；M4–M5 未执行**
+> M3 当前状态：**M3 离线实现/自检已获独立 verifier PASS（接受 `81ec1d7`）；M3-3 真机前文档澄清已提交（`046c15b`）；M3-4 真机低风险子集 A/B/C/E/F 已执行并通过（证据 `ec/evidence/m3/real-*.txt`），G 项（suspend/resume、真机 AML 失败注入、真实超温、reboot/shutdown notifier）`SKIPPED` 并保留未验证；M3-3/M3-4 独立 verifier 复核 FAIL 仅因文档/任务收口残留与 M3-3 澄清矛盾（真机证据/当前状态/授权/回滚 PASS，无需重跑真机/改代码）；M3-5 文档残留修正已完成（独立 commit，待 verifier 快速只读复核）；仍不标 M3 完整通过/完成；M2 carry-over 未验证项保留；M4–M5 未执行**
 > M2 carry-over（不改写历史）：旧栈恢复演练 carry-over 到 M4 回滚/soak 演练；suspend/resume 验证归 M3（本轮仅离线自检，真机未执行）；其余 M2 硬件验证项（EPLT、0x79 不可读回、曲线 0x02 S0i3/0x0D+、冷启动、电池 80%、TFN2、跨 SKU/BIOS、自动档/电池基线、其余旧阈值等）作为 carry-over 风险保留；不将 M2 标为全量通过，不宣称未验证项已通过。
 > 基线 commit：`de625bf67be18205e63ba5dd1443e26b7da9085c`（M2-1 基线）；M2-1 最终：`86cf40fb2165b4ca1f8df1a5760a2132e1b068db`；M2-4A 测试基线：`40a85b08881800e8daf7b99672e9491238bf143c`；M3 基线：`946aca4435e74c83bfef4248446e47a35d7480e4`
 > M2-4A 摘要：模块 sha256=`12702a9ce2c4292646b9c9fdfc434aa02a1bf1784470b47c662e6bd6943173da`；锁定默认无写属性只读正常、解锁 takeover/曲线/pwm/_FSL/PL 10/5/20W（EPLT=0x0A、override 保留、RAPL 9.962/4.963/14.670W，20W 偏低但在容差内）/非法值零写/auto+handback（RAPL 9.964W）/rmmod 交还（RAPL 9.962W）均通过；errors 全程 0/0、dmesg 无错、最高温度 skin 21150/VR 26750/die 39000 m°C；未触发 fail-safe；旧栈恢复演练未执行；无 M3/suspend-resume；详见 `docs/gates.md` M2-4A–C 与 `real-write-summary.txt`。
 > M1 已完成且不返工；M1 结论仅覆盖 M1 模块只读行为。
 
-## 本轮（M3 安全硬化离线实现）契约
+## 本轮（M3 安全硬化离线实现）契约（历史快照）
+
+> 历史说明：本节为 M3-3/M3-4 实际真机演练前的历史契约快照（当时状态）；当前结果见 §4/§5 与 `docs/gates.md`；M3-5 仅文档/任务修正，不改历史契约主体。
+> 勘误（M3-5）：本节历史正文中“未显式 `MANAGED` 不写 EC”等绝对表述已按 M3-3/M3-5 澄清修正：默认加载本身零 EC 写；`ownership=firmware`、`pwm1_enable=3` 是有效交还写命令（会写 EC）；`managed` takeover 与 FIRMWARE 下 thermal 触发 handback 也会写 EC；thermal work 每秒 `EC50` 读；未 MANAGED 仅拒绝普通控制写（详见 `docs/abi.md §4`、`docs/gates.md` M3-3）。历史正文保留不改。
 
 > 持久化：2026-12-23（lead）；基线 commit `946aca4435e74c83bfef4248446e47a35d7480e4`；授权唯一来源 `docs/authorization.md` 长期全权 + 预授权真机写 EC（本轮**仅离线**，不加载模块、不写 EC/ACPI/AML、不执行 suspend/resume 真机操作；真机演练方案返回后再执行）。
 
@@ -21,7 +24,7 @@
 
 ### 2. M3 ABI / 行为定稿
 
-- **默认可用**：移除 `allow_writes` module param；默认加载即暴露 M2 写属性（0664）与只读属性（0444），仍默认 `FIRMWARE`，未显式 `MANAGED` 不写 EC；M3 安全功能始终启用、无关闭/放宽参数。M1/M2 历史证据不返工；M1/M2 只读属性与 `panasonic_errors` 前两行兼容保留。
+- **默认可用**：移除 `allow_writes` module param；默认加载即暴露 M2 写属性（0664）与只读属性（0444），仍默认 `FIRMWARE`，未显式 `MANAGED` 不写 EC（历史绝对表述；准确零写/交还语义见本节首部 M3-5 勘误）；M3 安全功能始终启用、无关闭/放宽参数。M1/M2 历史证据不返工；M1/M2 只读属性与 `panasonic_errors` 前两行兼容保留。
 - **心跳看门狗**：新增 `panasonic_heartbeat`（0664）：读 `1` 表示 MANAGED/心跳生效、`0` 表示非 MANAGED；写仅接受 `1`（可带单个尾随换行），需 MANAGED；非法 `-EINVAL`、未 MANAGED `-EPERM`、零 EC 写；成功刷新截止时间并在写 `managed` 接管后启动 15 s 截止。新增 `heartbeat_timeout` 模块参数（int 0444，默认 15，允许 5–30；越界/0/关闭值 init 返回 `-EINVAL`，无其他放宽参数）。超时由独立 watchdog delayed work best-effort 交还 `Fsl(0)→SEFM(0)→SEPL(1)→EC88(B5,0x79,0,0)`，进入 FIRMWARE、清 override/PL、计数/原因。
 - **临界温度保护**：独立 thermal delayed work 每 1 s 采样有效温度；skin 取 skin1/skin2 有效最大值、VR 取 vr；die 取 thermal zone `x86_pkg_temp`/`TCPU` 有效最大值；任一阈值（skin≥43000 m°C、VR≥52000 m°C、die≥90000 m°C）连续 3 次触发一次 best-effort 交还（即使 FIRMWARE 也强制 cool+firmware 安全姿态）、清 override/PL、进入 FIRMWARE、计数/原因；die 源缺失或读取失败降级只用 EC skin+VR 并报告（`die_source=degraded`，日志警告）；阈值/连续次数硬编码/不可放宽；模块始终启用。
 - **suspend/resume/关机/卸载**：`register_pm_notifier`：`PM_SUSPEND_PREPARE` 取消工作、若 MANAGED 交还 cool+firmware（失败计错并保持 FIRMWARE）；`PM_POST_SUSPEND` 保持/强制 FIRMWARE，不自动 MANAGED，重置 streak/心跳并恢复工作。`register_reboot_notifier`：关机/重启交还固件并取消工作。`exit` 反注册 notifier、取消工作、反注册 sysfs、若 MANAGED 先 best-effort 交还，无 work 竞态。
@@ -58,6 +61,12 @@
 - **G 跳过项**：`real-suspend-resume.txt`（`SKIPPED`：`/sys/power/mem_sleep=[s2idle]`，无本地控制台/未验证可靠 RTC 唤醒保障，禁止经 SSH 强行 `echo mem`，保留未验证）；`real-aml-fail.txt`（`SKIPPED`：无安全非后门真机注入器，host mock 覆盖，不新增放宽/调试参数）；`real-over-temp.txt`（`SKIPPED`：不人为加热/不改阈值/不越安全线，host/static 覆盖，真机仅低风险观察）；`real-reboot-notify.txt`（`SKIPPED`：不执行 reboot/shutdown/poweroff，notifier 未触发未验证）。
 - **门禁判断**：M3 离线 verifier PASS（`81ec1d7`）+ M3-3 文档澄清（`046c15b`）+ M3-4 低风险子集 A/B/C/E/F PASS；suspend/resume、AML 失败真机注入、真实超温、reboot/shutdown notifier 等仍 SKIPPED/未验证，**不标 M3 完整通过/完成**；M2 carry-over 未验证项保留；已知 `tests/m3/check_static.py` 空/弱检查未改留后续；不进入 M4。
 - **收口**：M3-4B 文档与任务同步后单独 commit；非 force push `origin master` 并核对远端 SHA（M3-3/M3-4 commits）；不得改代码/测试/脚本/历史证据/系统/旧仓库/design.md/.opencode。
+
+### 6. M3-5 文档残留修正（verifier FAIL 后，纯文档；不改代码/测试/脚本/历史证据）
+
+- 修正 verifier 列出的文档/任务残留：`docs/abi.md` 第 5/34 行等绝对零写表述按 M3-3 零写/交还语义修正；核对 docs/README/tasks 其他绝对矛盾表述（历史契约加勘误/注记）；`docs/contract.md` 第 246 行 M2 历史段当前状态改为指向下方 M3 状态/真机低风险演练与跳过项；`docs/contract.md §9.2` 补零写/交还要点摘要并指向 `docs/abi.md §4`/`docs/gates.md` M3-3（与 `docs/authorization.md` 引用一致）；`docs/gates.md` 演练方案占位 `real-*-*.txt` 文件名统一为实际 12 个 `real-*` 文件（`real-stepC-watchdog.txt`、`real-stepB-params-heartbeat.txt`、`real-stepE-thermal.txt`、`real-stepF-reload.txt`、`real-suspend-resume.txt`、`real-aml-fail.txt`、`real-over-temp.txt`、`real-reboot-notify.txt` 等）；Step B 证据粒度注明真机只捕获 `write_exit=1` 与状态/errors 不变、未捕获 stderr errno 文本，精确 `-EPERM`/`-EINVAL` 由 host selftest/code 断言；最终温度/RAPL 注明不同时间点读数自然漂移（`real-drill-summary.txt` 00:49 时点 vs `real-stepF-reload.txt` FINAL READ-ONLY STATE，不混为同时刻）；保留 `tests/m3/check_static.py` 已知弱检查记录，不改测试/代码；状态仍为 M3 离线 verifier PASS + M3-4 低风险子集 A/B/C/E/F 通过 + G SKIPPED/未验证 → M3 完整门禁未关、不标 M3 完整通过/完成；M2 carry-over 保留。
+- 证据：新增 `ec/evidence/m3/m3-5-doc-fix.txt`（时间戳、修改前后有界 grep、diff --name-only 5aeec43..HEAD 仅允许文档/任务/README、diff --check、status、模块 sha `6bcea743...` 不变、旧仓库未变、无模块/无 sysfs）；不改历史证据文件。
+- 提交/推送：独立可回溯 commit（基于 `5aeec43`，不 amend/不改历史）；非 force push `origin master` 并核对远端 SHA（记录到证据）；不改代码/测试/脚本/系统/旧仓库/design.md/.opencode。
 
 ## 本轮（M2 离线实现）契约
 
