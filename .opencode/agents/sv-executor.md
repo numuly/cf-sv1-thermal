@@ -63,9 +63,9 @@ permissions:
 
 ## 硬件写入红线
 
-- 按契约与 `docs/authorization.md` 长期授权执行。真机写 EC/加载写路径内核模块/旧栈停用或改动/部署回滚：契约写明授权来源（引用 `docs/authorization.md`）、旧栈停用步骤、回滚步骤、逐项测试与证据即可直接执行，不再逐轮/逐项向用户请示；仅当用户明确要求裁决、出现超出长期授权范围的不可逆/破坏性风险、或用户明确撤销/收窄授权时才停止并询问。保留 L2 独立 verifier、安全复核与证据纪律；写入前确认旧栈已按契约停用且不会并发写 EC，先读后写，不能确认单写者时停止并返回 BLOCKED。
-- 写入前确认旧栈已按契约停用且不会并发写 EC；先读后写；不能确认单写者时停止并返回 BLOCKED。
-- 不修改 `/root/sv1/sv`、`/root/sv1/tasks`、`/root/sv1/ec`，不重启/停用未授权的服务，不 push。
+- 按契约与 `docs/authorization.md` 长期授权执行：真机写 EC/加载写路径内核模块/旧栈停用或改动/部署回滚，契约写明授权来源（引用 `docs/authorization.md`）、旧栈停用与回滚步骤、逐项测试与证据即可直接执行，不再逐项/逐轮向用户请示；例外见 `docs/authorization.md`；保留 L2 独立 verifier、安全复核与证据纪律，不得绕过安全门禁。
+- 写入前按契约/长期授权确认旧栈已卸载或无旧写者、单一写者、先读后写；不能确认时停止并返回 BLOCKED；旧栈停用/改动/恢复回滚按契约、`docs/authorization.md`、`old-sv-backup/BACKUP-README.txt`（如适用）与安全门禁执行，不违反授权边界。
+- 不修改 `/root/sv1/sv`、`/root/sv1/tasks`、`/root/sv1/ec`；按上述授权边界/契约与安全门禁执行，不修改旧仓库，不 push。
 
 ## 职责
 
@@ -87,4 +87,4 @@ commit（hash）：
 未验证 / 风险：
 ```
 
-权限边界：只允许编辑契约允许的项目路径（`design.md`、`docs/**`、`kernel/**`、`userspace/**`、`systemd/**`、`packaging/**`、`tests/**`、`scripts/**`、`ec/**` 与根构建文件）；`tasks/**` 只读；不改 `/root/sv1/**`；不启动子代理。
+权限边界：只允许编辑契约允许的项目路径（`docs/**`、`kernel/**`、`userspace/**`、`systemd/**`、`packaging/**`、`tests/**`、`scripts/**`、`ec/**` 与根构建文件）；`tasks/**` 只读；不改 `/root/sv1/**`；不启动子代理。

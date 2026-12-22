@@ -2,9 +2,9 @@
 
 > M0 状态：**已完成首轮 + M0-2 + M0-3 收尾的文档、语料、脚本与证据**（零 EC 写入；未加载模块、未触碰服务、未改旧仓库；未实现 M1+ 代码）。
 > M1 当前状态：**M1 已完成（离线部分 + M1-7 可见性修复 + M1-8 真机只读验收全部通过）**（M1-5 首次加载 `EINVAL` 未加载；M1-7 补齐 `is_visible` 离线通过；M1-8 真机 `insmod` exit 0、只读属性/温度对照/零写审计/`rmmod` 无残留均通过；M1 结论不返工；M2 状态见下；M3–M5 未执行）。
-> 本文件中的“命令/输出摘要”均来自实际执行；原始输出保存在 `/root/sv-next/ec/evidence/m0/`（M0 历史）与 `/root/sv-next/ec/evidence/m1/`、`/root/sv-next/ec/evidence/m2/`（M1-1 至 M1-8、M2-0、M2-1 离线、M2-2，均 git 忽略）。
-> M1 离线实现/构建/静态检查/host 自检/可见性修复与真机只读验收已完成并通过；**M2 离线实现已完成（M2-1）；M2 真机写 EC 已预先授权（见 `docs/authorization.md`），待独立 verifier 复核后执行、当前未执行/未验证，不得标通过；M3–M5 的内核实现与真机验收未执行**，不得据此声称通过。
-> M2 当前状态：**M2 离线实现完成（M2-1 commit `86cf40fb...`）；M2 真机写 EC 已预先授权（见 `docs/authorization.md`），待独立 verifier 复核后执行；当前未执行/未验证，不得标通过**（M2-2 规则顺滑/长期授权记录见 M2 小节；本轮未加载模块、未写 EC、未调用 ACPI/AML；M3–M5 未执行）。
+> 本文件中的“命令/输出摘要”均来自实际执行；原始输出保存在 `/root/sv-next/ec/evidence/m0/`（M0 历史）与 `/root/sv-next/ec/evidence/m1/`、`/root/sv-next/ec/evidence/m2/`（M1-1 至 M1-8、M2-0、M2-1 离线、M2-2、M2-3，均 git 忽略）。
+> M1 离线实现/构建/静态检查/host 自检/可见性修复与真机只读验收已完成并通过；M2 离线实现已完成（M2-1 代码/离线门禁 verifier 已通过，无阻塞代码缺陷）；M2-3 文档/规则小修完成待 verifier 快速只读复核；M2 真机写 EC 已预先授权（见 `docs/authorization.md`），待复核 PASS 后执行、当前尚未执行/未验证，不得标通过；M3–M5 的内核实现与真机验收未执行。
+> M2 当前状态：**M2-0 旧栈清理完成；M2-1/M2-2 完成（M2-1 代码/离线门禁 verifier 已通过，`86cf40fb...`；M2-2 `d3dd9acd...`）；M2-3 文档修正完成待 verifier 快速只读复核；M2 真机写 EC 已预先授权（见 `docs/authorization.md`），待 verifier 复核 PASS 后执行；当前真机写入尚未执行/未验证，不得标通过**（本轮无代码/真机/EC/ACPI 操作；M3–M5 未执行）。
 
 ## 0. 基线与范围
 
@@ -73,7 +73,7 @@ exit=0
 8. **已收口**：连续 PI 风扇环、skin trust voting、vendor 0xFF/staging、旧 shell 哨兵、JSON socket/root 执行器/acpi_call、EPP/platform_profile 管理、retired config keys、RPM/tach、S4 均为**丢弃**；旧 7-crate 结构丢弃；turbo thermal guard **适配保留**（旧 allow/deny 线属非 B.1 旧阈值，采用前按验证清单实测确认）。
 9. **M1-1 检查结果（本轮实际执行）**：`docs/contract.md` 关键 token 检查缺失 0、16 张含证据等级表 142 个证据单元非四档 0；`corpus.json` 39 cases（13 trace + 26 unit）decision 计数不变（retain 2 / adapt 25 / discard 12 / pending 0）；`EC88` 离线核对证据已写；`git diff --check` exit 0；旧仓库 status 空、HEAD 未变；最终 commit 后 `git status --porcelain` 为空（工作树干净；`.opencode` 已在 HEAD）。详见 `ec/evidence/m1/decision-checks.txt`。
 
-## 3. M1–M5 门禁骨架（M1 已完成；M2 离线实现完成；M2 真机写 EC 已预先授权（见 `docs/authorization.md`），待独立 verifier 复核后执行、当前未验证；M3–M5 未执行）
+## 3. M1–M5 门禁骨架（M1 已完成；M2-1/M2-2 完成、M2-3 文档修正待 verifier 快速只读复核；真机写 EC 已预先授权（见 `docs/authorization.md`）待复核 PASS 后执行、当前未执行/未验证；M3–M5 未执行）
 
 ### M1 — 只读内核模块（已完成）
 
@@ -118,7 +118,7 @@ exit=0
   - M1 后记时点（2026-12-22T22:55:56+08:00 记录）之前的 M2 状态见上；长期授权及证据见 `docs/authorization.md`、`ec/evidence/m2/standing-authorization.txt`。
   - 证据：`ec/evidence/m1/external-sv-off-note.txt`（含 `auth.log`/`syslog` 原始摘录、`systemctl` 状态、`ps`、`/var/lib/sv/mode`、unit 文件 mtime 与时间线锚点）；`ec/evidence/m2/step1-autostart-off.txt`。
 
-### M2 — 受控写入模块（离线实现完成；真机写 EC 已预先授权（见 `docs/authorization.md`），待独立 verifier 复核后执行，当前未执行/未验证）
+### M2 — 受控写入模块（M2-1/M2-2 完成；M2-3 文档/规则小修完成，待 verifier 快速只读复核；真机写 EC 已预先授权（见 `docs/authorization.md`）待复核 PASS 后执行，当前未执行/未验证）
 
 - **M2-0 旧栈清理前置（2026-12-22，按用户明确授权；不实现 M2 代码、不写 EC/不加载新模块）**：
   - **步骤 A `sv autostart off` 核验**（`ec/evidence/m2/step1-autostart-off.txt`）：执行前只读预检确认六单元 `sv.service`/`sv-hw.service`/`sv-sentinel.timer`/`sv-epp.timer`/`sv-epp.path`/`sv-soak.timer` 均 `enabled`、`sv.service`/`sv-hw.service` 等均 `inactive`，无 `sv/sv-hw` 进程，`/run/sv` 不存在，`panasonic_ec` 未加载/无 sysfs；`sudo sv autostart off` → **exit 0**；之后 `sv autostart status`/`systemctl is-enabled` 六单元均 `disabled`（`is-enabled` exit 1 为预期），`is-active` 均 `inactive`（exit 3），无进程/无 `/run/sv`、无重启旧栈，unit 文件 mtime 与 preset 未改，`/etc/systemd/system/*wants/sv*` symlink 已移除。回滚文字（**未执行**，且卸载后需先按 `BACKUP-README.txt` 恢复包文件再执行）：`sudo sv autostart on && sudo sv on`。
@@ -133,12 +133,13 @@ exit=0
   - **解锁 ABI（`allow_writes=1`）**：`panasonic_ownership`(0664, firmware/managed 交还/接管序列)、`pwm1_enable`(0664, 1/2/3)、`pwm1`(0664, 0 释放/1–100 manual `TFN1._FSL(n)`；取代 M1 预留 0–255)、`power1_cap`(0664, 整数 W 3–20 精确 µW，SEPL 后重发 PL 且不 `Fsl(0)` 保留 override，EPLT=0x0A，绝不写 0x00/0xFF)、`power1_cap_min/max`(0444 仅解锁可见 3000000/20000000)、`panasonic_curve`(0664, cool/quiet)；`panasonic_heartbeat` 不实现（M3）。校验失败 `-EINVAL`/`-EPERM` 零写；任一 AML/`0xFFFFFFFF` 失败即标记 FIRMWARE 并尝试一次 best-effort 交还（错误计数），不重试原操作。无 workqueue/timer/watchdog/heartbeat/suspend-resume 等 M3 功能。
   - **实际检查结果**：`bash scripts/m2-offline-check.sh` → **exit 0**，末行 `M2 OFFLINE CHECK: OK`；模块重建成功，`modinfo` name=`panasonic_ec`/license=`GPL`/vermagic=`7.0.0-48-generic SMP preempt mod_unload modversions`；模块 sha256=`12702a9ce2c4292646b9c9fdfc434aa02a1bf1784470b47c662e6bd6943173da`；host 自检 `panasonic-ec core selftest: OK` 与 `panasonic-ec M2 selftest: OK`；静态检查 `STATIC CHECKS: OK`（C 607 + header 526 = 1133 ≤ 1500；锁定默认只读/无写属性、白名单 ACPI、PL/EPLT/曲线/pwm/_FSL、回退/锁/无 M3/ABI/udev/Makefile/script 均通过）；`udevadm verify` Success 1 / Fail 0。`bash scripts/m1-offline-check.sh` → exit 0（委托 M2 统一检查并输出 `M1 OFFLINE CHECK: OK (delegated to M2 unified offline checks)`）。
   - **只读未执行确认**：未加载/卸载模块（`/proc/modules` 无 `panasonic_ec`、`/sys/devices/panasonic_ec` 不存在）、未写 EC、未调用 ACPI/AML、未读写 `/proc/acpi/call`、未启停/恢复旧栈、未改系统配置；旧仓库 HEAD=`4b517f6f6940b42837d98bcc883149b852dac50e` 且 status 空。
-  - **真机写 EC 授权状态**：已预先授权，唯一来源与范围见 `docs/authorization.md`；M2-1 离线实现/门禁已完成，仍须独立 verifier 复核后进入真机写入；本轮未执行/未验证，不得标通过。证据：`ec/evidence/m2/standing-authorization.txt`。
-  - **仍未验证/风险**：M2 真机写 EC **已预先授权（见 `docs/authorization.md`）但尚未执行/未验证**（待独立 verifier 复核 M2-1 后执行；含真实 PL/曲线/override/交还/`rmmod` 交还、RAPL/温度观测、错误路径真机）；M2 硬件验证清单（EPLT 受控观测、0x79 不可读回、曲线 0x02/0x0D+、冷启动、电池 80%、TFN2、跨 SKU/BIOS、自动档/电池基线、其余旧阈值、PL 0x00 拒绝路径仅代码校验、S0i1/S0i3）保持未验证；udev 规则未安装/`sv` 组未建（M4）；`panasonic_heartbeat`/watchdog/临界保护/suspend-resume 未实现（M3）；`old-sv-backup` 恢复未执行。
-  - 证据：`ec/evidence/m2/{m2-offline-env.txt,m2-offline-build.log,m2-offline-modinfo.txt,m2-offline-selftest.txt,m2-offline-static.txt,m2-offline-udev-verify.txt,m2-offline-check.log,m2-offline-sha256sum.txt,m2-offline-git-check.txt,m2-real-write-authorization.txt,standing-authorization.txt}`。
+  - **真机写 EC 授权状态**：已预先授权，唯一来源与范围见 `docs/authorization.md`；M2-1 代码/离线门禁 verifier 已通过（无阻塞代码缺陷）；M2-3 文档/规则小修待 verifier 快速只读复核，复核 PASS 后进入真机写入；本轮未执行/未验证，不得标通过。证据：`ec/evidence/m2/standing-authorization.txt`。
+  - **仍未验证/风险**：M2 真机写 EC **已预先授权（见 `docs/authorization.md`）但尚未执行/未验证**（M2-1 代码/离线门禁 verifier 已通过；M2-3 文档/规则小修待 verifier 快速只读复核，复核 PASS 后执行；含真实 PL/曲线/override/交还/`rmmod` 交还、RAPL/温度观测、错误路径真机）；M2 硬件验证清单（EPLT 受控观测、0x79 不可读回、曲线 0x02/0x0D+、冷启动、电池 80%、TFN2、跨 SKU/BIOS、自动档/电池基线、其余旧阈值、PL 0x00 拒绝路径仅代码校验、S0i1/S0i3）保持未验证；udev 规则未安装/`sv` 组未建（M4）；`panasonic_heartbeat`/watchdog/临界保护/suspend-resume 未实现（M3）；`old-sv-backup` 恢复未执行。
+  - 证据：`ec/evidence/m2/{m2-offline-env.txt,m2-offline-build.log,m2-offline-modinfo.txt,m2-offline-selftest.txt,m2-offline-static.txt,m2-offline-udev-verify.txt,m2-offline-check.log,m2-offline-sha256sum.txt,m2-offline-git-check.txt,m2-real-write-authorization.txt,standing-authorization.txt,m2-3-doc-fix-check.txt}`。
 - **M2-2 规则顺滑与长期授权记录（2026-12-22，L0 文档/规则；无代码/无真机/无 EC/ACPI）**：新增 `docs/authorization.md` 作为长期授权唯一来源；更新 `.opencode/agents/{sv-orchestrator,sv-lead,sv-executor}.md` 规则正文（长期授权直达、不再逐项/逐轮请示；保留 L2 独立 verifier/安全复核/证据纪律），并移除 `sv-executor.md` frontmatter 中 `design.md` allow 块使其走默认 deny（其他 frontmatter 未动，`sv-verifier.md` 未改）；`docs/gates.md`/`docs/abi.md`/`docs/contract.md` 仅同步授权状态并引用 `docs/authorization.md`；`tasks/TASKS.md` 由 lead 更新后原样纳入。M2-1 离线 commit `86cf40fb...` 不变；真机写入状态见上，不标通过；证据 `standing-authorization.txt`。
 - 实现归属状态机、曲线切换（cool/quiet）、`_FSL` 覆盖（1–100%）、`[3,20]` W 自定义 PL 写入与钳位、全部顺序规则与重派生重发；保留旧栈可回滚。
-- 旧 `sv` 整套服务已由 M2-0 关闭自启、完整备份并干净卸载（当前无旧写者）；若需回滚旧栈，按 `docs/authorization.md` 长期授权、`ec/evidence/m2/old-sv-backup/BACKUP-README.txt` 与单一写者/独立 verifier 安全门禁恢复并重新停用/核对（当前离线/文档轮不执行）。M2 真机写入授权见 `docs/authorization.md`，待独立 verifier 复核 M2-1 后执行；每项写入有明确回滚步骤，先影子/只读核对再执行。
+- **M2-3 文档/规则小修（2026-12-22，L0 文档；无代码/无真机/无 EC/ACPI）**：`kernel/panasonic-ec/README.md` 授权措辞改为“M2 真机写 EC 已由用户长期预先授权（见 `docs/authorization.md`），尚未执行/未验证；真机按契约/安全门禁、不再逐项请示”；压缩 `.opencode/agents/{sv-orchestrator,sv-lead,sv-executor}.md` 规则正文为长期授权+例外指针 `docs/authorization.md`，保留 L2 独立 verifier/安全复核/证据纪律，`sv-executor` 权限边界移除 `design.md`（三个 frontmatter/权限/模型/step 与 M2-2 后一致；`sv-verifier.md` 未改）；`docs/gates.md` 同步状态并确认历史 M2-0 证据 `ec/evidence/m2/old-sv-backup/BACKUP-README.txt` 中 “explicit/fresh user authorization” 措辞为 M2-0 历史快照、不修改该历史证据、已由 `docs/authorization.md` 长期授权及安全门禁取代；`tasks/TASKS.md` 由 lead 更新后原样纳入。M2-1 代码/离线门禁 verifier 已通过（无阻塞代码缺陷）；M2-3 文档/规则修正待 verifier 快速只读复核；复核 PASS 后进入真机写入，当前真机写入未执行/未验证，不得标通过。证据：`ec/evidence/m2/m2-3-doc-fix-check.txt`。
+- 旧 `sv` 整套服务已由 M2-0 关闭自启、完整备份并干净卸载（当前无旧写者）；若需回滚旧栈，按 `docs/authorization.md` 长期授权、`ec/evidence/m2/old-sv-backup/BACKUP-README.txt` 与单一写者/独立 verifier 安全门禁恢复并重新停用/核对（当前离线/文档轮不执行）。M2 真机写入授权见 `docs/authorization.md`，M2-1 代码/离线门禁 verifier 已通过，待 verifier 快速只读复核 M2-3 文档/规则 PASS 后执行；每项写入有明确回滚步骤，先影子/只读核对再执行。
 - 验收：真机逐项对照旧项目已实测现象（RAPL 定窗功率对 PL、温度/曲线可观测效果、`CEFM/EPLE/PEN1` 一致、suspend/resume 后行为）；错误路径测试覆盖非法参数；旧栈恢复演练通过。
 - 验证清单输入：`EPLT` 固定 10/`0x0A` 受控观测（不改值）；PL `0x00` 仅拒绝路径验证（不硬件测试）；其余见 `docs/contract.md §9.2`；旧栈已卸载（恢复步骤见备份 README 与 `docs/authorization.md` 长期授权，当前离线/文档轮不执行）；不得重新引入已丢弃的 PI 风扇/skin trust/vendor 0xFF/旧 shell 哨兵。
 
@@ -232,5 +233,6 @@ exit=0
 - `/root/sv-next/ec/evidence/m2/m2-offline-git-check.txt`
 - `/root/sv-next/ec/evidence/m2/m2-real-write-authorization.txt`
 - `/root/sv-next/ec/evidence/m2/standing-authorization.txt`
+- `/root/sv-next/ec/evidence/m2/m2-3-doc-fix-check.txt`
 
 （证据目录被 `.gitignore` 的 `ec/evidence/` 忽略，不进入 commit。）

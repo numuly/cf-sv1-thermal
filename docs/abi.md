@@ -1,6 +1,6 @@
 # panasonic-ec ABI（M1 冻结 + M2 受控写入，离线实现）
 
-> 状态：M1 只读接口已完成并通过真机只读验收（`docs/gates.md` M1-8）；**M2 离线实现已完成（M2-1）；M2 真机写 EC 已预先授权（见 `docs/authorization.md`），待独立 verifier 复核后执行；当前尚未执行/未验证，不得标通过**（详见 `docs/gates.md`、`ec/evidence/m2/m2-offline-*.txt` 与 `standing-authorization.txt`）。M3 的 `panasonic_heartbeat`/watchdog/临界保护/suspend-resume 均为 **not implemented（M3 延迟）**。
+> 状态：M1 只读接口已完成并通过真机只读验收（`docs/gates.md` M1-8）；**M2 离线实现已完成（M2-1 代码/离线门禁 verifier 已通过）；M2-3 文档/规则小修待 verifier 快速只读复核；M2 真机写 EC 已预先授权（见 `docs/authorization.md`），待复核 PASS 后执行；当前尚未执行/未验证，不得标通过**（详见 `docs/gates.md`、`ec/evidence/m2/m2-offline-*.txt` 与 `standing-authorization.txt`）。M3 的 `panasonic_heartbeat`/watchdog/临界保护/suspend-resume 均为 **not implemented（M3 延迟）**。
 > 依据：`design.md §3.1/§4/§7`；`docs/contract.md §1–§6/§8.4/§9`；`tasks/TASKS.md` M2 离线契约；`docs/gates.md` M2 当前状态。
 > 默认加载（`allow_writes=0`）保持 M1 只读兼容；仅在显式 `allow_writes=1` 时暴露 M2 写 ABI。
 
@@ -79,4 +79,4 @@
 ## 7. 安全边界汇总
 
 - DMI `CFSV1*` fail-closed，白名单不放宽；`allow_writes` 默认 0，仅 1 解锁，无放宽安全上限的参数；PL 整数瓦 `[3,20]`、EPLT=`0x0A`、曲线仅 cool/quiet、`_FSL` 仅 0/1–100；M2 默认锁定保持 M1 只读兼容与零写能力。
-- M3+（心跳看门狗/临界保护/suspend-resume/`panasonic_heartbeat`）与 M2+ 真机验证项仍未实现/未验证；M2 真机写 EC 已预先授权（见 `docs/authorization.md`），待独立 verifier 复核后执行，当前尚未执行/未验证。
+- M3+（心跳看门狗/临界保护/suspend-resume/`panasonic_heartbeat`）与 M2+ 真机验证项仍未实现/未验证；M2 真机写 EC 已预先授权（见 `docs/authorization.md`）；M2-1 代码/离线门禁 verifier 已通过，M2-3 文档/规则小修待 verifier 快速只读复核，复核 PASS 后执行；当前尚未执行/未验证，不得标通过。

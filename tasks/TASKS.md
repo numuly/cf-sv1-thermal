@@ -1,7 +1,7 @@
 # sv-next 任务账本 — M2（受控写入模块）
 
 > 持久化时间：2026-12-22（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
-> 当前状态：**M2-0 旧栈清理/卸载完成；M2-1 离线实现完成（commit `86cf40fb2165b4ca1f8df1a5760a2132e1b068db`）；M2-2 规则顺滑/长期授权记录进行中；M2 真机写 EC 已预先授权（见 `docs/authorization.md`），须先经独立 verifier 复核 M2-1 离线实现/离线门禁后方可进入真机写入；当前真机写入尚未执行/未验证，不得标通过**
+> 当前状态：**M2-0 旧栈清理/卸载完成；M2-1/M2-2 完成（M2-1 离线实现 `86cf40fb...`、M2-2 规则/长期授权 `d3dd9acd...`）；M2-3 文档修正完成待 verifier 快速只读复核；M2 真机写 EC 已预先授权（见 `docs/authorization.md`），待 verifier 复核通过后执行；当前真机写入尚未执行/未验证，不得标通过**
 > 基线 commit：`de625bf67be18205e63ba5dd1443e26b7da9085c`（M2-1 基线）；M2-1 最终：`86cf40fb2165b4ca1f8df1a5760a2132e1b068db`
 > M1 已完成且不返工；M1 结论仅覆盖 M1 模块只读行为。
 
@@ -11,8 +11,8 @@
 
 - **本轮授权**：仅 M2 **纯离线**实现、构建、静态/host 自检、文档/证据收口与提交；不加载模块、不写 EC、不执行 ACPI/AML 方法、不调用 `acpi_call`/读写 `/proc/acpi/call`、不写 sysfs、不安装/恢复/启停旧 sv、不改系统配置/包/账号/`/root/sv1/**`、`design.md`、`.opencode/**`、不装依赖、不 push。`tasks/**` 仅 lead 维护。
 - **真机写 EC 授权状态**：**已预先授权（唯一来源：`docs/authorization.md`）**。M2-1 离线实现/离线门禁（commit `86cf40fb...`）已完成，仍须**独立 verifier 复核**（L2 安全门禁不变）后才进入真机写入；不再逐项/逐轮请示。当前离线任务不加载模块/不写 EC。真机阶段按本契约尾部逐项测试/回滚/停止条件执行，技术安全边界不放宽（单一写者、白名单/钳位、失败交还固件、禁止 PL 0x00/0xFF/裸端口/任意 AML/`acpi_call`/改系统配置/旧仓库；异常立即交还固件并停止上报）。
-- **旧栈前置（当前事实）**：旧 `sv` 包 `2.1.3-1` 已 purge，旧二进制/units/timers/wants/udev/配置/`/var/lib/sv`/`/run/sv-*`/旧账号均已清理；当前无旧 `sv`/`sv-hw` 进程、无旧单元/包/账号，`panasonic_ec` 未加载/无 sysfs。旧栈快照/备份位于 `/root/sv-next/ec/evidence/m2/old-sv-backup/`（`BACKUP-README.txt`、`manifest.sha256`、`old-sv-files.tar`、`root/`、`accounts/`、`dpkg_status.txt`），旧栈恢复属长期授权覆盖的旧栈改动/回滚，须按 `docs/authorization.md`、`BACKUP-README.txt` 及单一写者/独立 verifier 安全门禁执行（恢复文件/账号 + `systemctl daemon-reload` + `udevadm control --reload-rules` + `sudo sv autostart on && sudo sv on`；**不得在本离线轮执行**）。
-- **单一写者**：M2 真机写入前必须再次确认旧栈不存在/已卸载且无任何旧写者（无旧包/进程/unit/账号/udev 残留），新 `panasonic_ec` 模块是唯一 EC 写者；不得重启/修改旧栈（除非进入单独授权的回滚流程）。若选择恢复旧栈做回滚，必须先核对并停用其他写者，再按授权执行。
+- **旧栈前置（当前事实）**：旧 `sv` 包 `2.1.3-1` 已 purge，旧二进制/units/timers/wants/udev/配置/`/var/lib/sv`/`/run/sv-*`/旧账号均已清理；当前无旧 `sv`/`sv-hw` 进程、无旧单元/包/账号，`panasonic_ec` 未加载/无 sysfs。旧栈快照/备份位于 `/root/sv-next/ec/evidence/m2/old-sv-backup/`（`BACKUP-README.txt`、`manifest.sha256`、`old-sv-files.tar`、`root/`、`accounts/`、`dpkg_status.txt`），旧栈恢复属长期授权覆盖的旧栈改动/回滚，须按 `docs/authorization.md`、`BACKUP-README.txt` 及单一写者/独立 verifier 安全门禁执行（恢复文件/账号 + `systemctl daemon-reload` + `udevadm control --reload-rules` + `sudo sv autostart on && sudo sv on`；**不得在本离线轮执行**）。历史 M2-0 备份证据 `old-sv-backup/BACKUP-README.txt` 的 “explicit/fresh user authorization” 措辞是当时历史快照，不修改该证据，已由 `docs/authorization.md` 长期授权及上述安全门禁取代。
+- **单一写者**：M2 真机写入前必须再次确认旧栈不存在/已卸载且无任何旧写者（无旧包/进程/unit/账号/udev 残留），新 `panasonic_ec` 模块是唯一 EC 写者；不得重启/修改旧栈，除非按 `docs/authorization.md` 长期授权、`old-sv-backup/BACKUP-README.txt` 与单一写者/独立 verifier 安全门禁执行回滚；若选择恢复旧栈做回滚，必须先核对并停用其他写者。
 - **M3 边界**：不实现临界温度独立保护/心跳看门狗/suspend-resume 回调（按 design 留 M3）；M2 的写路径保留基本归属状态机与安全回退，不引入 workqueue/timer/后台轮询。
 
 ### 2. 冻结的硬件语义（引用 contract/decisions，不重开讨论）
@@ -80,7 +80,7 @@
 ### 5. 真机测试逐项方案（已预先授权（见 `docs/authorization.md`），待独立 verifier 复核后执行；证据路径 `/root/sv-next/ec/evidence/m2/real-write-*.txt`）
 
 **共同前置/停止条件**：
-- 旧栈状态核验：`dpkg-query -W sv` 无包、无 `/usr/bin/sv*`、无旧 unit/symlink/udev/账号/进程；旧栈备份仍存在且 manifest 校验通过；若测试需要恢复旧栈只能按 `old-sv-backup/BACKUP-README.txt` 在单独授权下执行；`panasonic_ec` 未加载；DMI `CFSV1-2`；内核 `7.0.0-48-generic`；待测模块 sha256 与离线证据一致；所有旧写者不存在。
+- 旧栈状态核验：`dpkg-query -W sv` 无包、无 `/usr/bin/sv*`、无旧 unit/symlink/udev/账号/进程；旧栈备份仍存在且 manifest 校验通过；若测试需要恢复旧栈，按 `docs/authorization.md` 与 `old-sv-backup/BACKUP-README.txt` 及单一写者/独立 verifier 安全门禁执行（本测试阶段默认不恢复；历史 README 中 explicit/fresh user authorization 措辞为 M2-0 历史快照，已由 `docs/authorization.md` 取代，不改历史证据）；`panasonic_ec` 未加载；DMI `CFSV1-2`；内核 `7.0.0-48-generic`；待测模块 sha256 与离线证据一致；所有旧写者不存在。
 - 全程禁止：直接写 EC 端口/任意 AML/`acpi_call`/`/proc/acpi/call`、写 PL `0x00` 或 `0xFF`、停/启/改旧 `sv`（已卸载）、安装 udev 规则/改系统配置、修改 `/root/sv1/**`、`design.md`、`.opencode/**`；不执行非授权操作。
 - 停止条件（任一）：旧栈/写者条件不符；模块加载/卸载异常或 dmesg 出现 ACPI 错误/WARN/Oops；任一属性读取/写入失败或返回非预期值；`panasonic_errors` 非零/异常递增；AML 状态与预期不符；温度异常（测试应主动停止负载/交还固件，阈值不超过安全线，建议 skin≥42℃/VR≥51℃/die≥88℃ 提前中止）；RAPL 定窗功率明显超出测试目标或平台异常；需要写 PL `0x00` 或 `0xFF`；出现旧栈/其他写者。立即交还固件（`panasonic_ownership=firmware` 或 `pwm1_enable=3`；若不能，`rmmod panasonic_ec` 触发 best-effort 交还），记录并上报；不重试裸写/不绕过。
 - 证据：每步时间戳、命令、原始输出、exit code、温度/AML/RAPL 采样、dmesg、卸载状态；全部落 `real-write-*.txt`。
