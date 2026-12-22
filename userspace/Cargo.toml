@@ -7,3 +7,7 @@ publish = false
 [lib]
 name = "sv"
 path = "src/lib.rs"
+
+[[bin]]
+name = "sv"
+path = "src/main.rs"

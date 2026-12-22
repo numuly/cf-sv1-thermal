@@ -149,3 +149,150 @@ impl fmt::Display for Json {
         f.write_str(&out)
     }
 }
+impl Json {
+    pub fn parse(input: &str) -> Result<Json, String> {
+        let mut p = Parser { chars: input.chars().collect(), pos: 0 };
+        p.skip();
+        let value = p.value()?;
+        p.skip();
+        if p.pos != p.chars.len() {
+            return Err(format!("json: trailing data at {}", p.pos));
+        }
+        Ok(value)
+    }
+}
+struct Parser {
+    chars: Vec<char>,
+    pos: usize,
+}
+impl Parser {
+    fn skip(&mut self) {
+        while self.pos < self.chars.len() && self.chars[self.pos].is_whitespace() {
+            self.pos += 1;
+        }
+    }
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.pos).copied()
+    }
+    fn next(&mut self) -> Option<char> {
+        let ch = self.peek()?;
+        self.pos += 1;
+        Some(ch)
+    }
+    fn expect(&mut self, want: char) -> Result<(), String> {
+        match self.next() {
+            Some(ch) if ch == want => Ok(()),
+            _ => Err(format!("json: expected '{want}' at {}", self.pos)),
+        }
+    }
+    fn value(&mut self) -> Result<Json, String> {
+        self.skip();
+        match self.peek() {
+            Some('{') => self.object(),
+            Some('[') => self.array(),
+            Some('"') => self.string().map(Json::Str),
+            Some('t') => self.literal("true", Json::Bool(true)),
+            Some('f') => self.literal("false", Json::Bool(false)),
+            Some('n') => self.literal("null", Json::Null),
+            Some(c) if c == '-' || c.is_ascii_digit() => self.number(),
+            Some(c) => Err(format!("json: unexpected '{c}' at {}", self.pos)),
+            None => Err("json: unexpected end of input".to_string()),
+        }
+    }
+    fn literal(&mut self, text: &str, value: Json) -> Result<Json, String> {
+        for want in text.chars() {
+            self.expect(want)?;
+        }
+        Ok(value)
+    }
+    fn string(&mut self) -> Result<String, String> {
+        self.expect('"')?;
+        let mut out = String::new();
+        loop {
+            let ch = self.next().ok_or_else(|| "json: unterminated string".to_string())?;
+            match ch {
+                '"' => return Ok(out),
+                '\\' => {
+                    let esc = self.next().ok_or_else(|| "json: bad escape".to_string())?;
+                    match esc {
+                        '"' | '\\' | '/' => out.push(esc),
+                        'b' => out.push('\u{08}'),
+                        'f' => out.push('\u{0C}'),
+                        'n' => out.push('\n'),
+                        'r' => out.push('\r'),
+                        't' => out.push('\t'),
+                        'u' => {
+                            let mut code = 0u32;
+                            for _ in 0..4 {
+                                let h = self.next().ok_or_else(|| "json: short unicode escape".to_string())?;
+                                code = code * 16 + h.to_digit(16).ok_or_else(|| "json: bad unicode escape".to_string())?;
+                            }
+                            let c = char::from_u32(code).ok_or_else(|| "json: invalid unicode escape".to_string())?;
+                            out.push(c);
+                        }
+                        other => return Err(format!("json: bad escape '{other}'")),
+                    }
+                }
+                c if c < '\u{20}' => return Err("json: control char in string".to_string()),
+                c => out.push(c),
+            }
+        }
+    }
+    fn number(&mut self) -> Result<Json, String> {
+        let start = self.pos;
+        while let Some(ch) = self.peek() {
+            if ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.' | 'e' | 'E') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        let raw: String = self.chars[start..self.pos].iter().collect();
+        if raw.contains('.') || raw.contains('e') || raw.contains('E') {
+            raw.parse::<f64>().map(Json::Float).map_err(|_| format!("json: bad number {raw}"))
+        } else {
+            raw.parse::<i64>().map(Json::Num).map_err(|_| format!("json: bad number {raw}"))
+        }
+    }
+    fn array(&mut self) -> Result<Json, String> {
+        self.expect('[')?;
+        let mut items = Vec::new();
+        self.skip();
+        if self.peek() == Some(']') {
+            self.pos += 1;
+            return Ok(Json::Arr(items));
+        }
+        loop {
+            items.push(self.value()?);
+            self.skip();
+            match self.next() {
+                Some(',') => {}
+                Some(']') => return Ok(Json::Arr(items)),
+                _ => return Err(format!("json: expected ',' or ']' at {}", self.pos)),
+            }
+        }
+    }
+    fn object(&mut self) -> Result<Json, String> {
+        self.expect('{')?;
+        let mut entries = Vec::new();
+        self.skip();
+        if self.peek() == Some('}') {
+            self.pos += 1;
+            return Ok(Json::Obj(entries));
+        }
+        loop {
+            self.skip();
+            let key = self.string()?;
+            self.skip();
+            self.expect(':')?;
+            let value = self.value()?;
+            entries.push((key, value));
+            self.skip();
+            match self.next() {
+                Some(',') => {}
+                Some('}') => return Ok(Json::Obj(entries)),
+                _ => return Err(format!("json: expected ',' or '}}' at {}", self.pos)),
+            }
+        }
+    }
+}
