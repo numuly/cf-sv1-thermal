@@ -1,7 +1,7 @@
 ---
 description: "sv-next 统筹者：人类唯一入口，判风险、调度 lead/verifier/executor 并汇总结果"
 mode: primary
-model: opencode-go/deepseek-v4.1-flash-fast
+model: opencode-go/deepseek-v4.1-flash
 steps: 10
 permissions:
   - action: edit
