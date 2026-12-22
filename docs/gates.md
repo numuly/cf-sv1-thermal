@@ -3,7 +3,7 @@
 > M0 状态：**已完成首轮 + M0-2 + M0-3 收尾的文档、语料、脚本与证据**（零 EC 写入；未加载模块、未触碰服务、未改旧仓库；未实现 M1+ 代码）。
 > M1 当前状态：**M1 离线部分已完成；真机加载验收已按授权尝试但失败，M1 未完成/未通过**（M1-1 决定落盘；M1-2 离线构建、静态检查、host 自检、udev verify 完成；M1-5 真机 `insmod` 返回 `EINVAL`/`Invalid parameters`，模块未加载、无 sysfs，仅完成预检与回滚确认；未执行 ACPI/EC 读取；真机温度对照/零写审计未执行）。
 > 本文件中的“命令/输出摘要”均来自实际执行；原始输出保存在 `/root/sv-next/ec/evidence/m0/`（M0 历史）与 `/root/sv-next/ec/evidence/m1/`（M1-1/M1-2/M1-3/M1-4/M1-5，均 git 忽略）。
-> M1 离线实现/构建/静态检查/host 自检已完成，但真机加载失败、真机验收**未执行/未通过**；M2–M5 的内核实现与真机验收**均未执行**，不得据此声称通过。
+> M1 离线实现/构建/静态检查/host 自检已完成，但真机加载失败、真机验收**未通过**（hwmon/vendor 属性与温度对照未执行）；M2–M5 的内核实现与真机验收**均未执行**，不得据此声称通过。
 
 ## 0. 基线与范围
 
@@ -76,7 +76,7 @@ exit=0
 
 ### M1 — 只读内核模块（离线部分完成；真机加载失败，未通过）
 
-- **状态**：离线部分已完成；M1-5 已按用户授权执行真机只读验收，但 `insmod` 返回 `Invalid parameters`（`EINVAL`），模块未加载、未注册 hwmon/vendor sysfs，**真机验收失败、M1 未完成/未通过**。未执行任何 ACPI/EC 方法调用/读取、未读取 `/proc/acpi/call`、未触碰或启停旧 `sv` 服务、未安装 udev 规则/修改系统配置。
+- **状态**：离线部分已完成；M1-5 已按用户授权执行预检与真机加载尝试，但 `insmod` 返回 `Invalid parameters`（`EINVAL`），模块未加载、未注册 hwmon/vendor sysfs，**真机验收失败、M1 未完成/未通过**。未执行任何 ACPI/EC 方法调用/读取、未读取 `/proc/acpi/call`、未触碰或启停旧 `sv` 服务、未安装 udev 规则/修改系统配置。
 - **M1-5 真机加载结果（实际执行）**：
   - 预检（`real-load-precheck.txt`）：`uname -r`=`7.0.0-48-generic`；`modinfo` name=`panasonic_ec`、license=`GPL`、vermagic 含 `7.0.0-48-generic`；`/sys/class/dmi/id/product_name`=`CFSV1-2`；`grep -w panasonic_ec /proc/modules` 无输出、`/sys/devices/panasonic_ec` 不存在；既有 hwmon 8 个（`AC`,`acpi_fan`×2,`acpitz`,`BAT1`,`nvme`,`iwlwifi_1`,`coretemp`）；`dmesg` 基线已录；旧服务只读记录（`sv.service`/`sv-hw.service` running，但未改动）；模块 sha256=`a8a733dc0f9dcb33d04abda55a53381293f182c426cfd587f7d1ab88df2ffd73`；源码 HEAD=`0d39405fe8c2cad9c9ddd232cd20294cfeb7cb06`。
   - 加载（`real-load-insmod.txt`）：`insmod /root/sv-next/kernel/panasonic-ec/panasonic-ec.ko` → exit 1，`insmod: ERROR: could not insert module ...: Invalid parameters`；其后 `grep -w panasonic_ec /proc/modules`/`lsmod` 无输出，`/sys/devices/panasonic_ec` 不存在；`dmesg -T | tail -n 40` 无新增错误/WARN/Oops；既有 hwmon 列表未变。失败原因未进一步重试/绕过；只读诊断见 `real-load-rmmod.txt`（`CONFIG_MODULE_SIG_FORCE` unset、`CONFIG_MODULE_SIG=y`、`CONFIG_MODVERSIONS=y`、`modules_disabled=0`、lockdown `[none]`、SecureBoot disabled、AppArmor unconfined、模块 ELF 未解析符号清单）。
