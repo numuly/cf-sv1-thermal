@@ -56,3 +56,7 @@
   - 本轮及 M4 离线门禁**未执行**真实包安装/卸载、服务启用/启动/停止、udev 规则安装/重载/触发、真实根 sysusers/tmpfiles 写入、模块加载/卸载、daemon 运行/发信号、EC/ACPI/AML 写入、soak 或回滚；仅离线构建/临时目录/mock 验证。
   - 长期授权（§1–4）不变，技术安全边界不变；M4 真机部署/回滚需按 `docs/gates.md` M4 方案执行，前提是 M4 离线独立 verifier PASS，并保留 L2 独立 verifier、单一 EC 写者、旧栈保持卸载不恢复（旧栈恢复演练 carry-over 需单独授权/回滚步骤）、安全门禁与证据纪律。
   - M4 完整门禁未关（真机安装/daemon/soak/故障演练/`systemd-analyze security`/udev 权限验证/回滚未执行），不标 M4 完整通过/完成；M3 G 跳过项与 M2 carry-over 保留；M5 未执行。
+
+- **M4-5 当前状态（M4-5 更新）**：
+  - M4 离线独立 verifier 初核 FAIL 后，M4-5 已纯离线修复 ExecReload/RestartPreventExitStatus=2/退出码2、启动/漂移/显式 SIGHUP 安全交还 gate 与 `safety_ack`、动态 auto-PL 包络/skin backstop/manual 固定、doctor 新检查、udev `no_turbo` `cpu*` 权限规则、严格 packaging postinst/postrm/RPM/Arch 清理与路径无关/clean-copy 门禁，并补离线测试与证据（`ec/evidence/m4/m4-5-*`）；待独立 verifier 复核，不标 M4 完整通过/完成。
+  - 本轮仍未执行真实安装/启用/udev 触发/模块加载/daemon/EC/ACPI/soak/rollback；M4 真机部署/回滚仍须 verifier PASS 后按 `docs/gates.md` M4 方案与本授权执行，保留 L2 verifier、单一写者、旧栈不恢复、安全门禁与证据纪律；M3 G 跳过项与 M2 carry-over 保留；M5 未执行。

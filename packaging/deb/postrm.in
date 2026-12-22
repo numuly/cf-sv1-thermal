@@ -1,16 +1,36 @@
 #!/bin/sh
 set -e
+fail() { echo "sv postrm: $*" >&2; exit 1; }
 case "$1" in
   remove|purge)
-    if command -v systemctl >/dev/null 2>&1; then
-      systemctl daemon-reload || true
+    for tool in depmod systemctl udevadm getent; do
+      command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
+    done
+    if [ "$1" = "purge" ]; then
+      for tool in userdel groupdel; do
+        command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
+      done
     fi
-    if command -v udevadm >/dev/null 2>&1; then
-      udevadm control --reload-rules || true
-    fi
+    systemctl daemon-reload || fail "systemctl daemon-reload failed"
+    udevadm control --reload-rules || fail "udevadm reload-rules failed"
     kver="$(uname -r)"
-    if [ -d "/lib/modules/$kver" ] && command -v depmod >/dev/null 2>&1; then
-      depmod -a "$kver" || true
+    [ -d "/lib/modules/$kver" ] || fail "missing module tree /lib/modules/$kver"
+    depmod -a "$kver" || fail "depmod failed"
+    if [ -d /run/sv ]; then
+      rm -rf /run/sv || fail "cannot remove /run/sv"
+    fi
+    if [ "$1" = "purge" ]; then
+      if getent passwd sv >/dev/null 2>&1; then
+        userdel sv || fail "userdel sv failed"
+      fi
+      if getent group sv >/dev/null 2>&1; then
+        groupdel sv || fail "groupdel sv failed"
+      fi
+    fi
+    if [ -d /etc/sv ]; then
+      if ! rmdir /etc/sv 2>/dev/null; then
+        echo "sv postrm: note: /etc/sv retained (conffile or non-empty)" >&2
+      fi
     fi
     ;;
 esac

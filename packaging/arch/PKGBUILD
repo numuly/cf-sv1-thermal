@@ -1,6 +1,6 @@
 # Arch packaging skeleton (bash -n and static checks only in the offline gate;
 # makepkg is not installed). Stage the listed artifacts in $srcdir before a
-# real package build.
+# real package build. post_install/post_remove live in sv.install (Arch .INSTALL).
 pkgname=sv
 pkgver=0.1.0
 pkgrel=1
@@ -9,6 +9,7 @@ arch=('x86_64')
 license=('GPL-2.0-only')
 depends=('systemd')
 backup=('/etc/sv/config.toml')
+install='sv.install'
 source=()
 sha256sums=()
 

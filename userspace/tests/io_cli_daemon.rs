@@ -569,7 +569,7 @@ fn daemon_handback_start_sensor_loss_failure_and_shutdown() {
     let (dir, paths, backend, state) = daemon_fixture("daemon-handback", &cfg);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start handback");
     assert_eq!(d.phase(), Phase::Firmware);
-    assert_eq!(state.borrow().writes, vec![(hw("panasonic_ownership"), "firmware\n".to_string())]);
+    assert!(state.borrow().writes.is_empty());
     assert_eq!(state.borrow().files.get(&hw("panasonic_heartbeat")).unwrap(), "0\n");
     assert!(d.tick_at(1).is_err());
     d.shutdown(2).expect("shutdown");
@@ -851,4 +851,331 @@ fn atomic_writes_set_0644_permissions() {
     let state_mode = fs::metadata(&paths.state).expect("state meta").permissions().mode() & 0o777;
     assert_eq!(state_mode, 0o644);
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn error_text(acpi: i64, invalid: i64, watchdog: i64, thermal: i64, die: &str, reason: Option<&str>) -> String {
+    let mut s = format!(
+        "acpi_errors={acpi}\ninvalid_temp={invalid}\nwatchdog_timeouts={watchdog}\nthermal_trips={thermal}\ndie_source={die}\n"
+    );
+    if let Some(r) = reason { s.push_str(&format!("last_reason={r}\n")); }
+    s
+}
+fn set_errors(state: &Rc<RefCell<MockState>>, text: &str) {
+    state.borrow_mut().files.insert(hw("panasonic_errors"), text.to_string());
+}
+fn set_temp_mc(state: &Rc<RefCell<MockState>>, name: &str, mc: i32) {
+    state.borrow_mut().files.insert(hw(name), format!("{mc}\n"));
+}
+fn cleanup(dir: &PathBuf) {
+    let _ = fs::remove_dir_all(dir);
+}
+#[test]
+fn daemon_start_safety_gate_and_handback_idempotence() {
+    let (dir, paths, backend, state) = daemon_fixture("safe-exit", &Config::default());
+    set_errors(&state, &error_text(0, 0, 0, 0, "ok", Some("exit")));
+    state.borrow_mut().clear_writes();
+    let d = Daemon::start(backend, paths.clone(), 0).expect("clean exit start");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert!(state.borrow().writes.iter().any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n"));
+    assert!(state.borrow().writes.iter().any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n"));
+    cleanup(&dir);
+
+    let cases: [(&str, String, &str); 10] = [
+        ("thermal_trips", error_text(0, 0, 0, 1, "ok", Some("none")), "thermal"),
+        ("acpi", error_text(1, 0, 0, 0, "ok", Some("none")), "acpi"),
+        ("watchdog", error_text(0, 0, 1, 0, "ok", Some("watchdog")), "watchdog"),
+        ("acpi_fail", error_text(0, 1, 0, 0, "ok", Some("acpi_fail")), "acpi_fail"),
+        ("suspend", error_text(0, 0, 0, 0, "ok", Some("suspend")), "suspend"),
+        ("resume", error_text(0, 0, 0, 0, "ok", Some("resume")), "resume"),
+        ("reboot", error_text(0, 0, 0, 0, "ok", Some("reboot")), "reboot"),
+        ("unknown", error_text(0, 0, 0, 0, "ok", Some("weird")), "weird"),
+        ("degraded", error_text(0, 0, 0, 0, "degraded", Some("none")), "degraded"),
+        ("last_reason_missing", error_text(0, 0, 0, 0, "ok", None), "incomplete"),
+    ];
+    for (tag, text, needle) in cases {
+        let (dir, paths, backend, state) = daemon_fixture(&format!("safe-rej-{tag}"), &Config::default());
+        set_errors(&state, &text);
+        state.borrow_mut().clear_writes();
+        let d = Daemon::start(backend, paths.clone(), 0).expect("start safety hold");
+        assert_eq!(d.phase(), Phase::Firmware, "{tag}");
+        assert!(state.borrow().writes.is_empty(), "{tag}: writes {:?}", state.borrow().writes);
+        let st = state_file_json(&paths);
+        assert_eq!(as_str(get(&st, "phase")), "firmware", "{tag}");
+        assert!(as_str(get(&st, "last_error")).contains(needle), "{tag}: {}", as_str(get(&st, "last_error")));
+        cleanup(&dir);
+    }
+    for (tag, setup) in [
+        ("skin_high", 0u8),
+        ("skin_missing", 1u8),
+        ("vr_high", 2u8),
+        ("die_high", 3u8),
+        ("die_missing", 4u8),
+    ] {
+        let (dir, paths, backend, state) = daemon_fixture(&format!("safe-temp-{tag}"), &Config::default());
+        match setup {
+            0 => { set_temp_mc(&state, "temp2_input", 43000); set_temp_mc(&state, "temp3_input", 43000); }
+            1 => { state.borrow_mut().files.remove(&hw("temp2_input")); state.borrow_mut().files.remove(&hw("temp3_input")); }
+            2 => set_temp_mc(&state, "temp4_input", 52000),
+            3 => { state.borrow_mut().files.insert(format!("{THERMAL_ROOT}/thermal_zone0/temp"), "90000\n".into()); }
+            _ => { state.borrow_mut().files.remove(&format!("{THERMAL_ROOT}/thermal_zone0/temp")); }
+        }
+        state.borrow_mut().clear_writes();
+        let d = Daemon::start(backend, paths.clone(), 0).expect("temp safety hold");
+        assert_eq!(d.phase(), Phase::Firmware, "{tag}");
+        assert!(state.borrow().writes.is_empty(), "{tag}: writes {:?}", state.borrow().writes);
+        assert!(as_str(get(&state_file_json(&paths), "last_error")).contains("temperatures"), "{tag}");
+        cleanup(&dir);
+    }
+    let (dir, paths, backend, state) = daemon_fixture("safe-errors-missing", &Config::default());
+    state.borrow_mut().files.remove(&hw("panasonic_errors"));
+    let d = Daemon::start(backend, paths.clone(), 0).expect("missing errors hold");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert!(state.borrow().writes.is_empty());
+
+    let mut hb = Config::default();
+    hb.set_firmware_handback(true).unwrap();
+    let (dir2, paths2, backend2, state2) = daemon_fixture("handback-managed", &hb);
+    state2.borrow_mut().files.insert(hw("panasonic_ownership"), "managed\n".into());
+    state2.borrow_mut().clear_writes();
+    let d2 = Daemon::start(backend2, paths2.clone(), 0).expect("handback from managed");
+    assert_eq!(d2.phase(), Phase::Firmware);
+    assert_eq!(state2.borrow().writes, vec![(hw("panasonic_ownership"), "firmware\n".to_string())]);
+    cleanup(&dir); cleanup(&dir2);
+}
+#[test]
+fn explicit_sighup_acknowledges_historical_errors_and_changes_hold() {
+    let (dir, paths, backend, state) = daemon_fixture("safe-ack", &Config::default());
+    set_errors(&state, &error_text(1, 0, 1, 1, "ok", Some("thermal")));
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start hold");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert!(state.borrow().writes.is_empty());
+    state.borrow_mut().clear_writes();
+    d.reload_at(10).expect("explicit takeover");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert!(state.borrow().writes.iter().any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n"));
+    assert!(state.borrow().writes.iter().any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n"));
+    state.borrow_mut().clear_writes();
+    d.tick_at(11).expect("acked tick");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert!(state.borrow().writes.iter().any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n"));
+    assert!(!state.borrow().writes.iter().any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n"));
+    set_errors(&state, &error_text(1, 0, 1, 2, "ok", Some("thermal")));
+    state.borrow_mut().clear_writes();
+    let snap = d.tick_at(20).expect("changed errors hold");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_eq!(as_str(get(&snap, "phase")), "firmware");
+    let writes = state.borrow().writes.clone();
+    assert!(writes.iter().any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n"));
+    assert!(!writes.iter().any(|(p, _)| p == &hw("power1_cap") || p == &hw("panasonic_curve") || p == &hw("pwm1") || p == &hw("pwm1_enable") || p.as_str() == NO_TURBO));
+    cleanup(&dir);
+
+    let (dir, paths, backend, state) = daemon_fixture("safe-ack-drift", &Config::default());
+    set_errors(&state, &error_text(0, 0, 1, 0, "ok", Some("watchdog")));
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start hold");
+    d.reload_at(5).expect("explicit takeover");
+    assert_eq!(d.phase(), Phase::Managed);
+    state.borrow_mut().files.insert(hw("panasonic_ownership"), "firmware\n".into());
+    state.borrow_mut().clear_writes();
+    let snap = d.tick_at(6).expect("acked ownership drift holds");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_eq!(as_str(get(&snap, "phase")), "firmware");
+    assert_eq!(state.borrow().files.get(&hw("panasonic_ownership")).unwrap(), "firmware\n");
+    assert!(!state.borrow().writes.iter().any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n"));
+    cleanup(&dir);
+}
+#[test]
+fn explicit_sighup_rejects_unsafe_temps_degraded_and_unknown() {
+    type RejCase = (&'static str, String, Option<i32>, Option<i32>, Option<i32>);
+    let cases: [RejCase; 5] = [
+        ("skin_high", error_text(0, 0, 0, 0, "ok", Some("none")), Some(43000), None, None),
+        ("vr_high", error_text(0, 0, 0, 0, "ok", Some("none")), None, Some(52000), None),
+        ("die_high", error_text(0, 0, 0, 0, "ok", Some("none")), None, None, Some(90000)),
+        ("degraded", error_text(0, 0, 0, 0, "degraded", Some("none")), None, None, None),
+        ("unknown_reason", error_text(0, 0, 0, 0, "ok", Some("weird")), None, None, None),
+    ];
+    for (tag, text, skin, vr, die) in cases {
+        let (dir, paths, backend, state) = daemon_fixture(&format!("explicit-rej-{tag}"), &Config::default());
+        set_errors(&state, &text);
+        if let Some(mc) = skin { set_temp_mc(&state, "temp2_input", mc); set_temp_mc(&state, "temp3_input", mc); }
+        if let Some(mc) = vr { set_temp_mc(&state, "temp4_input", mc); }
+        if let Some(mc) = die { state.borrow_mut().files.insert(format!("{THERMAL_ROOT}/thermal_zone0/temp"), format!("{mc}\n")); }
+        let mut d = Daemon::start(backend, paths.clone(), 0).expect("start hold");
+        assert_eq!(d.phase(), Phase::Firmware, "{tag}");
+        state.borrow_mut().clear_writes();
+        assert!(d.reload_at(10).is_err(), "{tag} explicit takeover should fail");
+        assert_eq!(d.phase(), Phase::Firmware, "{tag}");
+        assert!(state.borrow().writes.is_empty(), "{tag}: writes {:?}", state.borrow().writes);
+        cleanup(&dir);
+    }
+    let (dir, paths, backend, state) = daemon_fixture("explicit-rej-missing-errors", &Config::default());
+    state.borrow_mut().files.remove(&hw("panasonic_errors"));
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start hold");
+    state.borrow_mut().clear_writes();
+    assert!(d.reload_at(10).is_err());
+    assert!(state.borrow().writes.is_empty());
+    cleanup(&dir);
+}
+#[test]
+fn daemon_dynamic_pl_envelope_backstop_floor_manual_and_failure() {
+    let (dir, paths, backend, state) = daemon_fixture("pl-auto", &Config::default());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 17);
+    assert_eq!(state.borrow().files.get(&hw("power1_cap")).unwrap(), "17000000\n");
+    set_temp_mc(&state, "temp4_input", 50000);
+    state.borrow_mut().clear_writes();
+    d.tick_at(20).expect("vr50 step");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 16);
+    assert_eq!(state.borrow().files.get(&hw("power1_cap")).unwrap(), "16000000\n");
+    set_temp_mc(&state, "temp4_input", 52000);
+    d.tick_at(40).expect("vr52 step");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 13);
+    set_temp_mc(&state, "temp4_input", 40000);
+    state.borrow_mut().files.insert(format!("{THERMAL_ROOT}/thermal_zone0/temp"), "92000\n".into());
+    d.tick_at(60).expect("die92 step");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 10);
+    state.borrow_mut().files.insert(format!("{THERMAL_ROOT}/thermal_zone0/temp"), "45000\n".into());
+    set_temp_mc(&state, "temp4_input", 46000);
+    set_temp_mc(&state, "temp2_input", 43000); set_temp_mc(&state, "temp3_input", 43000);
+    d.tick_at(80).expect("skin backstop step");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 7);
+    set_temp_mc(&state, "temp2_input", 40000); set_temp_mc(&state, "temp3_input", 41000);
+    set_temp_mc(&state, "temp4_input", 52000);
+    d.tick_at(100).expect("down to 4");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 4);
+    d.tick_at(120).expect("down to floor");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 3);
+    d.tick_at(140).expect("floor hold");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 3);
+    cleanup(&dir);
+
+    let mut manual = Config::default();
+    manual.set_pl(PlMode::Manual(15)).unwrap();
+    let (dir, paths, backend, state) = daemon_fixture("pl-manual", &manual);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("manual start");
+    assert_eq!(state.borrow().files.get(&hw("power1_cap")).unwrap(), "15000000\n");
+    set_temp_mc(&state, "temp4_input", 52000);
+    state.borrow_mut().files.insert(format!("{THERMAL_ROOT}/thermal_zone0/temp"), "92000\n".into());
+    set_temp_mc(&state, "temp2_input", 43000); set_temp_mc(&state, "temp3_input", 43000);
+    state.borrow_mut().clear_writes();
+    d.tick_at(20).expect("manual hot tick");
+    assert_eq!(state.borrow().files.get(&hw("power1_cap")).unwrap(), "15000000\n");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 15);
+    assert!(!state.borrow().writes.iter().any(|(p, _)| p == &hw("power1_cap")));
+    cleanup(&dir);
+
+    let (dir, paths, backend, state) = daemon_fixture("pl-fail", &Config::default());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("fail start");
+    set_temp_mc(&state, "temp4_input", 52000);
+    state.borrow_mut().clear_writes();
+    state.borrow_mut().fail_writes.insert(hw("power1_cap"), 1);
+    let err = d.tick_at(20).expect_err("pl write failure");
+    assert!(err.to_string().contains("power1_cap"));
+    assert_eq!(d.phase(), Phase::Error);
+    assert_eq!(state.borrow().files.get(&hw("panasonic_ownership")).unwrap(), "firmware\n");
+    assert_eq!(as_str(get(&state_file_json(&paths), "phase")), "error");
+    cleanup(&dir);
+}
+#[test]
+fn daemon_dynamic_pl_room_interval_hysteresis() {
+    let (dir, paths, backend, state) = daemon_fixture("pl-room-nonfar", &Config::default());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    set_temp_mc(&state, "temp4_input", 50000);
+    d.tick_at(20).expect("down 1");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 16);
+    set_temp_mc(&state, "temp4_input", 46000);
+    d.tick_at(40).expect("blocked interval");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 16);
+    d.tick_at(80).expect("blocked hysteresis");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 16);
+    set_temp_mc(&state, "temp4_input", 44000);
+    d.tick_at(100).expect("room up");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 17);
+    cleanup(&dir);
+
+    let (dir, paths, backend, state) = daemon_fixture("pl-room-far", &Config::default());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    set_temp_mc(&state, "temp4_input", 50000);
+    d.tick_at(20).expect("down 1");
+    set_temp_mc(&state, "temp4_input", 42000);
+    d.tick_at(40).expect("far room up 20s");
+    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 17);
+    cleanup(&dir);
+}
+#[test]
+fn doctor_error_fields_and_reason_matrix() {
+    let (dir, paths) = tmp_paths("doctor-checks");
+    let (mut backend, state) = mock_base();
+    install_config(&state, &paths, &Config::default());
+    let mut reload = || Ok::<(), String>(());
+    let mut run = |backend: &mut MockBackend, state: &Rc<RefCell<MockState>>, text: String| {
+        set_errors(state, &text);
+        execute(&args(&["doctor", "--json"]), backend, &paths, &mut reload)
+    };
+    for reason in ["none", "exit", "resume", "suspend", "reboot"] {
+        let r = run(&mut backend, &state, error_text(0, 0, 0, 0, "ok", Some(reason)));
+        assert_eq!(r.exit_code, 0, "reason {reason}: {}", r.stdout);
+        let out = Json::parse(&r.stdout).expect("doctor");
+        let data = get(&out, "data");
+        assert!(as_bool(get(data, "healthy")), "{reason}");
+        assert!(as_bool(get(get(data, "checks"), "last_reason")), "{reason}");
+    }
+    for (tag, text, key) in [
+        ("acpi", error_text(1, 0, 0, 0, "ok", Some("none")), "errors"),
+        ("invalid", error_text(0, 1, 0, 0, "ok", Some("none")), "errors"),
+        ("watchdog", error_text(0, 0, 1, 0, "ok", Some("none")), "watchdog_timeouts"),
+        ("thermal", error_text(0, 0, 0, 1, "ok", Some("none")), "thermal_trips"),
+        ("degraded", error_text(0, 0, 0, 0, "degraded", Some("none")), "die_source"),
+        ("reason_thermal", error_text(0, 0, 0, 0, "ok", Some("thermal")), "last_reason"),
+        ("reason_watchdog", error_text(0, 0, 0, 0, "ok", Some("watchdog")), "last_reason"),
+        ("reason_acpi", error_text(0, 0, 0, 0, "ok", Some("acpi_fail")), "last_reason"),
+        ("reason_unknown", error_text(0, 0, 0, 0, "ok", Some("weird")), "last_reason"),
+        ("reason_missing", error_text(0, 0, 0, 0, "ok", None), "last_reason"),
+    ] {
+        let r = run(&mut backend, &state, text);
+        assert_eq!(r.exit_code, 1, "{tag}: {}", r.stdout);
+        let out = Json::parse(&r.stdout).expect("doctor");
+        let data = get(&out, "data");
+        assert!(!as_bool(get(data, "healthy")), "{tag}");
+        assert!(!as_bool(get(get(data, "checks"), key)), "{tag}: {key}");
+    }
+    cleanup(&dir);
+}
+#[test]
+fn no_turbo_write_failure_fails_safe_and_shutdown_preserves_tick_error() {
+    let (dir, paths, backend, state) = daemon_fixture("no-turbo-fail-start", &Config::default());
+    state.borrow_mut().fail_writes.insert(NO_TURBO.into(), 1);
+    let err = match Daemon::start(backend, paths.clone(), 0) {
+        Ok(_) => panic!("expected no_turbo start failure"),
+        Err(e) => e.to_string(),
+    };
+    assert!(err.contains("no_turbo"), "{err}");
+    assert_eq!(as_str(get(&state_file_json(&paths), "phase")), "error");
+    assert_eq!(state.borrow().files.get(&hw("panasonic_ownership")).unwrap(), "firmware\n");
+    cleanup(&dir);
+
+    let (dir, paths, backend, state) = daemon_fixture("no-turbo-fail-tick", &Config::default());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    state.borrow_mut().files.insert(format!("{POWER_SUPPLY_ROOT}/AC/online"), "0\n".into());
+    state.borrow_mut().clear_writes();
+    state.borrow_mut().fail_writes.insert(NO_TURBO.into(), 1);
+    let err = d.tick_at(1).expect_err("no_turbo tick failure");
+    assert!(err.to_string().contains("no_turbo"), "{err}");
+    assert_eq!(d.phase(), Phase::Error);
+    assert_eq!(state.borrow().files.get(&hw("panasonic_ownership")).unwrap(), "firmware\n");
+    cleanup(&dir);
+
+    let (dir, paths, backend, state) = daemon_fixture("shutdown-preserve-error", &Config::default());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    state.borrow_mut().fail_writes.insert(hw("panasonic_heartbeat"), usize::MAX);
+    state.borrow_mut().fail_writes.insert(hw("panasonic_ownership"), usize::MAX);
+    let err = d.tick_at(1).expect_err("tick error");
+    assert!(err.to_string().contains("heartbeat failed"));
+    assert_eq!(d.phase(), Phase::Error);
+    assert!(d.shutdown(2).is_err());
+    let st = state_file_json(&paths);
+    let last = as_str(get(&st, "last_error"));
+    assert!(last.contains("heartbeat failed"), "{last}");
+    assert!(last.contains("shutdown handback failed"), "{last}");
+    assert_eq!(as_str(get(&st, "phase")), "stopped");
+    cleanup(&dir);
 }

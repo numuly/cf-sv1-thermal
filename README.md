@@ -10,8 +10,8 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   name `panasonic_ec`); M1/M2/M3 ABI and host/M3 tests.
 - `userspace/` — single std-only Rust crate: `model`/`config`/`json`/`policy`
   core, `backend`/`sysfs`/`state`, `daemon`, `cli`, `sv` binary, and
-  `tests/{core_behavior,io_cli_daemon}.rs` (production 2315 lines / with tests
-  3676 lines, within the 2500/6000 budget).
+  `tests/{core_behavior,io_cli_daemon}.rs` (production 2489 lines / with tests
+  4177 lines, within the 2500/6000 budget).
 - `systemd/` — `sv.service`, sysusers/tmpfiles/modules-load, default
   `config.toml`, permission-only udev rules.
 - `packaging/` — Debian maintainer/build files, RPM spec and Arch PKGBUILD
@@ -35,7 +35,12 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   **M3 is not marked completely passed**.
 - **M4**: offline implementation (core/config/daemon/CLI/sysfs), systemd/udev
   files, packaging skeletons, offline `.deb` build, docs and offline gate are
-  complete and **await independent verifier review**. Real-machine install,
+  complete. The M4 offline independent verifier initially returned FAIL; M4-5
+  fixes ExecReload + `RestartPreventExitStatus=2`, daemon safety handback gate
+  and explicit SIGHUP acknowledgement, dynamic auto-PL envelope/skin backstop,
+  doctor error/reason checks, udev `no_turbo` permission rule and strict
+  packaging cleanup scripts, and path-independent/clean-copy offline gate
+  checks. These fixes **await verifier re-review**. Real-machine install,
   service enable/start, udev/module loading, daemon run, `systemd-analyze
   security`, soak/fault drills and rollback are **not executed**; **M4 complete
   gate is not closed**.
@@ -63,11 +68,13 @@ bash scripts/m3-offline-check.sh
 bash scripts/m4-offline-check.sh
 ```
 
-The M4 gate ends with `M4 OFFLINE CHECK: OK` and writes ignored evidence under
-`ec/evidence/m4/`; it never installs packages, loads modules, starts services,
-runs the daemon, touches `/etc`/`/run`/`/usr`/`/sys`/`/lib/modules` or uses the
-network. `rpmbuild`/`makepkg` are absent in this environment; RPM/Arch files are
-syntax/static checked only.
+The M4 gate ends with `M4 OFFLINE CHECK: OK`, builds any `.deb` into a
+temporary directory (never overwriting historical evidence artifacts), checks
+kernel source hashes / in-place module hash only at `/root/sv-next`, and writes
+ignored evidence under `ec/evidence/m4/`; it never installs packages, loads
+modules, starts services, runs the daemon, touches `/etc`/`/run`/`/usr`/`/sys`/
+`/lib/modules` or uses the network. `rpmbuild`/`makepkg` are absent in this
+environment; RPM/Arch files are syntax/static checked only.
 
 ## Documentation map
 
@@ -89,11 +96,21 @@ syntax/static checked only.
 
 - Single EC writer; the old `sv` stack stays uninstalled and is not restored.
 - Kernel module owns EC/ACPI and is the fail-safe backstop; daemon is
-  non-privileged, communicates only via sysfs (no custom socket/IPC), and
-  backs off to firmware on heartbeat/control/state failures.
+  non-privileged, communicates only via sysfs (no custom socket/IPC), and backs
+  off to firmware on heartbeat/control/state failures. Before starting,
+  re-declaring managed on drift, or resuming after errors, it requires readable
+  clean `panasonic_errors` and safe temperatures; historical
+  thermal/watchdog/acpi_fail/suspend/resume/reboot reasons stay FIRMWARE
+  automatically and require explicit SIGHUP acknowledgement while safe. Sensor
+  loss in an existing managed loop keeps the cool/release/manual-off fail-safe.
+- Auto-PL uses the tested 20/60 s envelope step and skin backstop (manual PL is
+  fixed); `no_turbo` failure fails safe and exits 2 so systemd does not restart
+  loop; package scripts fail loudly rather than swallowing errors and purge
+  cleans `sv` user/group, `/run/sv` and only an empty `/etc/sv` (conffile-safe).
 - No direct EC/ACPI/AML access from userspace; no `/proc/acpi/call`; no EPP or
   platform-profile management; PPD is detection/report only; PL never 0/0xFF;
   no Python/Bash runtime dependency.
-- `no_turbo` permission-only udev rule timing is unverified on real hardware;
-  `systemd-analyze security`, real deployment/soak/rollback and M3/M2
-  carry-over items remain open.
+- `no_turbo` permission-only udev rule timing is unverified on real hardware
+  (real deployment must check `stat`/`getfacl` + sv-group write access and
+  re-trigger/reload if needed); `systemd-analyze security`, real deployment/
+  soak/rollback and M3/M2 carry-over items remain open.

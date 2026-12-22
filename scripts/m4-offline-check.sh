@@ -7,7 +7,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export CARGO_NET_OFFLINE=true
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
-EXPECTED_MODULE_SHA="6bcea743f6f4b322e3b10e9d6eb740c8f8cd151a3e74aa82346ca0229c5948df"
+EXPECTED_C_SHA="d4733d9f6a5e8663f2529d2543b5772871749a57bbbfd7ab81f781375e393c66"
+EXPECTED_H_SHA="d6fab01b17d1e354fcd3c410315f79f729c6e93382654eaff62b4edb9cea9cdc"
+EXPECTED_INPLACE_KO_SHA="6bcea743f6f4b322e3b10e9d6eb740c8f8cd151a3e74aa82346ca0229c5948df"
 fail() {
   echo "M4 OFFLINE CHECK: FAILED: $*" >&2
   exit 1
@@ -67,9 +69,18 @@ h_lines="$(wc -l < "$ROOT/kernel/panasonic-ec/panasonic-ec-core.h")"
 k_total=$((c_lines + h_lines))
 echo "kernel C+header lines: $c_lines + $h_lines = $k_total (limit 1500)"
 [ "$k_total" -le 1500 ] || fail "kernel line budget exceeded"
+actual_c="$(sha256sum "$ROOT/kernel/panasonic-ec/panasonic-ec.c" | awk '{print $1}')"
+actual_h="$(sha256sum "$ROOT/kernel/panasonic-ec/panasonic-ec-core.h" | awk '{print $1}')"
+echo "kernel source sha256: panasonic-ec.c=$actual_c panasonic-ec-core.h=$actual_h"
+[ "$actual_c" = "$EXPECTED_C_SHA" ] || fail "kernel C source sha256 mismatch: $actual_c"
+[ "$actual_h" = "$EXPECTED_H_SHA" ] || fail "kernel header sha256 mismatch: $actual_h"
 actual_sha="$(sha256sum "$ROOT/kernel/panasonic-ec/panasonic-ec.ko" | awk '{print $1}')"
-echo "module sha256: $actual_sha"
-[ "$actual_sha" = "$EXPECTED_MODULE_SHA" ] || fail "module sha256 mismatch"
+if [ "$ROOT" = "/root/sv-next" ]; then
+  echo "in-place module sha256: $actual_sha"
+  [ "$actual_sha" = "$EXPECTED_INPLACE_KO_SHA" ] || fail "in-place module sha256 mismatch: $actual_sha"
+else
+  echo "clean-copy module sha256 (path-dependent exact check skipped): $actual_sha"
+fi
 
 echo "== 4. static safety checks =="
 if grep -Eq '^[[:space:]]*\[[^]]*dependencies[^]]*\]' "$ROOT/userspace/Cargo.toml"; then
@@ -121,7 +132,8 @@ echo "  unsafe: main.rs signal declaration/block allowlist only"
 for needle in \
   'After=systemd-modules-load.service systemd-sysusers.service systemd-tmpfiles-setup.service' \
   'ConditionPathExists=/sys/devices/panasonic_ec' 'User=sv' 'Group=sv' \
-  'ExecStart=/usr/bin/sv daemon' 'Restart=on-failure' 'ProtectSystem=strict' \
+  'ExecStart=/usr/bin/sv daemon' 'ExecReload=/bin/kill -HUP $MAINPID' \
+  'Restart=on-failure' 'RestartPreventExitStatus=2' 'ProtectSystem=strict' \
   'ReadWritePaths=/run/sv' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' \
   'ProtectKernelModules=yes' 'SystemCallArchitectures=native'; do
   grep -Fqx "$needle" "$ROOT/systemd/sv.service" || fail "missing unit directive: $needle"
@@ -177,20 +189,24 @@ fi
 sysctl_re='sys''temctl|udev''adm'
 sys_udev_hits="$(grep -RniE "$sysctl_re" "$ROOT/packaging" --exclude=README.md || true)"
 if [ -n "$sys_udev_hits" ]; then
-  sys_udev_bad="$(printf '%s\n' "$sys_udev_hits" | grep -Ev 'command -v|systemctl daemon-reload|udevadm control --reload-rules' || true)"
+  sys_udev_bad="$(printf '%s\n' "$sys_udev_hits" | grep -Ev 'command -v|for tool in|systemctl daemon-reload|udevadm control --reload-rules' || true)"
   if [ -n "$sys_udev_bad" ]; then
     printf '%s\n' "$sys_udev_bad"
     fail "packaging contains a disallowed service/udev command"
   fi
 fi
-echo "  packaging static scan: no forbidden runtime/system-write tokens (maintenance reload/reload-rules text only)"
+if grep -REn '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; then
+  fail "packaging maintainer/scriptlet silently ignores failures (|| true / || :)"
+fi
+echo "  packaging static scan: no forbidden runtime/system-write tokens (maintenance reload/reload-rules text only); no silent || true/|| :"
 
 echo "== 5. udev / systemd verify =="
 udevadm verify "$ROOT/systemd/70-panasonic-ec.rules"
 echo "udev verify OK"
 SYSD_ROOT="$TMP/sysd-root"
-mkdir -p "$SYSD_ROOT/usr/bin" "$SYSD_ROOT/etc/systemd/system" "$SYSD_ROOT/usr/lib/systemd"
+mkdir -p "$SYSD_ROOT/usr/bin" "$SYSD_ROOT/bin" "$SYSD_ROOT/etc/systemd/system" "$SYSD_ROOT/usr/lib/systemd"
 install -m 0755 "$ROOT/userspace/target/release/sv" "$SYSD_ROOT/usr/bin/sv"
+install -m 0755 /bin/kill "$SYSD_ROOT/bin/kill"
 install -m 0644 "$ROOT/systemd/sv.service" "$SYSD_ROOT/etc/systemd/system/sv.service"
 ln -s /usr/lib/systemd/system "$SYSD_ROOT/usr/lib/systemd/system"
 VERIFY_OUT="$TMP/systemd-verify.out"
@@ -237,7 +253,7 @@ echo "systemd-tmpfiles cat-config OK (temporary root)"
 echo "NOTE: systemd-analyze security not executed (requires running/system state; unverified in this offline gate)"
 
 echo "== 6. packaging syntax and offline .deb =="
-bash -n "$ROOT/packaging/deb/build-deb.sh" "$ROOT/packaging/arch/PKGBUILD"
+bash -n "$ROOT/packaging/deb/build-deb.sh" "$ROOT/packaging/arch/PKGBUILD" "$ROOT/packaging/arch/sv.install"
 sh -n "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/postrm.in"
 echo "packaging syntax checks OK (bash -n / sh -n)"
 for tool in rpmbuild makepkg; do
@@ -247,8 +263,8 @@ for tool in rpmbuild makepkg; do
     echo "  $tool missing: recorded, static checks only, no build claimed"
   fi
 done
-bash "$ROOT/packaging/deb/build-deb.sh"
-DEB="$ROOT/ec/evidence/m4/sv_0.1.0-1_amd64.deb"
+DEB="$TMP/m4-sv_0.1.0-1_amd64.deb"
+bash "$ROOT/packaging/deb/build-deb.sh" "$DEB"
 [ -f "$DEB" ] || fail ".deb output missing: $DEB"
 deps="$(dpkg-deb -f "$DEB" Depends)"
 [ "$deps" = "systemd" ] || fail "unexpected .deb Depends: $deps"
@@ -283,7 +299,8 @@ dpkg-deb -x "$DEB" "$DEB_ROOT"
 [ "$(stat -c '%a' "$DEB_ROOT/etc/sv/config.toml")" = "644" ] || fail "deb config mode not 644"
 module_path="$DEB_ROOT/lib/modules/$kver/extra/panasonic-ec.ko"
 deb_mod_sha="$(sha256sum "$module_path" | awk '{print $1}')"
-[ "$deb_mod_sha" = "$EXPECTED_MODULE_SHA" ] || fail "deb module sha mismatch: $deb_mod_sha"
+built_mod_sha="$(sha256sum "$ROOT/kernel/panasonic-ec/panasonic-ec.ko" | awk '{print $1}')"
+[ "$deb_mod_sha" = "$built_mod_sha" ] || fail "deb module sha mismatch: deb=$deb_mod_sha built=$built_mod_sha"
 execs="$(find "$DEB_ROOT" -type f -perm /111)"
 [ "$execs" = "$DEB_ROOT/usr/bin/sv" ] || fail "deb contains unexpected executable files: $execs"
 if find "$DEB_ROOT" -type f \( -name '*.py' -o -name '*.sh' \) | grep -q .; then

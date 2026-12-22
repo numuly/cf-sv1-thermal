@@ -47,33 +47,48 @@ install -D -m 0644 %{_sourcedir}/README.md %{buildroot}/usr/share/doc/sv/README.
 %attr(0644,root,root) /usr/share/doc/sv/README.md
 
 %post -p /bin/sh
-if command -v systemd-sysusers >/dev/null 2>&1; then
-    systemd-sysusers /usr/lib/sysusers.d/sv.conf || :
-fi
-if command -v systemd-tmpfiles >/dev/null 2>&1; then
-    systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || :
-fi
+set -e
+for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "sv post: required tool missing: $tool" >&2; exit 1; }
+done
 kver="$(uname -r)"
-if [ -d "/lib/modules/$kver" ] && [ -f "/lib/modules/$kver/extra/panasonic-ec.ko" ] && command -v depmod >/dev/null 2>&1; then
-    depmod -a "$kver" || :
-fi
-if command -v systemctl >/dev/null 2>&1; then
-    systemctl daemon-reload || :
-fi
-if command -v udevadm >/dev/null 2>&1; then
-    udevadm control --reload-rules || :
-fi
+[ -f "/lib/modules/$kver/extra/panasonic-ec.ko" ] || { echo "sv post: module file missing for $kver" >&2; exit 1; }
+systemd-sysusers /usr/lib/sysusers.d/sv.conf || { echo "sv post: systemd-sysusers failed" >&2; exit 1; }
+systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || { echo "sv post: systemd-tmpfiles failed" >&2; exit 1; }
+depmod -a "$kver" || { echo "sv post: depmod failed" >&2; exit 1; }
+systemctl daemon-reload || { echo "sv post: systemctl daemon-reload failed" >&2; exit 1; }
+udevadm control --reload-rules || { echo "sv post: udevadm reload-rules failed" >&2; exit 1; }
 exit 0
 
 %postun -p /bin/sh
-if command -v systemctl >/dev/null 2>&1; then
-    systemctl daemon-reload || :
+set -e
+for tool in depmod systemctl udevadm getent; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "sv postun: required tool missing: $tool" >&2; exit 1; }
+done
+if [ "${1:-0}" -eq 0 ]; then
+    for tool in userdel groupdel; do
+        command -v "$tool" >/dev/null 2>&1 || { echo "sv postun: required tool missing: $tool" >&2; exit 1; }
+    done
 fi
-if command -v udevadm >/dev/null 2>&1; then
-    udevadm control --reload-rules || :
-fi
+systemctl daemon-reload || { echo "sv postun: systemctl daemon-reload failed" >&2; exit 1; }
+udevadm control --reload-rules || { echo "sv postun: udevadm reload-rules failed" >&2; exit 1; }
 kver="$(uname -r)"
-if [ -d "/lib/modules/$kver" ] && command -v depmod >/dev/null 2>&1; then
-    depmod -a "$kver" || :
+[ -d "/lib/modules/$kver" ] || { echo "sv postun: missing module tree /lib/modules/$kver" >&2; exit 1; }
+depmod -a "$kver" || { echo "sv postun: depmod failed" >&2; exit 1; }
+if [ -d /run/sv ]; then
+    rm -rf /run/sv || { echo "sv postun: cannot remove /run/sv" >&2; exit 1; }
+fi
+if [ "${1:-0}" -eq 0 ]; then
+    if getent passwd sv >/dev/null 2>&1; then
+        userdel sv || { echo "sv postun: userdel sv failed" >&2; exit 1; }
+    fi
+    if getent group sv >/dev/null 2>&1; then
+        groupdel sv || { echo "sv postun: groupdel sv failed" >&2; exit 1; }
+    fi
+fi
+if [ -d /etc/sv ]; then
+    if ! rmdir /etc/sv 2>/dev/null; then
+        echo "sv postun: note: /etc/sv retained (conffile or non-empty)" >&2
+    fi
 fi
 exit 0

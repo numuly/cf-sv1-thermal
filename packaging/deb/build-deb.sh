@@ -4,7 +4,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 VERSION=0.1.0
 KVER=${KVER:-$(uname -r)}
-OUT=${1:-"$ROOT/ec/evidence/m4/sv_${VERSION}-1_amd64.deb"}
+OUT=${1:-"$ROOT/ec/evidence/m4/m4-5-sv_${VERSION}-1_amd64.deb"}
 if [ ! -f "$ROOT/kernel/panasonic-ec/panasonic-ec.ko" ]; then
   echo "error: missing kernel/panasonic-ec/panasonic-ec.ko; run: bash scripts/m3-offline-check.sh" >&2
   exit 1

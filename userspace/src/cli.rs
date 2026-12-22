@@ -245,13 +245,15 @@ fn cmd_doctor<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
     let hwmon = discover_hwmon(backend);
     let tel = read_telemetry(backend, hwmon.as_deref());
     let state = read_state(&paths.state);
+    let e = &tel.errors;
     let checks: Vec<(&str, bool)> = vec![
-        ("config", cfg.is_ok()),
-        ("hwmon", hwmon.is_some()),
-        ("ownership", tel.ownership.is_some()),
-        ("errors", tel.errors.acpi_errors == Some(0) && tel.errors.invalid_temp == Some(0)),
-        ("state", state.is_ok()),
-        ("rapl", tel.rapl_energy_uj.is_some() && tel.rapl_max_uj.is_some()),
+        ("config", cfg.is_ok()), ("hwmon", hwmon.is_some()), ("ownership", tel.ownership.is_some()),
+        ("errors", e.acpi_errors == Some(0) && e.invalid_temp == Some(0)),
+        ("watchdog_timeouts", e.watchdog_timeouts == Some(0)),
+        ("thermal_trips", e.thermal_trips == Some(0)),
+        ("die_source", e.die_source.as_deref() == Some("ok")),
+        ("last_reason", matches!(e.last_reason.as_deref(), Some("none" | "exit" | "resume" | "suspend" | "reboot"))),
+        ("state", state.is_ok()), ("rapl", tel.rapl_energy_uj.is_some() && tel.rapl_max_uj.is_some()),
         ("no_turbo", tel.no_turbo.is_some()),
     ];
     let healthy = checks.iter().all(|(_, ok)| *ok);

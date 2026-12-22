@@ -23,6 +23,14 @@ pub const TURBO_DIE_DENY_C: f32 = 85.0;
 pub const TURBO_SKIN_DENY_C: f32 = 43.0;
 pub const TURBO_VR_DENY_C: f32 = 52.0;
 pub const TURBO_RECOVER_S: u64 = 30;
+pub const PL_STEP_INTERVAL_S: u64 = 20;
+pub const PL_UP_INTERVAL_S: u64 = 60;
+pub const PL_UP_FAST_S: u64 = 20;
+pub const PL_FAR_VR_C: f32 = 43.0;
+pub const PL_ROOM_HYST_C: f32 = 2.0;
+pub const SAFETY_SKIN_MAX_C: f32 = 43.0;
+pub const SAFETY_VR_MAX_C: f32 = 52.0;
+pub const SAFETY_DIE_MAX_C: f32 = 90.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tier { PowerSaver, Balanced, Performance }
 impl Tier {

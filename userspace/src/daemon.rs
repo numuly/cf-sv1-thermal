@@ -3,13 +3,19 @@ use std::fmt;
 use crate::backend::{Backend, Paths};
 use crate::config::Config;
 use crate::json::Json;
-use crate::model::{Curve, Tier, TierIntent};
-use crate::policy::{desired_no_turbo, effective_fan_plan, effective_pl_w, effective_tier, AutoTier, FanPlan, TurboGuard};
+use crate::model::{
+    Curve, PlMode, Tier, TierIntent, PL_FAR_VR_C, PL_MIN_W, PL_STEP_INTERVAL_S, PL_UP_FAST_S,
+    PL_UP_INTERVAL_S, SAFETY_DIE_MAX_C, SAFETY_SKIN_MAX_C, SAFETY_VR_MAX_C,
+};
+use crate::policy::{
+    desired_no_turbo, effective_fan_plan, effective_pl_w, effective_tier, pl_envelope_step,
+    pl_skin_backstop, AutoTier, FanPlan, TurboGuard,
+};
 use crate::state::{write_state_atomic, STATE_SCHEMA_VERSION};
 use crate::sysfs::{
     cpu_busy_delta, discover_hwmon, read_proc_stat, read_telemetry, release_fan, write_curve,
     write_heartbeat, write_manual_fan, write_no_turbo, write_ownership, write_pl_watts, CpuBusy,
-    CpuSample, Telemetry,
+    CpuSample, ErrorInfo, Telemetry,
 };
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonError(pub String);
@@ -30,7 +36,7 @@ impl Phase {
 fn opt_f32(v: Option<f32>) -> Json { v.map_or(Json::Null, |x| Json::Float(f64::from(x))) }
 fn opt_str(v: &Option<String>) -> Json { v.clone().map_or(Json::Null, Json::Str) }
 fn opt_bool(v: Option<bool>) -> Json { v.map_or(Json::Null, Json::Bool) }
-fn errors_json(e: &crate::sysfs::ErrorInfo) -> Json {
+fn errors_json(e: &ErrorInfo) -> Json {
     Json::obj([
         ("acpi_errors", e.acpi_errors.map_or(Json::Null, Json::Num)), ("invalid_temp", e.invalid_temp.map_or(Json::Null, Json::Num)),
         ("watchdog_timeouts", e.watchdog_timeouts.map_or(Json::Null, Json::Num)), ("thermal_trips", e.thermal_trips.map_or(Json::Null, Json::Num)),
@@ -46,12 +52,51 @@ fn error_state(now: u64, phase: &str, msg: &str) -> Json {
 fn write_error_state(path: &str, now: u64, phase: &str, msg: &str) {
     let _ = write_state_atomic(path, &error_state(now, phase, msg));
 }
+fn errors_complete(e: &ErrorInfo) -> bool {
+    e.acpi_errors.is_some() && e.invalid_temp.is_some() && e.watchdog_timeouts.is_some()
+        && e.thermal_trips.is_some() && e.die_source.is_some() && e.last_reason.is_some()
+}
+fn known_reason(e: &ErrorInfo) -> bool {
+    matches!(e.last_reason.as_deref(), Some("none" | "exit" | "thermal" | "watchdog" | "acpi_fail" | "suspend" | "resume" | "reboot"))
+}
+fn auto_clean_errors(e: &ErrorInfo) -> bool {
+    errors_complete(e) && e.acpi_errors == Some(0) && e.invalid_temp == Some(0)
+        && e.watchdog_timeouts == Some(0) && e.thermal_trips == Some(0)
+        && e.die_source.as_deref() == Some("ok") && matches!(e.last_reason.as_deref(), Some("none" | "exit"))
+}
+fn temps_safe(t: &Telemetry) -> bool {
+    matches!((t.skin_c, t.vr_c, t.die_c), (Some(s), Some(v), Some(d)) if s < SAFETY_SKIN_MAX_C && v < SAFETY_VR_MAX_C && d < SAFETY_DIE_MAX_C)
+}
+fn auto_safe(t: &Telemetry) -> bool { auto_clean_errors(&t.errors) && temps_safe(t) }
+fn explicit_safe(t: &Telemetry) -> bool {
+    errors_complete(&t.errors) && t.errors.die_source.as_deref() == Some("ok")
+        && known_reason(&t.errors) && temps_safe(t)
+}
+fn safety_reason(t: &Telemetry) -> String {
+    let e = &t.errors;
+    if !errors_complete(e) { return "safety hold: panasonic_errors incomplete".into(); }
+    if e.die_source.as_deref() != Some("ok") {
+        return format!("safety hold: die_source={}", e.die_source.as_deref().unwrap_or("missing"));
+    }
+    if e.acpi_errors != Some(0) || e.invalid_temp != Some(0) || e.watchdog_timeouts != Some(0)
+        || e.thermal_trips != Some(0) || !matches!(e.last_reason.as_deref(), Some("none" | "exit"))
+    {
+        return format!("safety hold: errors acpi={:?} invalid={:?} watchdog={:?} thermal={:?} last_reason={}",
+            e.acpi_errors, e.invalid_temp, e.watchdog_timeouts, e.thermal_trips, e.last_reason.as_deref().unwrap_or("missing"));
+    }
+    if !temps_safe(t) {
+        return format!("safety hold: temperatures skin={:?} vr={:?} die={:?}", t.skin_c, t.vr_c, t.die_c);
+    }
+    "safety hold: errors not acceptable".into()
+}
 pub struct Daemon<B: Backend> {
     backend: B, paths: Paths, config: Config, hwmon: String, phase: Phase,
     auto: AutoTier, turbo: TurboGuard, curve: Curve, effective_tier: Tier,
     last_fan: Option<FanPlan>, last_curve: Option<Curve>, last_pl: Option<u8>, last_no_turbo: Option<u8>,
+    pl_ceiling: Option<u8>, pl_cur: Option<u8>, pl_last_step: Option<u64>, pl_last_up: Option<u64>, pl_hyst: bool,
     last_cpu: Option<CpuSample>, last_busy: Option<CpuBusy>, telemetry: Telemetry,
     ownership: Option<String>, heartbeat_ok: bool, drift_count: u64, last_error: Option<String>,
+    safety_ack: Option<ErrorInfo>,
 }
 impl<B: Backend> Daemon<B> {
     pub fn start(mut backend: B, paths: Paths, now: u64) -> Result<Self, DaemonError> {
@@ -68,15 +113,28 @@ impl<B: Backend> Daemon<B> {
         let mut d = Daemon {
             backend, paths, config, hwmon, phase: Phase::Firmware, auto: AutoTier::new(), turbo: TurboGuard::new(),
             curve: Curve::Cool, effective_tier: Tier::Balanced, last_fan: None, last_curve: None, last_pl: None,
-            last_no_turbo: None, last_cpu: None, last_busy: None, telemetry: Telemetry::default(),
-            ownership: None, heartbeat_ok: false, drift_count: 0, last_error: None,
+            last_no_turbo: None, pl_ceiling: None, pl_cur: None, pl_last_step: None, pl_last_up: None, pl_hyst: false,
+            last_cpu: None, last_busy: None, telemetry: Telemetry::default(),
+            ownership: None, heartbeat_ok: false, drift_count: 0, last_error: None, safety_ack: None,
         };
+        let tel = read_telemetry(&mut d.backend, Some(&d.hwmon));
+        d.telemetry = tel.clone();
+        d.ownership = tel.ownership.clone();
         if d.config.firmware_handback {
-            if let Err(e) = write_ownership(&mut d.backend, &d.hwmon, "firmware") {
-                d.phase = Phase::Error; d.last_error = Some(e.clone()); let _ = d.persist(now);
-                return Err(e.into());
+            if tel.ownership.as_deref() != Some("firmware") {
+                if let Err(e) = write_ownership(&mut d.backend, &d.hwmon, "firmware") {
+                    d.phase = Phase::Error; d.last_error = Some(e.clone()); let _ = d.persist(now);
+                    return Err(e.into());
+                }
+                d.ownership = Some("firmware".into());
             }
-            d.ownership = Some("firmware".into()); d.phase = Phase::Firmware; d.persist(now)?;
+            d.phase = Phase::Firmware; d.heartbeat_ok = false; d.persist(now)?;
+            return Ok(d);
+        }
+        if !auto_safe(&tel) {
+            let reason = safety_reason(&tel);
+            let own = tel.ownership.as_deref();
+            d.safety_hold(now, own, reason);
             return Ok(d);
         }
         if let Err(e) = write_ownership(&mut d.backend, &d.hwmon, "managed") {
@@ -95,6 +153,7 @@ impl<B: Backend> Daemon<B> {
     pub fn hwmon(&self) -> &str { &self.hwmon }
     fn reset_applied(&mut self) {
         self.last_fan = None; self.last_curve = None; self.last_pl = None; self.last_no_turbo = None;
+        self.pl_ceiling = None; self.pl_cur = None; self.pl_last_step = None; self.pl_last_up = None; self.pl_hyst = false;
     }
     fn fan_label(&self) -> String {
         match self.last_fan.unwrap_or(FanPlan::AutoCurve(self.curve)) {
@@ -132,7 +191,7 @@ impl<B: Backend> Daemon<B> {
     }
     fn abort(&mut self, now: u64, msg: String) -> String {
         let hb = write_ownership(&mut self.backend, &self.hwmon, "firmware");
-        self.phase = Phase::Error; self.heartbeat_ok = false;
+        self.phase = Phase::Error; self.heartbeat_ok = false; self.safety_ack = None;
         let final_msg = match hb {
             Ok(()) => { self.ownership = Some("firmware".into()); msg }
             Err(e) => format!("{msg}; handback failed: {e}"),
@@ -142,20 +201,95 @@ impl<B: Backend> Daemon<B> {
         let _ = write_state_atomic(&self.paths.state, &snapshot);
         final_msg
     }
+    fn safety_hold(&mut self, now: u64, ownership: Option<&str>, reason: String) -> Json {
+        let mut msg = reason;
+        if ownership == Some("firmware") {
+            self.ownership = Some("firmware".into());
+        } else {
+            match write_ownership(&mut self.backend, &self.hwmon, "firmware") {
+                Ok(()) => self.ownership = Some("firmware".into()),
+                Err(e) => msg = format!("{msg}; firmware write failed: {e}"),
+            }
+        }
+        self.phase = Phase::Firmware; self.heartbeat_ok = false; self.safety_ack = None;
+        self.last_error = Some(msg.clone());
+        let snapshot = self.state_json(now);
+        if let Err(e) = write_state_atomic(&self.paths.state, &snapshot) {
+            self.last_error = Some(format!("{msg}; state write failed: {e}"));
+            return self.state_json(now);
+        }
+        snapshot
+    }
+    fn desired_pl(&mut self, now: u64, tier: Tier, on_battery: Option<bool>, tel: &Telemetry) -> u8 {
+        if let PlMode::Manual(_) = self.config.pl {
+            return effective_pl_w(self.config.pl, tier, on_battery);
+        }
+        let ceiling = effective_pl_w(PlMode::Auto, tier, on_battery);
+        let Some(mut cur) = self.pl_cur else {
+            self.pl_cur = Some(ceiling); self.pl_ceiling = Some(ceiling);
+            self.pl_last_step = Some(now); self.pl_last_up = Some(now); self.pl_hyst = false;
+            return ceiling;
+        };
+        let prev_ceiling = self.pl_ceiling.unwrap_or(ceiling);
+        if ceiling != prev_ceiling {
+            if ceiling < prev_ceiling {
+                let next = cur.min(ceiling);
+                if next < cur { self.pl_hyst = true; }
+                cur = next;
+            } else {
+                cur = ceiling; self.pl_hyst = false; self.pl_last_up = Some(now);
+            }
+            self.pl_ceiling = Some(ceiling);
+        } else if self.pl_last_step.is_none_or(|t| now.saturating_sub(t) >= PL_STEP_INTERVAL_S) {
+            let far = tel.vr_c.is_some_and(|v| v <= PL_FAR_VR_C);
+            let up_interval = if far { PL_UP_FAST_S } else { PL_UP_INTERVAL_S };
+            let up_allowed = self.pl_last_up.is_none_or(|t| now.saturating_sub(t) >= up_interval);
+            let stepped = pl_envelope_step(ceiling, cur, tel.vr_c, tel.die_c, PL_MIN_W, up_allowed, self.pl_hyst);
+            let next = pl_skin_backstop(stepped, tel.skin_c, PL_MIN_W);
+            if next > cur { self.pl_hyst = false; self.pl_last_up = Some(now); }
+            else if next < cur { self.pl_hyst = true; }
+            cur = next; self.pl_last_step = Some(now);
+        }
+        cur = cur.clamp(PL_MIN_W, ceiling);
+        self.pl_cur = Some(cur);
+        cur
+    }
     fn apply_at(&mut self, now: u64) -> Result<Json, DaemonError> {
         let mut tel = read_telemetry(&mut self.backend, Some(&self.hwmon));
         if let Some(sample) = read_proc_stat(&mut self.backend) {
             if let Some(prev) = &self.last_cpu { self.last_busy = cpu_busy_delta(prev, &sample); }
             self.last_cpu = Some(sample);
         }
+        let prev_errors = self.telemetry.errors.clone();
+        let prev_complete = errors_complete(&prev_errors);
         if tel.ownership.as_deref() != Some("managed") {
-            self.drift_count += 1;
+            let own = tel.ownership.clone();
+            if self.safety_ack.is_some() {
+                self.telemetry = tel;
+                return Ok(self.safety_hold(now, own.as_deref(), "safety hold: external ownership change requires explicit SIGHUP".into()));
+            }
+            if !auto_safe(&tel) {
+                let reason = safety_reason(&tel);
+                self.telemetry = tel;
+                return Ok(self.safety_hold(now, own.as_deref(), reason));
+            }
             let r = write_ownership(&mut self.backend, &self.hwmon, "managed")
                 .and_then(|()| write_heartbeat(&mut self.backend, &self.hwmon, 1));
             self.chk(now, r).map_err(|e| DaemonError(format!("ownership drift reassert failed: {e}")))?;
             self.ownership = Some("managed".into()); self.heartbeat_ok = true; tel.ownership = Some("managed".into());
-            self.reset_applied();
+            self.drift_count += 1; self.reset_applied();
         } else {
+            let errors_ok = match &self.safety_ack {
+                Some(ack) => errors_complete(&tel.errors) && &tel.errors == ack && known_reason(&tel.errors),
+                None => auto_clean_errors(&tel.errors),
+            };
+            let changed = prev_complete && prev_errors != tel.errors;
+            if !errors_ok || changed {
+                let reason = if !errors_ok { safety_reason(&tel) } else { "safety hold: panasonic_errors snapshot changed".into() };
+                let own = tel.ownership.clone();
+                self.telemetry = tel;
+                return Ok(self.safety_hold(now, own.as_deref(), reason));
+            }
             self.ownership = Some("managed".into());
         }
         self.telemetry = tel;
@@ -191,7 +325,7 @@ impl<B: Backend> Daemon<B> {
             }
         }
         self.last_fan = Some(plan);
-        let desired_pl = effective_pl_w(self.config.pl, eff_tier, tel.on_battery);
+        let desired_pl = self.desired_pl(now, eff_tier, tel.on_battery, &tel);
         let pl_mismatch = tel.observed_pl_uw.is_some_and(|u| u != u64::from(desired_pl) * 1_000_000);
         if self.last_pl == Some(desired_pl) && pl_mismatch { self.drift_count += 1; }
         if self.last_pl != Some(desired_pl) || pl_mismatch {
@@ -223,13 +357,22 @@ impl<B: Backend> Daemon<B> {
         if let Err(e) = hb {
             let tel = read_telemetry(&mut self.backend, Some(&self.hwmon));
             if tel.ownership.as_deref() != Some("managed") {
+                let own = tel.ownership.clone();
+                if self.safety_ack.is_some() || !auto_safe(&tel) {
+                    let reason = if self.safety_ack.is_some() {
+                        "safety hold: external ownership change requires explicit SIGHUP".into()
+                    } else {
+                        safety_reason(&tel)
+                    };
+                    self.telemetry = tel;
+                    return Ok(self.safety_hold(now, own.as_deref(), reason));
+                }
                 let r = write_ownership(&mut self.backend, &self.hwmon, "managed")
                     .and_then(|()| write_heartbeat(&mut self.backend, &self.hwmon, 1));
                 if let Err(e2) = r {
                     return Err(self.abort(now, format!("heartbeat failed: {e}; reassert failed: {e2}")).into());
                 }
-                self.drift_count += 1; self.heartbeat_ok = true;
-                self.reset_applied();
+                self.drift_count += 1; self.heartbeat_ok = true; self.reset_applied();
             } else {
                 return Err(self.abort(now, format!("heartbeat failed: {e}")).into());
             }
@@ -247,16 +390,30 @@ impl<B: Backend> Daemon<B> {
         };
         self.config = cfg; self.last_error = None;
         self.reset_applied();
+        let tel = read_telemetry(&mut self.backend, Some(&self.hwmon));
+        let own = tel.ownership.clone();
+        self.telemetry = tel.clone();
         if self.config.firmware_handback {
-            let r = write_ownership(&mut self.backend, &self.hwmon, "firmware");
-            self.chk(now, r)?;
-            self.phase = Phase::Firmware; self.heartbeat_ok = false; self.ownership = Some("firmware".into());
+            if own.as_deref() != Some("firmware") {
+                let r = write_ownership(&mut self.backend, &self.hwmon, "firmware");
+                self.chk(now, r)?;
+            }
+            self.ownership = Some("firmware".into()); self.safety_ack = None;
+            self.phase = Phase::Firmware; self.heartbeat_ok = false;
             self.persist(now)
         } else {
+            if !explicit_safe(&tel) {
+                let reason = safety_reason(&tel);
+                let _ = self.safety_hold(now, own.as_deref(), reason.clone());
+                return Err(reason.into());
+            }
             let r = write_ownership(&mut self.backend, &self.hwmon, "managed")
                 .and_then(|()| write_heartbeat(&mut self.backend, &self.hwmon, 1));
             self.chk(now, r)?;
             self.phase = Phase::Managed; self.heartbeat_ok = true; self.ownership = Some("managed".into());
+            self.safety_ack = if auto_clean_errors(&tel.errors) { None } else { Some(tel.errors.clone()) };
+            self.telemetry = Telemetry::default();
+            self.reset_applied();
             self.apply_at(now)
         }
     }
@@ -265,7 +422,14 @@ impl<B: Backend> Daemon<B> {
         if self.phase != Phase::Firmware && self.phase != Phase::Stopped {
             match write_ownership(&mut self.backend, &self.hwmon, "firmware") {
                 Ok(()) => self.ownership = Some("firmware".into()),
-                Err(e) => { self.last_error = Some(e.clone()); fail = Some(e); }
+                Err(e) => {
+                    let msg = match &self.last_error {
+                        Some(prev) => format!("{prev}; shutdown handback failed: {e}"),
+                        None => e.clone(),
+                    };
+                    self.last_error = Some(msg);
+                    fail = Some(e);
+                }
             }
         } else if self.phase == Phase::Firmware {
             self.ownership = Some("firmware".into());

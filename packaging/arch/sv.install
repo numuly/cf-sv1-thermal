@@ -1,0 +1,46 @@
+#!/bin/bash
+# Arch .INSTALL scriptlets for sv (static/ syntax checked only in offline gate).
+post_install() {
+  set -e
+  for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "sv post_install: required tool missing: $tool" >&2; exit 1; }
+  done
+  local kver mod
+  kver="$(uname -r)"
+  mod="/lib/modules/$kver/extra/panasonic-ec.ko"
+  [ -f "$mod" ] || { echo "sv post_install: module file missing: $mod" >&2; exit 1; }
+  systemd-sysusers /usr/lib/sysusers.d/sv.conf || { echo "sv post_install: systemd-sysusers failed" >&2; exit 1; }
+  systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || { echo "sv post_install: systemd-tmpfiles failed" >&2; exit 1; }
+  depmod -a "$kver" || { echo "sv post_install: depmod failed" >&2; exit 1; }
+  systemctl daemon-reload || { echo "sv post_install: systemctl daemon-reload failed" >&2; exit 1; }
+  udevadm control --reload-rules || { echo "sv post_install: udevadm reload-rules failed" >&2; exit 1; }
+}
+post_upgrade() {
+  post_install
+}
+post_remove() {
+  set -e
+  for tool in depmod systemctl udevadm getent userdel groupdel; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "sv post_remove: required tool missing: $tool" >&2; exit 1; }
+  done
+  systemctl daemon-reload || { echo "sv post_remove: systemctl daemon-reload failed" >&2; exit 1; }
+  udevadm control --reload-rules || { echo "sv post_remove: udevadm reload-rules failed" >&2; exit 1; }
+  local kver
+  kver="$(uname -r)"
+  [ -d "/lib/modules/$kver" ] || { echo "sv post_remove: missing module tree /lib/modules/$kver" >&2; exit 1; }
+  depmod -a "$kver" || { echo "sv post_remove: depmod failed" >&2; exit 1; }
+  if [ -d /run/sv ]; then
+    rm -rf /run/sv || { echo "sv post_remove: cannot remove /run/sv" >&2; exit 1; }
+  fi
+  if getent passwd sv >/dev/null 2>&1; then
+    userdel sv || { echo "sv post_remove: userdel sv failed" >&2; exit 1; }
+  fi
+  if getent group sv >/dev/null 2>&1; then
+    groupdel sv || { echo "sv post_remove: groupdel sv failed" >&2; exit 1; }
+  fi
+  if [ -d /etc/sv ]; then
+    if ! rmdir /etc/sv 2>/dev/null; then
+      echo "sv post_remove: note: /etc/sv retained (conffile or non-empty)" >&2
+    fi
+  fi
+}

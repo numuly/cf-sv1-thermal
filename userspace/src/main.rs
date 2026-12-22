@@ -28,7 +28,7 @@ fn run_daemon(paths: Paths) -> i32 {
         Ok(d) => d,
         Err(e) => {
             eprintln!("sv daemon: {e}");
-            return 1;
+            return 2;
         }
     };
     let started = Instant::now();
@@ -38,7 +38,7 @@ fn run_daemon(paths: Paths) -> i32 {
         if SHUTDOWN.swap(false, Ordering::SeqCst) {
             return match daemon.shutdown(now) {
                 Ok(()) => 0,
-                Err(e) => { eprintln!("sv daemon shutdown: {e}"); 1 }
+                Err(e) => { eprintln!("sv daemon shutdown: {e}"); 2 }
             };
         }
         if RELOAD.swap(false, Ordering::SeqCst) {
@@ -50,7 +50,7 @@ fn run_daemon(paths: Paths) -> i32 {
             if let Err(e) = daemon.tick_at(now) {
                 eprintln!("sv daemon tick failed: {e}");
                 let _ = daemon.shutdown(now);
-                return 1;
+                return 2;
             }
         }
     }

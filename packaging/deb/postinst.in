@@ -1,23 +1,19 @@
 #!/bin/sh
 set -e
+fail() { echo "sv postinst: $*" >&2; exit 1; }
 case "$1" in
   configure)
-    if command -v systemd-sysusers >/dev/null 2>&1; then
-      systemd-sysusers /usr/lib/sysusers.d/sv.conf || true
-    fi
-    if command -v systemd-tmpfiles >/dev/null 2>&1; then
-      systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || true
-    fi
+    for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm; do
+      command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
+    done
     kver="$(uname -r)"
-    if [ -d "/lib/modules/$kver" ] && [ -f "/lib/modules/$kver/extra/panasonic-ec.ko" ] && command -v depmod >/dev/null 2>&1; then
-      depmod -a "$kver" || true
-    fi
-    if command -v systemctl >/dev/null 2>&1; then
-      systemctl daemon-reload || true
-    fi
-    if command -v udevadm >/dev/null 2>&1; then
-      udevadm control --reload-rules || true
-    fi
+    mod="/lib/modules/$kver/extra/panasonic-ec.ko"
+    [ -f "$mod" ] || fail "module file missing: $mod (package installation incomplete)"
+    systemd-sysusers /usr/lib/sysusers.d/sv.conf || fail "systemd-sysusers failed"
+    systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || fail "systemd-tmpfiles failed"
+    depmod -a "$kver" || fail "depmod failed"
+    systemctl daemon-reload || fail "systemctl daemon-reload failed"
+    udevadm control --reload-rules || fail "udevadm reload-rules failed"
     ;;
 esac
 exit 0
