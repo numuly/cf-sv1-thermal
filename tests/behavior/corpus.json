@@ -123,7 +123,7 @@
       "kind": "trace",
       "trace": "auto-telemetry-none.json",
       "decision": "adapt",
-      "behavior": "skin 读数低于 die 包络导致信任丢失时，曲线从 quiet 钉到 cool（fail-safe），PL 保持 17/17 W。",
+      "behavior": "skin 读数低于 die 包络导致信任丢失时，曲线从 quiet 钉到 cool（fail-safe），PL 保持 17/17 W。 【决策=adapt：保留缺失遥测 fail-safe；旧 skin trust voting 丢弃。】",
       "source": "/root/sv1/sv/crates/sv-sim/traces/auto-telemetry-none.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "expected": {
         "applies": [
@@ -157,7 +157,7 @@
       "kind": "trace",
       "trace": "battery-clamp.json",
       "decision": "adapt",
-      "behavior": "电池 + manual performance 仍强制 power-saver 且 PL 10/10 W；连续风扇门控在 idle 释放 _FSL、load 重新获取并在 180 s bootstrap 时因连续风扇被推迟。",
+      "behavior": "电池 + manual performance 仍强制 power-saver 且 PL 10/10 W；连续风扇门控在 idle 释放 _FSL、load 重新获取并在 180 s bootstrap 时因连续风扇被推迟。 【决策=adapt：保留电池 10 W 上限/power-saver 折叠；旧连续风扇/PI 与 _FSL claim 机制丢弃。】",
       "source": "/root/sv1/sv/crates/sv-sim/traces/battery-clamp.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "expected": {
         "applies": [
@@ -317,7 +317,7 @@
       "kind": "trace",
       "trace": "external-release.json",
       "decision": "adapt",
-      "behavior": "外部写者把风扇 claim 改回 auto:quiet 后，治理器发现 claim 不匹配并重取 _FSL/fan，随后回到连续风扇跟踪。",
+      "behavior": "外部写者把风扇 claim 改回 auto:quiet 后，治理器发现 claim 不匹配并重取 _FSL/fan，随后回到连续风扇跟踪。 【决策=adapt：保留外部写者恢复意图；旧 _FSL claim 机制丢弃。】",
       "source": "/root/sv1/sv/crates/sv-sim/traces/external-release.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "expected": {
         "applies": [
@@ -454,8 +454,8 @@
       "id": "trace-load-step",
       "kind": "trace",
       "trace": "load-step.json",
-      "decision": "adapt",
-      "behavior": "负载阶跃触发 idle->load 30% kick 与 _FSL 获取；连续风扇 PI 升到 100%，180 s bootstrap 在热/忙时推迟；降温后 bootstrap 释放连续风扇回 cool/idle。",
+      "decision": "discard",
+      "behavior": "负载阶跃触发 idle->load 30% kick 与 _FSL 获取；连续风扇 PI 升到 100%，180 s bootstrap 在热/忙时推迟；降温后 bootstrap 释放连续风扇回 cool/idle。 【决策=discard：旧闭环 PI/连续风扇控制律为实现包袱；本期望仅历史留档，不要求新实现复刻。】",
       "source": "/root/sv1/sv/crates/sv-sim/traces/load-step.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "expected": {
         "applies": [
@@ -598,8 +598,8 @@
       "id": "trace-vendor-refusal",
       "kind": "trace",
       "trace": "vendor-refusal.json",
-      "decision": "pending",
-      "behavior": "vendor 0xFF perf 的 staging（duty≥90% ×5、VR≤48、busy≥50%）与拒绝进入 0xFF 时的有界重试/90 s 超时/300 s 冷却。旧行为保留为语料；是否在新架构暴露 vendor 0xFF 路径待人类决定。",
+      "decision": "discard",
+      "behavior": "vendor 0xFF perf 的 staging（duty≥90% ×5、VR≤48、busy≥50%）与拒绝进入 0xFF 时的有界重试/90 s 超时/300 s 冷却。旧行为保留为语料；是否在新架构暴露 vendor 0xFF 路径待人类决定。 【决策=discard：vendor 0xFF 与 [3,20] W 自定义 PL 边界冲突且不在 design 目标；本期望仅历史留档。】",
       "source": "/root/sv1/sv/crates/sv-sim/traces/vendor-refusal.json @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "expected": {
         "applies": [
@@ -1402,8 +1402,8 @@
       "id": "unit-pl-staging-gate",
       "kind": "unit",
       "module": "pl",
-      "decision": "pending",
-      "behavior": "staging 进 0xFF 前需要 fan in position：连续 5 拍 duty>=90% 且 VR<=48；89% 或 VR=50 永不计数。",
+      "decision": "discard",
+      "behavior": "staging 进 0xFF 前需要 fan in position：连续 5 拍 duty>=90% 且 VR<=48；89% 或 VR=50 永不计数。 【决策=discard：旧 vendor staging 机制丢弃；本期望仅历史留档。】",
       "source": "crates/sv-core/src/pl.rs test the_staging_gate_waits_for_the_fan @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "input": {
         "calls": [
@@ -1509,8 +1509,8 @@
       "id": "unit-pl-vendor-fallback",
       "kind": "unit",
       "module": "pl",
-      "decision": "pending",
-      "behavior": "vendor 0xFF 路径：VR≥55 trip → clear cool + mode Staging；10 s 确认窗后用实测功率确认；若未切下功率则重取 fan 100%；clear 被拒时保持 VendorPerf 并每 60 s 才重试（非每 tick）。",
+      "decision": "discard",
+      "behavior": "vendor 0xFF 路径：VR≥55 trip → clear cool + mode Staging；10 s 确认窗后用实测功率确认；若未切下功率则重取 fan 100%；clear 被拒时保持 VendorPerf 并每 60 s 才重试（非每 tick）。 【决策=discard：旧 vendor 0xFF 路径丢弃；本期望仅历史留档。】",
       "source": "crates/sv-core/src/pl.rs tests the_vendor_fallback_is_a_real_eco_cut_confirmed_by_power, a_failed_vendor_fan_retake_is_reported, a_refused_vendor_cut_retries_on_the_bound_not_every_tick @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "input": {
         "trip": {
@@ -1593,8 +1593,8 @@
       "id": "unit-fan-gate",
       "kind": "unit",
       "module": "fan",
-      "decision": "adapt",
-      "behavior": "idle/load 门控（shipped 7/10 W、idle 30 s、load 5 s、kick 30%、boot grace 60 s 内两 dwell 均 5 s）：首拍冷且低功耗→Idle，否则 Load；功率未知保持不释放；hot skin>idle+2 强制 Load。",
+      "decision": "discard",
+      "behavior": "idle/load 门控（shipped 7/10 W、idle 30 s、load 5 s、kick 30%、boot grace 60 s 内两 dwell 均 5 s）：首拍冷且低功耗→Idle，否则 Load；功率未知保持不释放；hot skin>idle+2 强制 Load。 【决策=discard：旧连续风扇 idle/load 门控与 boot grace 控制律为实现包袱；本期望仅历史留档。】",
       "source": "crates/sv-core/src/fan.rs tests the_gate_needs_a_dwell_on_both_edges_and_kicks_once, the_first_valid_tick_is_idle_when_cool_and_idle, the_first_valid_tick_is_load_when_warm_busy_or_blind, the_boot_grace_shortens_both_dwells_to_five_seconds, a_hot_skin_forces_load_without_the_power_dwell, an_unknown_power_reading_never_releases_the_fan @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "input": {
         "first_gate": [
@@ -2442,8 +2442,8 @@
       "id": "unit-vendor-decision",
       "kind": "unit",
       "module": "vendor",
-      "decision": "pending",
-      "behavior": "vendor 决策表顺序（优先级）：exit_pending → manual/want → manual+not want → EC truth ReconcileLeft → staging/advance → want=false。",
+      "decision": "discard",
+      "behavior": "vendor 决策表顺序（优先级）：exit_pending → manual/want → manual+not want → EC truth ReconcileLeft → staging/advance → want=false。 【决策=discard：旧 vendor 决策表丢弃；本期望仅历史留档。】",
       "source": "crates/sv-core/src/vendor.rs test the_vendor_decision_table_is_the_order @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "input": {
         "cases": [
@@ -2557,8 +2557,8 @@
       "id": "unit-vendor-truth-reset",
       "kind": "unit",
       "module": "vendor",
-      "decision": "pending",
-      "behavior": "vendor truth 优先级：EC EPLE 读值优先于 executor claim，unknown claim 惰性；reset 跟随 EC（EPLE=0 即固件 0xFF→performance；已离开则用 remembered 否则 balanced；Unknown 时 remembered 否则 CurveOnly）。",
+      "decision": "discard",
+      "behavior": "vendor truth 优先级：EC EPLE 读值优先于 executor claim，unknown claim 惰性；reset 跟随 EC（EPLE=0 即固件 0xFF→performance；已离开则用 remembered 否则 balanced；Unknown 时 remembered 否则 CurveOnly）。 【决策=discard：旧 vendor truth/reset 机制丢弃；本期望仅历史留档。】",
       "source": "crates/sv-core/src/vendor.rs tests the_ec_is_the_truth_and_an_unreadable_claim_changes_nothing, a_reset_follows_the_ec_and_never_guesses_into_0xff, must_leave_covers_inside_and_unknown_but_not_left, aml_values_parse_with_and_without_the_prefix @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "input": {
         "from_ec": [
@@ -2691,8 +2691,8 @@
       "id": "unit-skin-trust-votes",
       "kind": "unit",
       "module": "skin_trust",
-      "decision": "pending",
-      "behavior": "皮肤信任投票（受控行为）：正常样本信任；缺失读数持续 3 拍才丢信任；settle 120 s 内不判定；瞬态 2 拍不丢；越界 (5..80) 丢；idle released / >21 W 域外跳过 die-envelope 票。",
+      "decision": "discard",
+      "behavior": "皮肤信任投票（受控行为）：正常样本信任；缺失读数持续 3 拍才丢信任；settle 120 s 内不判定；瞬态 2 拍不丢；越界 (5..80) 丢；idle released / >21 W 域外跳过 die-envelope 票。 【决策=discard：旧 skin trust voting 机制丢弃；本期望仅历史留档。】",
       "source": "crates/sv-core/src/skin_trust.rs tests a_healthy_skin_reads_as_trusted, a_missing_skin_reading_drops_trust_after_the_debounce, nothing_is_judged_during_the_settle_window, a_transient_failure_does_not_drop_trust, an_out_of_range_skin_drops_trust, the_die_envelope_vote_is_skipped_while_the_fan_is_released_at_idle, the_die_envelope_vote_is_skipped_outside_its_power_domain, the_envelopes_are_monotone_and_interpolate @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "input": {
         "healthy": {
@@ -2924,8 +2924,8 @@
       "id": "unit-engine-vendor-order",
       "kind": "unit",
       "module": "engine",
-      "decision": "pending",
-      "behavior": "vendor 0xFF 完整 episode 的写入顺序：staging eco clear → tier cap set → 让 0xFF 生效的 clear → enter_vendor_perf → trip 的 eco clear。",
+      "decision": "discard",
+      "behavior": "vendor 0xFF 完整 episode 的写入顺序：staging eco clear → tier cap set → 让 0xFF 生效的 clear → enter_vendor_perf → trip 的 eco clear。 【决策=discard：旧 vendor 0xFF episode 顺序丢弃；本期望仅历史留档。】",
       "source": "crates/sv-core/src/engine.rs test the_vendor_episode_writes_in_the_documented_order @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "input": {
         "entry": {
@@ -3117,8 +3117,8 @@
       "kind": "unit",
       "module": "platform",
       "decision": "adapt",
-      "behavior": "DMI product_name 白名单前缀 CFSV1；当前仅 CFSV1-2 实测，跨 SKU/BIOS 白名单依据列为未决（design §8）。",
-      "source": "crates/sv-core/src/platform.rs tests detect_tests::accepts_the_sv1_family_and_refuses_anything_else @ 4b517f6f6940b42837d98bcc883149b852dac50e",
+      "behavior": "DMI product_name：旧 sv-hw detect 接受 CFSV1-*、拒绝其他/空/缺失；sv-core platform_support 只认非空 CFSV1 前缀，unknown/mismatch fail-closed，forced 可驱动但不显示 supported。白名单依据/跨 SKU/BIOS 仍为未验证项（§C）。",
+      "source": "crates/sv-hw/src/platform.rs tests detect_tests::accepts_the_sv1_family_and_refuses_anything_else; crates/sv-core/src/platform.rs tests the_allowlist_is_the_cfsv1_family_only, unknown_and_mismatch_are_fail_closed_but_forced_may_drive @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "input": {
         "products": [
           "CFSV1-2\n",
@@ -3438,8 +3438,8 @@
       "id": "unit-sensor-runtime",
       "kind": "unit",
       "module": "sensor_runtime",
-      "decision": "adapt",
-      "behavior": "sensor runtime load-edge：跨 21 W 域边界且功率步进 >=8 W 才重启 trust settle（双向）；域内抖动/2 W 跨线/21 W 边界不算；fan 从 0 重新获取也算 edge；稳态低 skin 在 die hot 时仍丢信任。",
+      "decision": "discard",
+      "behavior": "sensor runtime load-edge：跨 21 W 域边界且功率步进 >=8 W 才重启 trust settle（双向）；域内抖动/2 W 跨线/21 W 边界不算；fan 从 0 重新获取也算 edge；稳态低 skin 在 die hot 时仍丢信任。 【决策=discard：旧 skin-trust/load-edge 运行时机制随 skin trust 丢弃；本期望仅历史留档。】",
       "source": "crates/sv-core/src/sensor_runtime.rs tests a_load_edge_does_not_trip_the_die_envelope_vote, only_a_real_step_across_the_power_domain_is_a_load_edge, the_narrower_edge_rule_still_lets_a_real_sensor_fault_trip, a_crossing_restarts_the_settle_only_once, a_steady_low_skin_still_trips, a_fan_reacquire_restarts_the_settle @ 4b517f6f6940b42837d98bcc883149b852dac50e",
       "input": {
         "load_edge_up": {
