@@ -1,6 +1,6 @@
 # panasonic-ec ABI（M1 冻结 + M2 受控写入，离线实现）
 
-> 状态：M1 只读接口已完成并通过真机只读验收（`docs/gates.md` M1-8）；**M2 离线实现已完成（M2-1 代码/离线门禁 verifier 已通过）；M2-3 文档/规则小修待 verifier 快速只读复核；M2 真机写 EC 已预先授权（见 `docs/authorization.md`），待复核 PASS 后执行；当前尚未执行/未验证，不得标通过**（详见 `docs/gates.md`、`ec/evidence/m2/m2-offline-*.txt` 与 `standing-authorization.txt`）。M3 的 `panasonic_heartbeat`/watchdog/临界保护/suspend-resume 均为 **not implemented（M3 延迟）**。
+> 状态：M1 只读接口已完成并通过真机只读验收（`docs/gates.md` M1-8）；**M2-1/M2-2/M2-3 完成并经独立 verifier 快速复核 PASS（接受 `86cf40f`+`d3dd9ac`+`40a85b0`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（详见 `real-write-summary.txt`，摘要见 §8）；M2 完整门禁未全关（旧栈恢复演练未执行、suspend/resume 归 M3/未执行；曲线短窗热差有限、20W 实测偏低但容差内为观察项），不标 M2 全量通过，待独立 verifier 最终复核**（详见 `docs/gates.md` 与 `ec/evidence/m2/real-write-*.txt`）。M3 的 `panasonic_heartbeat`/watchdog/临界保护/suspend-resume 均为 **not implemented（M3 延迟）**。
 > 依据：`design.md §3.1/§4/§7`；`docs/contract.md §1–§6/§8.4/§9`；`tasks/TASKS.md` M2 离线契约；`docs/gates.md` M2 当前状态。
 > 默认加载（`allow_writes=0`）保持 M1 只读兼容；仅在显式 `allow_writes=1` 时暴露 M2 写 ABI。
 
@@ -79,4 +79,12 @@
 ## 7. 安全边界汇总
 
 - DMI `CFSV1*` fail-closed，白名单不放宽；`allow_writes` 默认 0，仅 1 解锁，无放宽安全上限的参数；PL 整数瓦 `[3,20]`、EPLT=`0x0A`、曲线仅 cool/quiet、`_FSL` 仅 0/1–100；M2 默认锁定保持 M1 只读兼容与零写能力。
-- M3+（心跳看门狗/临界保护/suspend-resume/`panasonic_heartbeat`）与 M2+ 真机验证项仍未实现/未验证；M2 真机写 EC 已预先授权（见 `docs/authorization.md`）；M2-1 代码/离线门禁 verifier 已通过，M2-3 文档/规则小修待 verifier 快速只读复核，复核 PASS 后执行；当前尚未执行/未验证，不得标通过。
+- M3+（心跳看门狗/临界保护/suspend-resume/`panasonic_heartbeat`）与 M2+ 真机验证项仍未实现/未验证；M2-4A 真机写 EC 步骤 0–6 已通过（实际摘要见 §8），M2 完整门禁未全关（旧栈恢复演练未执行、suspend/resume 归 M3），不标 M2 全量通过，待独立 verifier 最终复核。
+
+## 8. M2 真机写 EC 步骤 0–6 验收摘要（2026-12-22）
+
+> 实际执行记录见 `ec/evidence/m2/real-write-{precheck,step0-locked,step1-managed,step2-curve,step3-pwm,step4-pl,step4-rapl,step5-handback,step6-rmmod,summary}.txt`；本节仅摘要，不替代原始证据。
+
+- **结果**：M2-4A 按长期授权执行步骤 0–6 全部通过；默认锁定只读兼容、解锁 ABI、MANAGED takeover、曲线、`pwm1`/`_FSL`、PL 10/5/20 W、auto/handback 与 `rmmod` 交还均符合冻结 ABI；未触发 fail-safe。
+- **实测数值**：`pwm1=1/50/100` → `panasonic_pen1=0x1/0x32/0x64`；PL 10/5/20 W 均保留 manual 50%（`PEN1=0x32`、`PEN2=0x0`、`CEFM=0x0`、`EPLE=0x1`）；RAPL 10 W=`9.96219 W`、5 W=`4.96277 W`、20 W=`14.66970 W`；固件 handback 基线=`9.96368 W`，额外 20 W→handback=`15.34506 W`→`9.96382 W`，`rmmod` 后=`9.96249 W`（均通过约定容差）。全程 `panasonic_errors=0/0`，最高温度 skin=`21150`、VR=`26750`、die=`39000` m°C（低于停止线），无新 dmesg 错误/WARN/Oops。
+- **观察项/未验证**：20 W 实测 14.670 W 低于旧参考 17.01 W 约 2.34 W 但仍在约定容差 [12.76,21.26] W 内；quiet/cool 短窗/热惯性下无可观热差（无 RPM/`0x79` 读回，不声称读回/RPM）；`design.md §6 M2` 旧栈恢复演练未执行、suspend/resume 归 M3 未执行；其余 M2 硬件验证项保持未验证。因此 **M2 完整门禁未全关，不标 M2 全量通过**，待独立 verifier 最终复核；M3–M5 未执行。
