@@ -42,11 +42,14 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   explicit SIGHUP, module reload cleanup), 33.2 min soak (1994 s, 384 samples,
   0 alerts, MainPID/NRestarts stable, errors clean), rollback/purge, reinstall
   and 3 min post-reinstall observation were executed and passed. The new `sv`
-  stack is currently enabled/active, managed with clean errors; the old stack
-  remains uninstalled and was not restored. **Final independent verifier
-  review is still pending; M4 is not marked completely passed/complete**
-  (cold-boot udev timing, higher-load thermal soak, M3 G skipped items and M2
-  carry-over remain open).
+  stack is currently enabled/active, managed with clean errors/doctor healthy;
+  the old stack remains uninstalled and was not restored. **The final
+  independent verifier confirmed the M4-6 real-machine/code/evidence/current
+  live state PASS; only document/index residue and /tmp cache cleanup remain
+  for M4-6D quick re-review (evidence `m4-6d-doc-fix.txt`, commit in git log;
+  not pushed). M4 complete gate will close after that quick re-review and is
+  not yet marked completely passed** (cold-boot udev timing, higher-load thermal
+  soak, M3 G skipped items and M2 carry-over remain open).
 - **M5**: not started.
 
 Do not claim M2/M3/M4 complete before the outstanding verifier/real-machine

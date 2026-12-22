@@ -1,11 +1,11 @@
-# sv CLI 参考（M4 离线实现；M4-5 verifier 修复待复核；真机未运行）
+# sv CLI 参考（M4 离线 + M4-6 真机实测；最终 verifier 已确认 M4-6，M4-6D 文档残留待快速复核）
 
-> **状态边界**：CLI/daemon 行为由离线测试与离线门禁验证；真机安装、root/组权限、systemctl reload 与真实 sysfs 读取未执行。M4 离线独立 verifier 初核 FAIL 后已做 M4-5 修复（doctor 检查扩展、daemon 退出码 2 + `RestartPreventExitStatus=2`、ExecReload SIGHUP 等），待 verifier 复核；M4 完整门禁未关，M2/M3 不标完整通过。
+> **状态边界（当前，2026-12-23）**：CLI/daemon 行为已由离线测试/门禁及 M4-6A/6B 真机实测验证（M4-5 verifier PASS 接受 `7e2e076`+`a141b1f`；真机部署/权限/服务/CLI/security 3.9 OK/故障演练/soak 1994s 384 样本/回滚+purge/重装/最终 184s 36 样本短观察通过）。当前新 `sv` 栈 enabled+active、managed/heartbeat1/errors clean/doctor healthy，运行用户 `sv:sv` 无 CAP（PID/运行时长以实时为准；证据时点示例 PID 440540）；旧栈保持卸载/备份未改/未恢复。最终独立 verifier 已确认 M4-6 真机/代码/证据/当前活机状态 PASS，仅文档状态/索引残留与 `/tmp` 缓存待 M4-6D 快速复核；M4 完整门禁待快速复核通过后收口，目前不声称 M4 完整完成。M2/M3 不标完整通过（M3 G 项 SKIPPED、M2 carry-over 保留）。
 
 ## 1. 入口与命令
 
 `sv` 二进制（`userspace/src/main.rs`）：
-- `sv daemon`：运行 daemon（真实运行留待真机轮，本轮不执行；额外参数退出 2）。启动失败、tick 失败、shutdown 失败退出码 **2**（systemd `RestartPreventExitStatus=2` 阻止失败重启振荡）；正常 SIGTERM/SIGINT shutdown 退出 0；SIGHUP reload 失败只记录并继续等待下一次 SIGHUP。
+- `sv daemon`：运行 daemon（M4-6A/6B 真机已实际运行/故障演练；额外参数退出 2）。启动失败、tick 失败、shutdown 失败退出码 **2**（systemd `RestartPreventExitStatus=2` 阻止失败重启振荡）；正常 SIGTERM/SIGINT shutdown 退出 0；SIGHUP reload 失败只记录并继续等待下一次 SIGHUP。
 - `sv --help` / `sv help` / `sv -h`：帮助退出 0；`sv --version` / `-V`：版本退出 0；无参数打印帮助退出 2。
 - 其他命令走 `cli::run_fs`：`FsBackend` + 默认路径 `/etc/sv/config.toml`、`/run/sv/state.json`；写命令 reload 调用 `Command::new("systemctl").args(["reload","sv"])`，systemd 单元 `ExecReload=/bin/kill -HUP $MAINPID` 将其转为 daemon SIGHUP。
 
@@ -86,5 +86,5 @@ sv firmware off --json       # 收回控制 handback=false
 
 ## 6. 未验证边界
 
-- 未真机运行 CLI/daemon、未执行真实 systemctl reload、未修改真实 `/etc/sv/config.toml`；未验证真实 sysfs 权限/PPD 状态/`no_turbo` 权限时序。
-- 离线测试使用 mock backend/tempdir；真机路径/权限/服务集成待 M4-5 verifier 复核后按 `docs/authorization.md` 与 `docs/gates.md` M4 真机方案另轮执行。
+- **已验证（M4-6A/6B 真机）**：真实 CLI `status/doctor --json`、help/version、dry-run、非法参数 exit2/不写配置、合法 `tier balanced` 原子写 config 0644 + `systemctl reload sv`（ExecReload SIGHUP）并恢复 `tier auto` 配置哈希；真实 sysfs 读取、hwmon写/no_turbo 0664 root:sv 与 `sv` 组写 access、真实 `/etc/sv/config.toml` 读写均实测通过；当前新栈活跃健康、旧栈未恢复。
+- **仍未验证 / 风险**：cold boot/重启后的 udev `no_turbo`/hwmon 时序、真实高负载/长时热变化 soak、PPD 实际状态、真实电源状态切换/suspend-resume/reboot-shutdown；M3 G 跳过项与 M2 carry-over（旧栈不恢复）保留；RPM/Arch 仅静态检查；M4 完整门禁待 M4-6D 快速复核通过后收口；当前不宣称 M4 或 M2/M3 完整通过。
