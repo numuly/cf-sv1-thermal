@@ -24,9 +24,11 @@
 |---|---|---|---|
 | `design.md §1` 目标第 6 条、`§5` 预算行、`§7`（行数硬上限/超预算必须回设计评审） | 内核 C ≤1500 / Rust 生产 ≤2500 / 含测试 ≤6000 为“预算硬约束”，超预算回设计评审 | **仅计划目标/监控指标，非安全/验收硬门禁**；不得为压行数删功能或降低安全阈值/保护；超目标只报告并评估 | `design.md` 相关行已加最小 superseded 注；`docs/refactor-plan.md` 以计划目标表述 |
 | `design.md §1` 非目标 EPP 条目、`§7` #6（“EPP 留给内核/PPD，本项目管理器不重复实现/不做 EPP 管理”） | EPP 非目标，不实现 EPP 管理 | **EPP 恢复为保留功能**：daemon 经 udev 权限直接写 `cpufreq/energy_performance_preference`（仅权限规则，无值写/脚本/服务/root helper），保留旧 `epp_for`/AC 边沿语义；仍**不写 `platform_profile`**、不替代 PPD、不竞争 PPD 所有权；仍不做多机型、不伪造 RPM | `design.md` 相关行已加最小 superseded 注；`docs/decisions` + `docs/refactor-plan.md` |
-| `tests/behavior/decisions.md` 顶部说明与 §A/§B（连续 PI 风扇/idle gate、skin trust voting、vendor 0xFF/staging、EPP/platform_profile 管理的“丢弃”；`load-step`/`vendor-refusal` trace 丢弃；`unit-policy-lever` 等丢弃；trace 适配中的丢弃表述） | 上述行为按旧 `design.md` 丢弃；旧 trace/corpus expected 仅历史留档 | **上述行为全部保留为功能（除 `sv-tray` 外不裁剪）**；旧表保留为 M0 历史记录不改写；旧 trace/corpus expected **仅作参考**，不直接作为新 ABI 验收（含旧内部动作/文案） | 文件顶部已加 superseded 指注；后续实现阶段按新功能矩阵/分拣方法产出对应测试 |
+| `tests/behavior/decisions.md` 顶部说明与 §A/§B（连续 PI 风扇/idle gate、skin trust voting、vendor 0xFF/staging、EPP/platform_profile 管理的“丢弃”；`load-step`/`vendor-refusal` trace 丢弃；`unit-policy-lever` 等丢弃；trace 适配中的丢弃表述） | 上述行为按旧 `design.md` 丢弃；旧 trace/corpus expected 仅历史留档 | **上述行为全部保留为功能（除 `sv-tray` 外不裁剪）**；其中 **EPP 恢复保留（daemon 经 udev 权限直接写）；`platform_profile`/PPD 仍只读、不写 `platform_profile`、不竞争 PPD 所有权**；旧表保留为 M0 历史记录不改写；旧 trace/corpus expected **仅作参考**，不直接作为新 ABI 验收（含旧内部动作/文案） | 文件顶部已加 superseded 指注；后续实现阶段按新功能矩阵/分拣方法产出对应测试 |
 | `docs/contract.md §9.1` “旧行为去留”行、`tests/behavior/decisions.md` 旧丢弃行 | 连续 PI fan、skin trust voting、vendor 0xFF/perf staging、旧 shell 哨兵等丢弃 | 同上：除 `sv-tray` 外旧功能保留（旧 shell 哨兵属架构内部件不迁移）；`docs/abi.md` 已验证事实不变，新 ABI（PL 双值、受控 `vendor_perf`）为 **planned/未实现**，见 P0 契约 §3 | `docs/contract.md §9.1` 后已加最小 superseded 指注；`docs/abi.md` 未改 |
 | 旧 `docs/refactor-plan.md` 草案及先前假设（“改造旧仓库为主体”“必须 live A/B 才能推进”“旧栈可作为 live 基线”） | 以旧仓库为主体改造；依赖旧栈 live 基线/live A/B；可能裁剪功能或删除旧栈 | **实施主体 `/root/sv-next`**；旧仓库只读来源；**无 live A/B（弱基线 + 限制，后续 live A/B 单独授权）**；旧栈保持卸载不恢复（恢复/重装 `acpi-call-dkms` 需单独授权）；保留除 `sv-tray` 外全部旧功能 | 旧草案已整体重写；本记录为覆盖依据 |
+
+> **EPP 与 `platform_profile` 区分（2026-12-23 指注澄清）**：**EPP 恢复保留**（daemon 经 udev 仅权限规则直接写 `cpufreq/energy_performance_preference`）；**`platform_profile`/PPD 仍只读、不写 `platform_profile`、不竞争 PPD 所有权**；不是“EPP/platform_profile 管理均恢复保留”。旧表与旧 trace/corpus 作为 M0 历史记录参考保留不改写。
 
 ## 3. 保留项 / 不保留项 / 不变事实
 

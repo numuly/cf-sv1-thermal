@@ -30,9 +30,13 @@ gcc -std=c11 -Wall -Wextra -Werror -I "$MODDIR" \
 gcc -std=c11 -Wall -Wextra -Werror -I "$MODDIR" \
   "$ROOT/tests/m3/test_panasonic_ec_m3.c" -o "$tmpdir/m3-selftest"
 "$tmpdir/m3-selftest"
-echo "host selftests OK"
+gcc -std=c11 -Wall -Wextra -Werror -I "$MODDIR" \
+  "$ROOT/tests/p1/test_panasonic_ec_p1.c" -o "$tmpdir/p1-selftest"
+"$tmpdir/p1-selftest"
+echo "host selftests OK (M1/M2/M3/P1)"
 echo "== static checks =="
 python3 "$ROOT/tests/m3/check_static.py"
+python3 "$ROOT/tests/p1/check_static.py"
 echo "== udev verify =="
 udevadm verify "$ROOT/systemd/70-panasonic-ec.rules"
 echo "udev verify OK"

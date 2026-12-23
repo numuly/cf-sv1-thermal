@@ -55,7 +55,7 @@
   4. 唤醒 `WAK` 会重跑 `REPL/REFM/REFD`，覆盖自定义 PL/曲线；转速覆盖经 `_FSL` 自动保留。
 - 控制寄存器 `0x79/0x77/0xCA/0xCB` 没有可信的读回；验证只能看外部效果（温度、RAPL 实测功率、AML 状态变量 `CEFM/EPLE/PEN1/PEN2`）。
 - 本机无风扇 RPM 读回，不能伪造 tach。
-- 自定义 PL：单位 1 W，建议范围 [3, 20]；PL1=PL2=设定值；`0x00` 语义未知，必须拒绝写入；`0xFF` 表示无限，不作为自定义值暴露。
+- 自定义 PL：单位 1 W，建议范围 [3, 20]；PL1=PL2=设定值；`0x00` 语义未知，必须拒绝写入；`0xFF` 表示无限，不作为自定义值暴露。（2026-12-23 决策覆盖：旧 `power1_cap` 兼容保持对称；新 `panasonic_pl1_w`/`panasonic_pl2_w` 双值为 planned/P1 受控 ABI，见 `docs/decisions/2026-12-23-sv-next-refactor.md` 与 `tasks/TASKS.md` 契约；仍 3..20、拒绝 0/0xFF、EPLT 0x0A。）
 - 旧实现采用 AML 变量可信、寄存器写后验证靠重派生与效果观测的模型，继续沿用。
 
 ## 3. 目标架构
@@ -110,7 +110,7 @@
 - **控制面**：`/etc/sv/config.toml` 是唯一配置，root 所有、`sv` 只读；CLI 的写命令（`sv tier ...`、`sv pl ...` 等）通过 `sudo` 原子改配置并 `systemctl reload sv`，daemon 收到 `SIGHUP` 重新加载并重新声明 `MANAGED`。读命令（`status`、`policy`、`doctor`）直接读 sysfs 与 `/run/sv/state.json`，不需要守护进程在线也能给出诊断。**没有自定义 socket。**
 - **心跳**：daemon 正常运行时每秒写一次心跳；进入/保持 `MANAGED` 必须显式写入并开始心跳；退出、崩溃、重载超时都由内核看门狗兜底。
 - **CLI 最小面**：`status`、`tier`、`fan`（auto/quiet/cool/percent）、`pl`（auto/瓦数）、`turbo`（auto/on/off）、`firmware`（on/off，交还/收回）、`doctor`、`--dry-run`、`--json`。JSON 成功/失败形状沿用旧约定但版本化；不保留恒为 `null` 的遗留字段。
-- **系统接口**：温度/功率读数来自模块自己与标准 powercap RAPL；turbo 写 `intel_pstate/no_turbo`（udev 授权 `sv` 组）；EPP 与 `platform_profile` 不写，留给 PPD/内核。若检测到 PPD 活跃，只在 `status`/`doctor` 报告，不抢所有权。
+- **系统接口**：温度/功率读数来自模块自己与标准 powercap RAPL；turbo 写 `intel_pstate/no_turbo`（udev 授权 `sv` 组）；EPP 与 `platform_profile` 不写，留给 PPD/内核。若检测到 PPD 活跃，只在 `status`/`doctor` 报告，不抢所有权。（2026-12-23 决策覆盖：EPP 恢复保留，由 daemon 经 udev 权限直接写；仍不写 `platform_profile`、不替代 PPD、不竞争 PPD 所有权；见 `docs/decisions/2026-12-23-sv-next-refactor.md`。）
 - **运行依赖**：仅 systemd（运行时进程）。发行包安装依赖另有 `dkms`（用户 2026-12-23 明确要求，用于 out-of-tree 模块在安装与内核更新时的注册/构建/安装；非运行时进程依赖；Debian `Depends: systemd, dkms`）。soak/bench/trace 脚本留作开发工具，不进安装包。
 
 ## 4. 安全模型（失效即回到固件）

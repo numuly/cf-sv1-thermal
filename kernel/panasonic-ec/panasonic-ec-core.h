@@ -40,6 +40,10 @@ enum panasonic_ec_pwm_mode {
 	PANASONIC_EC_PWM_AUTO = 2,
 	PANASONIC_EC_PWM_FIRMWARE = 3,
 };
+enum panasonic_ec_vendor_perf {
+	PANASONIC_EC_VENDOR_OFF = 0,
+	PANASONIC_EC_VENDOR_ON = 1,
+};
 enum panasonic_ec_op_kind {
 	PANASONIC_EC_OP_FSL = 0,
 	PANASONIC_EC_OP_SEFM = 1,
@@ -64,6 +68,9 @@ struct panasonic_ec_state {
 	int override_pct;
 	int pl_active;
 	int last_pl_w;
+	int pl1_w;
+	int pl2_w;
+	int vendor_perf;
 	unsigned long heartbeat_deadline;
 	unsigned long watchdog_timeouts;
 	unsigned long thermal_trips;
@@ -124,6 +131,9 @@ static inline void panasonic_ec_state_init(struct panasonic_ec_state *st)
 	st->override_pct = 0;
 	st->pl_active = 0;
 	st->last_pl_w = 0;
+	st->pl1_w = 0;
+	st->pl2_w = 0;
+	st->vendor_perf = PANASONIC_EC_VENDOR_OFF;
 	st->heartbeat_deadline = 0;
 	st->watchdog_timeouts = 0;
 	st->thermal_trips = 0;
@@ -291,6 +301,31 @@ static inline int panasonic_ec_parse_pl_uw(const char *buf, unsigned long len)
 	return (int)watts;
 }
 
+static inline int panasonic_ec_parse_pl_w(const char *buf, unsigned long len)
+{
+	unsigned long long val;
+	if (panasonic_ec_parse_u64(buf, len, &val) != 0)
+		return -1;
+	if (val < PANASONIC_EC_PL_MIN_W || val > PANASONIC_EC_PL_MAX_W)
+		return -1;
+	return (int)val;
+}
+
+static inline int panasonic_ec_parse_vendor_perf(const char *buf,
+						 unsigned long len)
+{
+	if (panasonic_ec_match(buf, len, "on"))
+		return PANASONIC_EC_VENDOR_ON;
+	if (panasonic_ec_match(buf, len, "off"))
+		return PANASONIC_EC_VENDOR_OFF;
+	return -1;
+}
+
+static inline const char *panasonic_ec_vendor_perf_name(int vendor)
+{
+	return vendor == PANASONIC_EC_VENDOR_ON ? "on" : "off";
+}
+
 static inline int panasonic_ec_plan_add(struct panasonic_ec_plan *p, int kind,
 					int arg, int reg, int lo, int hi)
 {
@@ -347,12 +382,13 @@ static inline int panasonic_ec_plan_handback(struct panasonic_ec_plan *p)
 				      PANASONIC_EC_CURVE_COOL, 0);
 }
 
-/* PL write keeps manual _FSL override: no Fsl(0). */
+/* PL pair write keeps manual _FSL override: no Fsl(0). */
 static inline int panasonic_ec_plan_pl(struct panasonic_ec_plan *p, int curve,
-				       int watts)
+				       int pl1_w, int pl2_w)
 {
-	if (!p || watts < PANASONIC_EC_PL_MIN_W ||
-	    watts > PANASONIC_EC_PL_MAX_W)
+	if (!p ||
+	    pl1_w < PANASONIC_EC_PL_MIN_W || pl1_w > PANASONIC_EC_PL_MAX_W ||
+	    pl2_w < PANASONIC_EC_PL_MIN_W || pl2_w > PANASONIC_EC_PL_MAX_W)
 		return -1;
 	p->count = 0;
 	if (panasonic_ec_plan_add(p, PANASONIC_EC_OP_SEFM, 0, 0, 0, 0) != 0)
@@ -361,11 +397,57 @@ static inline int panasonic_ec_plan_pl(struct panasonic_ec_plan *p, int curve,
 		return -1;
 	if (panasonic_ec_plan_ec88(p, PANASONIC_EC_CURVE_REG, curve, 0) != 0)
 		return -1;
-	if (panasonic_ec_plan_ec88(p, PANASONIC_EC_PL1_REG, watts,
+	if (panasonic_ec_plan_ec88(p, PANASONIC_EC_PL1_REG, pl1_w,
 				   PANASONIC_EC_PL_EPLT) != 0)
 		return -1;
-	return panasonic_ec_plan_ec88(p, PANASONIC_EC_PL2_REG, watts,
+	return panasonic_ec_plan_ec88(p, PANASONIC_EC_PL2_REG, pl2_w,
 				      PANASONIC_EC_PL_HI_ZERO);
+}
+
+/* vendor perf on: release _FSL, enter 0xFF via SEPL(0), reassert curve. */
+static inline int panasonic_ec_plan_vendor_on(struct panasonic_ec_plan *p,
+					      int curve)
+{
+	if (!p)
+		return -1;
+	p->count = 0;
+	if (panasonic_ec_plan_fsl(p, 0) != 0)
+		return -1;
+	if (panasonic_ec_plan_add(p, PANASONIC_EC_OP_SEFM, 0, 0, 0, 0) != 0)
+		return -1;
+	if (panasonic_ec_plan_add(p, PANASONIC_EC_OP_SEPL, 0, 0, 0, 0) != 0)
+		return -1;
+	return panasonic_ec_plan_ec88(p, PANASONIC_EC_CURVE_REG, curve, 0);
+}
+
+/* vendor perf off: leave 0xFF via SEPL(1), reassert curve and PL pair. */
+static inline int panasonic_ec_plan_vendor_off(struct panasonic_ec_plan *p,
+					       int curve, int pl1_w, int pl2_w)
+{
+	if (!p)
+		return -1;
+	if (pl1_w != 0 &&
+	    (pl1_w < PANASONIC_EC_PL_MIN_W || pl1_w > PANASONIC_EC_PL_MAX_W))
+		return -1;
+	if (pl2_w != 0 &&
+	    (pl2_w < PANASONIC_EC_PL_MIN_W || pl2_w > PANASONIC_EC_PL_MAX_W))
+		return -1;
+	p->count = 0;
+	if (panasonic_ec_plan_add(p, PANASONIC_EC_OP_SEFM, 0, 0, 0, 0) != 0)
+		return -1;
+	if (panasonic_ec_plan_add(p, PANASONIC_EC_OP_SEPL, 1, 0, 0, 0) != 0)
+		return -1;
+	if (panasonic_ec_plan_ec88(p, PANASONIC_EC_CURVE_REG, curve, 0) != 0)
+		return -1;
+	if (pl1_w != 0 && pl2_w != 0) {
+		if (panasonic_ec_plan_ec88(p, PANASONIC_EC_PL1_REG, pl1_w,
+					   PANASONIC_EC_PL_EPLT) != 0)
+			return -1;
+		if (panasonic_ec_plan_ec88(p, PANASONIC_EC_PL2_REG, pl2_w,
+					   PANASONIC_EC_PL_HI_ZERO) != 0)
+			return -1;
+	}
+	return 0;
 }
 
 static inline void panasonic_ec_mark_firmware(struct panasonic_ec_state *st)
@@ -375,6 +457,7 @@ static inline void panasonic_ec_mark_firmware(struct panasonic_ec_state *st)
 	st->curve = PANASONIC_EC_CURVE_COOL;
 	st->override_pct = 0;
 	st->pl_active = 0;
+	st->vendor_perf = PANASONIC_EC_VENDOR_OFF;
 	st->heartbeat_deadline = 0;
 	st->skin_streak = 0;
 	st->vr_streak = 0;
@@ -520,6 +603,7 @@ static inline int panasonic_ec_write_ownership(struct panasonic_ec_state *st,
 		st->curve = PANASONIC_EC_CURVE_COOL;
 		st->override_pct = 0;
 		st->pl_active = 0;
+		st->vendor_perf = PANASONIC_EC_VENDOR_OFF;
 		st->skin_streak = 0;
 		st->vr_streak = 0;
 		st->die_streak = 0;
@@ -543,7 +627,8 @@ static inline int panasonic_ec_write_pwm_enable(struct panasonic_ec_state *st,
 	if (mode < 0)
 		return PANASONIC_EC_RET_EINVAL;
 	if (mode == PANASONIC_EC_PWM_MANUAL) {
-		if (st->ownership != PANASONIC_EC_OWNER_MANAGED)
+		if (st->ownership != PANASONIC_EC_OWNER_MANAGED ||
+		    st->vendor_perf != PANASONIC_EC_VENDOR_OFF)
 			return PANASONIC_EC_RET_EPERM;
 		st->pwm_mode = PANASONIC_EC_PWM_MANUAL;
 		return 0;
@@ -595,6 +680,8 @@ static inline int panasonic_ec_write_pwm(struct panasonic_ec_state *st,
 		st->pwm_mode = PANASONIC_EC_PWM_AUTO;
 		return 0;
 	}
+	if (st->vendor_perf != PANASONIC_EC_VENDOR_OFF)
+		return PANASONIC_EC_RET_EPERM;
 	if (st->pwm_mode != PANASONIC_EC_PWM_MANUAL)
 		return PANASONIC_EC_RET_EPERM;
 	plan.count = 0;
@@ -624,13 +711,116 @@ static inline int panasonic_ec_write_power_cap(struct panasonic_ec_state *st,
 		return PANASONIC_EC_RET_EINVAL;
 	if (st->ownership != PANASONIC_EC_OWNER_MANAGED)
 		return PANASONIC_EC_RET_EPERM;
-	if (panasonic_ec_plan_pl(&plan, st->curve, watts) != 0)
+	if (panasonic_ec_plan_pl(&plan, st->curve, watts, watts) != 0)
 		return PANASONIC_EC_RET_EIO;
 	ret = panasonic_ec_exec_plan(st, &plan, exec, ctx, errors);
 	if (ret)
 		return ret;
+	st->pl1_w = watts;
+	st->pl2_w = watts;
 	st->last_pl_w = watts;
 	st->pl_active = 1;
+	st->vendor_perf = PANASONIC_EC_VENDOR_OFF;
+	return 0;
+}
+
+static inline int panasonic_ec_write_pl1(struct panasonic_ec_state *st,
+					 int allow_writes,
+					 const char *buf, unsigned long len,
+					 panasonic_ec_exec_fn exec,
+					 void *ctx, unsigned long *errors)
+{
+	struct panasonic_ec_plan plan;
+	int watts, pl2, ret;
+	if (!allow_writes || !st)
+		return PANASONIC_EC_RET_EPERM;
+	watts = panasonic_ec_parse_pl_w(buf, len);
+	if (watts < 0)
+		return PANASONIC_EC_RET_EINVAL;
+	if (st->ownership != PANASONIC_EC_OWNER_MANAGED)
+		return PANASONIC_EC_RET_EPERM;
+	pl2 = st->pl2_w ? st->pl2_w : watts;
+	if (panasonic_ec_plan_pl(&plan, st->curve, watts, pl2) != 0)
+		return PANASONIC_EC_RET_EIO;
+	ret = panasonic_ec_exec_plan(st, &plan, exec, ctx, errors);
+	if (ret)
+		return ret;
+	st->pl1_w = watts;
+	st->pl2_w = pl2;
+	st->last_pl_w = watts;
+	st->pl_active = 1;
+	st->vendor_perf = PANASONIC_EC_VENDOR_OFF;
+	return 0;
+}
+
+static inline int panasonic_ec_write_pl2(struct panasonic_ec_state *st,
+					 int allow_writes,
+					 const char *buf, unsigned long len,
+					 panasonic_ec_exec_fn exec,
+					 void *ctx, unsigned long *errors)
+{
+	struct panasonic_ec_plan plan;
+	int watts, pl1, ret;
+	if (!allow_writes || !st)
+		return PANASONIC_EC_RET_EPERM;
+	watts = panasonic_ec_parse_pl_w(buf, len);
+	if (watts < 0)
+		return PANASONIC_EC_RET_EINVAL;
+	if (st->ownership != PANASONIC_EC_OWNER_MANAGED)
+		return PANASONIC_EC_RET_EPERM;
+	pl1 = st->pl1_w ? st->pl1_w : watts;
+	if (panasonic_ec_plan_pl(&plan, st->curve, pl1, watts) != 0)
+		return PANASONIC_EC_RET_EIO;
+	ret = panasonic_ec_exec_plan(st, &plan, exec, ctx, errors);
+	if (ret)
+		return ret;
+	st->pl1_w = pl1;
+	st->pl2_w = watts;
+	st->last_pl_w = pl1;
+	st->pl_active = 1;
+	st->vendor_perf = PANASONIC_EC_VENDOR_OFF;
+	return 0;
+}
+
+static inline int panasonic_ec_write_vendor_perf(struct panasonic_ec_state *st,
+						 int allow_writes,
+						 const char *buf,
+						 unsigned long len,
+						 panasonic_ec_exec_fn exec,
+						 void *ctx,
+						 unsigned long *errors)
+{
+	struct panasonic_ec_plan plan;
+	int target, ret;
+	if (!allow_writes || !st)
+		return PANASONIC_EC_RET_EPERM;
+	target = panasonic_ec_parse_vendor_perf(buf, len);
+	if (target < 0)
+		return PANASONIC_EC_RET_EINVAL;
+	if (st->ownership != PANASONIC_EC_OWNER_MANAGED)
+		return PANASONIC_EC_RET_EPERM;
+	if (st->vendor_perf == target)
+		return 0;
+	if (target == PANASONIC_EC_VENDOR_ON) {
+		if (panasonic_ec_plan_vendor_on(&plan, st->curve) != 0)
+			return PANASONIC_EC_RET_EIO;
+		ret = panasonic_ec_exec_plan(st, &plan, exec, ctx, errors);
+		if (ret)
+			return ret;
+		st->vendor_perf = PANASONIC_EC_VENDOR_ON;
+		st->pwm_mode = PANASONIC_EC_PWM_AUTO;
+		st->override_pct = 0;
+		st->pl_active = 0;
+		return 0;
+	}
+	if (panasonic_ec_plan_vendor_off(&plan, st->curve,
+					 st->pl1_w, st->pl2_w) != 0)
+		return PANASONIC_EC_RET_EIO;
+	ret = panasonic_ec_exec_plan(st, &plan, exec, ctx, errors);
+	if (ret)
+		return ret;
+	st->vendor_perf = PANASONIC_EC_VENDOR_OFF;
+	st->pl_active = (st->pl1_w != 0 && st->pl2_w != 0) ? 1 : 0;
 	return 0;
 }
 

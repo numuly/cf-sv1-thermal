@@ -492,7 +492,7 @@ static ssize_t power1_cap_show(struct device *dev,
 	(void)dev;
 	(void)attr;
 	mutex_lock(&panasonic_ec_lock);
-	watts = panasonic_ec_state.last_pl_w;
+	watts = panasonic_ec_state.pl1_w;
 	mutex_unlock(&panasonic_ec_lock);
 	return sysfs_emit(buf, "%llu\n",
 			  (unsigned long long)watts * 1000000ULL);
@@ -522,6 +522,71 @@ static ssize_t power1_cap_max_show(struct device *dev,
 	(void)dev;
 	(void)attr;
 	return sysfs_emit(buf, "%llu\n", PANASONIC_EC_PL_MAX_UW);
+}
+
+static ssize_t panasonic_pl1_w_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	int watts;
+	(void)dev;
+	(void)attr;
+	mutex_lock(&panasonic_ec_lock);
+	watts = panasonic_ec_state.pl1_w;
+	mutex_unlock(&panasonic_ec_lock);
+	return sysfs_emit(buf, "%d\n", watts);
+}
+
+static ssize_t panasonic_pl1_w_store(struct device *dev,
+				     struct device_attribute *attr,
+				     const char *buf, size_t count)
+{
+	(void)dev;
+	(void)attr;
+	return panasonic_ec_do_store(buf, count, panasonic_ec_write_pl1);
+}
+
+static ssize_t panasonic_pl2_w_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	int watts;
+	(void)dev;
+	(void)attr;
+	mutex_lock(&panasonic_ec_lock);
+	watts = panasonic_ec_state.pl2_w;
+	mutex_unlock(&panasonic_ec_lock);
+	return sysfs_emit(buf, "%d\n", watts);
+}
+
+static ssize_t panasonic_pl2_w_store(struct device *dev,
+				     struct device_attribute *attr,
+				     const char *buf, size_t count)
+{
+	(void)dev;
+	(void)attr;
+	return panasonic_ec_do_store(buf, count, panasonic_ec_write_pl2);
+}
+
+static ssize_t panasonic_vendor_perf_show(struct device *dev,
+					  struct device_attribute *attr,
+					  char *buf)
+{
+	int vendor;
+	(void)dev;
+	(void)attr;
+	mutex_lock(&panasonic_ec_lock);
+	vendor = panasonic_ec_state.vendor_perf;
+	mutex_unlock(&panasonic_ec_lock);
+	return sysfs_emit(buf, "%s\n", panasonic_ec_vendor_perf_name(vendor));
+}
+
+static ssize_t panasonic_vendor_perf_store(struct device *dev,
+					   struct device_attribute *attr,
+					   const char *buf, size_t count)
+{
+	(void)dev;
+	(void)attr;
+	return panasonic_ec_do_store(buf, count,
+				     panasonic_ec_write_vendor_perf);
 }
 
 static ssize_t panasonic_curve_show(struct device *dev,
@@ -629,6 +694,12 @@ static DEVICE_ATTR_RO(power1_cap_min);
 static DEVICE_ATTR_RO(power1_cap_max);
 static DEVICE_ATTR(panasonic_curve, 0664, panasonic_curve_show,
 		   panasonic_curve_store);
+static DEVICE_ATTR(panasonic_pl1_w, 0664, panasonic_pl1_w_show,
+		   panasonic_pl1_w_store);
+static DEVICE_ATTR(panasonic_pl2_w, 0664, panasonic_pl2_w_show,
+		   panasonic_pl2_w_store);
+static DEVICE_ATTR(panasonic_vendor_perf, 0664, panasonic_vendor_perf_show,
+		   panasonic_vendor_perf_store);
 static DEVICE_ATTR(panasonic_heartbeat, 0664, panasonic_heartbeat_show,
 		   panasonic_heartbeat_store);
 static DEVICE_ATTR_RO(panasonic_cefm);
@@ -645,6 +716,9 @@ static struct attribute *panasonic_ec_attrs[] = {
 	&dev_attr_power1_cap_min.attr,
 	&dev_attr_power1_cap_max.attr,
 	&dev_attr_panasonic_curve.attr,
+	&dev_attr_panasonic_pl1_w.attr,
+	&dev_attr_panasonic_pl2_w.attr,
+	&dev_attr_panasonic_vendor_perf.attr,
 	&dev_attr_panasonic_heartbeat.attr,
 	&dev_attr_panasonic_cefm.attr,
 	&dev_attr_panasonic_eple.attr,

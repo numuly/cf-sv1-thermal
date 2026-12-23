@@ -241,7 +241,7 @@
 | 旧行为去留 | 连续 PI fan、skin trust voting、vendor 0xFF/perf staging、旧 shell 哨兵丢弃；turbo thermal guard 适配保留为安全能力；非 B.1 旧 allow/deny 线采用前按 M1/M2 验证清单实测确认 | `design.md §1/§3.1/§3.2/§7`；`tests/behavior/decisions.md` | 推断（决策记录） |
 | `S4` 休眠 | 本机旧记录不可用；`design.md §1` 不实现；非待办 | `sv-spec.md §5/§9`；`design.md §1` | 实测（本机不适用） |
 
-> **2026-12-23 决策覆盖（superseded 指注）**：本表“旧行为去留”行关于连续 PI fan、skin trust voting、vendor 0xFF/perf staging、EPP/platform_profile 管理的“丢弃”结论已由用户 2026-12-23 决策覆盖（见 `docs/decisions/2026-12-23-sv-next-refactor.md`、`docs/refactor-plan.md`、`tasks/TASKS.md` P0 契约）：除 `sv-tray` 外旧功能保留；新模块 ABI（PL 双值、受控 `panasonic_vendor_perf`）为 planned/未实现；`docs/abi.md` 已验证事实不变；本表其余历史决定与记录不改写。
+> **2026-12-23 决策覆盖（superseded 指注）**：本表“旧行为去留”行关于连续 PI fan、skin trust voting、vendor 0xFF/perf staging 的“丢弃”结论，以及关于 EPP/platform_profile 管理的旧结论已由用户 2026-12-23 决策覆盖（见 `docs/decisions/2026-12-23-sv-next-refactor.md`、`docs/refactor-plan.md`、`tasks/TASKS.md` P0 契约）：除 `sv-tray` 外旧功能保留；**但须区分：EPP 恢复保留（daemon 经 udev 权限直接写）；`platform_profile`/PPD 仍只读、不写 `platform_profile`、不竞争 PPD 所有权（不是“EPP/platform_profile 管理均恢复保留”）**；新模块 ABI（PL 双值、受控 `panasonic_vendor_perf`）为 planned/未实现；`docs/abi.md` 已验证事实不变；本表其余历史决定与记录不改写。
 
 ### 9.2 M1/M2/M3/M4 验证清单（非阻塞；后续轮次按授权执行）
 

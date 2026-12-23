@@ -2,6 +2,7 @@
 
 > 持久化时间：2026-12-23（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
 > P0 当前状态（2026-12-23，lead）：本轮仅文档/任务（L0）：按用户最新决策重写 `docs/refactor-plan.md`、新增决策记录、加最小 superseded 指注并冻结 P0 契约；不开始实现，不改代码/系统/证据/旧仓库。
+> P1 当前状态（2026-12-23，lead）：按已核实 P0 方案/契约完成 P1 受控 ABI 离线实现与离线门禁（**L2 代码变更但纯离线**：模块 C/测试/静态/离线门禁/文档；未真机加载/写入/验证/部署）；lead 领域复核通过，按契约由 executor 提交/推送（允许路径 + 本文件）并核对远端=HEAD；独立 verifier 随后安排。基线 commit `9917c1065a47eb48ffc6d0fabcbc514f91302c80`（提交前 origin/master 同）；契约见下方。
 > M2 收口状态（历史）：**M2-0 旧栈清理/卸载完成；M2-1/M2-2/M2-3 完成并经独立 verifier 快速复核 PASS（接受 `86cf40f` + `d3dd9ac` + `40a85b0`）；M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并全部通过（证据 `ec/evidence/m2/real-write-*.txt`）；M2-4B 文档收口已提交（`35c737c`），README/`docs/authorization.md §5` 状态一致性补齐随 M2-4C 提交（`4bcd49e`）；M2-5 纯文档/临时清理同步；M2 完整门禁仍未全关（旧栈恢复演练按契约默认不恢复、未执行；suspend/resume 归 M3 未执行；其余 M2 硬件验证项未验证），不标 M2 全量通过/完成；当时 M3–M5 未执行（当前状态见下；M4–M5 未执行）**
 > M3 当前状态：**M3 离线实现/自检已获独立 verifier PASS（接受 `81ec1d7`）；M3-3 真机前文档澄清已提交（`046c15b`）；M3-4 真机低风险子集 A/B/C/E/F 已执行并通过（证据 `ec/evidence/m3/real-*.txt`），G 项（suspend/resume、真机 AML 失败注入、真实超温、reboot/shutdown notifier）`SKIPPED` 并保留未验证；M3-5 文档残留修正已获独立 verifier 快速复核 PASS（接受 `044cc85`）；仍不标 M3 完整通过/完成（G 项未验证；M2 carry-over 保留）；M5 文档收尾已完成（见下）**
 > M4 当前状态：**M4 最终独立 verifier PASS（接受 `916ff70`/M4-6E 文档收口；M4-6 真机证据/当前活机状态 PASS），M4 里程碑按“通过 + 明确保留以下 waiver/carry-over（逐项不宣称已通过）”收口**：提交链 M4-0 `a02aac0`、M4-1 `75ff9e2`、M4-2 `cc829b0`、M4-2b `1a46508`、M4-3 `54d006b`、M4-4 `519bf23`、M4-4b `980585e`、M4-5 `7e2e076`、M4-5b `a141b1f`、M4-6C `26067bc`、M4-6D `fb6c934`、M4-6E `916ff70`；**保留 waiver/carry-over**：cold boot/重启后 udev/no_turbo 时序（**已由 M6D 真机 56 cold boot 验证关闭**）；真实高负载/长时热 soak；M3 G 跳过项（真机 suspend/resume、真机 AML 注入、真实超温、reboot/shutdown notifier）；M2 carry-over 与旧栈恢复演练 waiver（旧栈未恢复）；RPM/Arch 仅静态检查未实际构建；security 报告暴露项（ProtectKernelTunables 按设计未启用等）；PPD/真实电源状态未验证；`tests/m3/check_static.py` 弱检查；其余 M2 硬件验证项。当前新 `sv` 栈在 56 cold boot 后 enabled+active、managed/heartbeat1/errors clean/doctor healthy（`sv 0.1.0-2`，PID 848；实时见下），旧 `sv` 栈卸载/备份未改/未恢复；M2/M3 仍未完整通过（waivers 未验证）；M5 文档/报告完成（见下）**
@@ -12,6 +13,75 @@
 > 基线 commit：`de625bf67be18205e63ba5dd1443e26b7da9085c`（M2-1 基线）；M2-1 最终：`86cf40fb2165b4ca1f8df1a5760a2132e1b068db`；M2-4A 测试基线：`40a85b08881800e8daf7b99672e9491238bf143c`；M3 基线：`946aca4435e74c83bfef4248446e47a35d7480e4`；M3-5/M4 基线：`044cc85476f1e1a52068d89cd3bf4258a24db831`
 > M2-4A 摘要：模块 sha256=`12702a9ce2c4292646b9c9fdfc434aa02a1bf1784470b47c662e6bd6943173da`；锁定默认无写属性只读正常、解锁 takeover/曲线/pwm/_FSL/PL 10/5/20W（EPLT=0x0A、override 保留、RAPL 9.962/4.963/14.670W，20W 偏低但在容差内）/非法值零写/auto+handback（RAPL 9.964W）/rmmod 交还（RAPL 9.962W）均通过；errors 全程 0/0、dmesg 无错、最高温度 skin 21150/VR 26750/die 39000 m°C；未触发 fail-safe；旧栈恢复演练未执行；无 M3/suspend-resume；详见 `docs/gates.md` M2-4A–C 与 `real-write-summary.txt`。
 > M1 已完成且不返工；M1 结论仅覆盖 M1 模块只读行为。
+
+## 本轮（P1：受控 ABI 离线实现 + host/static/离线门禁 + P0 文档观察项修正）契约（L2 代码 · 纯离线）
+
+> 持久化：2026-12-23（lead）；基线 commit `9917c1065a47eb48ffc6d0fabcbc514f91302c80`（origin/master 同）；模式：**L2 代码变更但纯离线**（不真机加载/写入/部署）；里程碑 **P1**。授权依据：用户 2026-12-23 明确“进入 P1，用户已确认无需再等拍板；按已核实 P0 方案/契约执行；L2 代码变更但本阶段纯离线，不真机加载/写入/部署”；`docs/authorization.md §1–4` 长期授权仅覆盖契约允许范围；本阶段不授权任何真机/系统/包/内核/服务操作。旧栈保持卸载、`acpi-call-dkms` 不重装、当前实测栈保持不动（当前 `sv 0.1.0-2` on `7.0.0-56-generic`）。
+
+### 1. 范围与红线
+- **必须完成**：
+  1. 在 `kernel/panasonic-ec/{panasonic-ec.c,panasonic-ec-core.h}` 离线实现 P0 冻结的受控 ABI：`panasonic_pl1_w`/`panasonic_pl2_w`（含旧 `power1_cap` 兼容）与 `panasonic_vendor_perf`（受控 on/off），保持现有 M1–M3 ABI/安全语义不变；新 ABI 标 P1 离线实现/未真机验证。
+  2. 扩展 host 自检/静态/离线门禁：新增 `tests/p1/test_panasonic_ec_p1.c`、`tests/p1/check_static.py`（或等价）并接入 `scripts/m3-offline-check.sh`；`tests/m3/check_static.py` 与 `scripts/m4-offline-check.sh` 的行数上限由硬失败改为**非阻断报告**（不得削弱任何安全/静态/行为断言，不得删功能）；`scripts/m4-offline-check.sh` 更新 P1 源码/模块期望 hash（保留 clean-copy 逻辑与安全扫描）。既有 M1/M2/M3 C host 测试保持并可运行通过（如确需最小适配须有依据、不得删除断言）。
+  3. 修正 P0 verifier 的 5 条非阻塞文档观察项（见 §4）；更新 `docs/abi.md`（新增 P1 节/状态，现有 M1–M3 已验证事实/历史哈希不改写，新 ABI 明标“P1 离线实现、未真机验证”）、`docs/refactor-plan.md` 必要口径、`docs/gates.md` P1 离线记录（不得改写 M0–M6 真机结论或写 P1 真机通过）；P1 离线证据写 `/root/sv-next/ec/evidence/p1/`（新目录，ignored；不改 m0–m6）。
+  4. 离线构建当前 `7.0.0-56-generic` 模块（使用已装 headers/build，只编译），运行 host 自检/静态/`scripts/m3-offline-check.sh`/`scripts/m4-offline-check.sh`；编译产物只放 ignored/临时路径，不进入 tracked；只读确认当前运行模块/DKMS 模块/服务/系统未变。
+- **不做 / 范围外（红线）**：不改 userspace/systemd/packaging 生产实现（本阶段）；不改 `design.md` 业务内容（仅 §4 指定行内指注）；不改 `/root/sv1/**`；不改旧证据 m0–m6/旧 deb；不改系统/服务/配置/GRUB/包/内核/`/lib/modules`；不加载/卸载/重载模块（不 `insmod`/`modprobe`/`rmmod`），不写 `/sys`/EC/ACPI/AML，不读写 `/proc/acpi/call`，不启停/重启服务，不装/卸/升级包，不重启/suspend/跑负载，不部署，不做 live A/B；不新增模块参数/放宽安全；不把新 ABI 写成真机验证。
+- **允许修改路径**：`kernel/panasonic-ec/panasonic-ec.c`、`kernel/panasonic-ec/panasonic-ec-core.h`；`tests/p1/**`（新增）；`tests/m3/check_static.py`（仅行数报告等必要 P1 扩展，不削弱安全检查）；`scripts/m3-offline-check.sh`、`scripts/m4-offline-check.sh`（接入/报告/hash）；`docs/abi.md`、`docs/refactor-plan.md`、`docs/gates.md`、`docs/decisions/2026-12-23-sv-next-refactor.md`、`docs/contract.md`、`design.md`、`tests/behavior/decisions.md`（仅 §4 文档观察项小修/P1 状态）；`tasks/TASKS.md`（lead 维护，executor 不改内容、提交时原样纳入）；新增证据 `ec/evidence/p1/**`（ignored）。可选 `tests/m1`/`m2`/`m3` C 测试仅最小必要适配（优先不改）。
+- **流程**：executor 先完成实现/离线门禁/证据但**暂不 commit/push**；lead 领域复核通过后再由 executor 提交（独立 commit，不 amend）并非 force push `origin/master`、核对远端=HEAD、工作树 clean。
+
+### 2. 冻结语义（P1 实现/测试必须逐项对齐）
+**现有不变**：全部 M1–M3 ABI/权限/唯一参数 `heartbeat_timeout`（5–30/默认 15）/DMI `CFSV1*` fail-closed/白名单 AML/单 mutex/看门狗/临界保护 skin≥43/VR≥52/die≥90×3/1s/PM/reboot/rmmod/`panasonic_errors` 六字段；无 EPP/`no_turbo`/`platform_profile` 内核属性或 AML 路径。
+
+**PL1/PL2 双值（`panasonic_pl1_w`、`panasonic_pl2_w`，0664，同 hwmon 组）**：
+- 读：`%d\n` 最后成功声明的整数瓦；从未成功写入为 `0`；两者独立读取；旧 `power1_cap` 读返回 `pl1_w × 1,000,000` µW（0 表示未声明）；`power1_cap_min/max` 保持 `3000000`/`20000000` READ-ONLY。
+- 写：需 `MANAGED`（否则 `-EPERM` 零 EC 写、状态不变）；仅接受十进制整数 `[3,20]`（允许单个尾随 `\n`）；`0`、`0xFF`/`255`、越界（2/21）、非十进制/非整数、额外尾字节/空均 `-EINVAL` 零 EC 写、状态不变。
+- 原子 pair：每次成功写提交 `(pl1_w, pl2_w)`；写一侧时若另一侧从未声明（0）则同步镜像为本次值，否则保留另一侧最后成功声明值；序列精确 `SEFM(0x00) → SEPL(0x01) → EC88(B5,0x79,current_curve,0) → EC88(B5,0xCA,pl1,0x0A) → EC88(B5,0xCB,pl2,0x00)`（整段持单 mutex；**不调用 `Fsl(0)`**，保留手动 `_FSL`/pwm 状态；绝不写 PL 0/0xFF）；成功更新 pair、`pl_active=1`（`last_pl_w` 如保留作旧测试/兼容镜像则=pl1）；不改变 curve/pwm_mode/override。
+- 旧 `power1_cap`（0664，接口不变）：写仅接受 `[3,20]` 整数瓦精确 µW（现有 `parse_pl_uw`）；有效写经同一序列提交 `(W,W)` 并更新两属性/读回 `W×1e6`；拒绝规则同现有；旧 M2 行为回归不变。
+- 失败语义：任何 AML/EC88 失败（含每一步注入）：立即停（不重试）、`acpi_errors`/调用方 errors 计数、`last_reason=acpi_fail`、既有 fail-safe 序列 `Fsl(0)→SEFM(0)→SEPL(1)→EC88(0x79,cool,0)`、进入 FIRMWARE、`pl_active=0`、`vendor_perf=off`、`curve=cool`、`override_pct=0`、`pwm_mode=3`、清心跳/streak、返回 `-EIO`；**声明值 `(pl1_w,pl2_w)` 不提交为请求值也不回滚为其它值——保持请求前最后成功声明的 pair**（与现有 `last_pl_w` 成功后才更新语义一致）；校验失败 `-EINVAL`/`-EPERM` 零 EC 写、状态完全不变。
+
+**受控 vendor 0xFF（`panasonic_vendor_perf`，0664，同 hwmon 组）**：
+- 读 `on\n`/`off\n`，默认 `off`；写仅字面 `on`/`off`（可带单个尾随 `\n`），其他/大写/空/多字节 `-EINVAL` 零写；写需 `MANAGED`（否则 `-EPERM` 零写）；同状态写为幂等成功且零 EC 写（on→on、off→off）；不暴露裸 `0xFF`/`SEPL(0)` 属性或任意写值。
+- `on` 序列：`Fsl(0) → SEFM(0x00) → SEPL(0x00) → EC88(B5,0x79,current_curve,0)`；成功：`vendor_perf=on`、`pwm_mode=2(AUTO)`、`override_pct=0`、`pl_active=0`、声明 pair 保留（供读/off 重发）；不要求寄存器读回（`CEFM=0x0`/`EPLE=0x0` 为后续真机/受控观测项，不得声称读回）。
+- `off` 序列：`SEFM(0x00) → SEPL(0x01) → EC88(B5,0x79,current_curve,0)`；若已声明 PL 对（两者均非 0）追加 `EC88(B5,0xCA,pl1_w,0x0A) → EC88(B5,0xCB,pl2_w,0x00)`；**不调用 `Fsl(0)`**；成功：`vendor_perf=off`；有声明对则 `pl_active=1`，否则 `pl_active=0`；pair 不变。
+- `vendor_perf=on` 期间精确交互：
+  - 有效 `panasonic_pl1_w`/`panasonic_pl2_w`/`power1_cap` 写：自动先执行 `SEFM(0)→SEPL(1)→curve(current)→PL1→PL2`（同 PL 序列）并置 `vendor_perf=off`、`pl_active=1`、提交新 pair；不调用 `Fsl(0)`；无效写仍 `-EINVAL` 零写且 vendor 保持 on；失败走 fail-safe 并 vendor off。
+  - `pwm1_enable=1` 与 `pwm1=1..100`：返回 `-EPERM`、零 EC 写、状态不变（vendor 保持 on）。旧 `LeaveManual` 行为由 P2 daemon 以“先写 `panasonic_vendor_perf=off`（离开 0xFF），再写 `pwm1_enable=1`+`pwm1=N` 应用手动速度”实现；模块 ABI 不提供组合离开+手动操作。
+  - `pwm1=0`：允许（需 MANAGED）；执行 `Fsl(0) → EC88(B5,0x79,current_curve,0)`；成功 `override_pct=0`、`pwm_mode=2(AUTO)`、**`vendor_perf` 保持 `on`**；失败走 fail-safe/vendor off。
+  - `pwm1_enable=2`：允许；执行 `Fsl(0) → EC88(B5,0x79,current_curve,0)`；成功 `override_pct=0`、`pwm_mode=2(AUTO)`、**`vendor_perf` 保持 `on`**；失败走 fail-safe/vendor off。
+  - `panasonic_curve`（cool/quiet）：允许；执行 `Fsl(0) → EC88(B5,0x79,new_curve,0)`；成功更新 `curve`、`override_pct=0`、`pwm_mode=2(AUTO)`、**`vendor_perf` 保持 `on`**；失败走 fail-safe/vendor off；非法值 `-EINVAL` 零写状态不变。
+  - `panasonic_heartbeat=1`：允许；刷新心跳；vendor 保持 on。
+  - `pwm1_enable=3`、`ownership=firmware`：既有 handback（`Fsl(0)→SEFM(0)→SEPL(1)→cool`）并 `vendor_perf=off`、FIRMWARE。`ownership=managed`：既有 handback+takeover 序列并 `vendor_perf=off`，成功 managed/auto/cool/override 0/pl_active 0，声明 pair 保留。
+  - 心跳超时/临界触发、`suspend`/`resume`、`reboot`、`exit`/`rmmod`：全部走既有 fail-safe/handback（含 `SEPL(1)` 离开 0xFF）并 `vendor_perf=off`；任何路径不得让固件停在 0xFF 且 `FIRMWARE`。
+- 失败语义：`on`/`off`/vendor 下交互任何 AML/EC88 失败：立即停、计错、`last_reason=acpi_fail`、fail-safe 序列、FIRMWARE、`vendor_perf=off`、`pl_active=0`、pair 保持上次成功声明值、返回 `-EIO`。
+- `panasonic_errors` 六字段格式不变；不新增 errors 字段；不新增模块参数；无 EPP/`no_turbo`/`platform_profile` 内核路径。
+
+### 3. Host/静态/离线门禁要求
+- **`tests/p1/test_panasonic_ec_p1.c`**（纯 host，`gcc -std=c11 -Wall -Wextra -Werror -I kernel/panasonic-ec`）至少覆盖：
+  - 新属性存在/可见性/权限 0664 的静态+读回调行为；PL 双值解析接受 `3/20/带单换行`，拒绝 `0/0xFF/255/2/21/非整数/空/多换行/尾随杂质/溢出`；拒绝时零 EC 写且状态不变；未 MANAGED/`allow_writes=0` 拒绝 `-EPERM` 零写。
+  - PL 双值全序列（SEFM0→SEPL1→curve→CA/0x0A→CB/0x00）、无 `Fsl(0)`、绝不出现 PL 0/0xFF、companion 未设置镜像（先写 pl1 或先写 pl2）、双侧独立更新、手动 override/curve 保留、`power1_cap` 兼容（写 W×1e6 设 `(W,W)`、读 `pl1_w×1e6`、旧测试回归）、`pl1/pl2` 读值；每一步失败注入：停原操作、一次 4-op fail-safe、FIRMWARE、`last_reason=acpi_fail`、errors 计数、vendor off、**pair 保持此前成功声明值（不提交请求值）**。
+  - vendor 默认 off/读写/非法值 `-EINVAL`/未 MANAGED `-EPERM`/同状态幂等零写；`on`/`off` 精确序列与状态（含 curve=quiet 保持、声明 pair 保留/有对 off 重发 5-op、无对 off 3-op、pair 不变/pl_active 0/1）；vendor on 下：心跳写、`pwm1_enable=1`/`pwm1=1..100` `-EPERM` 零写状态不变、`pwm1=0`/`pwm1_enable=2`/`curve` 2-op 序列且 vendor 保持 on/auto/override0/curve 更新、PL/power1_cap 写自动离开 0xFF 5-op 并 vendor off、`pwm1_enable=3`/ownership firmware/handback、`ownership=managed` 4-op handback+managed/cool 且 vendor off、`heartbeat` 刷新、非法值零写。
+  - vendor on 下每一步 `on`/`off`/PL/curve/pwm0/enable2 失败注入：fail-safe 4-op、FIRMWARE、vendor off、`last_reason=acpi_fail`、errors 计数、pair 保留；生命周期 `watchdog_timeout_event`/`thermal_trip`/`suspend_enter`/`resume_state`/`reboot_event`/`exit_handback` 在 vendor on 时均 vendor off、离开 0xFF/firmware 语义正确、pair 保留/错误计数。
+  - 回归：M1–M3 行为/静态旧断言保持通过（`tests/m1`/`m2`/`m3`）。
+- **`tests/p1/check_static.py`**（或等价）至少检查：新属性名/`DEVICE_ATTR(...0664...)`/show/store 注册在 `panasonic_ec_attrs`；PL 常量/范围/EPLT/拒绝 0/0xFF；`plan_pl`/vendor on/off 精确顺序与无 `Fsl(0)` 位置；新写函数 `allow_writes`/MANAGED 检查、无新增 `module_param`、仅白名单 AML/EC88 B5/reg 0x79/CA/CB、无裸端口/任意 AML/`acpi_call`/`/proc/acpi/call`；模块无 EPP/`platform_profile`/`energy_performance_preference`；`mark_firmware` 清 `vendor_perf=off`；失败路径调用 fail-safe；`panasonic_errors` 六字段不变；`docs/abi.md` 含 P1 离线/未真机验证声明与新属性名且旧 token 未删；**行数仅报告不失败**。
+- **门禁调整**：`tests/m3/check_static.py` 仅把 C≤1500 改为报告（保留全部旧安全检查并输出行数；`scripts/m3-offline-check.sh` 新增编译运行 P1 host test 与 P1 static）；`scripts/m4-offline-check.sh` 把 Rust/内核行数改为报告（不 fail），更新 `EXPECTED_C_SHA`/`EXPECTED_H_SHA`/`EXPECTED_INPLACE_KO_SHA` 为 P1 离线源码/模块实际 hash（仍保留 clean-copy 逻辑；不削弱任何安全/静态/打包/udev/cargo 检查）；`docs/abi.md`/旧文档/旧证据不改写。
+- **证据**（新 `/root/sv-next/ec/evidence/p1/`，不改 m0–m6）：`p1-baseline.txt`、`p1-build.log`、`p1-modinfo.txt`、`p1-selftest.txt`（P1+M1–M3）、`p1-static.txt`、`p1-offline-m3.log`、`p1-offline-m4.log`、`p1-sha256sum.txt`、`p1-doc-fix-check.txt`、`p1-live-readonly.txt`、`p1-git-check.txt`（提交前/后）。
+
+### 4. P0 verifier 非阻塞文档观察项修正（本轮一并修）
+1. **LeaveManual 区分**：`docs/refactor-plan.md` 功能矩阵 #10 与 P2 动作明确：旧 vendor 下 `fan-speed` 的 `LeaveManual` 由 P2 daemon 以“先写 `panasonic_vendor_perf=off` 离开 0xFF，再写 `pwm1_enable=1`+`pwm1=N` 重take manual speed”保留；模块 ABI 在 vendor on 时对直接手动写返回 `-EPERM` 零写（不提供组合操作），避免误认为 P2 丢失该行为。
+2. **design.md 行内 superseded 注**：§2 “PL1=PL2=设定值”行加 2026-12-23 决策指注（旧 `power1_cap` 兼容保持对称；新 `panasonic_pl1_w`/`panasonic_pl2_w` 双值为 planned/P1 受控 ABI，见决策/契约；仍 3..20/拒绝 0/0xFF/EPLT 0x0A）；§3.2 “EPP 与 `platform_profile` 不写”行加注（EPP 恢复保留，daemon 经 udev 权限直接写；仍不写 `platform_profile`、不替代 PPD/不竞争所有权）。
+3. **EPP/platform_profile 指注纠正**：`docs/decisions/2026-12-23-sv-next-refactor.md` 与 `docs/contract.md §9.1` 指注（及 `tests/behavior/decisions.md` 顶部指注如涉及）明确区分：**EPP 恢复保留（daemon+udev 权限直写）；`platform_profile`/PPD 仍只读、不写 `platform_profile`、不竞争 PPD 所有权**；不要写成“EPP/platform_profile 管理均恢复保留”。历史表/记录不改写。
+4. **plan 口径**：`docs/refactor-plan.md §11` 更新已过时的“本轮（P0 文档）…不改 `tasks/TASKS.md` 内容”表述为当前流程（P0 文档轮已完成；`tasks/TASKS.md` 由 lead 维护 P0/P1 契约/状态；实现阶段不直接改其内容）；§7 详细 869 条清单产出阶段指向改为“后续行为/用户态实现阶段（P2/P3，按对应阶段契约授权）”，不再写“P0/P1”；§3.4/P4 的 EPP udev 匹配明确使用 udev glob `KERNEL=="cpu[0-9]*"`（匹配 `cpu0…cpuN`，不匹配 `cpufreq`/`cpuidle`；不要写 regex `cpu[0-9]+`），实际规则/目标路径在 P4 契约冻结并 `udevadm verify`（仅权限规则，无值写/脚本/服务）。
+5. **P1 契约/测试精确语义**：本契约 §2 已钉死 PL 写失败不提交请求 pair、vendor on 下 `pwm1=0`/`pwm1_enable=2`/curve 写允许且 vendor 保持 on 的序列/状态、手动写拒绝，并在 §3 host 测试逐项断言。
+
+### 5. 验收判据（命令 + 期望；纯离线）
+1. 基线/状态：`git -C /root/sv-next rev-parse HEAD`=`9917c1065a47eb48ffc6d0fabcbc514f91302c80`（提交前）；`git status --porcelain` 仅允许路径 + lead `tasks/TASKS.md`；`git diff --check` exit0；无 tracked 构建产物/证据。
+2. `bash scripts/m3-offline-check.sh` → exit0、末行 `M3 OFFLINE CHECK: OK`；M1/M2/M3/P1 host selftest 全 OK；`python3 tests/m3/check_static.py` 与 `python3 tests/p1/check_static.py` 通过（行数仅报告）；`udevadm verify` 通过；`modinfo` name=`panasonic_ec`/license=`GPL`/vermagic 含 `7.0.0-56-generic`/唯一参数 `heartbeat_timeout`；无新参数/放宽。
+3. `bash scripts/m4-offline-check.sh` → exit0、末行 `M4 OFFLINE CHECK: OK`（cargo test/clippy/build offline、M3/P1 回归、静态、systemd/udev verify、临时 deb 构建/检查均通过；Rust/内核行数不被用作硬失败）；证据记录实际行数与目标对比报告。
+4. P1 host test 编译 `-Wall -Wextra -Werror` 无警告全通过；静态检查覆盖 §3 项；源码/模块 sha256 记录；`docs/abi.md` 含新属性名/P1 离线未真机验证声明且旧 ABI/历史 token 保留；§4 五项文档修正可 grep 验证；旧 M0–M6 证据数量/哈希未变、旧仓库 `4b517f6f...` clean。
+5. 只读活机未变：`uname -r=7.0.0-56-generic`；`dpkg-query -W sv=0.1.0-2`；`dkms status` 仅 `panasonic-ec/0.1.0, 7.0.0-56-generic, x86_64: installed`；`/lib/modules/7.0.0-56-generic/updates/dkms/panasonic-ec.ko.zst` sha256=`64cbf0d6...64c17c`（解压旧值不变）；运行模块 srcversion=`CE3CBEE2672F7F6EED8176C`/加载状态未变；服务 PID 848 `sv:sv`（无 CAP）、`sv status --json` managed/balanced/17W/no_turbo=0/quiet/errors clean/doctor exit0；`lsmod` 无 `acpi_call`、`/proc/acpi/call` 不存在；无任何 `insmod/modprobe/rmmod`/systemd/包/内核/服务/GRUB 改动。
+6. 证据 `/root/sv-next/ec/evidence/p1/` 完整（列 §3）；提交后（由 lead 复核后执行）独立 commit 父 `9917c1065a47eb48ffc6d0fabcbc514f91302c80`、非 force push `origin/master`、`git ls-remote`=HEAD、工作树 clean、`git diff --name-only 9917c106..HEAD` 仅允许路径；独立 verifier 复核由统筹者随后安排（本轮不以自检代替）。
+
+### 6. 红线
+禁止真机加载/卸载模块、`insmod`/`modprobe`/`rmmod`、写 `/sys`/EC/ACPI/AML、`acpi_call`/`/proc/acpi/call`/裸端口/任意 AML；禁止启停/重启服务/部署/改包/内核/GRUB/系统/`/lib/modules`；禁止改 userspace/systemd/packaging 生产实现、旧仓库、旧证据/旧 deb；禁止新增放宽参数、放松安全阈值/检查、以行数删功能；禁止删既有断言/M1–M3 回归；禁止把 P1 离线写成真机验证/真机通过；禁止 amend/force push/伪造证据。
 
 ## 本轮（P0：sv-next 实施计划重写 / 决策覆盖 / 冻结约定）契约（L0 文档；后续实现另行授权）
 

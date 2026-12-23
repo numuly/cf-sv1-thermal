@@ -5,6 +5,8 @@
 > 当前加载默认即暴露 M2 写属性（0664）与只读属性（0444），归属仍默认 `FIRMWARE`；默认加载本身零 EC 写；非 `MANAGED` 仅拒绝普通控制写（`heartbeat`/`pwm1_enable=1/2`/`pwm1`/`power1_cap`/`panasonic_curve` 等），`panasonic_ownership=firmware`、`pwm1_enable=3` 是有效交还写命令（会写 EC），`managed` takeover 也会写 EC；临界保护触发即使 FIRMWARE 也可 best-effort handback 写 EC；thermal work 每秒 `EC50` **读**（非写）；零写/交还详见 §4 末段。M2 的 `allow_writes` 解锁参数已移除（M1/M2 历史 ABI 保留说明，不返工历史证据）。
 > M4 当前状态：**M4 最终独立 verifier PASS（接受 `916ff70`/M4-6E 文档收口；M4-6 真机证据/活机状态 PASS），M4 里程碑按“通过 + 明确保留 waiver/carry-over（逐项不宣称已通过）”收口；M4 离线实现/门禁/证据完成（M4-5 `7e2e076` verifier PASS 接受 `7e2e076`+`a141b1f`；M4-6A/6B 真机部署/权限/服务/CLI/`systemd-analyze security` 3.9 OK/故障演练/soak 1994s 384 样本/回滚/重装/184s 36 样本短观察通过；M4-6D `fb6c934`、M4-6E `916ff70` 已推送）。保留 waiver/carry-over：cold boot/重启后 udev/no_turbo 时序（**已由 M6D 真机 56 cold boot 验证关闭**）；真实高负载/长时热 soak（M6-3 因 VR 51.25 °C 硬停止线于 185.3 s 安全停止，waiver 保留）；M3 G 跳过项（真机 suspend/resume、AML 注入、真实超温、reboot/shutdown notifier）；M2 carry-over/旧栈恢复演练 waiver（旧栈未恢复）；RPM/Arch 仅静态检查未实际构建；security 暴露项（ProtectKernelTunables 按设计未启用等）；PPD/真实电源状态未验证；`tests/m3/check_static.py` 弱检查；其余 M2 硬件验证项。当前新 `sv` 栈 enabled+active（PID 848）、managed/balanced/17 W/no_turbo=0/errors clean/doctor healthy，旧 `sv` 栈保持卸载未恢复。M5 文档/报告完成（`docs/upstream.md`、`docs/test-report.md`、`sv-tray` defer/not implemented；无待 verifier）。**M6 当前状态（2026-12-23）**：M6-1 PASS；M6B PASS（独立 verifier；`sv 0.1.0-2`、`Depends: systemd, dkms`、DKMS-only 无静态模块、当时 48/56 DKMS installed；当前仅 56 installed，48 内核/headers 于 2026-12-23 07:59 被用户 purge，当前仅 `7.0.0-56-generic`、无 48 备用）；M6C/M6D PASS（独立 verifier；真实 cold boot 进入 `7.0.0-56-generic`、新 boot_id `a75266d8-4ebb-4ab9-8afd-14ffe256279d`、PID 848 `sv:sv` 无 CAP、hwmon6 权限 `0664 root:sv`+sv 写测试 rc0、managed/heartbeat1/errors clean/doctor healthy、AC 在线 balanced/17 W/no_turbo=0）；M6-3 NOT MET（waiver 保留）；M6-4 PARTIAL（真实 suspend/resume 与 FIRMWARE hold/显式 reload 恢复验证；RTC 可控自唤醒未验证，waiver 保留）；cold boot 时序 waiver 关闭；M6E 文档收口见 `ec/evidence/m6/m6e-final-commit.txt`；M6F 纯文档收口（当前仅 56/无 48 备用，不改证据/系统/代码）。M4/M6 不改变本文件冻结的内核模块 ABI 与源码（C `d4733d9f...`/header `d6fab01b...`）；历史 48 预编译模块 sha256=`6bcea743...`，当前 DKMS 模块哈希/路径见 §10；M2/M3 仍未完整通过，不宣称 M0–M6 全部完整通过。**
 
+> **P1 当前状态（2026-12-23，纯离线）**：P1 离线实现与离线门禁已完成（**P1 离线实现、未真机加载/验证**）；新增受控属性 `panasonic_pl1_w`/`panasonic_pl2_w`（含旧 `power1_cap` 兼容映射）与 `panasonic_vendor_perf`（受控 on/off），语义/序列/失败/交互见 §11。**未加载模块、未写 EC/ACPI/AML、未部署**；当前活机仍运行旧模块 `panasonic-ec/0.1.0`（`7.0.0-56-generic` DKMS，sha 见 §10）与 `sv 0.1.0-2`；`docs/abi.md §1–§10` 已验事实/历史哈希不改写；P1 离线测试证据见 §11（`ec/evidence/p1/`）。
+
 ## 1. 名称、模块参数与 sysfs 位置
 
 | 项 | 值（M3） |
@@ -92,3 +94,33 @@
 - **M6-4 suspend/resume 行为实测（PARTIAL）**：真实 s2idle suspend/resume（`PM: suspend entry` 06:32:42 → `PM: suspend exit` 06:38:35）；唤醒后按 §6 保持 `FIRMWARE`（`ownership=firmware`/`heartbeat=0`/`pwm1_enable=3`/`curve=cool`/`pwm1=0`、errors 0/0/0/0/die_source=ok/`last_reason=resume`，daemon 不自动 managed；state 冻结快照 `last_reason=suspend` 与 sysfs `resume` 差异已记录），显式 `systemctl reload sv`（SIGHUP，非 restart）后恢复 managed/heartbeat1/curve quiet/pl 10 W（当时电池）/errors clean/doctor healthy 并稳定；RTC 可控自唤醒未验证（实际睡眠 ~353 s/唤醒源未明），保留 waiver。
 - **M6-3 满载 soak（NOT MET）**：8 核满载 185.3 s 时 VR 51.25 °C 触发外部硬停止线安全停载，未达 30–60 min/≥340 样本；观测到自动升档 balanced→performance/17→20 W @10 s、PL 20→19 W @180 s 与停载冷却回 balanced/17 W；errors 全程 clean/无 trip；未触发 ABI 临界保护（阈值 skin/VR/die 为 43/52/90 °C 连续 3 次，停止线更保守）。长时满载热 soak waiver 保留，不宣称冷启动后长期负载已验证。
 - **阶段边界**：不宣称 M0–M6 全部完整通过；M6-3/M6-4 waiver、M2 carry-over/旧栈恢复、M3 G 跳过项、真实高负载/长时热 soak、RPM/Arch 实际构建、security 暴露项、PPD/真实电源状态、`tests/m3/check_static.py` 弱检查与其余 M2 硬件验证项保留；M5 文档完成/未提交 upstream。当前环境仅 `7.0.0-56-generic`（DKMS 仅 56 installed，无 48 备用；48 内核/headers 于 2026-12-23 07:59 被用户 purge，未重装任何内核）。
+
+## 11. P1 受控 ABI 扩展（P1 离线实现；未真机加载/验证）
+
+> **状态声明**：本节为 **P1 离线实现**（纯离线 host/静态/构建门禁）；**未真机加载、未真机验证、未部署**。当前活机仍运行旧模块 `panasonic-ec/0.1.0`（`7.0.0-56-generic` DKMS）与 `sv 0.1.0-2`；§1–§10 的 M1–M3 已验证 ABI/安全语义/历史哈希不变。以下新属性/语义在真机验证前不得写成已真机验证。
+
+### 11.1 新增 sysfs 属性（同 `/sys/devices/panasonic_ec/hwmon/hwmonN/`，0664）
+
+- **`panasonic_pl1_w`、`panasonic_pl2_w`**（0664）：读 `%d\n`，为最后成功声明的整数瓦；从未成功写入为 `0`；两者独立读取（旧 `power1_cap` 读 `pl1_w × 1,000,000` µW，0 表示未声明；`power1_cap_min/max` 仍只读 `3000000`/`20000000`）。写需 `MANAGED`（否则 `-EPERM` 零 EC 写、状态不变）；仅接受十进制整数 `[3,20]`（允许单个尾随 `\n`）；`0`、`0xFF`/`255`、越界 `2`/`21`、非整数、空、额外字节、多换行、溢出均 `-EINVAL` 零 EC 写、状态不变。
+- **原子 pair**：每次成功写提交 `(pl1_w, pl2_w)`；写一侧时另一侧未声明（0）则镜像为本次值，否则保留另一侧最后成功声明值；序列 `SEFM(0x00) → SEPL(0x01) → EC88(B5,0x79,current_curve,0) → EC88(B5,0xCA,pl1,0x0A) → EC88(B5,0xCB,pl2,0x00)`（整段持单 mutex；**不调用 `Fsl(0)`**，保留手动 `_FSL`/pwm 状态；绝不写 PL `0`/`0xFF`）；成功更新 pair、`pl_active=1`（兼容镜像 `last_pl_w=pl1`），不改变 curve/pwm_mode/override。
+- **旧 `power1_cap` 兼容**（0664，接口不变）：写仅接受 `[3,20]` 整数瓦精确 µW（`parse_pl_uw`），经同一 pair 序列提交 `(W,W)` 并更新两属性，读回 `W×1,000,000`；拒绝规则与旧行为不变。
+- **`panasonic_vendor_perf`**（0664）：读 `on\n`/`off\n`（默认 `off`）；写仅字面 `on`/`off`（可带单个尾随 `\n`），其他/大写/空/多字节 `-EINVAL` 零 EC 写、状态不变；写需 `MANAGED`（否则 `-EPERM` 零写）；同状态写幂等成功且零 EC 写；不暴露裸 `0xFF`/`SEPL(0)` 属性或任意值。
+
+### 11.2 序列、失败与交互
+
+- `vendor_perf=on` 序列：`Fsl(0) → SEFM(0x00) → SEPL(0x00) → EC88(B5,0x79,current_curve,0)`；成功 `vendor_perf=on`、`pwm_mode=2(AUTO)`、`override_pct=0`、`pl_active=0`，声明 pair 保留（供读/off 重发）。`CEFM=0x0`/`EPLE=0x0` 仅属后续真机/受控观测项，**不声称寄存器读回**。
+- `vendor_perf=off` 序列：`SEFM(0x00) → SEPL(0x01) → EC88(B5,0x79,current_curve,0)`；已声明 PL 对（两者均非 0）追加 `EC88(B5,0xCA,pl1_w,0x0A) → EC88(B5,0xCB,pl2_w,0x00)`；**不调用 `Fsl(0)`**；成功 `vendor_perf=off`（有声明对 `pl_active=1`，否则 0），pair 不变。
+- `vendor_perf=on` 期间交互：有效 `panasonic_pl1_w`/`panasonic_pl2_w`/`power1_cap` 写自动执行同一 PL 5-op 序列离开 0xFF 并置 `vendor_perf=off`、`pl_active=1`、提交新 pair（不调用 `Fsl(0)`）；无效写仍 `-EINVAL` 零写且 vendor 保持 on；`pwm1_enable=1` 与 `pwm1=1..100` 返回 `-EPERM` 零 EC 写、状态不变（vendor 保持 on）；旧 `LeaveManual` 行为由 P2 daemon 以“先写 `panasonic_vendor_perf=off` 离开 0xFF，再写 `pwm1_enable=1`+`pwm1=N` 重take manual speed”实现，模块 ABI 不提供组合操作；`pwm1=0`/`pwm1_enable=2` 允许并执行 `Fsl(0) → EC88(B5,0x79,current_curve,0)`（成功后 `override_pct=0`、`pwm_mode=2(AUTO)`、vendor 保持 on）；`panasonic_curve` 允许并执行 `Fsl(0) → EC88(B5,0x79,new_curve,0)`（成功后更新 curve、`override_pct=0`、`pwm_mode=2(AUTO)`、vendor 保持 on）；`panasonic_heartbeat=1` 允许并刷新心跳、vendor 保持 on。
+- `pwm1_enable=3`/`ownership=firmware` 走既有 4-op handback（`Fsl(0)→SEFM(0)→SEPL(1)→cool`）并 `vendor_perf=off`、`FIRMWARE`；`ownership=managed` 走 4-op handback+takeover 并 `vendor_perf=off`，成功 managed/auto/cool/override 0/pl_active 0、声明 pair 保留；心跳超时/临界触发/`suspend`/`resume`/`reboot`/`exit`/`rmmod` 均走既有 fail-safe/handback（含 `SEPL(1)` 离开 0xFF）并 `vendor_perf=off`。
+- **失败语义**：PL 双值/vendor on/off/vendor 下交互任何 AML/EC88 失败（含每一步注入）立即停（不重试）、计错、`last_reason=acpi_fail`、既有 fail-safe 序列 `Fsl(0)→SEFM(0)→SEPL(1)→EC88(0x79,cool,0)`、进入 `FIRMWARE`、`pl_active=0`、`vendor_perf=off`、`curve=cool`、`override_pct=0`、`pwm_mode=3`、清心跳/streak、返回 `-EIO`；**声明值 `(pl1_w,pl2_w)` 不提交请求值也不回滚，保持请求前最后成功声明 pair**；校验失败 `-EINVAL`/`-EPERM` 零 EC 写、状态完全不变。
+- `panasonic_errors` 六字段格式/顺序不变（`acpi_errors`/`invalid_temp`/`watchdog_timeouts`/`thermal_trips`/`die_source`/`last_reason`）；不新增 errors 字段，不新增模块参数（唯一 `heartbeat_timeout` 5–30/默认 15 不变）。
+- **安全边界不变**：白名单 AML/命令 `0xB5`/寄存器 `0x79`/`0xCA`/`0xCB`；5 次 `acpi_evaluate_integer` 调用不变；单 mutex/临界保护 skin≥43000/VR≥52000/die≥90000 连续 3 次/PM/reboot/rmmod 语义不变；DMI `CFSV1*` fail-closed 不变。
+
+### 11.3 EPP / `no_turbo` / `platform_profile`（不扩模块 ABI）
+
+- 模块**不新增** EPP/`no_turbo`/`platform_profile` 属性或 AML 路径，不引用 `energy_performance_preference`/`platform_profile`；`no_turbo` 与 EPP 由 P2/P4 daemon 经 udev 仅权限规则规划直接写（P4 实际规则/目标路径另行冻结并 `udevadm verify`）；保留旧 `epp_for`/AC 边沿语义与 `platform_profile`/PPD 只读、不写 `platform_profile`、不竞争 PPD 所有权。
+
+### 11.4 P1 离线测试与证据（未真机）
+
+- 新增 `tests/p1/test_panasonic_ec_p1.c`（host `-Wall -Wextra -Werror`，覆盖解析/零写拒绝/PL pair 序列/每步失败注入/vendor on/off/交互/生命周期）与 `tests/p1/check_static.py`（静态权限/序列/白名单/无新参数/无 EPP/旧 token）；接入 `scripts/m3-offline-check.sh`；`tests/m3/check_static.py` 与 `scripts/m4-offline-check.sh` 行数改为非阻断报告；既有 M1/M2/M3 host 回归保持通过。
+- 证据：`ec/evidence/p1/p1-baseline.txt`、`p1-build.log`、`p1-modinfo.txt`、`p1-selftest.txt`、`p1-static.txt`、`p1-offline-m3.log`、`p1-offline-m4.log`、`p1-sha256sum.txt`、`p1-doc-fix-check.txt`、`p1-live-readonly.txt`、`p1-git-check.txt`（提交阶段）。**以上均为离线结果，不构成真机验证。**
