@@ -149,11 +149,15 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
     healthy; at the P5-2 final time point MainPID 212268; at the P5-3A-2 time point
     MainPID was 239680; at the P5-4A-1 time point
     MainPID was 261676; after the P5-4A-IR-2 recovery the current live MainPID
-    is 284949 — see the P5/P5-1, P5-2, P5-3A, P5-4A and P5-4A-IR bullets below.
+    is 284949 (unchanged through P5-4B; P5-4B-1 soak hit the stop-line at
+    12.195 s, no thermal trip/no recovery) — see the P5/P5-1, P5-2, P5-3A,
+    P5-4A, P5-4A-IR and P5-4B bullets below.
   - **Not all milestones M0–M6 are claimed fully passed**: M6-3/M6-4 waivers
     and M2/M3/M4 retained carry-over (except the closed cold-boot timing
-    waiver) remain; M5 docs completed (no pending verifier), `sv-tray`
-    deferred/not implemented, no upstream patch/email submitted.
+    waiver) remain; **P5-4B soak did not reach 1800 s (STOPLINE early stop),
+    M6-3 long-soak waiver retained, P5-4B has no independent L2 verifier yet**;
+    M5 docs completed (no pending verifier), `sv-tray` deferred/not
+    implemented, no upstream patch/email submitted.
 - **P4 (offline, 2026-12-23; independent verifier PASS `8fd345c`, 183 tests)**:
   systemd/udev/sysusers/tmpfiles (`sv-ctl` group, `/var/lib/sv`, EPP
   permission-only rule, tmpfiles 4 active lines without pre-created
@@ -223,8 +227,8 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   exit 0, config sha `c2b9c0b1...` unchanged, `/etc/sv.conf` absent, old
   evidence/old repo/old debs unchanged; rollback not triggered; `sv --version`
   still prints `0.1.0` (known constant). Unverified/not executed (P5-2 time point): P5-3A/P5-3B/
-  P5-4 (P5-3A results in the next bullet, P5-4A in the following bullet),
-  real `off/on/autostart`/menu/follow,
+  P5-4 (P5-3A results in the next bullet, P5-4A in the following bullet,
+  P5-4B attempt/early STOPLINE in the P5-4B bullet), real `off/on/autostart`/menu/follow,
   load/heating, real over-temp/critical/ACPI failure injection, real-machine
   PL 0/0xFF/255 rejection (offline only), `0x79` readback, `pl_active` direct
   readback, real `/etc/sv.conf` migration, failure-recovery/rollback drill,
@@ -368,6 +372,50 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   P5-4A full / P5 full pass or old waivers closed. Evidence
   `ec/evidence/p5/p5-4-*` (`p5-4-cli-migrate.txt` addendum,
   `p5-4-git-check.txt` pre-commit, `p5-4-sha256sum.txt`).
+- **P5-4B (2026-12-23, controlled CPU-load soak; L2 real machine; P5-4B-1
+  STOPLINE early stop — 1800 s target NOT reached; no thermal trip/no recovery
+  needed; P5-4B has no independent L2 verifier yet; M6-3 long-soak waiver
+  retained; doc-sync only, no commit/push)**:
+  P5-4B-0 appended the authorization to `docs/authorization.md §5` before any
+  load and wrote a read-only precheck (`p5-4b-precheck.txt`; zero load/zero
+  system writes; baseline HEAD `113ca866...`, parent `86c8c928...`; live PID
+  284949 healthy, `sv 0.2.0-1`/DKMS 0.2.0/56, config sha `c2b9c0b1...`, no
+  `acpi_call`, no external llama/8080/18080). P5-4B-1 ran a transient unit
+  `sv-p5-4b-soak.service` (`--collect`, `KillMode=control-group`,
+  `TimeoutStopSec=10`, `RuntimeMaxSec=2100`, `Type=exec`) executing a
+  self-contained script: 8x `yes >/dev/null` controlled CPU load plus a 1 s
+  independent monitor with automatic stop-line (state/errors, sv PID/service/
+  failures, journal/dmesg, external llama/ports/high CPU, 10 s temperature
+  window, timeout/trap self-load cleanup); target 1800 s (30 min minimum
+  acceptance boundary; old M6-3 30–60 min scope). **The stop-line triggered
+  early at elapsed 12.195 s: `rise10_die>=5000(49000-41000)`** (sample n=1
+  die=41000 m°C, n=11 die=49000 m°C, +8000 m°C over a 10 s window; 11 samples;
+  max skin=27250 m°C=27.25 °C, VR=34450 m°C=34.45 °C, die=49000 m°C=49 °C;
+  `panasonic_errors` stayed acpi/invalid/watchdog/thermal_trips=0,
+  die_source=ok, last_reason=none; phase/ownership managed, hb=true,
+  pwm1_enable=2, vendor off, no_turbo=0; no EBUSY). The script immediately
+  wrote STOPLINE and cleaned up only its own 8 `yes` children (TERM/KILL+wait);
+  unit rc0/Result=success, `--collect` removed it, cgroup absent, no yes/soak
+  unit residue. **No thermal trip/safety-hold occurred; no recovery was needed
+  or performed** (no stop/start sv, no rmmod/modprobe). After the stop the live
+  stack remained healthy with the same **PID 284949** (active+enabled/Result=
+  success/NRestarts=0, managed/balanced/17/17/quiet/vendor off/no_turbo=0/
+  errors clean/thermal_trips=0/last_reason=none, doctor 18/18, read-only CLI
+  rc0, config sha unchanged, no `acpi_call`, temps safe); no external llama/
+  ports; no `/tmp/p5-4b*` residue; old evidence/old repo/old debs unchanged.
+  **Conclusion: the soak did NOT reach the 1800 s target (early stop-line
+  auto-stopped the load) — do not claim soak met/P5-4B PASS/M6-3 waiver
+  closed. The M6-3 30–60 min long-soak waiver remains retained; P5-4B has no
+  independent L2 verifier yet; no second round was re-run (stopped on trigger
+  unless a later contract/authorization says otherwise); do not enter P5-3B or
+  the rest of P5-4; do not claim P5 full pass or old waivers closed; M6-4 RTC
+  self-wakeup waiver remains open.** Still unverified: real `/etc/sv.conf`
+  migration, failure-recovery/rollback drill, P5-3B reboot/cold boot, real
+  `off/on/autostart/menu/follow`, real over-temperature/ACPI failure injection,
+  real PL 0/0xFF/255, `0x79` readback, `pl_active` direct readback,
+  `systemd-analyze security` 0.2.0, RPM/Arch actual builds. Evidence
+  `ec/evidence/p5/p5-4b-{precheck,soak,stopline,final-state}.txt` (P5-4B-2
+  doc sync does not refresh git-check/sha).
 - **P5-4A-IR (2026-12-23, incident handling + recovery; L2 real machine;
   P5-4A independent L2 verifier initially FAIL item C current live only;
   subsequent independent L2 verifier re-review PASS `86c8c92...`, parent
