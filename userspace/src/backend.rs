@@ -11,12 +11,20 @@ pub trait Backend {
 pub struct Paths {
     pub config: String,
     pub state: String,
+    pub tier_file: String,
+    pub mode_file: String,
+    pub turbo_file: String,
+    pub manual_fan_file: String,
 }
 impl Default for Paths {
     fn default() -> Self {
         Self {
             config: "/etc/sv/config.toml".to_string(),
             state: "/run/sv/state.json".to_string(),
+            tier_file: "/var/lib/sv/tier".to_string(),
+            mode_file: "/var/lib/sv/mode".to_string(),
+            turbo_file: "/var/lib/sv/turbo".to_string(),
+            manual_fan_file: "/run/sv-sentinel/manual-fan".to_string(),
         }
     }
 }
@@ -25,6 +33,10 @@ impl Paths {
         Self {
             config: config.into(),
             state: state.into(),
+            tier_file: "/var/lib/sv/tier".to_string(),
+            mode_file: "/var/lib/sv/mode".to_string(),
+            turbo_file: "/var/lib/sv/turbo".to_string(),
+            manual_fan_file: "/run/sv-sentinel/manual-fan".to_string(),
         }
     }
 }

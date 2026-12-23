@@ -19,7 +19,9 @@ fn parse(input: &str) -> Config {
 }
 
 fn parse_err(input: &str) -> String {
-    Config::parse(input).expect_err("config must fail").to_string()
+    Config::parse(input)
+        .expect_err("config must fail")
+        .to_string()
 }
 
 fn tmp_path(tag: &str) -> (PathBuf, PathBuf) {
@@ -128,7 +130,13 @@ fn config_rejects_unknown_retired_duplicate_and_bad_values() {
     assert!(parse_err("[fan]\nfoo = 1\n").contains("unknown key"));
     assert!(parse_err("[unknown]\nx = 1\n").contains("unknown section"));
     assert!(parse_err("high = 1\n").contains("outside a section"));
-    for key in ["high", "reset_band", "quiet_hold", "skin_band_c", "ambient_c"] {
+    for key in [
+        "high",
+        "reset_band",
+        "quiet_hold",
+        "skin_band_c",
+        "ambient_c",
+    ] {
         let e = parse_err(&format!("[governor]\n{key} = 1\n"));
         assert!(e.contains("retired key"), "key {key}: {e}");
     }
@@ -142,28 +150,46 @@ fn config_rejects_unknown_retired_duplicate_and_bad_values() {
     assert!(parse_err("[fan]\nmode = \"blow\"\n").contains("invalid fan mode"));
     assert!(parse_err("[fan]\nmode = \"percent\"\n").contains("requires percent"));
     for v in [0, 101, 255] {
-        assert!(parse_err(&format!("[fan]\nmode = \"percent\"\npercent = {v}\n"))
-            .contains("out of range"));
+        assert!(
+            parse_err(&format!("[fan]\nmode = \"percent\"\npercent = {v}\n"))
+                .contains("out of range")
+        );
     }
     assert!(parse_err("[fan]\nmode = \"percent\"\npercent = x\n").contains("expected integer"));
     assert!(parse_err("[fan]\nmode = \"auto\"\npercent = 50\n").contains("stale percent"));
     assert!(parse_err("[pl]\nmode = \"manual\"\n").contains("requires watts"));
     for v in [0, 2, 21, 255] {
-        assert!(parse_err(&format!("[pl]\nmode = \"manual\"\nwatts = {v}\n"))
-            .contains("out of range"));
+        assert!(
+            parse_err(&format!("[pl]\nmode = \"manual\"\nwatts = {v}\n")).contains("out of range")
+        );
     }
     assert!(parse_err("[pl]\nmode = \"manual\"\nwatts = 12.5\n").contains("expected integer"));
     assert!(parse_err("[pl]\nmode = \"auto\"\nwatts = 10\n").contains("stale watts"));
     assert!(parse_err("[turbo]\nmode = \"turbo\"\n").contains("invalid turbo mode"));
-    assert!(parse_err("[fan]\nmode = \"auto\"\n[pl]\nmode = \"manual\"\nwatts = 3\n[pl2]\nx=1\n")
-        .contains("unknown section"));
-    assert_eq!(parse("[pl]\nmode = \"manual\"\nwatts = 3\n").pl, PlMode::Manual(3));
-    assert_eq!(parse("[pl]\nmode = \"manual\"\nwatts = 20\n").pl, PlMode::Manual(20));
-    assert_eq!(parse("[fan]\nmode = \"percent\"\npercent = 1\n").fan, FanMode::Percent(1));
-    assert_eq!(parse("[fan]\nmode = \"percent\"\npercent = 100\n").fan, FanMode::Percent(100));
+    assert!(
+        parse_err("[fan]\nmode = \"auto\"\n[pl]\nmode = \"manual\"\nwatts = 3\n[pl2]\nx=1\n")
+            .contains("unknown section")
+    );
+    assert_eq!(
+        parse("[pl]\nmode = \"manual\"\nwatts = 3\n").pl,
+        PlMode::Manual(3)
+    );
+    assert_eq!(
+        parse("[pl]\nmode = \"manual\"\nwatts = 20\n").pl,
+        PlMode::Manual(20)
+    );
+    assert_eq!(
+        parse("[fan]\nmode = \"percent\"\npercent = 1\n").fan,
+        FanMode::Percent(1)
+    );
+    assert_eq!(
+        parse("[fan]\nmode = \"percent\"\npercent = 100\n").fan,
+        FanMode::Percent(100)
+    );
 
     let mut cfg = Config::default();
-    cfg.set_tier(TierIntent::Fixed(Tier::PowerSaver)).expect("tier");
+    cfg.set_tier(TierIntent::Fixed(Tier::PowerSaver))
+        .expect("tier");
     cfg.set_fan(FanMode::Percent(40)).expect("fan");
     assert!(cfg.set_fan(FanMode::Percent(0)).is_err());
     assert!(cfg.set_fan(FanMode::Percent(101)).is_err());
@@ -206,48 +232,101 @@ fn auto_tier_corpus_and_holds() {
     }
 
     let mut a = AutoTier::new();
-    assert_eq!(a.tick(0, Some(8), Some(8), off, None, false, false).tier, Tier::Balanced);
-    assert_eq!(a.tick(5, Some(8), Some(8), off, None, false, false).tier, Tier::Balanced);
+    assert_eq!(
+        a.tick(0, Some(8), Some(8), off, None, false, false).tier,
+        Tier::Balanced
+    );
+    assert_eq!(
+        a.tick(5, Some(8), Some(8), off, None, false, false).tier,
+        Tier::Balanced
+    );
     let o = a.tick(10, Some(8), Some(8), off, None, false, false);
-    assert_eq!((o.tier, o.changed, o.reason), (Tier::Performance, true, "load"));
+    assert_eq!(
+        (o.tier, o.changed, o.reason),
+        (Tier::Performance, true, "load")
+    );
 
     let mut a = AutoTier::new();
     let _ = a.tick(0, Some(8), Some(8), off, None, false, false);
     let _ = a.tick(10, Some(8), Some(8), off, None, false, false);
-    assert_eq!(a.tick(15, Some(7), Some(8), off, None, false, false).tier, Tier::Performance);
-    assert_eq!(a.tick(74, Some(7), Some(8), off, None, false, false).tier, Tier::Performance);
+    assert_eq!(
+        a.tick(15, Some(7), Some(8), off, None, false, false).tier,
+        Tier::Performance
+    );
+    assert_eq!(
+        a.tick(74, Some(7), Some(8), off, None, false, false).tier,
+        Tier::Performance
+    );
     let o = a.tick(75, Some(7), Some(8), off, None, false, false);
-    assert_eq!((o.tier, o.changed, o.reason), (Tier::Balanced, true, "idle"));
+    assert_eq!(
+        (o.tier, o.changed, o.reason),
+        (Tier::Balanced, true, "idle")
+    );
 
     let mut a = AutoTier::new();
     let _ = a.tick(0, Some(8), Some(8), off, None, false, false);
     let _ = a.tick(30, Some(8), Some(8), off, None, false, false);
     assert_eq!(a.tier, Tier::Performance);
-    assert_eq!(a.tick(61, Some(7), Some(8), off, None, false, false).tier, Tier::Performance);
+    assert_eq!(
+        a.tick(61, Some(7), Some(8), off, None, false, false).tier,
+        Tier::Performance
+    );
     let o = a.tick(121, Some(7), Some(8), off, None, false, false);
-    assert_eq!((o.tier, o.changed, o.reason), (Tier::Balanced, true, "idle"));
+    assert_eq!(
+        (o.tier, o.changed, o.reason),
+        (Tier::Balanced, true, "idle")
+    );
 
     let mut a = AutoTier::new();
     let o = a.tick(0, Some(8), Some(8), off, None, true, false);
-    assert_eq!((o.tier, o.changed, o.reason), (Tier::Balanced, false, "hold (mode=system)"));
+    assert_eq!(
+        (o.tier, o.changed, o.reason),
+        (Tier::Balanced, false, "hold (mode=system)")
+    );
     let mut a = AutoTier::new();
     let o = a.tick(0, Some(8), Some(8), Some(true), None, false, false);
-    assert_eq!((o.tier, o.changed, o.reason), (Tier::Balanced, false, "battery"));
+    assert_eq!(
+        (o.tier, o.changed, o.reason),
+        (Tier::Balanced, false, "battery")
+    );
     let mut a = AutoTier::new();
     let o = a.tick(0, Some(8), Some(8), None, None, false, false);
-    assert_eq!((o.tier, o.changed, o.reason), (Tier::Balanced, false, "battery"));
+    assert_eq!(
+        (o.tier, o.changed, o.reason),
+        (Tier::Balanced, false, "battery")
+    );
     let mut a = AutoTier::new();
     let o = a.tick(0, Some(8), Some(8), off, None, false, true);
-    assert_eq!((o.tier, o.changed, o.reason), (Tier::Balanced, false, "hold (sensor lost)"));
+    assert_eq!(
+        (o.tier, o.changed, o.reason),
+        (Tier::Balanced, false, "hold (sensor lost)")
+    );
     let mut a = AutoTier::new();
-    let o = a.tick(0, Some(8), Some(8), off, Some(Tier::PowerSaver), false, false);
-    assert_eq!((o.tier, o.changed, o.reason), (Tier::PowerSaver, false, "manual"));
+    let o = a.tick(
+        0,
+        Some(8),
+        Some(8),
+        off,
+        Some(Tier::PowerSaver),
+        false,
+        false,
+    );
+    assert_eq!(
+        (o.tier, o.changed, o.reason),
+        (Tier::PowerSaver, false, "manual")
+    );
     let mut a = AutoTier::new();
     let o = a.tick(0, None, Some(8), off, None, false, false);
-    assert_eq!((o.tier, o.changed, o.reason), (Tier::Balanced, false, "hold (no busy)"));
+    assert_eq!(
+        (o.tier, o.changed, o.reason),
+        (Tier::Balanced, false, "hold (no busy)")
+    );
     let mut a = AutoTier::new();
     let o = a.tick(0, Some(8), None, off, None, false, false);
-    assert_eq!((o.tier, o.changed, o.reason), (Tier::Balanced, false, "hold (no cores)"));
+    assert_eq!(
+        (o.tier, o.changed, o.reason),
+        (Tier::Balanced, false, "hold (no cores)")
+    );
     let mut a = AutoTier::new();
     let o = a.tick(0, Some(8), Some(0), off, None, false, false);
     assert_eq!(o.reason, "hold (no cores)");
@@ -275,27 +354,62 @@ fn effective_tier_and_battery_failsafe() {
         Tier::PowerSaver
     );
     assert_eq!(
-        effective_tier(Some(Tier::Performance), Tier::Performance, Some(false), true),
+        effective_tier(
+            Some(Tier::Performance),
+            Tier::Performance,
+            Some(false),
+            true
+        ),
         Tier::Balanced
     );
     assert_eq!(
         effective_tier(Some(Tier::Performance), Tier::Balanced, Some(true), true),
         Tier::Balanced
     );
-    assert_eq!(effective_tier(None, Tier::Balanced, Some(false), false), Tier::Balanced);
+    assert_eq!(
+        effective_tier(None, Tier::Balanced, Some(false), false),
+        Tier::Balanced
+    );
 
     assert_eq!(tier_envelope_w(Tier::PowerSaver), 10);
     assert_eq!(tier_envelope_w(Tier::Balanced), 17);
     assert_eq!(tier_envelope_w(Tier::Performance), 20);
-    assert_eq!(effective_pl_w(PlMode::Auto, Tier::Performance, Some(false)), 20);
-    assert_eq!(effective_pl_w(PlMode::Auto, Tier::Balanced, Some(false)), 17);
-    assert_eq!(effective_pl_w(PlMode::Auto, Tier::Performance, Some(true)), 10);
-    assert_eq!(effective_pl_w(PlMode::Auto, Tier::PowerSaver, Some(true)), 10);
-    assert_eq!(effective_pl_w(PlMode::Manual(20), Tier::Balanced, Some(false)), 20);
-    assert_eq!(effective_pl_w(PlMode::Manual(20), Tier::Balanced, Some(true)), 10);
-    assert_eq!(effective_pl_w(PlMode::Manual(8), Tier::Balanced, Some(true)), 8);
-    assert_eq!(effective_pl_w(PlMode::Manual(1), Tier::Balanced, Some(false)), 3);
-    assert_eq!(effective_pl_w(PlMode::Manual(255), Tier::Balanced, None), 10);
+    assert_eq!(
+        effective_pl_w(PlMode::Auto, Tier::Performance, Some(false)),
+        20
+    );
+    assert_eq!(
+        effective_pl_w(PlMode::Auto, Tier::Balanced, Some(false)),
+        17
+    );
+    assert_eq!(
+        effective_pl_w(PlMode::Auto, Tier::Performance, Some(true)),
+        10
+    );
+    assert_eq!(
+        effective_pl_w(PlMode::Auto, Tier::PowerSaver, Some(true)),
+        10
+    );
+    assert_eq!(
+        effective_pl_w(PlMode::Manual(20), Tier::Balanced, Some(false)),
+        20
+    );
+    assert_eq!(
+        effective_pl_w(PlMode::Manual(20), Tier::Balanced, Some(true)),
+        10
+    );
+    assert_eq!(
+        effective_pl_w(PlMode::Manual(8), Tier::Balanced, Some(true)),
+        8
+    );
+    assert_eq!(
+        effective_pl_w(PlMode::Manual(1), Tier::Balanced, Some(false)),
+        3
+    );
+    assert_eq!(
+        effective_pl_w(PlMode::Manual(255), Tier::Balanced, None),
+        10
+    );
 }
 
 #[test]
@@ -318,7 +432,10 @@ fn pl_envelope_step_and_skin_backstop_corpus() {
     ];
     for (ceiling, current, vr, die, floor, up, hyst, want) in cases {
         let got = pl_envelope_step(ceiling, current, vr, die, floor, up, hyst);
-        assert_eq!(got, want, "case ceil={ceiling} cur={current} vr={vr:?} die={die:?}");
+        assert_eq!(
+            got, want,
+            "case ceil={ceiling} cur={current} vr={vr:?} die={die:?}"
+        );
     }
     let skin_cases: [(u8, Option<f32>, u8); 6] = [
         (12, Some(41.0), 12),
@@ -335,24 +452,119 @@ fn pl_envelope_step_and_skin_backstop_corpus() {
 
 #[test]
 fn curve_skin_red_line_corpus_and_vr_safety() {
-    type CurveCase = (Option<f32>, Option<f32>, Option<f32>, Option<f32>, f32, Curve, Curve);
+    type CurveCase = (
+        Option<f32>,
+        Option<f32>,
+        Option<f32>,
+        Option<f32>,
+        f32,
+        Curve,
+        Curve,
+    );
     let cases: [CurveCase; 10] = [
-        (Some(30.0), Some(92.0), Some(40.0), Some(42.0), 3.0, Curve::Quiet, Curve::Cool),
-        (None, Some(40.0), Some(40.0), Some(42.0), 3.0, Curve::Quiet, Curve::Cool),
-        (Some(43.0), Some(40.0), Some(40.0), Some(42.0), 3.0, Curve::Quiet, Curve::Cool),
-        (Some(42.0), Some(40.0), Some(40.0), Some(42.0), 3.0, Curve::Quiet, Curve::Cool),
-        (Some(41.0), Some(40.0), Some(40.0), Some(42.0), 3.0, Curve::Cool, Curve::Cool),
-        (Some(41.0), Some(40.0), Some(40.0), Some(42.0), 3.0, Curve::Quiet, Curve::Quiet),
-        (Some(39.0), Some(40.0), Some(40.0), Some(42.0), 3.0, Curve::Cool, Curve::Quiet),
-        (Some(41.0), Some(40.0), Some(40.0), Some(42.0), 0.0, Curve::Cool, Curve::Quiet),
-        (Some(46.0), Some(40.0), Some(40.0), None, 3.0, Curve::Quiet, Curve::Quiet),
-        (None, Some(40.0), Some(40.0), None, 3.0, Curve::Quiet, Curve::Cool),
+        (
+            Some(30.0),
+            Some(92.0),
+            Some(40.0),
+            Some(42.0),
+            3.0,
+            Curve::Quiet,
+            Curve::Cool,
+        ),
+        (
+            None,
+            Some(40.0),
+            Some(40.0),
+            Some(42.0),
+            3.0,
+            Curve::Quiet,
+            Curve::Cool,
+        ),
+        (
+            Some(43.0),
+            Some(40.0),
+            Some(40.0),
+            Some(42.0),
+            3.0,
+            Curve::Quiet,
+            Curve::Cool,
+        ),
+        (
+            Some(42.0),
+            Some(40.0),
+            Some(40.0),
+            Some(42.0),
+            3.0,
+            Curve::Quiet,
+            Curve::Cool,
+        ),
+        (
+            Some(41.0),
+            Some(40.0),
+            Some(40.0),
+            Some(42.0),
+            3.0,
+            Curve::Cool,
+            Curve::Cool,
+        ),
+        (
+            Some(41.0),
+            Some(40.0),
+            Some(40.0),
+            Some(42.0),
+            3.0,
+            Curve::Quiet,
+            Curve::Quiet,
+        ),
+        (
+            Some(39.0),
+            Some(40.0),
+            Some(40.0),
+            Some(42.0),
+            3.0,
+            Curve::Cool,
+            Curve::Quiet,
+        ),
+        (
+            Some(41.0),
+            Some(40.0),
+            Some(40.0),
+            Some(42.0),
+            0.0,
+            Curve::Cool,
+            Curve::Quiet,
+        ),
+        (
+            Some(46.0),
+            Some(40.0),
+            Some(40.0),
+            None,
+            3.0,
+            Curve::Quiet,
+            Curve::Quiet,
+        ),
+        (
+            None,
+            Some(40.0),
+            Some(40.0),
+            None,
+            3.0,
+            Curve::Quiet,
+            Curve::Cool,
+        ),
     ];
     for (skin, die, vr, gate, hyst, prev, want) in cases {
         assert_eq!(curve_desired(prev, skin, die, vr, gate, hyst), want);
     }
     assert_eq!(
-        curve_desired(Curve::Quiet, Some(30.0), Some(40.0), Some(52.0), Some(42.0), 3.0),
+        curve_desired(
+            Curve::Quiet,
+            Some(30.0),
+            Some(40.0),
+            Some(52.0),
+            Some(42.0),
+            3.0
+        ),
         Curve::Cool
     );
 }
@@ -360,7 +572,14 @@ fn curve_skin_red_line_corpus_and_vr_safety() {
 #[test]
 fn fan_plan_and_turbo_guard_corpus() {
     assert_eq!(
-        effective_fan_plan(FanMode::Percent(80), true, Curve::Quiet, Some(30.0), Some(40.0), Some(40.0)),
+        effective_fan_plan(
+            FanMode::Percent(80),
+            true,
+            Curve::Quiet,
+            Some(30.0),
+            Some(40.0),
+            Some(40.0)
+        ),
         FanPlan::AutoCurve(Curve::Cool)
     );
     assert_eq!(
@@ -368,32 +587,84 @@ fn fan_plan_and_turbo_guard_corpus() {
         FanPlan::Manual(70)
     );
     assert_eq!(
-        effective_fan_plan(FanMode::Quiet, false, Curve::Cool, Some(30.0), Some(40.0), Some(40.0)),
+        effective_fan_plan(
+            FanMode::Quiet,
+            false,
+            Curve::Cool,
+            Some(30.0),
+            Some(40.0),
+            Some(40.0)
+        ),
         FanPlan::AutoCurve(Curve::Quiet)
     );
     assert_eq!(
-        effective_fan_plan(FanMode::Cool, false, Curve::Quiet, Some(30.0), Some(40.0), Some(40.0)),
+        effective_fan_plan(
+            FanMode::Cool,
+            false,
+            Curve::Quiet,
+            Some(30.0),
+            Some(40.0),
+            Some(40.0)
+        ),
         FanPlan::AutoCurve(Curve::Cool)
     );
     assert_eq!(
-        effective_fan_plan(FanMode::Auto, false, Curve::Quiet, Some(35.0), Some(40.0), Some(40.0)),
+        effective_fan_plan(
+            FanMode::Auto,
+            false,
+            Curve::Quiet,
+            Some(35.0),
+            Some(40.0),
+            Some(40.0)
+        ),
         FanPlan::AutoCurve(Curve::Quiet)
     );
     assert_eq!(
-        effective_fan_plan(FanMode::Auto, false, Curve::Quiet, Some(42.0), Some(40.0), Some(40.0)),
+        effective_fan_plan(
+            FanMode::Auto,
+            false,
+            Curve::Quiet,
+            Some(42.0),
+            Some(40.0),
+            Some(40.0)
+        ),
         FanPlan::AutoCurve(Curve::Cool)
     );
     assert_eq!(
-        effective_fan_plan(FanMode::Auto, false, Curve::Quiet, None, Some(40.0), Some(40.0)),
+        effective_fan_plan(
+            FanMode::Auto,
+            false,
+            Curve::Quiet,
+            None,
+            Some(40.0),
+            Some(40.0)
+        ),
         FanPlan::AutoCurve(Curve::Cool)
     );
     assert_eq!(
-        effective_fan_plan(FanMode::Auto, false, Curve::Quiet, Some(30.0), Some(92.0), Some(40.0)),
+        effective_fan_plan(
+            FanMode::Auto,
+            false,
+            Curve::Quiet,
+            Some(30.0),
+            Some(92.0),
+            Some(40.0)
+        ),
         FanPlan::AutoCurve(Curve::Cool)
     );
 
     let mut g = TurboGuard::new();
-    let o = g.step(100, Some(42.0), None, Some(51.0), Some(84.0), Some(false), false, false, true);
+    let o = g.step(
+        100,
+        Some(42.0),
+        None,
+        Some(51.0),
+        Some(84.0),
+        Some(false),
+        false,
+        false,
+        true,
+    );
     assert!(o.allow);
     assert_eq!(o.reason, "ok");
 
@@ -404,7 +675,10 @@ fn fan_plan_and_turbo_guard_corpus() {
         (Some(30.0), Some(43.0), Some(40.0), Some(50.0)),
     ] {
         let mut g = TurboGuard::new();
-        assert!(!g.step(1, skin, skin2, vr, die, Some(false), false, false, true).allow);
+        assert!(
+            !g.step(1, skin, skin2, vr, die, Some(false), false, false, true)
+                .allow
+        );
     }
 
     let mut g = TurboGuard::new();
@@ -417,7 +691,8 @@ fn fan_plan_and_turbo_guard_corpus() {
     ];
     for (now, skin, vr, die, want) in seq {
         assert_eq!(
-            g.step(now, skin, None, vr, die, Some(false), false, false, true).allow,
+            g.step(now, skin, None, vr, die, Some(false), false, false, true)
+                .allow,
             want,
             "recovery at {now}"
         );
@@ -425,19 +700,139 @@ fn fan_plan_and_turbo_guard_corpus() {
 
     let safe = (Some(30.0), Some(40.0), Some(60.0));
     let mut g = TurboGuard::new();
-    assert!(!g.step(1, safe.0, None, safe.1, safe.2, Some(true), false, false, true).allow);
-    assert!(!g.step(2, safe.0, None, safe.1, safe.2, None, false, false, true).allow);
-    assert!(!g.step(3, safe.0, None, safe.1, safe.2, Some(false), false, true, true).allow);
-    assert!(!g.step(4, safe.0, None, safe.1, safe.2, Some(false), false, false, false).allow);
-    assert!(!g.step(5, None, None, safe.1, safe.2, Some(false), false, false, true).allow);
+    assert!(
+        !g.step(
+            1,
+            safe.0,
+            None,
+            safe.1,
+            safe.2,
+            Some(true),
+            false,
+            false,
+            true
+        )
+        .allow
+    );
+    assert!(
+        !g.step(2, safe.0, None, safe.1, safe.2, None, false, false, true)
+            .allow
+    );
+    assert!(
+        !g.step(
+            3,
+            safe.0,
+            None,
+            safe.1,
+            safe.2,
+            Some(false),
+            false,
+            true,
+            true
+        )
+        .allow
+    );
+    assert!(
+        !g.step(
+            4,
+            safe.0,
+            None,
+            safe.1,
+            safe.2,
+            Some(false),
+            false,
+            false,
+            false
+        )
+        .allow
+    );
+    assert!(
+        !g.step(
+            5,
+            None,
+            None,
+            safe.1,
+            safe.2,
+            Some(false),
+            false,
+            false,
+            true
+        )
+        .allow
+    );
     let mut g = TurboGuard::new();
-    assert!(!g.step(1, safe.0, None, safe.1, safe.2, Some(true), false, false, true).allow);
-    assert!(g.step(2, safe.0, None, safe.1, safe.2, Some(false), false, false, true).allow);
+    assert!(
+        !g.step(
+            1,
+            safe.0,
+            None,
+            safe.1,
+            safe.2,
+            Some(true),
+            false,
+            false,
+            true
+        )
+        .allow
+    );
+    assert!(
+        g.step(
+            2,
+            safe.0,
+            None,
+            safe.1,
+            safe.2,
+            Some(false),
+            false,
+            false,
+            true
+        )
+        .allow
+    );
 
     let mut g = TurboGuard::new();
-    assert!(g.step(100, Some(30.0), None, Some(40.0), Some(60.0), Some(true), true, false, true).allow);
-    assert!(!g.step(101, Some(45.0), None, Some(40.0), Some(60.0), Some(true), true, false, true).allow);
-    assert!(!g.step(102, None, None, Some(40.0), Some(60.0), Some(true), true, false, true).allow);
+    assert!(
+        g.step(
+            100,
+            Some(30.0),
+            None,
+            Some(40.0),
+            Some(60.0),
+            Some(true),
+            true,
+            false,
+            true
+        )
+        .allow
+    );
+    assert!(
+        !g.step(
+            101,
+            Some(45.0),
+            None,
+            Some(40.0),
+            Some(60.0),
+            Some(true),
+            true,
+            false,
+            true
+        )
+        .allow
+    );
+    assert!(
+        !g.step(
+            102,
+            None,
+            None,
+            Some(40.0),
+            Some(60.0),
+            Some(true),
+            true,
+            false,
+            true
+        )
+        .allow
+    );
 
     let mut g = TurboGuard::new();
     let dark = [
@@ -458,22 +853,57 @@ fn fan_plan_and_turbo_guard_corpus() {
     }
     let mut g = TurboGuard::new();
     assert_eq!(
-        g.step(1, None, None, None, None, Some(true), false, false, true).reason,
+        g.step(1, None, None, None, None, Some(true), false, false, true)
+            .reason,
         "battery"
     );
     let mut g = TurboGuard::new();
-    let o = g.step(1, Some(30.0), None, Some(40.0), Some(60.0), Some(false), false, true, true);
+    let o = g.step(
+        1,
+        Some(30.0),
+        None,
+        Some(40.0),
+        Some(60.0),
+        Some(false),
+        false,
+        true,
+        true,
+    );
     assert!(!o.allow);
     assert!(o.reason.contains("mode invalid"));
 
-    assert_eq!(desired_no_turbo(TurboMode::Off, Tier::Performance, Some(false), true), 1);
-    assert_eq!(desired_no_turbo(TurboMode::On, Tier::Performance, Some(false), true), 0);
-    assert_eq!(desired_no_turbo(TurboMode::On, Tier::Performance, Some(false), false), 1);
-    assert_eq!(desired_no_turbo(TurboMode::Auto, Tier::Balanced, Some(false), true), 0);
-    assert_eq!(desired_no_turbo(TurboMode::Auto, Tier::PowerSaver, Some(false), true), 1);
-    assert_eq!(desired_no_turbo(TurboMode::Auto, Tier::Performance, Some(true), true), 1);
-    assert_eq!(desired_no_turbo(TurboMode::Auto, Tier::Performance, None, true), 1);
-    assert_eq!(desired_no_turbo(TurboMode::Auto, Tier::Performance, Some(false), false), 1);
+    assert_eq!(
+        desired_no_turbo(TurboMode::Off, Tier::Performance, Some(false), true),
+        1
+    );
+    assert_eq!(
+        desired_no_turbo(TurboMode::On, Tier::Performance, Some(false), true),
+        0
+    );
+    assert_eq!(
+        desired_no_turbo(TurboMode::On, Tier::Performance, Some(false), false),
+        1
+    );
+    assert_eq!(
+        desired_no_turbo(TurboMode::Auto, Tier::Balanced, Some(false), true),
+        0
+    );
+    assert_eq!(
+        desired_no_turbo(TurboMode::Auto, Tier::PowerSaver, Some(false), true),
+        1
+    );
+    assert_eq!(
+        desired_no_turbo(TurboMode::Auto, Tier::Performance, Some(true), true),
+        1
+    );
+    assert_eq!(
+        desired_no_turbo(TurboMode::Auto, Tier::Performance, None, true),
+        1
+    );
+    assert_eq!(
+        desired_no_turbo(TurboMode::Auto, Tier::Performance, Some(false), false),
+        1
+    );
 }
 
 #[test]
@@ -499,7 +929,10 @@ fn json_escaping_nesting_order_and_helpers() {
             )]),
         ),
     ]);
-    assert_eq!(nested.to_string(), "{\"z\":1,\"a\":{\"k\":[true,null,\"hi\"]}}");
+    assert_eq!(
+        nested.to_string(),
+        "{\"z\":1,\"a\":{\"k\":[true,null,\"hi\"]}}"
+    );
     assert_eq!(
         Json::arr(vec![Json::Bool(false), Json::Num(2)]).to_string(),
         "[false,2]"

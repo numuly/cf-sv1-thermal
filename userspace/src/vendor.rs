@@ -1,0 +1,485 @@
+//! Vendor 0xFF staging/exit state machine adapted to the P1 `panasonic_vendor_perf` ABI.
+use crate::backend::Backend;
+use crate::model::{Tier, RETRY_BACKOFF_S};
+use crate::sysfs::{write_manual_fan, write_vendor_perf};
+
+pub const STAGING_BUSY_TICKS: u32 = 2;
+pub const STAGING_READY_DUTY_PCT: u8 = 90;
+pub const STAGING_READY_TICKS: u32 = 5;
+pub const STAGING_TIMEOUT_S: u64 = 90;
+pub const STAGING_RETRY_BLOCK_S: u64 = 300;
+pub const VENDOR_VR_SOFT_C: f32 = 48.0;
+pub const VENDOR_VR_SHIFT_MAX_C: i32 = 6;
+
+pub fn wants_vendor_perf(enabled: bool, on_battery: Option<bool>, effective_tier: Tier) -> bool {
+    enabled && on_battery == Some(false) && effective_tier == Tier::Performance
+}
+pub fn vendor_vr_target(base_target_c: i32, vr_c: Option<f32>) -> i32 {
+    let over = vr_c.map_or(0, |vr| {
+        let d = (vr - VENDOR_VR_SOFT_C).floor() as i32;
+        d.clamp(0, VENDOR_VR_SHIFT_MAX_C)
+    });
+    base_target_c - over
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VendorTruth {
+    Inside,
+    Left(&'static str),
+    Unknown,
+}
+impl VendorTruth {
+    pub fn must_leave(self) -> bool {
+        !matches!(self, VendorTruth::Left(_))
+    }
+    pub fn from_ec(eple: Option<u64>, claim_mode: Option<&str>, claim_known: bool) -> Self {
+        if let Some(value) = eple {
+            return if value == 0 {
+                VendorTruth::Inside
+            } else {
+                VendorTruth::Left("EPLE")
+            };
+        }
+        if !claim_known {
+            return VendorTruth::Unknown;
+        }
+        match claim_mode {
+            Some("vendor") => VendorTruth::Inside,
+            Some("none") | Some("envelope") => VendorTruth::Left("claim"),
+            _ => VendorTruth::Unknown,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResetProfile {
+    Apply(Tier),
+    CurveOnly,
+}
+pub fn reset_profile(truth: VendorTruth, remembered: Option<Tier>) -> ResetProfile {
+    match truth {
+        VendorTruth::Inside => ResetProfile::Apply(Tier::Performance),
+        VendorTruth::Left(_) => ResetProfile::Apply(remembered.unwrap_or(Tier::Balanced)),
+        VendorTruth::Unknown => remembered.map_or(ResetProfile::CurveOnly, ResetProfile::Apply),
+    }
+}
+pub fn parse_aml_hex(raw: &str) -> Option<u64> {
+    let text = raw.trim();
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    u64::from_str_radix(digits, 16).ok()
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlModeInternal {
+    #[default]
+    TierEnvelope,
+    Staging,
+    VendorPerf,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VendorDecision {
+    Keep,
+    RetryExit,
+    Leave,
+    LeaveManual(u8),
+    ManualBlock,
+    ReconcileLeft(&'static str),
+    BeginStaging,
+    Stage,
+}
+pub fn decide_vendor(
+    want: bool,
+    manual: Option<u8>,
+    mode: PlModeInternal,
+    exit_pending: bool,
+    truth: VendorTruth,
+    staging_allowed: bool,
+) -> VendorDecision {
+    if exit_pending {
+        return match (want, manual) {
+            (true, Some(speed)) => VendorDecision::LeaveManual(speed),
+            _ => VendorDecision::RetryExit,
+        };
+    }
+    if let Some(speed) = manual {
+        if want {
+            return match mode {
+                PlModeInternal::VendorPerf => VendorDecision::LeaveManual(speed),
+                PlModeInternal::Staging | PlModeInternal::TierEnvelope => {
+                    VendorDecision::ManualBlock
+                }
+            };
+        }
+    }
+    if want && mode == PlModeInternal::VendorPerf {
+        return match truth {
+            VendorTruth::Left(source) => VendorDecision::ReconcileLeft(source),
+            VendorTruth::Inside | VendorTruth::Unknown => VendorDecision::Keep,
+        };
+    }
+    if want {
+        return match mode {
+            PlModeInternal::Staging => VendorDecision::Stage,
+            PlModeInternal::TierEnvelope if staging_allowed => VendorDecision::BeginStaging,
+            PlModeInternal::TierEnvelope | PlModeInternal::VendorPerf => VendorDecision::Keep,
+        };
+    }
+    match mode {
+        PlModeInternal::Staging | PlModeInternal::VendorPerf => VendorDecision::Leave,
+        PlModeInternal::TierEnvelope => VendorDecision::Keep,
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct VendorInput {
+    pub now: u64,
+    pub want: bool,
+    pub busy_pct: Option<f32>,
+    pub duty: Option<u8>,
+    pub vr: Option<f32>,
+    pub die: Option<f32>,
+    pub skin: Option<f32>,
+    pub manual: Option<u8>,
+    pub observed: Option<bool>,
+    pub min_busy_pct: u8,
+    pub vr_fallback_c: i32,
+}
+impl VendorInput {
+    pub fn base(now: u64, want: bool) -> Self {
+        Self {
+            now,
+            want,
+            busy_pct: None,
+            duty: None,
+            vr: None,
+            die: None,
+            skin: None,
+            manual: None,
+            observed: None,
+            min_busy_pct: 50,
+            vr_fallback_c: 55,
+        }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VendorOutcome {
+    pub mode: PlModeInternalDefault,
+    pub fan_floor: Option<u8>,
+    pub vendor_on: bool,
+    pub off_pending: bool,
+    pub entered_vendor: bool,
+    pub left_vendor: bool,
+    pub manual_block: bool,
+    pub warnings: Vec<String>,
+    pub events: Vec<String>,
+}
+pub type PlModeInternalDefault = PlModeInternal;
+#[derive(Clone, Debug)]
+pub struct VendorController {
+    mode: PlModeInternal,
+    staging_gate_ticks: u32,
+    staging_ready_ticks: u32,
+    staging_since: Option<u64>,
+    staging_blocked_until: Option<u64>,
+    off_pending: bool,
+    manual_after_leave: Option<u8>,
+    last_off_attempt: Option<u64>,
+    last_on_attempt: Option<u64>,
+}
+impl Default for VendorController {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl VendorController {
+    pub fn new() -> Self {
+        Self {
+            mode: PlModeInternal::TierEnvelope,
+            staging_gate_ticks: 0,
+            staging_ready_ticks: 0,
+            staging_since: None,
+            staging_blocked_until: None,
+            off_pending: false,
+            manual_after_leave: None,
+            last_off_attempt: None,
+            last_on_attempt: None,
+        }
+    }
+    pub fn mode(&self) -> PlModeInternal {
+        self.mode
+    }
+    pub fn vendor_on(&self) -> bool {
+        self.mode == PlModeInternal::VendorPerf && !self.off_pending
+    }
+    pub fn off_pending(&self) -> bool {
+        self.off_pending
+    }
+    pub fn staging(&self) -> bool {
+        self.mode == PlModeInternal::Staging
+    }
+    pub fn staging_blocked(&self, now: u64) -> bool {
+        self.staging_blocked_until.is_some_and(|until| now < until)
+    }
+    pub fn fan_floor(&self) -> Option<u8> {
+        (self.mode == PlModeInternal::Staging && !self.off_pending).then_some(100)
+    }
+    pub fn reset_to_envelope(&mut self) {
+        self.mode = PlModeInternal::TierEnvelope;
+        self.staging_gate_ticks = 0;
+        self.staging_ready_ticks = 0;
+        self.staging_since = None;
+        self.off_pending = false;
+        self.manual_after_leave = None;
+        self.last_off_attempt = None;
+        self.last_on_attempt = None;
+    }
+    fn note_timeout(&mut self, now: u64) {
+        self.staging_blocked_until = Some(now.saturating_add(STAGING_RETRY_BLOCK_S));
+        self.mode = PlModeInternal::TierEnvelope;
+        self.staging_since = None;
+        self.staging_ready_ticks = 0;
+        self.staging_gate_ticks = 0;
+    }
+    fn note_gate(&mut self, satisfied: bool) -> bool {
+        if satisfied {
+            self.staging_gate_ticks = self.staging_gate_ticks.saturating_add(1);
+        } else {
+            self.staging_gate_ticks = 0;
+        }
+        self.staging_gate_ticks >= STAGING_BUSY_TICKS
+    }
+    fn note_ready(&mut self, duty: u8, vr: Option<f32>) -> bool {
+        let ready = duty >= STAGING_READY_DUTY_PCT && vr.is_some_and(|v| v <= VENDOR_VR_SOFT_C);
+        if ready {
+            self.staging_ready_ticks = self.staging_ready_ticks.saturating_add(1);
+        } else {
+            self.staging_ready_ticks = 0;
+        }
+        self.staging_ready_ticks >= STAGING_READY_TICKS
+    }
+    fn attempt_off<B: Backend>(
+        &mut self,
+        now: u64,
+        backend: &mut B,
+        hwmon: &str,
+        outcome: &mut VendorOutcome,
+    ) -> Result<bool, String> {
+        let backing_off = self
+            .last_off_attempt
+            .is_some_and(|last| now.saturating_sub(last) < RETRY_BACKOFF_S);
+        if backing_off {
+            outcome.off_pending = true;
+            return Ok(false);
+        }
+        self.last_off_attempt = Some(now);
+        match write_vendor_perf(backend, hwmon, false) {
+            Ok(()) => {
+                self.off_pending = false;
+                self.mode = PlModeInternal::TierEnvelope;
+                self.staging_gate_ticks = 0;
+                self.staging_ready_ticks = 0;
+                self.staging_since = None;
+                self.last_on_attempt = None;
+                outcome.left_vendor = true;
+                outcome
+                    .events
+                    .push("vendor perf: left 0xFF (panasonic_vendor_perf=off)".into());
+                if let Some(speed) = self.manual_after_leave.take() {
+                    if let Err(e) = write_manual_fan(backend, hwmon, speed) {
+                        return Err(format!("manual fan after vendor_perf=off failed: {e}"));
+                    }
+                    outcome.events.push(format!(
+                        "vendor perf: manual fan retaken after off ({}%)",
+                        speed
+                    ));
+                }
+                Ok(true)
+            }
+            Err(e) => {
+                self.off_pending = true;
+                outcome.off_pending = true;
+                outcome.warnings.push(format!(
+                    "vendor perf: panasonic_vendor_perf=off failed ({e}); keeping pending (retry in {} s)",
+                    RETRY_BACKOFF_S
+                ));
+                Ok(false)
+            }
+        }
+    }
+    /// One tick of the vendor/staging state machine. Off failures are non-fatal pending
+    /// (60 s backoff); manual fan retake failure is returned as Err for daemon abort.
+    pub fn step<B: Backend>(
+        &mut self,
+        input: &VendorInput,
+        backend: &mut B,
+        hwmon: &str,
+    ) -> Result<VendorOutcome, String> {
+        let mut outcome = VendorOutcome {
+            mode: self.mode,
+            off_pending: self.off_pending,
+            ..VendorOutcome::default()
+        };
+        // External/startup observation of 0xFF while not in vendor mode: leave first.
+        if !self.off_pending
+            && self.mode != PlModeInternal::VendorPerf
+            && input.observed == Some(true)
+        {
+            self.off_pending = true;
+            outcome.off_pending = true;
+        }
+        if self.off_pending {
+            if input.manual.is_none() {
+                self.manual_after_leave = None;
+            }
+            self.attempt_off(input.now, backend, hwmon, &mut outcome)?;
+            if self.mode == PlModeInternal::VendorPerf && !self.off_pending {
+                self.manual_after_leave = None;
+            }
+            outcome.mode = self.mode;
+            outcome.vendor_on = self.vendor_on();
+            outcome.off_pending = self.off_pending;
+            if self.off_pending || outcome.left_vendor {
+                outcome.fan_floor = None;
+                return Ok(outcome);
+            }
+        }
+        match self.mode {
+            PlModeInternal::VendorPerf => {
+                if input.observed == Some(false) && input.manual.is_none() {
+                    // External writer already left 0xFF; drop internal mode only.
+                    self.mode = PlModeInternal::TierEnvelope;
+                    outcome.mode = self.mode;
+                    outcome
+                        .events
+                        .push("vendor perf: external leave reconciled".into());
+                    return Ok(outcome);
+                }
+                let trip = input.vr.is_some_and(|v| v >= input.vr_fallback_c as f32)
+                    || input.die.is_some_and(|d| d >= 92.0)
+                    || input.skin.is_some_and(|s| s >= 43.0);
+                if let Some(speed) = input.manual {
+                    self.manual_after_leave = Some(speed);
+                    self.off_pending = true;
+                    self.attempt_off(input.now, backend, hwmon, &mut outcome)?;
+                    outcome.mode = self.mode;
+                    outcome.vendor_on = self.vendor_on();
+                    outcome.off_pending = self.off_pending;
+                    return Ok(outcome);
+                }
+                if trip || !input.want {
+                    let why = if input.vr.is_some_and(|v| v >= input.vr_fallback_c as f32) {
+                        "VR"
+                    } else if input.die.is_some_and(|d| d >= 92.0) {
+                        "die"
+                    } else if input.skin.is_some_and(|s| s >= 43.0) {
+                        "skin"
+                    } else {
+                        "not wanted"
+                    };
+                    outcome.events.push(format!("vendor perf: leaving ({why})"));
+                    self.off_pending = true;
+                    self.attempt_off(input.now, backend, hwmon, &mut outcome)?;
+                    outcome.mode = self.mode;
+                    outcome.vendor_on = self.vendor_on();
+                    outcome.off_pending = self.off_pending;
+                    return Ok(outcome);
+                }
+                outcome.mode = PlModeInternal::VendorPerf;
+                outcome.vendor_on = true;
+                outcome.off_pending = false;
+                Ok(outcome)
+            }
+            PlModeInternal::Staging => {
+                if input.manual.is_some() || !input.want {
+                    outcome.manual_block = input.manual.is_some();
+                    self.mode = PlModeInternal::TierEnvelope;
+                    self.staging_ready_ticks = 0;
+                    self.staging_since = None;
+                    self.staging_gate_ticks = 0;
+                    outcome.mode = self.mode;
+                    return Ok(outcome);
+                }
+                if self
+                    .staging_since
+                    .is_some_and(|s| input.now.saturating_sub(s) >= STAGING_TIMEOUT_S)
+                {
+                    outcome.warnings.push(format!(
+                        "vendor perf: staging timed out after {} s; retry blocked {} s",
+                        STAGING_TIMEOUT_S, STAGING_RETRY_BLOCK_S
+                    ));
+                    self.note_timeout(input.now);
+                    outcome.mode = self.mode;
+                    return Ok(outcome);
+                }
+                let ready = match input.duty {
+                    Some(duty) => self.note_ready(duty, input.vr),
+                    None => {
+                        self.staging_ready_ticks = 0;
+                        false
+                    }
+                };
+                outcome.fan_floor = Some(100);
+                if ready {
+                    let due = self
+                        .last_on_attempt
+                        .is_none_or(|last| input.now.saturating_sub(last) >= RETRY_BACKOFF_S);
+                    if due {
+                        self.last_on_attempt = Some(input.now);
+                        match write_vendor_perf(backend, hwmon, true) {
+                            Ok(()) => {
+                                self.mode = PlModeInternal::VendorPerf;
+                                self.off_pending = false;
+                                self.staging_ready_ticks = 0;
+                                outcome.entered_vendor = true;
+                                outcome.vendor_on = true;
+                                outcome.fan_floor = None;
+                                outcome.mode = self.mode;
+                                outcome.events.push(
+                                    "vendor perf: entered 0xFF (panasonic_vendor_perf=on)".into(),
+                                );
+                                return Ok(outcome);
+                            }
+                            Err(e) => {
+                                outcome.warnings.push(format!(
+                                    "vendor perf: panasonic_vendor_perf=on failed ({e}); retrying in {} s",
+                                    RETRY_BACKOFF_S
+                                ));
+                            }
+                        }
+                    }
+                }
+                outcome.mode = self.mode;
+                Ok(outcome)
+            }
+            PlModeInternal::TierEnvelope => {
+                if input.manual.is_some() && input.want {
+                    outcome.manual_block = true;
+                    self.staging_gate_ticks = 0;
+                    outcome.mode = self.mode;
+                    return Ok(outcome);
+                }
+                if input.want && !self.staging_blocked(input.now) {
+                    if input.min_busy_pct == 0 {
+                        self.staging_gate_ticks = STAGING_BUSY_TICKS;
+                    } else {
+                        let satisfied = input
+                            .busy_pct
+                            .is_some_and(|b| b >= f32::from(input.min_busy_pct));
+                        self.note_gate(satisfied);
+                    }
+                    if self.staging_gate_ticks >= STAGING_BUSY_TICKS {
+                        self.mode = PlModeInternal::Staging;
+                        self.staging_since = Some(input.now);
+                        self.staging_ready_ticks = 0;
+                        outcome.fan_floor = Some(100);
+                        outcome.events.push("vendor perf: staging started".into());
+                    }
+                } else {
+                    self.staging_gate_ticks = 0;
+                }
+                outcome.mode = self.mode;
+                Ok(outcome)
+            }
+        }
+    }
+}

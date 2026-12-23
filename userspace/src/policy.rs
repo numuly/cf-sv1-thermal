@@ -1,11 +1,10 @@
 //! Pure, clock-free policy state machines (callers pass `now` seconds).
 use crate::model::{
-    Curve, FanMode, PlMode, Tier, TurboMode,
-    AUTO_ENTRY_S, AUTO_EXIT_S, AUTO_MIN_DOWN_S, AUTO_MIN_UP_S, BATTERY_CAP_W, CURVE_DIE_REFLEX_C,
-    CURVE_SKIN_GATE_C, CURVE_SKIN_HYST_C, PL_MAX_W, PL_MIN_W, TIER_ENVELOPE_BALANCED_W,
-    TIER_ENVELOPE_PERFORMANCE_W, TIER_ENVELOPE_POWER_SAVER_W, TURBO_DIE_ALLOW_C,
-    TURBO_DIE_DENY_C, TURBO_RECOVER_S, TURBO_SKIN_ALLOW_C, TURBO_SKIN_DENY_C,
-    TURBO_VR_ALLOW_C, TURBO_VR_DENY_C,
+    Curve, FanMode, Limits1P2, PlMode, Tier, TurboMode, AUTO_ENTRY_S, AUTO_EXIT_S, AUTO_MIN_DOWN_S,
+    AUTO_MIN_UP_S, BATTERY_CAP_W, CURVE_DIE_REFLEX_C, CURVE_SKIN_GATE_C, CURVE_SKIN_HYST_C,
+    PL_MAX_W, PL_MIN_W, TIER_ENVELOPE_BALANCED_W, TIER_ENVELOPE_PERFORMANCE_W,
+    TIER_ENVELOPE_POWER_SAVER_W, TURBO_DIE_ALLOW_C, TURBO_DIE_DENY_C, TURBO_RECOVER_S,
+    TURBO_SKIN_ALLOW_C, TURBO_SKIN_DENY_C, TURBO_VR_ALLOW_C, TURBO_VR_DENY_C,
 };
 pub fn battery_failsafe(on_battery: Option<bool>) -> bool {
     on_battery.unwrap_or(true)
@@ -167,6 +166,32 @@ pub fn effective_pl_w(mode: PlMode, effective_tier: Tier, on_battery: Option<boo
     }
     watts.clamp(PL_MIN_W, PL_MAX_W)
 }
+/// Dual PL1/PL2 output for P1 ABI: PL1=min(w,17), PL2=w; battery/unknown caps both 10 W.
+pub fn applied_pl_limits(w: u8, on_battery: Option<bool>) -> Limits1P2 {
+    let w = w.clamp(PL_MIN_W, PL_MAX_W);
+    let pl1 = w.min(crate::model::TIER_ENVELOPE_BALANCED_W);
+    let pl2 = w;
+    if battery_failsafe(on_battery) {
+        Limits1P2::new(
+            pl1.clamp(PL_MIN_W, BATTERY_CAP_W),
+            pl2.clamp(PL_MIN_W, BATTERY_CAP_W),
+        )
+    } else {
+        Limits1P2::new(pl1.max(PL_MIN_W), pl2.max(PL_MIN_W))
+    }
+}
+/// Fixed manual PL keeps the legacy symmetric pair (w,w), capped at 10 W on battery.
+pub fn manual_pl_limits(w: u8, on_battery: Option<bool>) -> Limits1P2 {
+    let mut w = w.clamp(PL_MIN_W, PL_MAX_W);
+    if battery_failsafe(on_battery) {
+        w = w.clamp(PL_MIN_W, BATTERY_CAP_W);
+    }
+    Limits1P2::new(w, w)
+}
+/// Legacy single continuous watts helper used by the `power1_cap` fallback path.
+pub fn applied_pl_fallback_w(limits: Limits1P2) -> u8 {
+    limits.pl1_w.min(limits.pl2_w).clamp(PL_MIN_W, PL_MAX_W)
+}
 pub fn pl_envelope_step(
     ceiling: u8,
     current: u8,
@@ -183,9 +208,7 @@ pub fn pl_envelope_step(
         (Some(v), Some(d)) if v >= 52.0 || d >= 92.0 => start.saturating_sub(3),
         (Some(v), Some(d)) if v >= 50.0 || d >= 88.0 => start.saturating_sub(1),
         (Some(v), Some(d))
-            if up_allowed
-                && d <= 85.0
-                && v <= if hysteresis { 45.0 } else { 47.0 } =>
+            if up_allowed && d <= 85.0 && v <= if hysteresis { 45.0 } else { 47.0 } =>
         {
             start.saturating_add(1)
         }
@@ -207,9 +230,18 @@ pub fn curve_desired(
     gate: Option<f32>,
     hyst: f32,
 ) -> Curve {
-    if die.is_some_and(|d| d >= CURVE_DIE_REFLEX_C)
-        || vr.is_some_and(|v| v >= 52.0)
-    {
+    curve_desired_cfg(prev, skin, die, vr, gate, hyst, CURVE_DIE_REFLEX_C)
+}
+pub fn curve_desired_cfg(
+    prev: Curve,
+    skin: Option<f32>,
+    die: Option<f32>,
+    vr: Option<f32>,
+    gate: Option<f32>,
+    hyst: f32,
+    die_reflex_c: f32,
+) -> Curve {
+    if die.is_some_and(|d| d >= die_reflex_c) || vr.is_some_and(|v| v >= 52.0) {
         return Curve::Cool;
     }
     let Some(skin) = skin else {
@@ -248,7 +280,7 @@ pub fn effective_fan_plan(
         FanMode::Percent(n) => FanPlan::Manual(n.clamp(1, 100)),
         FanMode::Quiet => FanPlan::AutoCurve(Curve::Quiet),
         FanMode::Cool => FanPlan::AutoCurve(Curve::Cool),
-        FanMode::Auto => FanPlan::AutoCurve(curve_desired(
+        FanMode::Auto | FanMode::Pi => FanPlan::AutoCurve(curve_desired(
             prev_curve,
             skin,
             die,
@@ -396,10 +428,7 @@ pub fn desired_no_turbo(
             }
         }
         TurboMode::Auto => {
-            if on_battery == Some(false)
-                && effective_tier != Tier::PowerSaver
-                && guard_allow
-            {
+            if on_battery == Some(false) && effective_tier != Tier::PowerSaver && guard_allow {
                 0
             } else {
                 1

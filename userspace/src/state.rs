@@ -1,9 +1,9 @@
 //! State snapshot writer/reader (`schema_version=1` JSON, atomic 0644).
+use crate::json::Json;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use crate::json::Json;
 pub type StateSnapshot = Json;
 pub const STATE_SCHEMA_VERSION: i64 = 1;
 pub fn write_state_atomic(path: impl AsRef<Path>, state: &StateSnapshot) -> Result<(), String> {
@@ -40,7 +40,9 @@ pub fn write_state_atomic(path: impl AsRef<Path>, state: &StateSnapshot) -> Resu
 pub fn read_state(path: impl AsRef<Path>) -> Result<Option<StateSnapshot>, String> {
     let path = path.as_ref();
     match fs::read_to_string(path) {
-        Ok(text) => Json::parse(&text).map(Some).map_err(|e| format!("state {}: {e}", path.display())),
+        Ok(text) => Json::parse(&text)
+            .map(Some)
+            .map_err(|e| format!("state {}: {e}", path.display())),
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
         Err(err) => Err(format!("read state {}: {err}", path.display())),
     }

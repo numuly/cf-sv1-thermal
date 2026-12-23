@@ -284,6 +284,25 @@
 
 > 以上清单均为后续轮次/授权后的验证项，不是 M1 阻塞的人类决定项；M1 已于 2026-12-22 完成（离线构建/静态检查/host 自检/ABI 与 udev 冻结 + M1-7 可见性修复 + M1-8 真机只读验收：`insmod`/属性/温度对照/零写审计/`rmmod` 全部通过有证据）；M1 未验证非阻塞项为跨 SKU/BIOS（M2+）与 udev 规则实际组权限/`sv` 组（M4）；**M2 离线实现与 M2-3 独立 verifier 快速复核 PASS（接受 `86cf40f`+`d3dd9ac`+`40a85b0`）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并实测通过（`real-write-summary.txt`）；M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2 完整门禁仍未全关（旧栈恢复演练未执行、suspend/resume 归 M3/未执行；曲线短窗热差有限、20W 实测偏低但容差内观察项），不标 M2 全量通过/完成；M2 硬件验证项仍为未验证；M3 离线实现/自检已获独立 verifier PASS（接受 `81ec1d7`）、M3-3 文档/方案澄清（`046c15b`）、M3-4A 真机低风险子集 A/B/C/E/F 通过、G SKIPPED、M3 真机演练未执行完整全量、跳过项保留未验证、不标 M3 完整通过/完成；M4-5 `7e2e076` 修复已获 verifier PASS（接受 `7e2e076`+`a141b1f`），M4-6A/6B 真机部署/soak（1994s/384 样本）/回滚/重装/184s 短观察已实际执行并通过；M4 最终独立 verifier PASS（接受 `916ff70`/M4-6E 文档收口；M4-6 真机/代码/证据/当前活机状态 PASS），M4 按“通过 + 保留 waiver/carry-over”收口（cold boot/重启后 udev 权限时序后由 M6D 关闭、真实高负载/长时热变化 soak、M3 G 跳过项、M2 carry-over/旧栈不恢复、RPM/Arch 静态、security 暴露项、PPD/电源状态、check_static 弱检查、其余 M2 硬件验证项，逐项不宣称通过）；当前新栈 enabled+active managed/errors clean、旧栈未恢复；M5 文档/报告完成（无待 verifier）；M6-1 PASS/M6B PASS/M6C/M6D PASS（独立 verifier；真实 56 cold boot、当时 DKMS 48/56、`sv 0.1.0-2`、PID 848、cold boot 时序 waiver 关闭；48 后于 2026-12-23 07:59 被用户 purge，当前仅 56 installed、无 48 备用，M6F 纯文档收口不改证据/系统/代码）、M6-3 NOT MET/M6-4 PARTIAL（waiver 保留），不宣称 M0–M6 全部完整通过；M2/M3 未关（历史/waivers 保留）**。
 
+### 9.3 P2 离线状态与旧阈值来源映射（2026-12-23，纯离线；未真机）
+
+> P2 契约（`tasks/TASKS.md` 顶部）已完成用户态策略层**离线实现/测试/离线门禁**；未真机加载/写入/部署、未运行真实 daemon 写路径、未改系统/旧仓库/旧证据；M0–M6 历史结论/waiver 不变，不宣称 P2 真机通过。证据 `ec/evidence/p2/`。
+
+| P2 行为 | 旧来源（`/root/sv1/sv`，只读） | 新实现/测试（`/root/sv-next/userspace`） | 备注 |
+|---|---|---|---|
+| PI 风扇公式/门控/状态机 | `crates/sv-core/src/fan.rs` 13 tests + `sentinel/sv-sentinel.sh` 常量 | `src/fan.rs`（13 同名 unit tests 逐项迁移）+ `tests/p2_fan.rs`/`tests/p2_daemon.rs` | 默认仍 `auto`；`mode="pi"` opt-in |
+| skin-trust 投票/包络/冻结/VR/die 域 | `crates/sv-core/src/skin_trust.rs` 46 tests | `src/skin_trust.rs`（46 同名 unit tests 逐项迁移）+ `tests/p2_daemon.rs` | daemon 默认 `skin_trust=true`；内核临界保护不变 |
+| vendor 0xFF/staging/手动优先 | `crates/sv-core/src/{vendor,pl}.rs`、`engine.rs` tests | `src/vendor.rs` + `tests/p2_vendor.rs`/`tests/p2_daemon.rs` | 适配 P1 ABI `panasonic_vendor_perf`；ready 基于实际已应用 duty≥90×5 且 VR≤48，floor 100 仅 staged+负载；daemon 读取 manual marker，`LeaveManual` 先 off 成功再写 PWM（off 失败 pending/60 s 重试不写手动 PWM） |
+| PL 双值/电池 cap/floor/包络 | `model.rs`/`governor.rs`/`pl.rs` 旧阈值（§8.1） | `src/model.rs`/`src/sysfs.rs` + `tests/p2_pl.rs` | `pl1=min(w,17)`,`pl2=w`；battery/unknown 10；floor 3；旧 `power1_cap` fallback 安全方向 |
+| EPP/no_turbo/AC 边沿 | `policy.rs`/`turbo_guard.rs` 旧 `epp_for`/`lever_check`；旧 shell EPP 丢弃 | `src/epp.rs` + `tests/p2_epp.rs` | 仅写发现 `cpu[0-9]+/cpufreq/energy_performance_preference`；Sv 每 tick 纠偏，System 仅首次进入/Sv→System 写一次 neutral `balance_performance`（PPD 后续改动保留，reload 重置 transition）；`platform_profile`/PPD 只读 |
+| 启动/恢复重断言/漂移 | `engine.rs` bootstrap 45/180、`policy.rs` 周期/gap、旧 `resume_trigger` | `src/reassert.rs` + `tests/p2_reassert.rs`/`tests/p2_daemon.rs` | 时钟注入；失败退避 60 s 不降级安全 gate |
+| 意图文件/manual marker | `crates/sv-core/src/{policy,config,...}` 旧 `/var/lib/sv`/marker 语义 | `src/intent.rs` + `tests/p2_intent.rs`/`tests/p2_daemon.rs` | 纯逻辑/临时路径；daemon 每 managed tick 经 backend 只读 `/proc/uptime`（首字段浮点秒向下取整，读不到/解析失败回退传入 boot）与 `/proc/sys/kernel/random/boot_id`（trim 非空才 Some，否则 None），以 `(marker_now,current_boot_id)` 分类 `Paths.manual_fan_file`（默认 `/run/sv-sentinel/manual-fan`）；Active 优先于自动/PI/曲线并阻止 staging，Invalid 仅告警；除只读 `/proc` 与 daemon mock 外不读/不写真实系统路径；生产时钟/P3 命令面未验证 |
+| 旧 `/etc/sv.conf` 迁移 | 旧 `sv.conf`/INI 解析；`systemd/sv.conf.example` | `src/migrate.rs` + `tests/p2_migrate.rs` | 仅库/函数测试；CLI 暴露留 P3/P4；不实际迁移系统文件 |
+| 新配置 schema/默认省略 | 旧 `fan_*`/timer 键；`systemd/config.toml` | `src/config.rs`/`src/model.rs` + `tests/p2_config.rs` | `Config::default().to_toml() == systemd/config.toml` 逐字一致；默认行为不变 |
+
+- 旧阈值来源映射：§8.1（auto 10/60/5/60、battery 10 W cap、PL 17 W ceiling）、§8.2（skin/VR/die 线、PL 包络/步进/滞回、skin backstop、floor 3）、§8.3（门控/PI/skin-trust/vendor/重断言）为旧标定值来源；P2 按 P2 契约冻结数值移植为纯逻辑常量并测试，不宣称新真机标定；内核临界保护（skin≥43/VR≥52/die≥90×3）与 ABI 语义不变。
+- 旧 46 skin/13 fan 行为逐项迁移对应清单见 `docs/gates.md` P2 记录与 `ec/evidence/p2/p2-test-map.txt`（同名 unit tests 保留原名便于核对；新增集成测试见 `tests/p2_*.rs`）。
+
 ## 10. 来源索引
 
 | 来源 | 关键位置 | 映射章节 |

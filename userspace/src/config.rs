@@ -1,12 +1,14 @@
 //! Strict, std-only TOML subset parser and atomic writer for `/etc/sv/config.toml`.
+pub use crate::model::Config;
+use crate::model::{
+    FanMode, FanTuning, PlMode, TierIntent, TurboMode, BOOTSTRAP_AT, PL_MAX_W, PL_MIN_W,
+};
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-pub use crate::model::Config;
-use crate::model::{FanMode, PlMode, TierIntent, TurboMode, PL_MAX_W, PL_MIN_W};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigError(pub String);
 impl ConfigError {
@@ -67,6 +69,40 @@ fn parse_bool(raw: &str) -> Result<bool, ConfigError> {
         other => Err(ConfigError::new(format!(
             "expected true or false, got {other}"
         ))),
+    }
+}
+fn parse_f64(raw: &str) -> Result<f64, ConfigError> {
+    let s = raw.trim();
+    let v: f64 = s
+        .parse()
+        .map_err(|_| ConfigError::new(format!("expected number, got {s}")))?;
+    if !v.is_finite() {
+        return Err(ConfigError::new(format!("expected finite number, got {s}")));
+    }
+    Ok(v)
+}
+fn get_bool(
+    map: &HashMap<String, (String, usize)>,
+    key: &str,
+    section: &str,
+) -> Result<Option<bool>, ConfigError> {
+    match map.get(key) {
+        Some((raw, line)) => parse_bool(raw)
+            .map(Some)
+            .map_err(|e| ConfigError::new(format!("line {line}: [{section}].{key}: {e}"))),
+        None => Ok(None),
+    }
+}
+fn get_f64(
+    map: &HashMap<String, (String, usize)>,
+    key: &str,
+    section: &str,
+) -> Result<Option<f64>, ConfigError> {
+    match map.get(key) {
+        Some((raw, line)) => parse_f64(raw)
+            .map(Some)
+            .map_err(|e| ConfigError::new(format!("line {line}: [{section}].{key}: {e}"))),
+        None => Ok(None),
     }
 }
 fn retired_key(key: &str) -> bool {
@@ -149,9 +185,9 @@ impl Config {
                 current = Some(name.to_string());
                 continue;
             }
-            let (key, value) = line.split_once('=').ok_or_else(|| {
-                ConfigError::new(format!("line {line_no}: expected key = value"))
-            })?;
+            let (key, value) = line
+                .split_once('=')
+                .ok_or_else(|| ConfigError::new(format!("line {line_no}: expected key = value")))?;
             let key = key.trim();
             let value = value.trim();
             if key.is_empty() || value.is_empty() {
@@ -195,19 +231,166 @@ impl Config {
             }
         }
         if let Some(gov) = sections.get("governor") {
-            check_keys("governor", gov, &["tier"])?;
+            check_keys(
+                "governor",
+                gov,
+                &[
+                    "tier",
+                    "skin_trust",
+                    "low",
+                    "gap_reset",
+                    "reassert_cool",
+                    "reassert_quiet",
+                    "bootstrap_at",
+                    "pl_reassert",
+                    "pl_step_interval",
+                    "skin_gate_c",
+                    "skin_gate_hyst_c",
+                    "die_reflex_c",
+                ],
+            )?;
             if let Some(tier) = get_quoted(gov, "tier", "governor")? {
                 cfg.tier = TierIntent::parse(tier).ok_or_else(|| {
-                    ConfigError::new(format!("invalid tier '{tier}' (auto|power-saver|balanced|performance)"))
+                    ConfigError::new(format!(
+                        "invalid tier '{tier}' (auto|power-saver|balanced|performance)"
+                    ))
                 })?;
+            }
+            if let Some(v) = get_bool(gov, "skin_trust", "governor")? {
+                cfg.skin_trust = v;
+            }
+            if let Some(v) = get_int(gov, "low", "governor")? {
+                if !(1..=60).contains(&v) {
+                    return Err(ConfigError::new(format!("low {v} out of range 1..=60")));
+                }
+                cfg.low = v as i32;
+            }
+            if let Some(v) = get_int(gov, "gap_reset", "governor")? {
+                if v <= 0 {
+                    return Err(ConfigError::new("gap_reset must be positive"));
+                }
+                cfg.gap_reset = v as u64;
+            }
+            for (key, slot, default) in [
+                ("reassert_cool", &mut cfg.reassert_cool, 300u64),
+                ("reassert_quiet", &mut cfg.reassert_quiet, 1800),
+                ("pl_reassert", &mut cfg.pl_reassert, 60),
+                ("pl_step_interval", &mut cfg.pl_step_interval, 20),
+            ] {
+                if let Some(v) = get_int(gov, key, "governor")? {
+                    if v <= 0 {
+                        return Err(ConfigError::new(format!("{key} must be positive")));
+                    }
+                    *slot = v as u64;
+                } else {
+                    *slot = default;
+                }
+            }
+            if let Some(raw) = gov.get("bootstrap_at") {
+                let text = unquote(&raw.0).map_err(|e| {
+                    ConfigError::new(format!("line {}: [governor].bootstrap_at: {e}", raw.1))
+                })?;
+                let trimmed = text.trim();
+                let mut points = Vec::new();
+                if !trimmed.is_empty() {
+                    for part in trimmed.split(',') {
+                        let p = part.trim().parse::<u64>().map_err(|_| {
+                            ConfigError::new(format!(
+                                "line {}: [governor].bootstrap_at: bad point '{part}'",
+                                raw.1
+                            ))
+                        })?;
+                        if p == 0 || p > 3600 {
+                            return Err(ConfigError::new(format!(
+                                "line {}: [governor].bootstrap_at point {p} out of range 1..=3600",
+                                raw.1
+                            )));
+                        }
+                        if points.last().is_some_and(|last| *last >= p) {
+                            return Err(ConfigError::new(
+                                "bootstrap_at must be strictly ascending",
+                            ));
+                        }
+                        points.push(p);
+                    }
+                }
+                cfg.bootstrap_at = points;
+            }
+            if let Some(raw) = gov.get("skin_gate_c") {
+                let s = raw.0.trim();
+                let value = if s.starts_with('"') {
+                    match unquote(s).map_err(|e| {
+                        ConfigError::new(format!("line {}: [governor].skin_gate_c: {e}", raw.1))
+                    })? {
+                        "off" | "" => None,
+                        other => Some(parse_int(other).map_err(|e| {
+                            ConfigError::new(format!("line {}: [governor].skin_gate_c: {e}", raw.1))
+                        })? as i32),
+                    }
+                } else if s.is_empty() || s == "off" {
+                    None
+                } else {
+                    Some(parse_int(s).map_err(|e| {
+                        ConfigError::new(format!("line {}: [governor].skin_gate_c: {e}", raw.1))
+                    })? as i32)
+                };
+                if let Some(v) = value {
+                    if !(1..=60).contains(&v) {
+                        return Err(ConfigError::new(format!(
+                            "skin_gate_c {v} out of range 1..=60"
+                        )));
+                    }
+                }
+                cfg.skin_gate_c = value;
+            }
+            if let Some(v) = get_int(gov, "skin_gate_hyst_c", "governor")? {
+                if !(0..=40).contains(&v) {
+                    return Err(ConfigError::new(format!(
+                        "skin_gate_hyst_c {v} out of range 0..=40"
+                    )));
+                }
+                cfg.skin_gate_hyst_c = v as i32;
+            }
+            if let Some(v) = get_int(gov, "die_reflex_c", "governor")? {
+                if !(1..=100).contains(&v) {
+                    return Err(ConfigError::new(format!(
+                        "die_reflex_c {v} out of range 1..=100"
+                    )));
+                }
+                cfg.die_reflex_c = v as i32;
             }
         }
         if let Some(fan) = sections.get("fan") {
-            check_keys("fan", fan, &["mode", "percent"])?;
+            check_keys(
+                "fan",
+                fan,
+                &[
+                    "mode",
+                    "percent",
+                    "duty_min",
+                    "duty_max",
+                    "target_c",
+                    "target_c_balanced",
+                    "target_c_performance",
+                    "target_idle_c",
+                    "idle_power_w",
+                    "load_power_w",
+                    "idle_dwell_s",
+                    "load_dwell_s",
+                    "load_kick_pct",
+                    "deadband_c",
+                    "kp_pct_c",
+                    "ki_centi_pct_c",
+                    "release_bleed_centi_pct",
+                    "rate_pct",
+                    "die_target_c",
+                    "die_scale",
+                ],
+            )?;
             let mode = get_quoted(fan, "mode", "fan")?.unwrap_or("auto");
             let percent = get_int(fan, "percent", "fan")?;
             cfg.fan = match mode {
-                "auto" | "cool" | "quiet" if percent.is_some() => {
+                "auto" | "cool" | "quiet" | "pi" if percent.is_some() => {
                     return Err(ConfigError::new(format!(
                         "stale percent is not allowed for fan mode '{mode}'"
                     )));
@@ -215,6 +398,7 @@ impl Config {
                 "auto" => FanMode::Auto,
                 "cool" => FanMode::Cool,
                 "quiet" => FanMode::Quiet,
+                "pi" => FanMode::Pi,
                 "percent" => {
                     let n = percent.ok_or_else(|| {
                         ConfigError::new("fan mode 'percent' requires percent in 1..=100")
@@ -228,13 +412,113 @@ impl Config {
                 }
                 other => {
                     return Err(ConfigError::new(format!(
-                        "invalid fan mode '{other}' (auto|quiet|cool|percent)"
+                        "invalid fan mode '{other}' (auto|quiet|cool|percent|pi)"
                     )));
                 }
             };
+            let t = &mut cfg.fan_tuning;
+            if let Some(v) = get_int(fan, "duty_min", "fan")? {
+                t.duty_min = u8::try_from(v)
+                    .map_err(|_| ConfigError::new("duty_min out of range 0..=100"))?;
+            }
+            if let Some(v) = get_int(fan, "duty_max", "fan")? {
+                t.duty_max = u8::try_from(v)
+                    .map_err(|_| ConfigError::new("duty_max out of range 0..=100"))?;
+            }
+            for (key, slot) in [
+                ("target_c", &mut t.target_c),
+                ("target_c_balanced", &mut t.target_c_balanced),
+                ("target_c_performance", &mut t.target_c_performance),
+                ("target_idle_c", &mut t.target_idle_c),
+                ("deadband_c", &mut t.deadband_c),
+                ("kp_pct_c", &mut t.kp_pct_c),
+                ("ki_centi_pct_c", &mut t.ki_centi_pct_c),
+                ("die_target_c", &mut t.die_target_c),
+                ("die_scale", &mut t.die_scale),
+            ] {
+                if let Some(v) = get_int(fan, key, "fan")? {
+                    *slot = v as i32;
+                }
+            }
+            if let Some(v) = get_int(fan, "release_bleed_centi_pct", "fan")? {
+                t.release_bleed_centi_pct = u16::try_from(v)
+                    .map_err(|_| ConfigError::new("release_bleed_centi_pct out of range"))?;
+            }
+            if let Some(v) = get_int(fan, "rate_pct", "fan")? {
+                t.rate_pct =
+                    u8::try_from(v).map_err(|_| ConfigError::new("rate_pct out of range"))?;
+            }
+            if let Some(v) = get_int(fan, "load_kick_pct", "fan")? {
+                t.load_kick_pct =
+                    u8::try_from(v).map_err(|_| ConfigError::new("load_kick_pct out of range"))?;
+            }
+            if let Some(v) = get_int(fan, "idle_dwell_s", "fan")? {
+                if v < 0 {
+                    return Err(ConfigError::new("idle_dwell_s must be non-negative"));
+                }
+                t.idle_dwell_s = v as u64;
+            }
+            if let Some(v) = get_int(fan, "load_dwell_s", "fan")? {
+                if v < 0 {
+                    return Err(ConfigError::new("load_dwell_s must be non-negative"));
+                }
+                t.load_dwell_s = v as u64;
+            }
+            if let Some(v) = get_f64(fan, "idle_power_w", "fan")? {
+                if v < 0.0 {
+                    return Err(ConfigError::new("idle_power_w must be non-negative"));
+                }
+                t.idle_power_w = v;
+            }
+            if let Some(v) = get_f64(fan, "load_power_w", "fan")? {
+                if v < 0.0 {
+                    return Err(ConfigError::new("load_power_w must be non-negative"));
+                }
+                t.load_power_w = v;
+            }
+            if t.duty_min > t.duty_max || t.duty_max > 100 {
+                return Err(ConfigError::new(format!(
+                    "fan duty range {}=>{} invalid (must be 0..=100 with min<=max)",
+                    t.duty_min, t.duty_max
+                )));
+            }
+            if !(0..=100).contains(&t.kp_pct_c) {
+                return Err(ConfigError::new(format!(
+                    "kp_pct_c {} out of range 0..=100",
+                    t.kp_pct_c
+                )));
+            }
+            if !(0..=10_000).contains(&t.ki_centi_pct_c) {
+                return Err(ConfigError::new(format!(
+                    "ki_centi_pct_c {} out of range 0..=10000",
+                    t.ki_centi_pct_c
+                )));
+            }
+            if t.release_bleed_centi_pct > 10_000 {
+                return Err(ConfigError::new("release_bleed_centi_pct out of range"));
+            }
+            if !(1..=100).contains(&t.rate_pct) {
+                return Err(ConfigError::new(format!(
+                    "rate_pct {} out of range 1..=100",
+                    t.rate_pct
+                )));
+            }
+            if t.deadband_c < 0 || t.die_scale < 1 {
+                return Err(ConfigError::new("invalid fan tuning range"));
+            }
         }
         if let Some(pl) = sections.get("pl") {
-            check_keys("pl", pl, &["mode", "watts"])?;
+            check_keys(
+                "pl",
+                pl,
+                &[
+                    "mode",
+                    "watts",
+                    "vendor_perf",
+                    "vendor_min_busy_pct",
+                    "vendor_vr_fallback_c",
+                ],
+            )?;
             let mode = get_quoted(pl, "mode", "pl")?.unwrap_or("auto");
             let watts = get_int(pl, "watts", "pl")?;
             cfg.pl = match mode {
@@ -248,7 +532,7 @@ impl Config {
                     let w = watts.ok_or_else(|| {
                         ConfigError::new("pl mode 'manual' requires watts in 3..=20")
                     })?;
-                    if w < i64::from(PL_MIN_W) || w > i64::from(PL_MAX_W) {
+                    if !(i64::from(PL_MIN_W)..=i64::from(PL_MAX_W)).contains(&w) {
                         return Err(ConfigError::new(format!(
                             "pl watts {w} out of range 3..=20"
                         )));
@@ -261,12 +545,37 @@ impl Config {
                     )));
                 }
             };
+            if let Some(v) = get_bool(pl, "vendor_perf", "pl")? {
+                cfg.vendor_perf = v;
+            }
+            if let Some(v) = get_int(pl, "vendor_min_busy_pct", "pl")? {
+                if !(0..=100).contains(&v) {
+                    return Err(ConfigError::new(format!(
+                        "vendor_min_busy_pct {v} out of range 0..=100"
+                    )));
+                }
+                cfg.vendor_min_busy_pct = v as u8;
+            }
+            if let Some(v) = get_int(pl, "vendor_vr_fallback_c", "pl")? {
+                if !(1..=100).contains(&v) {
+                    return Err(ConfigError::new(format!(
+                        "vendor_vr_fallback_c {v} out of range 1..=100"
+                    )));
+                }
+                cfg.vendor_vr_fallback_c = v as i32;
+            }
+            if cfg.vendor_perf && cfg.pl != PlMode::Auto {
+                return Err(ConfigError::new(
+                    "vendor_perf is only allowed with [pl] mode = \"auto\"",
+                ));
+            }
         }
         if let Some(turbo) = sections.get("turbo") {
             check_keys("turbo", turbo, &["mode"])?;
             if let Some(mode) = get_quoted(turbo, "mode", "turbo")? {
-                cfg.turbo = TurboMode::parse(mode)
-                    .ok_or_else(|| ConfigError::new(format!("invalid turbo mode '{mode}' (auto|on|off)")))?;
+                cfg.turbo = TurboMode::parse(mode).ok_or_else(|| {
+                    ConfigError::new(format!("invalid turbo mode '{mode}' (auto|on|off)"))
+                })?;
             }
         }
         Ok(cfg)
@@ -284,18 +593,151 @@ impl Config {
         let mut out = String::new();
         out.push_str("[sv]\n");
         out.push_str(&format!("version = {}\n", self.version));
-        out.push_str(&format!("firmware_handback = {}\n\n", self.firmware_handback));
+        out.push_str(&format!(
+            "firmware_handback = {}\n\n",
+            self.firmware_handback
+        ));
         out.push_str("[governor]\n");
-        out.push_str(&format!("tier = \"{}\"\n\n", self.tier.as_str()));
-        out.push_str("[fan]\n");
+        out.push_str(&format!("tier = \"{}\"\n", self.tier.as_str()));
+        if !self.skin_trust {
+            out.push_str("skin_trust = false\n");
+        }
+        if self.low != 40 {
+            out.push_str(&format!("low = {}\n", self.low));
+        }
+        if self.gap_reset != 30 {
+            out.push_str(&format!("gap_reset = {}\n", self.gap_reset));
+        }
+        if self.reassert_cool != 300 {
+            out.push_str(&format!("reassert_cool = {}\n", self.reassert_cool));
+        }
+        if self.reassert_quiet != 1800 {
+            out.push_str(&format!("reassert_quiet = {}\n", self.reassert_quiet));
+        }
+        if self.bootstrap_at != BOOTSTRAP_AT {
+            let list: Vec<String> = self.bootstrap_at.iter().map(u64::to_string).collect();
+            out.push_str(&format!("bootstrap_at = \"{}\"\n", list.join(",")));
+        }
+        if self.pl_reassert != 60 {
+            out.push_str(&format!("pl_reassert = {}\n", self.pl_reassert));
+        }
+        if self.pl_step_interval != 20 {
+            out.push_str(&format!("pl_step_interval = {}\n", self.pl_step_interval));
+        }
+        if self.skin_gate_c != Some(42) {
+            match self.skin_gate_c {
+                Some(v) => out.push_str(&format!("skin_gate_c = {v}\n")),
+                None => out.push_str("skin_gate_c = \"off\"\n"),
+            }
+        }
+        if self.skin_gate_hyst_c != 3 {
+            out.push_str(&format!("skin_gate_hyst_c = {}\n", self.skin_gate_hyst_c));
+        }
+        if self.die_reflex_c != 92 {
+            out.push_str(&format!("die_reflex_c = {}\n", self.die_reflex_c));
+        }
+        out.push_str("\n[fan]\n");
         out.push_str(&format!("mode = \"{}\"\n", self.fan.mode_name()));
         if let FanMode::Percent(n) = self.fan {
             out.push_str(&format!("percent = {n}\n"));
+        }
+        let t = &self.fan_tuning;
+        let d = FanTuning::default();
+        for (name, differs, value) in [
+            ("duty_min", t.duty_min != d.duty_min, t.duty_min.to_string()),
+            ("duty_max", t.duty_max != d.duty_max, t.duty_max.to_string()),
+            ("target_c", t.target_c != d.target_c, t.target_c.to_string()),
+            (
+                "target_c_balanced",
+                t.target_c_balanced != d.target_c_balanced,
+                t.target_c_balanced.to_string(),
+            ),
+            (
+                "target_c_performance",
+                t.target_c_performance != d.target_c_performance,
+                t.target_c_performance.to_string(),
+            ),
+            (
+                "target_idle_c",
+                t.target_idle_c != d.target_idle_c,
+                t.target_idle_c.to_string(),
+            ),
+            (
+                "idle_power_w",
+                t.idle_power_w != d.idle_power_w,
+                format!("{}", t.idle_power_w),
+            ),
+            (
+                "load_power_w",
+                t.load_power_w != d.load_power_w,
+                format!("{}", t.load_power_w),
+            ),
+            (
+                "idle_dwell_s",
+                t.idle_dwell_s != d.idle_dwell_s,
+                t.idle_dwell_s.to_string(),
+            ),
+            (
+                "load_dwell_s",
+                t.load_dwell_s != d.load_dwell_s,
+                t.load_dwell_s.to_string(),
+            ),
+            (
+                "load_kick_pct",
+                t.load_kick_pct != d.load_kick_pct,
+                t.load_kick_pct.to_string(),
+            ),
+            (
+                "deadband_c",
+                t.deadband_c != d.deadband_c,
+                t.deadband_c.to_string(),
+            ),
+            ("kp_pct_c", t.kp_pct_c != d.kp_pct_c, t.kp_pct_c.to_string()),
+            (
+                "ki_centi_pct_c",
+                t.ki_centi_pct_c != d.ki_centi_pct_c,
+                t.ki_centi_pct_c.to_string(),
+            ),
+            (
+                "release_bleed_centi_pct",
+                t.release_bleed_centi_pct != d.release_bleed_centi_pct,
+                t.release_bleed_centi_pct.to_string(),
+            ),
+            ("rate_pct", t.rate_pct != d.rate_pct, t.rate_pct.to_string()),
+            (
+                "die_target_c",
+                t.die_target_c != d.die_target_c,
+                t.die_target_c.to_string(),
+            ),
+            (
+                "die_scale",
+                t.die_scale != d.die_scale,
+                t.die_scale.to_string(),
+            ),
+        ] {
+            if differs {
+                out.push_str(&format!("{name} = {value}\n"));
+            }
         }
         out.push_str("\n[pl]\n");
         out.push_str(&format!("mode = \"{}\"\n", self.pl.mode_name()));
         if let PlMode::Manual(w) = self.pl {
             out.push_str(&format!("watts = {w}\n"));
+        }
+        if self.vendor_perf {
+            out.push_str("vendor_perf = true\n");
+        }
+        if self.vendor_min_busy_pct != 50 {
+            out.push_str(&format!(
+                "vendor_min_busy_pct = {}\n",
+                self.vendor_min_busy_pct
+            ));
+        }
+        if self.vendor_vr_fallback_c != 55 {
+            out.push_str(&format!(
+                "vendor_vr_fallback_c = {}\n",
+                self.vendor_vr_fallback_c
+            ));
         }
         out.push_str("\n[turbo]\n");
         out.push_str(&format!("mode = \"{}\"\n", self.turbo.as_str()));
@@ -353,6 +795,9 @@ impl Config {
                 return Err(ConfigError::new(format!(
                     "pl watts {w} out of range 3..=20"
                 )));
+            }
+            if self.vendor_perf {
+                return Err(ConfigError::new("vendor_perf requires pl mode auto"));
             }
         }
         self.pl = pl;

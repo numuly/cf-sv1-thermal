@@ -1,0 +1,528 @@
+//! Pure `/etc/sv.conf` INI -> `/etc/sv/config.toml` migration plan and file apply.
+use crate::config::Config;
+use crate::model::{FanMode, FanTuning, PlMode};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ini {
+    sections: BTreeMap<String, BTreeMap<String, String>>,
+}
+impl Ini {
+    pub fn parse(text: &str) -> Self {
+        let mut sections: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        let mut current = String::new();
+        sections.entry(current.clone()).or_default();
+        for raw in text.lines() {
+            let line = strip_inline_comment(raw).trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix('[') {
+                if let Some(name) = rest.strip_suffix(']') {
+                    current = name.trim().to_ascii_lowercase();
+                    sections.entry(current.clone()).or_default();
+                    continue;
+                }
+            }
+            if let Some((key, value)) = line.split_once('=') {
+                sections
+                    .entry(current.clone())
+                    .or_default()
+                    .insert(key.trim().to_ascii_lowercase(), value.trim().to_owned());
+            }
+        }
+        Self { sections }
+    }
+    pub fn get(&self, section: &str, key: &str) -> Option<&str> {
+        self.sections
+            .get(section)
+            .and_then(|m| m.get(key))
+            .map(String::as_str)
+    }
+    pub fn sections(&self) -> impl Iterator<Item = (&str, &BTreeMap<String, String>)> {
+        self.sections.iter().map(|(s, m)| (s.as_str(), m))
+    }
+}
+fn strip_inline_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut prev_ws = true;
+    for (i, &b) in bytes.iter().enumerate() {
+        if (b == b'#' || b == b';') && prev_ws {
+            return &line[..i];
+        }
+        prev_ws = b == b' ' || b == b'\t';
+    }
+    line
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct MigrationPlan {
+    pub config: Config,
+    pub toml: String,
+    pub warnings: Vec<String>,
+    pub errors: Vec<String>,
+    pub backup_path: PathBuf,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct MigrationOutcome {
+    pub applied: bool,
+    pub dry_run: bool,
+    pub noop: bool,
+    pub backup_written: bool,
+    pub new_written: bool,
+    pub plan: Option<MigrationPlan>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MigrationError {
+    Plan(Vec<String>),
+    TargetExists(PathBuf),
+    BackupConflict(PathBuf),
+    Io(String),
+}
+impl fmt::Display for MigrationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            MigrationError::Plan(e) => write!(f, "migration plan failed: {}", e.join("; ")),
+            MigrationError::TargetExists(p) => {
+                write!(f, "refusing to overwrite existing target {}", p.display())
+            }
+            MigrationError::BackupConflict(p) => write!(
+                f,
+                "refusing to overwrite existing backup with different content: {}",
+                p.display()
+            ),
+            MigrationError::Io(e) => write!(f, "migration I/O: {e}"),
+        }
+    }
+}
+impl std::error::Error for MigrationError {}
+pub fn backup_path_for(old_path: &Path) -> PathBuf {
+    let mut os = old_path.as_os_str().to_os_string();
+    os.push(".bak");
+    PathBuf::from(os)
+}
+const FAN_TUNING_KEYS: &[&str] = &[
+    "fan_duty_min",
+    "fan_duty_max",
+    "fan_target_c",
+    "fan_target_c_balanced",
+    "fan_target_c_performance",
+    "fan_target_idle_c",
+    "fan_idle_power_w",
+    "fan_load_power_w",
+    "fan_idle_dwell_s",
+    "fan_load_dwell_s",
+    "fan_load_kick_pct",
+    "fan_deadband_c",
+    "fan_kp_pct_c",
+    "fan_ki_centi_pct_c",
+    "fan_release_bleed_centi_pct",
+    "fan_rate_pct",
+    "fan_die_target_c",
+    "fan_die_scale",
+];
+fn parse_bool(raw: &str) -> Result<bool, String> {
+    match raw.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(format!("expected true/false, got {other:?}")),
+    }
+}
+fn parse_u64(raw: &str) -> Result<u64, String> {
+    raw.trim()
+        .parse::<u64>()
+        .map_err(|_| format!("expected non-negative integer, got {:?}", raw.trim()))
+}
+fn parse_i64(raw: &str) -> Result<i64, String> {
+    raw.trim()
+        .parse::<i64>()
+        .map_err(|_| format!("expected integer, got {:?}", raw.trim()))
+}
+fn is_retired(key: &str) -> bool {
+    matches!(key, "high" | "reset_band" | "quiet_hold" | "skin_band_c")
+        || key.starts_with("ambient_")
+}
+fn apply_fan_tuning(t: &mut FanTuning, key: &str, raw: &str) -> Result<(), String> {
+    let short = key.strip_prefix("fan_").unwrap_or(key);
+    match short {
+        "duty_min" => {
+            t.duty_min = u8::try_from(parse_i64(raw)?).map_err(|_| "duty_min out of range")?;
+        }
+        "duty_max" => {
+            t.duty_max = u8::try_from(parse_i64(raw)?).map_err(|_| "duty_max out of range")?;
+        }
+        "target_c" => t.target_c = parse_i64(raw)? as i32,
+        "target_c_balanced" => t.target_c_balanced = parse_i64(raw)? as i32,
+        "target_c_performance" => t.target_c_performance = parse_i64(raw)? as i32,
+        "target_idle_c" => t.target_idle_c = parse_i64(raw)? as i32,
+        "idle_power_w" => {
+            t.idle_power_w = raw
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| format!("expected number, got {:?}", raw.trim()))?;
+        }
+        "load_power_w" => {
+            t.load_power_w = raw
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| format!("expected number, got {:?}", raw.trim()))?;
+        }
+        "idle_dwell_s" => t.idle_dwell_s = parse_u64(raw)?,
+        "load_dwell_s" => t.load_dwell_s = parse_u64(raw)?,
+        "load_kick_pct" => {
+            t.load_kick_pct =
+                u8::try_from(parse_i64(raw)?).map_err(|_| "load_kick_pct out of range")?;
+        }
+        "deadband_c" => t.deadband_c = parse_i64(raw)? as i32,
+        "kp_pct_c" => t.kp_pct_c = parse_i64(raw)? as i32,
+        "ki_centi_pct_c" => t.ki_centi_pct_c = parse_i64(raw)? as i32,
+        "release_bleed_centi_pct" => {
+            t.release_bleed_centi_pct = u16::try_from(parse_i64(raw)?)
+                .map_err(|_| "release_bleed_centi_pct out of range")?;
+        }
+        "rate_pct" => {
+            t.rate_pct = u8::try_from(parse_i64(raw)?).map_err(|_| "rate_pct out of range")?;
+        }
+        "die_target_c" => t.die_target_c = parse_i64(raw)? as i32,
+        "die_scale" => t.die_scale = parse_i64(raw)? as i32,
+        _ => return Err(format!("unknown fan tuning key {key}")),
+    }
+    Ok(())
+}
+pub fn plan_migration(old_text: &str, old_path: &Path) -> MigrationPlan {
+    let ini = Ini::parse(old_text);
+    let mut cfg = Config::default();
+    let mut warnings = Vec::new();
+    let mut errors = Vec::new();
+    let gov = ini.sections().find(|(name, _)| *name == "governor");
+    let gov_map: BTreeMap<String, String> = gov.map(|(_, m)| m.clone()).unwrap_or_default();
+    let fan_cont = match gov_map.get("fan_continuous") {
+        Some(v) => match parse_bool(v) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                errors.push(format!("[governor] fan_continuous: {e}"));
+                None
+            }
+        },
+        None => None,
+    };
+    let pl_per_tier = match gov_map.get("pl_per_tier") {
+        Some(v) => match parse_bool(v) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                errors.push(format!("[governor] pl_per_tier: {e}"));
+                None
+            }
+        },
+        None => None,
+    };
+    let mut pl_watts: Option<Option<u8>> = None;
+    if let Some(raw) = gov_map.get("pl_watts") {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            warnings.push("[governor] pl_watts is empty; PL control stays default".into());
+            pl_watts = Some(None);
+        } else {
+            match parse_i64(trimmed) {
+                Ok(w) if (3..=20).contains(&w) => pl_watts = Some(Some(w as u8)),
+                _ => errors.push(format!(
+                    "[governor] pl_watts={raw:?} invalid (expected integer 3..=20)"
+                )),
+            }
+        }
+    }
+    if pl_per_tier == Some(true) && pl_watts.is_some_and(|w| w.is_some()) {
+        errors.push(
+            "[governor] pl_per_tier and pl_watts are mutually exclusive; refusing migration".into(),
+        );
+    } else if pl_per_tier == Some(true) {
+        cfg.pl = PlMode::Auto;
+        if fan_cont.is_none() {
+            // no-op: absence already default
+        }
+    } else if let Some(Some(w)) = pl_watts {
+        cfg.pl = PlMode::Manual(w);
+    }
+    if pl_per_tier == Some(false) {
+        warnings.push(
+            "[governor] pl_per_tier=false (PL control off) has no new equivalent; keeping default auto"
+                .into(),
+        );
+    }
+    // PI fan mode and tuning.
+    match fan_cont {
+        Some(true) => cfg.fan = FanMode::Pi,
+        Some(false) => cfg.fan = FanMode::Auto,
+        None => {}
+    }
+    let tuning_present: Vec<(&String, &String)> = gov_map
+        .iter()
+        .filter(|(k, _)| FAN_TUNING_KEYS.contains(&k.as_str()))
+        .collect();
+    if !tuning_present.is_empty() {
+        if fan_cont == Some(true) {
+            for (k, v) in &tuning_present {
+                if let Err(e) = apply_fan_tuning(&mut cfg.fan_tuning, k, v) {
+                    errors.push(format!("[governor] {k}: {e}"));
+                }
+            }
+        } else {
+            for (k, _) in &tuning_present {
+                warnings.push(format!(
+                    "[governor] {k} not migrated because fan_continuous is not true"
+                ));
+            }
+        }
+    }
+    // PL vendor keys.
+    let mut vendor_true = false;
+    if let Some(raw) = gov_map.get("vendor_perf") {
+        match parse_bool(raw) {
+            Ok(v) => {
+                cfg.vendor_perf = v;
+                vendor_true = v;
+            }
+            Err(e) => errors.push(format!("[governor] vendor_perf: {e}")),
+        }
+    }
+    if vendor_true && (pl_per_tier != Some(true) || pl_watts.is_some_and(|w| w.is_some())) {
+        errors.push(
+            "[governor] vendor_perf=true requires pl_per_tier=true and no pl_watts; \
+             incompatible combination"
+                .into(),
+        );
+    }
+    if let Some(raw) = gov_map.get("vendor_min_busy_pct") {
+        match parse_i64(raw) {
+            Ok(v) if (0..=100).contains(&v) => cfg.vendor_min_busy_pct = v as u8,
+            _ => errors.push(format!(
+                "[governor] vendor_min_busy_pct={raw:?} out of range 0..=100"
+            )),
+        }
+    }
+    if let Some(raw) = gov_map.get("vendor_vr_fallback_c") {
+        match parse_i64(raw) {
+            Ok(v) if (1..=100).contains(&v) => cfg.vendor_vr_fallback_c = v as i32,
+            _ => errors.push(format!(
+                "[governor] vendor_vr_fallback_c={raw:?} out of range 1..=100"
+            )),
+        }
+    }
+    if let Some(raw) = gov_map.get("skin_trust") {
+        match parse_bool(raw) {
+            Ok(v) => cfg.skin_trust = v,
+            Err(e) => errors.push(format!("[governor] skin_trust: {e}")),
+        }
+    }
+    // Timers and curve tunables.
+    for (key, apply) in [
+        ("low", 0u8),
+        ("gap_reset", 1),
+        ("reassert_cool", 2),
+        ("reassert_quiet", 3),
+        ("pl_reassert", 4),
+        ("pl_step_interval", 5),
+        ("skin_gate_hyst_c", 6),
+        ("die_reflex_c", 7),
+    ] {
+        if let Some(raw) = gov_map.get(key) {
+            match parse_i64(raw) {
+                Ok(v) => match apply {
+                    0 if (1..=60).contains(&v) => cfg.low = v as i32,
+                    1 if v > 0 => cfg.gap_reset = v as u64,
+                    2 if v > 0 => cfg.reassert_cool = v as u64,
+                    3 if v > 0 => cfg.reassert_quiet = v as u64,
+                    4 if v > 0 => cfg.pl_reassert = v as u64,
+                    5 if v > 0 => cfg.pl_step_interval = v as u64,
+                    6 if (0..=40).contains(&v) => cfg.skin_gate_hyst_c = v as i32,
+                    7 if (1..=100).contains(&v) => cfg.die_reflex_c = v as i32,
+                    _ => errors.push(format!("[governor] {key}={raw:?} out of range")),
+                },
+                Err(_) => errors.push(format!("[governor] {key}={raw:?} is not an integer")),
+            }
+        }
+    }
+    if let Some(raw) = gov_map.get("bootstrap_at") {
+        let t = raw.trim();
+        if t.is_empty() {
+            cfg.bootstrap_at = Vec::new();
+        } else {
+            let mut pts = Vec::new();
+            let mut bad = false;
+            for part in t.split(',') {
+                match part.trim().parse::<u64>() {
+                    Ok(p) if p > 0 && p <= 3600 => {
+                        if pts.last().is_some_and(|last| *last >= p) {
+                            bad = true;
+                            break;
+                        }
+                        pts.push(p);
+                    }
+                    _ => {
+                        bad = true;
+                        break;
+                    }
+                }
+            }
+            if bad {
+                errors.push(format!(
+                    "[governor] bootstrap_at={raw:?} is not an ascending list of seconds"
+                ));
+            } else {
+                cfg.bootstrap_at = pts;
+            }
+        }
+    }
+    if let Some(raw) = gov_map.get("skin_gate_c") {
+        let t = raw.trim();
+        if t.is_empty() || t.eq_ignore_ascii_case("off") {
+            cfg.skin_gate_c = None;
+        } else {
+            match parse_i64(t) {
+                Ok(v) if (1..=60).contains(&v) => cfg.skin_gate_c = Some(v as i32),
+                _ => errors.push(format!(
+                    "[governor] skin_gate_c={raw:?} invalid (integer 1..=60 or off)"
+                )),
+            }
+        }
+    }
+    // Every key is accounted for: mapped, retired warning, or no-equivalent warning.
+    for (section, map) in ini.sections() {
+        for key in map.keys() {
+            if is_retired(key) {
+                warnings.push(format!(
+                    "[{section}] {key} is retired and has no effect; not migrated"
+                ));
+                continue;
+            }
+            if section == "governor"
+                && (matches!(
+                    key.as_str(),
+                    "fan_continuous"
+                        | "pl_per_tier"
+                        | "pl_watts"
+                        | "vendor_perf"
+                        | "vendor_min_busy_pct"
+                        | "vendor_vr_fallback_c"
+                        | "skin_trust"
+                        | "low"
+                        | "gap_reset"
+                        | "reassert_cool"
+                        | "reassert_quiet"
+                        | "bootstrap_at"
+                        | "pl_reassert"
+                        | "pl_step_interval"
+                        | "skin_gate_c"
+                        | "skin_gate_hyst_c"
+                        | "die_reflex_c"
+                ) || FAN_TUNING_KEYS.contains(&key.as_str()))
+            {
+                continue;
+            }
+            warnings.push(format!(
+                "[{section}] {key} has no equivalent in config.toml; not migrated"
+            ));
+        }
+    }
+    let mut toml = cfg.to_toml();
+    if errors.is_empty() {
+        match Config::parse(&toml) {
+            Ok(parsed) if parsed == cfg => {}
+            Ok(_) => {
+                toml = cfg.to_toml();
+            }
+            Err(e) => errors.push(format!("generated TOML failed validation: {e}")),
+        }
+    }
+    MigrationPlan {
+        config: cfg,
+        toml,
+        warnings,
+        errors,
+        backup_path: backup_path_for(old_path),
+    }
+}
+pub fn migrate(
+    old_path: &Path,
+    new_path: &Path,
+    dry_run: bool,
+) -> Result<MigrationOutcome, MigrationError> {
+    let old_bytes = match fs::read(old_path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(MigrationOutcome {
+                applied: false,
+                dry_run,
+                noop: true,
+                backup_written: false,
+                new_written: false,
+                plan: None,
+            });
+        }
+        Err(e) => {
+            return Err(MigrationError::Io(format!(
+                "read {}: {e}",
+                old_path.display()
+            )))
+        }
+    };
+    let old_text = String::from_utf8(old_bytes.clone())
+        .map_err(|e| MigrationError::Io(format!("old config is not UTF-8: {e}")))?;
+    let plan = plan_migration(&old_text, old_path);
+    if !plan.errors.is_empty() {
+        return Err(MigrationError::Plan(plan.errors));
+    }
+    if new_path.exists() {
+        return Err(MigrationError::TargetExists(new_path.to_path_buf()));
+    }
+    let backup = plan.backup_path.clone();
+    if backup.exists() {
+        let existing = fs::read(&backup)
+            .map_err(|e| MigrationError::Io(format!("read {}: {e}", backup.display())))?;
+        if existing != old_bytes {
+            return Err(MigrationError::BackupConflict(backup));
+        }
+    }
+    if dry_run {
+        return Ok(MigrationOutcome {
+            applied: false,
+            dry_run: true,
+            noop: false,
+            backup_written: false,
+            new_written: false,
+            plan: Some(plan),
+        });
+    }
+    let mut backup_written = false;
+    if !backup.exists() {
+        let mode = fs::metadata(old_path)
+            .map(|m| m.permissions().mode() & 0o777)
+            .unwrap_or(0o644);
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&backup)
+            .map_err(|e| MigrationError::Io(format!("create {}: {e}", backup.display())))?;
+        file.set_permissions(fs::Permissions::from_mode(mode))
+            .map_err(|e| MigrationError::Io(format!("chmod {}: {e}", backup.display())))?;
+        file.write_all(&old_bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|e| MigrationError::Io(format!("write {}: {e}", backup.display())))?;
+        backup_written = true;
+    }
+    plan.config
+        .write_atomic(new_path)
+        .map_err(|e| MigrationError::Io(format!("write {}: {e}", new_path.display())))?;
+    Ok(MigrationOutcome {
+        applied: true,
+        dry_run: false,
+        noop: false,
+        backup_written,
+        new_written: true,
+        plan: Some(plan),
+    })
+}

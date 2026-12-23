@@ -117,10 +117,16 @@ ppd_ok="$(grep -Rn 'platform_profile' "$ROOT/userspace/src" "$ROOT/userspace/tes
 if [ -z "$ppd_ok" ] || printf '%s\n' "$ppd_ok" | grep -v 'pub const PPD_PROFILE' | grep -v 'backend.exists(PPD_PID) || backend.exists(PPD_PROFILE)'; then
   fail "platform_profile must only be the read-only PPD existence check"
 fi
-if grep -RniE '\bepp\b|energy_performance_preference' "$ROOT/userspace/src" "$ROOT/userspace/tests"; then
-  fail "EPP write/use token found in userspace"
+epp_hits="$(grep -RniE '\bepp\b|energy_performance_preference' "$ROOT/userspace/src" "$ROOT/userspace/tests" || true)"
+if [ -n "$epp_hits" ]; then
+  if printf '%s\n' "$epp_hits" \
+    | grep -vE '^.*/userspace/(src/epp\.rs|tests/p2_epp\.rs):[0-9]+:' \
+    | grep -vE '^.*/userspace/src/lib\.rs:[0-9]+:pub mod epp;$' \
+    | grep -vE '^.*/userspace/src/(daemon|intent)\.rs:[0-9]+:(use crate::epp::|.*epp::| *// .*EPP)'; then
+    fail "EPP token outside controlled epp module/daemon/intent wiring/tests"
+  fi
 fi
-echo "  PPD platform_profile: existence check only; EPP writes: none"
+echo "  PPD platform_profile: existence check only; EPP: controlled epp.rs/daemon wiring/tests only"
 unsafe_hits="$(grep -Rn '\bunsafe\b' "$ROOT/userspace/src" "$ROOT/userspace/tests" || true)"
 if [ -n "$unsafe_hits" ]; then
   if printf '%s\n' "$unsafe_hits" | grep -vE '^.*/userspace/src/main\.rs:[0-9]+:(unsafe extern "C" \{|[[:space:]]*unsafe \{)$'; then

@@ -12,8 +12,12 @@ const SIGTERM: i32 = 15;
 unsafe extern "C" {
     fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
 }
-extern "C" fn on_hup(_: i32) { RELOAD.store(true, Ordering::SeqCst); }
-extern "C" fn on_term(_: i32) { SHUTDOWN.store(true, Ordering::SeqCst); }
+extern "C" fn on_hup(_: i32) {
+    RELOAD.store(true, Ordering::SeqCst);
+}
+extern "C" fn on_term(_: i32) {
+    SHUTDOWN.store(true, Ordering::SeqCst);
+}
 fn install_signals() {
     // SAFETY: POSIX signal handlers only store atomic flags.
     unsafe {
@@ -38,7 +42,10 @@ fn run_daemon(paths: Paths) -> i32 {
         if SHUTDOWN.swap(false, Ordering::SeqCst) {
             return match daemon.shutdown(now) {
                 Ok(()) => 0,
-                Err(e) => { eprintln!("sv daemon shutdown: {e}"); 2 }
+                Err(e) => {
+                    eprintln!("sv daemon shutdown: {e}");
+                    2
+                }
             };
         }
         if RELOAD.swap(false, Ordering::SeqCst) {
@@ -72,10 +79,19 @@ fn main() {
         std::process::exit(2);
     }
     let code = match args[0].as_str() {
-        "--help" | "-h" | "help" => { print_help(); 0 }
-        "--version" | "-V" => { println!("sv 0.1.0"); 0 }
+        "--help" | "-h" | "help" => {
+            print_help();
+            0
+        }
+        "--version" | "-V" => {
+            println!("sv 0.1.0");
+            0
+        }
         "daemon" if args.len() == 1 => run_daemon(Paths::default()),
-        "daemon" => { eprintln!("error: daemon takes no arguments"); 2 }
+        "daemon" => {
+            eprintln!("error: daemon takes no arguments");
+            2
+        }
         _ => cli::run_fs(&args),
     };
     std::process::exit(code);

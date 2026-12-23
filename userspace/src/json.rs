@@ -151,7 +151,10 @@ impl fmt::Display for Json {
 }
 impl Json {
     pub fn parse(input: &str) -> Result<Json, String> {
-        let mut p = Parser { chars: input.chars().collect(), pos: 0 };
+        let mut p = Parser {
+            chars: input.chars().collect(),
+            pos: 0,
+        };
         p.skip();
         let value = p.value()?;
         p.skip();
@@ -209,7 +212,9 @@ impl Parser {
         self.expect('"')?;
         let mut out = String::new();
         loop {
-            let ch = self.next().ok_or_else(|| "json: unterminated string".to_string())?;
+            let ch = self
+                .next()
+                .ok_or_else(|| "json: unterminated string".to_string())?;
             match ch {
                 '"' => return Ok(out),
                 '\\' => {
@@ -224,10 +229,15 @@ impl Parser {
                         'u' => {
                             let mut code = 0u32;
                             for _ in 0..4 {
-                                let h = self.next().ok_or_else(|| "json: short unicode escape".to_string())?;
-                                code = code * 16 + h.to_digit(16).ok_or_else(|| "json: bad unicode escape".to_string())?;
+                                let h = self
+                                    .next()
+                                    .ok_or_else(|| "json: short unicode escape".to_string())?;
+                                code = code * 16
+                                    + h.to_digit(16)
+                                        .ok_or_else(|| "json: bad unicode escape".to_string())?;
                             }
-                            let c = char::from_u32(code).ok_or_else(|| "json: invalid unicode escape".to_string())?;
+                            let c = char::from_u32(code)
+                                .ok_or_else(|| "json: invalid unicode escape".to_string())?;
                             out.push(c);
                         }
                         other => return Err(format!("json: bad escape '{other}'")),
@@ -249,9 +259,13 @@ impl Parser {
         }
         let raw: String = self.chars[start..self.pos].iter().collect();
         if raw.contains('.') || raw.contains('e') || raw.contains('E') {
-            raw.parse::<f64>().map(Json::Float).map_err(|_| format!("json: bad number {raw}"))
+            raw.parse::<f64>()
+                .map(Json::Float)
+                .map_err(|_| format!("json: bad number {raw}"))
         } else {
-            raw.parse::<i64>().map(Json::Num).map_err(|_| format!("json: bad number {raw}"))
+            raw.parse::<i64>()
+                .map(Json::Num)
+                .map_err(|_| format!("json: bad number {raw}"))
         }
     }
     fn array(&mut self) -> Result<Json, String> {
