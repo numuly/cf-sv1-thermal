@@ -71,19 +71,22 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
     evidence, sha `8ac9c63a...`); `acpi-call-dkms` was autoremoved by the user
     and not reinstalled; 56 cold boot confirmed `acpi_call` not loaded,
     `/sys/module/acpi_call` and `/proc/acpi/call` absent.
-  - **M6B PASS (independent verifier)**: `sv 0.1.0-2` (`Depends: systemd,
-    dkms`), DKMS-only packaging (no static `.ko`), postinst registers/builds/
-    installs `panasonic-ec/0.1.0` for the running kernel, added
-    `prerm`/`postrm` cleanup, upgrade removes old `extra` module; modules at
+  - **M6B PASS (M6B historical time point; independent verifier)**: `sv 0.1.0-2`
+    (`Depends: systemd, dkms`), DKMS-only packaging (no static `.ko`), postinst
+    registers/builds/installs `panasonic-ec/0.1.0` for the running kernel, added
+    `prerm`/`postrm` cleanup, upgrade removes old `extra` module; at the time
+    (M6B) modules were at
     `/lib/modules/7.0.0-{48,56}-generic/updates/dkms/panasonic-ec.ko.zst`
-    (48 sha `5f5ba5d1...`, 56 sha `64cbf0d6...`/decompressed `21fc3a62...`);
+    (then 48 sha `5f5ba5d1...`, 56 sha `64cbf0d6...`/decompressed `21fc3a62...`;
+    48 was later purged by the user on 2026-12-23 07:59, current only 56);
     new deb `m6b-sv_0.1.0-2_amd64.deb` sha
     `d4cb6b980af7763a7363fd19dac5a3deab503502e2ea262018f4a66b53f170b9` was
     installed/upgraded/idempotently verified; `bash
     scripts/m4-offline-check.sh` (run at M6B on kernel 48) exited 0 `M4
     OFFLINE CHECK: OK`; RPM/Arch remain static-only (Arch/RPM DKMS removal
     ordering recorded as a known static limitation).
-  - **M6C/M6D PASS (independent verifier)**: delayed reboot scheduled with
+  - **M6C/M6D PASS (M6C/M6D historical time point, 48 still present then;
+    independent verifier)**: delayed reboot scheduled with
     `shutdown -r +3` after read-only precheck (boot_id unchanged until check);
     real cold boot entered `7.0.0-56-generic`, new boot_id
     `a75266d8-4ebb-4ab9-8afd-14ffe256279d`; `systemd-modules-load` inserted
@@ -92,9 +95,11 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
     errors clean/die_source=ok/last_reason=none, doctor healthy; hwmon6 write
     attrs and `no_turbo` `0664 root:sv`, read `0444 root:sv`, sv-group write
     test rc 0; initial battery policy power-saver/10 W/no_turbo=1/quiet, then
-    AC re-plugged -> balanced/17 W/no_turbo=0/on_battery=false; 48 kernel/
-    headers kept installed as Advanced fallback; **cold boot/reboot
-    udev/`no_turbo` timing waiver closed**. Observations: Secure Boot
+    AC re-plugged -> balanced/17 W/no_turbo=0/on_battery=false; at that time
+    48 kernel/headers were kept installed as Advanced fallback (later purged
+    by the user on 2026-12-23 07:59; current only `7.0.0-56-generic`, no 48
+    fallback); **cold boot/reboot udev/`no_turbo` timing waiver closed**.
+    Observations: Secure Boot
     disabled/Setup Mode and local MOK key not enrolled -> module taints/
     `module verification failed` log (signed by mint key but not trusted);
     early `die_source` warning recovered to ok; early `systemd-modules-load`
@@ -121,11 +126,24 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
     ~353 s, wake source unclear); state frozen snapshot `last_reason=suspend`
     vs sysfs `resume` and AC/online 1->0 change recorded (orchestrator did not
     change power state; later AC re-plug returned to balanced/17 W).
+  - **M6F doc-only closeout (2026-12-23)**: after the user purged
+    `linux-image-7.0.0-48-generic`/`linux-headers-7.0.0-48-generic` at 07:59
+    (after M6D cold boot), read-only checks confirmed current state is
+    `7.0.0-56-generic` only, DKMS only `panasonic-ec/0.1.0, 7.0.0-56-generic,
+    x86_64: installed`, GRUB 56-only (no 48 fallback), `acpi_call` not loaded/
+    `/proc/acpi/call` absent; docs aligned to current 56-only state while
+    keeping M6B/M6D 48 records as historical time points. No evidence/system/
+    code/packaging change, no kernel reinstalled (M6F creates no evidence
+    file; `ec/evidence/m6/` stays 49 files recursively).
   - Current live (2026-12-23, read-only): `/root/sv-next` runs `sv 0.1.0-2` on
     `7.0.0-56-generic`, boot_id `a75266d8-...`, PID 848 `sv:sv` no CAP,
-    DKMS 48/56 installed, managed/heartbeat1/errors clean/doctor healthy,
-    AC online balanced/17 W/no_turbo=0; old stack remains uninstalled/backup
-    untouched/not restored; `acpi_call`/`/proc/acpi/call` absent.
+    NRestarts=0, enabled+active, hwmon6, DKMS only `7.0.0-56-generic`
+    installed, managed/balanced/17 W/no_turbo=0/quiet/errors clean/doctor
+    healthy, AC online=1/BAT1 Full/100; **no 48 kernel/headers/module and no
+    48 fallback boot entry** (48 purged by user 2026-12-23 07:59 after M6D
+    cold boot; no kernel package reinstalled — risk noted); old stack remains
+    uninstalled/backup untouched/not restored; `acpi_call`/`/proc/acpi/call`
+    absent.
   - **Not all milestones M0–M6 are claimed fully passed**: M6-3/M6-4 waivers
     and M2/M3/M4 retained carry-over (except the closed cold-boot timing
     waiver) remain; M5 docs completed (no pending verifier), `sv-tray`

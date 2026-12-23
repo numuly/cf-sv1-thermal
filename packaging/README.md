@@ -1,4 +1,4 @@
-# sv packaging and deployment notes (M4 offline skeleton, M6B 0.1.0-2 DKMS-only packaging, M6E doc sync)
+# sv packaging and deployment notes (M4 offline skeleton, M6B 0.1.0-2 DKMS-only packaging, M6E/M6F doc sync)
 
 This directory holds the systemd/udev/sysusers/tmpfiles/modules-load files and
 the Debian/RPM/Arch/DKMS packaging skeletons for `sv` `0.1.0-2` (upstream/DKMS
@@ -10,10 +10,16 @@ executed under the authorization/evidence discipline recorded in
 kernel) is closed as passed with retained waivers; M6B (DKMS-only `0.1.0-2`
 packaging, independent verifier PASS) and M6D (real cold boot into
 `7.0.0-56-generic`, independent verifier PASS) are recorded there; the current
-test machine runs `sv 0.1.0-2` on `7.0.0-56-generic` with DKMS modules for 48
-and 56, and the old `sv` stack remains uninstalled/not restored. M6-3 (long
-full-load soak) and M6-4 (RTC controllable auto-wake partial items) waivers
-remain; this document does not claim M0–M6 complete or M2/M3 complete.
+test machine runs `sv 0.1.0-2` on `7.0.0-56-generic` with the DKMS module for
+56 only. `linux-image-7.0.0-48-generic` and `linux-headers-7.0.0-48-generic`
+were purged by the user on 2026-12-23 07:59 (after M6D cold boot), so there is
+currently no 48 kernel/headers/module and no 48 fallback boot entry (no kernel
+package was reinstalled); M6B/M6D 48 records are historical time points. The
+old `sv` stack remains uninstalled/not restored. M6-3 (long full-load soak) and
+M6-4 (RTC controllable auto-wake partial items) waivers remain; M6F is a
+documentation-only closeout (current 56-only state; no evidence/system/code/
+packaging change); this document does not claim M0–M6 complete or M2/M3
+complete.
 
 ## Package contents and install paths
 
@@ -140,7 +146,8 @@ until a separately authorized restore.
 The procedure below is retained as the deployment checklist. It was executed
 on the test machine under `docs/authorization.md` (M4-6 with historical
 `0.1.0-1`/`7.0.0-48-generic`; M6B `0.1.0-2` DKMS-only packaging/upgrade and
-48/56 module install; M6D real cold boot into `7.0.0-56-generic` with PID 848
+(at the time) 48/56 module install (48 purged by user 2026-12-23 07:59; current
+only 56); M6D real cold boot into `7.0.0-56-generic` with PID 848
 `sv:sv` no CAP, managed/heartbeat1/errors clean/doctor healthy, permission
 `0664 root:sv` plus sv-group write test, and AC-online policy balanced/17 W/
 no_turbo=0). Keep the old stack uninstalled and its backup untouched; the
@@ -149,7 +156,8 @@ current live/waiver state is recorded in `docs/gates.md` and
 
 1. **Host precheck**: confirm old stack is uninstalled/stopped with backup
    intact, no old module/sysfs/service/udev/account residue, DMI `CFSV1-2`,
-   kernel `7.0.0-48-generic`, `dkms` installed with kernel headers/build tree,
+   kernel `7.0.0-48-generic` (historical M4-6 example; the current machine
+   runs `7.0.0-56-generic`), `dkms` installed with kernel headers/build tree,
    and back up `/etc/sv/config.toml`. Required tools must be present:
    `systemd-sysusers`, `systemd-tmpfiles`, `depmod`, `udevadm`, `systemctl`,
    `dkms`, `modinfo` (also `stat`/`getfacl` for permission checks,
@@ -234,10 +242,12 @@ clean-copy gate compatibility and git/system read-only checks; M6B records the
 `0.1.0-2` DKMS-only packaging change, `Depends: systemd, dkms`, new deb
 `m6b-sv_0.1.0-2_amd64.deb` (sha256
 `d4cb6b980af7763a7363fd19dac5a3deab803502e2ea262018f4a66b53f170b9`), install/
-upgrade/idempotent reinstall, 48/56 DKMS module paths/hashes/vermagic and
+upgrade/idempotent reinstall, 48/56 DKMS module paths/hashes/vermagic (at the
+time; 48 purged by user 2026-12-23 07:59; current only 56 installed) and
 `bash scripts/m4-offline-check.sh` exit 0 `M4 OFFLINE CHECK: OK` (evidence
-`m6b-offline-check.log`). M6E updates documentation only: no package rebuild,
-no system/package/module changes; the installed `/usr/share/doc/sv/README.md`
+`m6b-offline-check.log`). M6E/M6F update documentation only: no package rebuild,
+no evidence/system/code/package/module changes; M6F records the current 56-only
+state after the 48 purge; the installed `/usr/share/doc/sv/README.md`
 inside the already-built deb remains the M6B build-time snapshot and the repo
 documentation is authoritative. `rpmbuild`/`makepkg` are absent and recorded as
 missing; RPM/Arch files are syntax/static checked only. Historical evidence
