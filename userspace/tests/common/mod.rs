@@ -20,6 +20,7 @@ pub struct MockState {
     pub dirs: HashMap<String, Vec<String>>,
     pub writes: Vec<(String, String)>,
     pub fail_writes: HashMap<String, usize>,
+    pub removed: Vec<String>,
 }
 impl MockState {
     pub fn clear_writes(&mut self) {
@@ -81,6 +82,12 @@ impl Backend for MockBackend {
             .unwrap_or_default();
         names.sort();
         names
+    }
+    fn remove(&mut self, path: &str) -> Result<(), String> {
+        let mut state = self.state.borrow_mut();
+        state.files.remove(path);
+        state.removed.push(path.to_string());
+        Ok(())
     }
 }
 pub fn base_sysfs(state: &Rc<RefCell<MockState>>) {

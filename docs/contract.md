@@ -304,6 +304,27 @@
 - 旧 46 skin/13 fan 行为逐项迁移对应清单见 `docs/gates.md` P2 记录与 `ec/evidence/p2/p2-test-map.txt`（同名 unit tests 保留原名便于核对；新增集成测试见 `tests/p2_*.rs`）。
 - **P2 独立 verifier FAIL 修复轮（2026-12-23，纯离线；未真机/未 verifier 复核；契约见 `tasks/TASKS.md` 顶部）**：AC 边沿失败 60 s 退避（期间不重写 `/var/lib/sv/{tier,turbo}`，新边沿/用户更改重置）；resume 强制重断言失败消费 `pending_resume` 并 60 s 退避（`force_resume` 仅清既有退避）；daemon 接入 `config.bootstrap_at`（空禁用/自定义/start+reload origin=now）、PL 步进 `config.pl_step_interval`、`PlMode::Manual` 按 `config.pl_reassert` 周期重发（`pl_last_send` 重置，写失败仍 abort）；自动 PL `PL_DUTY_STABLE_PCT=2`/`PL_ROOM_C=47`/`PL_ROOM_HYST_C=2`/`PL_FAR_VR_C=43=47−2×2` 与 `allow_up=rate_ok&&(duty_stable||far)`（单侧未知不稳定、`(None,None)` 不阻塞）；外部 vendor on + manual marker 记录 `manual_after_leave`，off 成功严格 off→enable→pwm、off 失败 60 s 重试不写手动不伪装 manual、手动写失败 abort；生产控制 tick `DAEMON_TICK_S=5`（`<15` heartbeat 余量，`tick_due` 首 5 s 后每 5 s，main 1 s 信号轮询）；reload managed 接管 `skin.note_gap` 重开 120 s settle；`merge_policy.errors` 仅非空输出 additive state `policy_errors`（不覆盖 last_error）；start/reload 以 `/var/lib/sv/mode` 有效 mode 覆盖 `firmware_handback`（sv 接管/system 交还/missing 用 config/invalid 保守 system），进入 handback 前有 cpuN 节点时写一次 neutral `balance_performance`（失败 abort/交还 firmware），运行时 managed-System 仍仅 transition 写一次中性 EPP、PPD 只读。测试数 157→161（阶段 A +6、阶段 B 新增 4：`p2_daemon::{daemon_tick_constant_is_5s_with_heartbeat_margin_and_schedule,reload_restarts_skin_settle_before_trust_votes_again,invalid_intent_files_surface_additive_policy_errors_without_last_error}`、`p2_epp::daemon_mode_file_overrides_handback_on_start_reload_and_epp_failure`；`p2_epp` System 测试调整为 managed transition 路径）。
 
+### 9.4 P3 离线状态与旧 CLI→新 CLI 映射摘要（2026-12-23，纯离线；未真机/未部署/未 verifier 复核）
+
+> P3 离线实现/测试/离线门禁完成（`userspace/src/{cli,menu,completions,service}.rs` 等；179 tests；`cargo fmt/test/clippy`、release build、`m3-offline-check`/`m4-offline-check` 全通过；证据 `ec/evidence/p3/`）；未真机部署/未运行真实 daemon 写路径/未独立 verifier 复核；M0–M6/P2 历史结论与 waivers 保留，不宣称 P3 真机通过或 M0–M6 全部完整通过。细节见 `docs/cli.md`、`docs/daemon.md §8`、`docs/gates.md` P3 记录。
+
+| 旧 `sv` CLI/行为（`/root/sv1/sv`，只读参考） | 新 P3 CLI/行为（`userspace`） | 备注 |
+|---|---|---|
+| `status`/`doctor` | `status`/`doctor`（旧 11 项保留 + 新增 7 项=18 项，`--all`/`--kv`） | 既有 JSON/退出码/文本前缀保持；doctor unhealthy exit1 |
+| `tier`/`intent`（旧写意图/旧语义） | `tier` 别名 `intent`：写 `/var/lib/sv/tier` + config 双写/reload；config 写失败意图成功则成功不 reload | `dry-run` 两者不写；非法 config 仍 exit2 |
+| `mode`/`firmware` | `firmware` 别名 `mode`：`on`=handback/system、`off`=sv；写 `/var/lib/sv/mode` + config 双写 | 既有 `firmware on|off` JSON/退出码保留 |
+| `turbo` | `turbo` 写 `/var/lib/sv/turbo` + config 双写 | 三态 `auto/on/off` |
+| `fan`/`fan-speed`/fan profile | `fan` 保持；`fan-profile` 读/list/quiet/cool（清 marker）；`fan-speed <0-100>` 写/删 marker（0 release，不写 config/不 reload） | marker 格式兼容 P2 `classify_manual_fan`；daemon 每 tick 执行/`LeaveManual` |
+| `pl` auto/N | `pl` 无参只读（config/effective 双值/observed 双值）；`pl auto\|N` 保持；`pl N M` 仅 N==M；`--reset`/`--clear` 写 Auto | 不直接写硬件/root 写 |
+| `restore`/`preset`/菜单 | `restore`（默认 config handback=true + 三意图 + 删 marker + reload）；`preset quiet=balanced+quiet/cool=balanced+cool/max=performance+cool`；`menu` 线性可注入交互菜单（同 CLI 语义，`--dry-run` 透传） | 不停服务/不改 autostart；无托盘/GUI/raw mode |
+| `off`/`on`/`autostart`/systemctl | 经注入 `ServiceRunner` 调 `systemctl`：`off=stop sv.service`；`on=reset-failed→start sv.service`；`autostart status/on/off=is-enabled/enable/disable sv.service`；测试 mock runner | 生产唯一 `Command::new("systemctl")` 集中在 `service.rs`；dry-run 不调用；失败 exit3 |
+| `overview`/`sensors`/`policy`/`config`/迁移 | `overview`（摘要+详情+`--follow/--watch --interval 1..=3600` 默认5）；`sensors`（缺 hwmon exit3 降级）；`policy`（意图三态/desired lever/marker/PPD 只读）；`config` 只读；`config migrate --from/--to/--dry-run` 调 P2 迁移逻辑 | `overview --follow` 与 `--json/--kv` 冲突 exit2；缺/非法意图 policy exit0 带 source/error；冲突 fail-closed exit2/IO exit3 |
+| `completions`/`probe`/全局 flags | `completions bash|zsh|fish`（命令表生成含全部可见命令/别名）；`probe [--ec]` 只读本地适配（缺/不可读 exit3）；`--json`/`--kv`/`--dry-run`/`-h/--help`/`-V/--version`；`--json+--kv` 冲突 exit2；未知命令建议 exit2 | `bash` 字面量仅受控 `src/completions.rs`；脚本/网络/ACPI/平台写/新 deps/unsafe 禁令保持 |
+| 旧 doctor ~17 项 / 旧 socket/executor/privileges 等 | 新 18 项，映射/删除：`executor`/`writer`→`hwmon`/`ownership`/`errors`；`units`/`socket` 删除（无 socket/旧 unit，用 state/ownership/heartbeat）；`heartbeat`→`heartbeat`；`pl_heartbeat`→`pl`；`policy`→`config`/`intent`；`epp`→`epp`；`turbo_guard`→`no_turbo`+`temps`；`privileges`/`deploy`/`versions` 并入 config/state/ownership（真机/P4/P5 留后续）；`platform`/`platform_profile`/`power`→只读 `ppd_maybe`+rapl/on_battery（绝不写 `platform_profile`） | `ppd_maybe` 不影响 healthy |
+
+- 静态 m4 最小适配：唯一 `Command::new("systemctl")` 限制在 `userspace/src/service.rs`；`bash` 字面量仅允许 `userspace/src/completions.rs`（仍禁 Python/`/bin/sh`/运行时脚本/网络/ACPI/平台写/新依赖/unsafe allowlist 外/EPP 白名单外），全部旧安全检查与断言保留。
+- 未验证：P3 真机命令/菜单/follow/off/on/autostart/部署/独立 verifier；P4/P5 系统集成与真机校验未执行。
+
 ## 10. 来源索引
 
 | 来源 | 关键位置 | 映射章节 |

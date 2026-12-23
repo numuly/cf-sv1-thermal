@@ -4,6 +4,8 @@
 
 > **P2 状态（2026-12-23，纯离线）**：用户态策略层（PI 风扇、skin-trust、vendor/staging、PL 双值、EPP/no_turbo、启动/恢复重断言、意图文件与配置迁移纯逻辑）已按 P2 契约完成**离线实现与离线测试**；并完成**P2 独立 verifier FAIL 修复轮（8 项：AC/resume 60 s 退避、配置定时接入、PL duty 稳定门控、外部 vendor on + manual marker、生产 5 s tick、reload 重开 skin settle、`policy_errors`、mode 文件覆盖 handback/中性 EPP）**（仍纯离线、未真机加载/写入/验证/部署，未改系统/旧仓库/旧证据）；`systemd/config.toml` 与 `Config::default().to_toml()` 仍逐字一致，默认行为不变；细节见 §7 与 `docs/gates.md` P2 记录。M0–M6 历史结论/waiver 不改写，不宣称 P2 真机通过。
 
+> **P3 状态（2026-12-23，纯离线）**：P3 完整用户可见命令面/交互菜单 `menu`/`overview --follow`/doctor 18 项/意图控制与 `config migrate` CLI 已完成**离线实现与离线测试/门禁**（`userspace/src/{cli,menu,completions,service}.rs` 等；`off`/`on`/`autostart` 经注入 `ServiceRunner` 调用 systemctl；测试全部 mock runner/临时目录/注入时钟/注入输入输出）；`systemd/config.toml` 未改且与 `Config::default().to_toml()` 逐字一致；未真机部署/未真机运行真实写路径/未独立 verifier 复核；M0–M6/P2 历史结论/waiver 保留，不宣称 P3 真机通过。细节见 §8、`docs/cli.md`、`docs/gates.md` P3 记录。
+
 ## 1. 架构与路径
 
 - 单 crate `userspace/`（lib `sv` + bin `sv`）；std-only，无外部 crate，无 Python/Bash 运行时；运行依赖仅 `systemd`。
@@ -153,3 +155,15 @@
 - **生产 tick**：`DAEMON_TICK_S=5`（`<15` 默认 heartbeat_timeout 余量）、`tick_due` 首次 5 s 后每 5 s；main 保留 1 s 信号轮询。
 - **reload settle**：SIGHUP 合法 managed 接管调用 `skin.note_gap(BootTime(now))` 重开 120 s settle；settle 内坏读数不投票，之后仍按 debounce/规则失信任并 fail-safe cool。
 - **意图错误/mode 覆盖**：`merge_policy.errors` 仅非空时写入 additive state `policy_errors`（不覆盖 last_error）；start/reload 以 `/var/lib/sv/mode` 有效 Mode 决定 handback（sv 覆盖接管、system 交还、missing 用 config、invalid 保守 system），进入 handback 前有 cpuN 节点时写一次 neutral `balance_performance`（失败 abort/交还 firmware），运行时 managed-System 仍仅 transition 写一次中性 EPP、PPD 只读。
+
+## 8. P3 用户可见命令面/菜单/意图与 CLI 读取一致（离线实现，未真机）
+
+> 状态：P3 纯离线实现/测试（mock backend + 临时目录/注入时钟/注入 runner/注入菜单输入输出）；未真机部署、未运行真实 daemon 写路径、未独立 verifier 复核。M0–M6/P2 历史结论/waiver 不改写。
+
+- **命令面与菜单**：`userspace/src/cli.rs` 命令表 `COMMANDS` 统一驱动 help/completions/dispatch（可见命令含 `overview/status/sensors/doctor/policy/pl/fan-profile/fan-speed/restore/tier(intent)/firmware(mode)/turbo/preset/config/completions/probe/off/on/autostart/menu/fan/help/daemon`）；`--json`/`--kv`/`--dry-run`/`-h/--help`/`-V/--version`；`--json+--kv` 冲突 exit2；旧 M4 命令/退出码/JSON/state/config 行为保持，新字段仅 additive。`menu`（`userspace/src/menu.rs`）为线性可注入状态机（std-only、无 raw mode/无新依赖/无托盘/无 DBus），操作复用与 CLI 相同的 `execute_with_runner` 路径（tier/preset/fan-profile/fan-speed/pl/firmware/turbo/restore/overview/status/doctor），`--dry-run` 透传零写，无效输入重提示，EOF/非 TTY 退出 0 且不误写；`sv menu` 显式进入，裸 `sv` 仅 TTY（`std::io::IsTerminal`）进入，非 TTY 仍帮助+exit2。
+- **意图控制与 CLI 一致**：`tier`/`intent`、`firmware`/`mode`、`turbo` 写 `/var/lib/sv/{tier,mode,turbo}`（经 `Paths`/backend）并保留既有 config 写+reload；config 可写时行为/退出码/JSON `data.config`/reload 计数不变；若 config 写失败而意图已写成功则成功且不 reload（additive `intent_written`/`config_updated`）；既有 config 非法仍 exit2；dry-run 两者不写不 reload。`fan`/`pl`/`fan-profile`/`preset`/`restore`/`config migrate` 仍走 config/文件/后端不直接写 sysfs；`fan-speed` 仅写/删 manual marker（`boottime=<floor uptime>`/`boot_id`/`speed` 兼容 P2 `classify_manual_fan`，0 删除），daemon 每 tick 读取并按 P2 `LeaveManual` 规则执行。`policy`/`overview` 只读意图读取与 daemon 合并同用 `intent::merge_policy`/`classify_manual_fan`（缺/非法意图 CLI 仍 exit0 带 source/error；daemon fail-safe 不变）。
+- **doctor 18 项**：`doctor` 保留原 11 项并追加 `heartbeat`/`temps`/`curve`/`pl`/`vendor_perf`/`intent`/`epp`（只读），`healthy=all(checks)`；`ppd_maybe` 只读信息不影响 healthy。旧 ~17 项映射/删除理由见 `docs/cli.md §3`（`executor`/`writer`→`hwmon`/`ownership`/`errors`；`units`/`socket` 删除（无 socket/旧 unit，用 state/ownership/heartbeat 替代）；`privileges`/`deploy`/`versions` 并入 config/state/ownership（真机权限/部署版本留 P4/P5）；`platform`/`platform_profile`/`power`→顶层只读 `ppd_maybe`+rapl/on_battery，仍绝不写 `platform_profile`）。
+- **state 字段**：P3 未新增 state JSON 字段（`schema_version=1`、`pl1_w`/`pl2_w` 等 P2 additive 保留；`heartbeat_ok` 已用于 doctor `heartbeat` 判定）；CLI telemetry JSON 仅 additive `observed_pl1_w`/`observed_pl2_w`/`observed_vendor_perf`。
+- **systemd 单服务映射**：`off`=`systemctl stop sv.service`；`on`=`reset-failed sv.service`→`start sv.service`；`autostart status/enable/disable`=`is-enabled/enable/disable sv.service`；生产唯一 `Command::new("systemctl")` 集中于 `userspace/src/service.rs`（`ServiceRunner` 注入，测试 mock runner 不真调 systemd；dry-run 不调用；失败 `service_error` exit3）；不引入 HTTP/socket/第二写者。P4 再扩展 units/权限/打包。
+- **静态清理说明**：为支持 `completions <shell>` 输出 `bash/zsh/fish`，shell 名称字面量与生成脚本集中于受控 `userspace/src/completions.rs`；`scripts/m4-offline-check.sh` 的 `bash` token 规则最小调整为：仅允许该单一受控文件的字面 `bash`，仍全面禁止 `python`、`/bin/sh`、脚本执行/运行时脚本、外部 Command（`Command::new` 仍仅 `src/service.rs` 1 次）、网络/ACPI/平台写/新依赖/`unsafe`（main allowlist 外）等全部旧安全检查；EPP 既有白名单与 `platform_profile` 只读断言未放宽。
+- **未验证**：真机运行 `menu`/`overview --follow`/`off`/`on`/`autostart`、真实 systemd 单元交互、真实用户/组权限写意图（P4）、部署/升级/回滚、独立 verifier 复核；P3 不宣称真机通过，M0–M6/P2 waivers 保留。

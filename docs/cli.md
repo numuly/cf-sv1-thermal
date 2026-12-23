@@ -1,90 +1,137 @@
-# sv CLI 参考（M4 离线 + M4-6 真机实测；M4 最终 PASS 收口 + M5 完成 + M6 最终收口）
+# sv CLI 参考（M4 离线 + M4-6 真机实测；P2 策略层；P3 完整用户可见命令面离线实现）
 
-> **状态边界（当前，2026-12-23）**：CLI/daemon 行为已由离线测试/门禁及 M4-6A/6B 真机实测验证（M4-5 verifier PASS 接受 `7e2e076`+`a141b1f`；真机部署/权限/服务/CLI/security 3.9 OK/故障演练/soak 1994s 384 样本/回滚+purge/重装/最终 184s 36 样本短观察通过），且最终独立 verifier 已确认 M4-6 真机/代码/证据/当前活机状态 PASS；**M4 最终独立 verifier PASS（接受 `916ff70`/M4-6E 文档收口），M4 里程碑按“通过 + 明确保留 waiver/carry-over（逐项不宣称已通过）”收口**：cold boot/重启后 udev/no_turbo 时序（已由 M6D 56 cold boot 验证关闭）；真实高负载/长时热 soak（M6-3 因 VR 51.25 °C 硬停止线 185.3 s 安全停止，waiver 保留）；M3 G 跳过项（真机 suspend/resume、AML 注入、真实超温、reboot/shutdown notifier）；M2 carry-over/旧栈恢复演练 waiver（旧栈未恢复）；RPM/Arch 仅静态检查未实际构建；security 暴露项（ProtectKernelTunables 按设计未启用等）；PPD/真实电源状态未验证；`tests/m3/check_static.py` 弱检查；其余 M2 硬件验证项。当前新 `sv` 栈 enabled+active、managed/heartbeat1/errors clean/doctor healthy，运行用户 `sv:sv` 无 CAP（当前位置：kernel `7.0.0-56-generic`、`sv 0.1.0-2`、MainPID 848、AC 在线 balanced/17W/no_turbo=0；实时为准）；旧栈保持卸载/备份未改/未恢复。M5 文档/报告完成（`docs/upstream.md`、`docs/test-report.md`；可选 `sv-tray` defer/not implemented；无待 verifier）。**M6 当前状态**：M6-1 PASS；M6B PASS（独立 verifier；DKMS-only `0.1.0-2`、当时 48/56 DKMS installed；当前仅 56 installed，48 内核/headers 于 2026-12-23 07:59 被用户 purge，当前仅 56、无 48 备用）；M6C/M6D PASS（独立 verifier；真实 cold boot 56、modules-load 先于服务、权限 0664 root:sv+sv 写测试 rc0、managed/doctor healthy，cold boot 时序 waiver 关闭）；M6-3 NOT MET/M6-4 PARTIAL（waiver 保留）；不宣称 M0–M6 全部完整通过，M2/M3 不标完整通过（M3 G 项 SKIPPED、M2 carry-over 保留）。
+> **状态边界（当前，2026-12-23）**：M0–M6 历史结论/waivers 保留（M4 最终 PASS 按“通过 + 明确保留 waiver/carry-over”收口；M6D 56 cold boot 关闭 cold boot 时序 waiver；M6-3 NOT MET/M6-4 PARTIAL 等保留；不宣称 M0–M6 全部完整通过）。**P2 离线实现 + P2 独立 verifier FAIL 修复轮 8 项已获 verifier PASS**（`e25887e`，161 tests）。**P3 当前为纯离线实现/测试/离线门禁（未真机部署、未真机运行真实 daemon 写路径、未独立 verifier 复核）**：完整用户可见命令面、交互菜单 `menu`、`overview --follow`、doctor 18 项、`preset`/`completions`/`probe`/`off`/`on`/`autostart`/`restore`/`config migrate`/`fan-speed` 与意图控制 CLI；全部测试使用 mock backend/临时目录/注入时钟/注入 runner，不调用真实 `systemctl`（仅 `userspace/src/service.rs` 内唯一 `Command::new("systemctl")` 供生产 `run_fs`）；`systemd/config.toml` 未改且与 `Config::default().to_toml()` 逐字一致。**未验证=真机/部署/独立 verifier 复核**；P3 详见 `docs/gates.md` 与 `ec/evidence/p3/`。
 
-## 1. 入口与命令
+## 1. 入口与命令表（P3）
 
 `sv` 二进制（`userspace/src/main.rs`）：
-- `sv daemon`：运行 daemon（M4-6A/6B 真机已实际运行/故障演练；额外参数退出 2）。启动失败、tick 失败、shutdown 失败退出码 **2**（systemd `RestartPreventExitStatus=2` 阻止失败重启振荡）；正常 SIGTERM/SIGINT shutdown 退出 0；SIGHUP reload 失败只记录并继续等待下一次 SIGHUP。
-- `sv --help` / `sv help` / `sv -h`：帮助退出 0；`sv --version` / `-V`：版本退出 0；无参数打印帮助退出 2。
-- 其他命令走 `cli::run_fs`：`FsBackend` + 默认路径 `/etc/sv/config.toml`、`/run/sv/state.json`；写命令 reload 调用 `Command::new("systemctl").args(["reload","sv"])`，systemd 单元 `ExecReload=/bin/kill -HUP $MAINPID` 将其转为 daemon SIGHUP。
+- `sv daemon`：运行 daemon（M4-6A/6B 真机已运行；额外参数退出 2）。启动/tick/shutdown 失败退出码 **2**（systemd `RestartPreventExitStatus=2`）；正常 SIGTERM/SIGINT shutdown 退出 0；SIGHUP reload 失败只记录并继续等待。
+- `sv menu`：显式进入线性交互菜单（std-only，无 raw mode/无新依赖/无托盘）；裸 `sv` 在 TTY（stdin+stdout 均为终端，`std::io::IsTerminal`）进入菜单；非 TTY 保持既有打印帮助并退出 2。
+- `sv --help`/`-h`/`help [command]`/`<cmd> --help`：帮助退出 0（未知帮助主题 exit2）；`sv --version`/`-V`：输出 `sv 0.1.0` 退出 0。
+- 其余命令由 `userspace/src/cli.rs` 的命令表 `COMMANDS` 驱动 dispatch/help/completions；`run_fs` 使用 `FsBackend`+默认路径，reload 经 `service::default_reload`（`systemctl reload sv` → 单元 `ExecReload=/bin/kill -HUP $MAINPID` → SIGHUP）；`off`/`on`/`autostart` 经注入 `ServiceRunner` 调 `systemctl`，测试一律 mock runner。
 
-| 命令 | 参数 | 类型 | 行为 |
+全局标志（任意位置）：`--json`、`--kv`、`--dry-run`、`-h/--help`、`-V/--version`。
+- `--json` 与 `--kv` 同时出现 → `invalid_argument` exit2。
+- `--dry-run`：写命令不写文件、不删/写 marker、不 reload、不调用 service runner，输出计划/预览与 JSON `dry_run:true`；读命令接受但无副作用（`overview --follow` 与 `--json`/`--kv` 冲突 exit2）。
+- 未知 flag/命令 exit2；未知命令给出近似建议（如 `statsu` → `did you mean 'status'?`）；错误文本到 stderr，`--json` 错误 JSON 到 stdout。
+
+| 命令（别名） | 参数 / flags | 类型 | 行为摘要 |
 |---|---|---|---|
-| `status [--json]` | 无位置参数 | 读 | 读 config（缺失/读取失败→`io_error` exit3；解析失败→`invalid_config` exit2）、发现 hwmon、读 telemetry、读 state（缺失→`null`；解析/读取错误→`io_error` exit3）；无需 daemon |
-| `doctor [--json]` | 无位置参数 | 检查 | 读 config/hwmon/telemetry/state 并生成 checks；healthy→exit0，unhealthy→exit1；不因 config/state/errors 读取失败提前退出（对应 check false） |
-| `tier auto\|power-saver\|balanced\|performance` | 1 个 | 写 | 设置 `[governor] tier` |
-| `fan auto\|quiet\|cool\|percent N` | `percent` 需整数 N 1..=100 | 写 | 设置 `[fan]`；percent 写 mode+percent，其他模式不写 percent |
-| `pl auto\|N` | N 整数 3..=20 | 写 | 设置 `[pl]`；manual 写 mode+watts；拒绝 0/2/21/255/非整数 |
-| `turbo auto\|on\|off` | 1 个 | 写 | 设置 `[turbo] mode` |
-| `firmware on\|off` | 1 个 | 写 | **`on`=交还固件 `firmware_handback=true`；`off`=收回控制 `false`**（与直觉相反） |
+| `overview` | `[--follow [--interval N]\|--watch]`，`--json`/`--kv` | 读 | 人类摘要行+详情（config/policy/telemetry/state：tier/effective/control/fan/curve/双 PL/vendor/temps/功率 CPU owner/errors/PPD 只读）；JSON `data{line,details}`；`--follow` 默认 5 s、范围 1..=3600、`--watch` 同义、`--follow` 与 `--json/--kv` 冲突 exit2、非法/越界 interval exit2；生产循环每次追加完整块（无控制码），Ctrl-C 走默认 SIGINT 终止（不新增 unsafe）；可注入时钟/输出/帧数 `overview_follow_with` |
+| `status` | `--json`/`--kv` | 读 | 保留既有 `data.config/telemetry/state` 与文本前缀；telemetry additive `observed_pl1_w`/`observed_pl2_w`/`observed_vendor_perf`；`--kv` flat 键 |
+| `sensors` | `--json`/`--kv` | 读 | 温度/遥测/双 PL/vendor/errors/RAPL/no_turbo/PPD 只读；缺 hwmon → 输出 `degraded:true` 数据并 exit3 |
+| `doctor` | `[--all]`，`--json`/`--kv` | 检查 | 18 项 checks（见 §3）；healthy exit0 / unhealthy exit1；文本 `healthy:` + `check <name>: ok\|FAIL`；`--kv` 为 `healthy=...`、`checks.<name>=true\|false`、`ppd_maybe=...` |
+| `policy` | `--json`/`--kv` | 读 | 只读有效 control/tier/turbo/intent sources/manual marker/on_ac/effective_tier/desired_no_turbo/desired_lever/errors/ppd_maybe；缺/非法意图仍 exit0 并带 source/error；marker 用 backend 只读 `/proc/uptime`+`boot_id` 与 P2 `classify_manual_fan` |
+| `pl` | 无参只读；`auto\|N`；`N M`（仅 N==M）；`--reset`/`--clear`；`--dry-run` | 读/写 | 无参显示 config/effective(双值)/observed 双值；`N`/`N M`(3..=20) 写 config；`--reset`/`--clear` 写 `PlMode::Auto`（无直接硬件/root 写）；dry-run 零写 |
+| `fan-profile` | 无参；`list`；`quiet\|cool`；`--dry-run` | 读/写 | 读配置+观测 claim+marker；`list` 列 cool/quiet；`quiet\|cool` 写 config fan mode 并清 manual marker + reload（dry-run 不写/不清/reload 不调） |
+| `fan-speed <0-100>` | `--dry-run` | 写 marker | 1..=100 经 backend 原子语义写 `Paths.manual_fan_file`：`boottime=<floor uptime>\nboot_id=<boot_id>\nspeed=N\n`（兼容 P2 `classify_manual_fan`）；0 删除 marker；不写 config、不 reload；dry-run 零写；非法/越界 exit2；缺 `/proc` 文件 exit3 |
+| `restore` | `--dry-run` | 写 | 写默认 config（`firmware_handback=true`）、意图 `tier/mode/turbo=auto/system/auto`、删 marker、非 dry-run reload；不停服务、不改 autostart；JSON `data.steps`；dry-run 计划零写 |
+| `tier`（`intent`） | `auto\|power-saver\|balanced\|performance`，`--dry-run` | 写意图+config | 写 `/var/lib/sv/tier`；config 可写时原子写 config + reload 保持既有 `data.config`/reload/退出码；config 写失败但意图已写成功 → 成功、不 reload、`intent_written=true`/`config_updated=false`；既有 config 非法仍 exit2；dry-run 两者不写不 reload |
+| `firmware`（`mode`） | `on\|off`，`--dry-run` | 写意图+config | `on`=交还固件 `firmware_handback=true` + mode=`system`；`off`=收回控制 `false` + mode=`sv`；双写/fallback/dry-run 同 `tier`；既有 JSON `command` 归 canonical `firmware` |
+| `turbo` | `auto\|on\|off`，`--dry-run` | 写意图+config | 写 `/var/lib/sv/turbo` + config 双写（同上） |
+| `preset` | `[quiet\|cool\|max]`，`--dry-run` | 写 config | quiet=balanced+quiet；cool=balanced+cool；max=performance+cool；无参列预设+当前；更新 config fan+tier 原子写+reload；不改 mode/vendor/PL；无效预设 exit2 |
+| `config` | 无参/`--json`/`--kv`；`config migrate [--from PATH] [--to PATH] [--dry-run]` | 读 / 迁移 | 只读有效配置（含 toml）；migrate 调 P2 纯逻辑：默认 `/etc/sv.conf`→`/etc/sv/config.toml`，输出 plan/warnings/errors/backup 路径；冲突/计划错误 fail-closed exit2，IO exit3；dry-run 零写不建备份；不写系统 |
+| `completions <shell>` | bash/zsh/fish（由 `completions.rs` 生成） | 输出 | stdout 静态脚本覆盖所有可见命令/别名（含 `menu`），不安装；未知 shell/missing exit2；脚本字面量 `bash` 仅存在于受控 `userspace/src/completions.rs` |
+| `probe [--ec]` | `--ec` | 读 | 只读本地 hwmon/telemetry/state 适配；健康/可读 exit0 默认无输出；`--ec` 输出只读 JSON envelope 快照；缺失/不可读 exit3；不访问 socket/不写 EC |
+| `off` | `--dry-run` | service | 经 runner `stop sv.service`；dry-run 只计划不调用；runner 失败 exit3；JSON `data{action,dry_run,steps}` |
+| `on` | `--dry-run` | service | 经 runner `reset-failed sv.service` 后 `start sv.service`（顺序固定）；失败 exit3；dry-run 不调用 |
+| `autostart` | `[on\|off\|status]`，`--dry-run` | service | 默认 status=`is-enabled sv.service`；on=`enable sv.service`；off=`disable sv.service`；JSON `data{units:{sv:...},steps}`；dry-run 不调用；status disabled 非零退出按 stdout 值解析；失败 exit3 |
+| `menu` | `--dry-run`（透传操作） | 交互 | 线性交互菜单：overview/status/doctor/tier/preset/fan-profile/fan-speed/pl/firmware/turbo/restore/q；操作复用与 CLI 相同的库/语义（同 `execute_with_runner`），无效输入重提示，EOF 正常退出 0 不写；可注入输入输出/backend/reload/runner；生产 `sv menu`/TTY 裸 `sv` |
+| `fan` | `auto\|quiet\|cool\|percent N`，`--dry-run` | 写 config | 既有行为保留 |
+| `daemon` | 无参数 | 运行 | 见 `docs/daemon.md`（systemd 启动） |
+| `help [cmd]` | — | 帮助 | 命令表驱动帮助 |
 
-- flags：`--json`、`--dry-run` 可在命令前/后；其他 `-` 开头为未知 flag → `invalid_argument` exit2。
-- `--dry-run` 仅写命令有意义：校验并返回计划配置，不写文件、不调用 reload；data 中 `dry_run:true`。
-- 错误：未知命令/flag、缺少/多余参数、非法数值（pl 0/2/21/255/非整数、fan percent 0/101）、status/doctor 多余参数均 `invalid_argument` exit2；status/doctor 的配置读取/解析见下。
+旧 M4 命令/退出码/JSON 形状/断言全部保留；新增字段仅 additive。旧命令 `fan` 与 `pl auto`/`pl N`/`tier`/`turbo`/`firmware` 既有测试断言不回退。菜单不提供托盘/GUI/DBus/raw mode。
 
 ## 2. 退出码与错误码
 
 | 退出码 | 含义 |
 |---|---|
-| 0 | 成功；或 doctor healthy；正常 daemon signal shutdown |
+| 0 | 成功；doctor healthy；menu 退出/EOF；probe 健康 |
 | 1 | doctor unhealthy（检查未全通过） |
-| 2 | 参数/未知命令/flag；写命令或 status 现有 config 解析失败（`invalid_config`）；`sv daemon` 启动/tick/shutdown 失败；`sv daemon` 多余参数 |
-| 3 | `io_error`（配置/状态读写、backend 错误）或 `reload_failed`（CLI 写配置后 reload 失败） |
+| 2 | 参数/未知命令/flag；`--json`+`--kv` 冲突；config 解析失败（`invalid_config`）；写命令参数/迁移冲突 fail-closed；`sv daemon` 启动/tick/shutdown 失败或多余参数 |
+| 3 | `io_error`（配置/状态/backend 读取/迁移 IO、marker 写入等）、`reload_failed`（写 config 后 reload 失败，config/marker/意图已写入）、`service_error`（runner/systemctl 失败）、sensors 缺 hwmon/`probe` 缺失不可读降级 |
 
-- 稳定 `error.code` 实际仅四种：`invalid_argument`、`invalid_config`、`io_error`、`reload_failed`（`not_found` 未实现/未使用，不输出）。
-- `--json` 错误 JSON 输出到 **stdout**（stderr 空）；文本模式错误到 **stderr**（`error: ...`）。doctor unhealthy 仍是 JSON 成功 wrapper（`ok:true`、`data.healthy:false`、退出 1）。
-- doctor 的非法/缺失 config、损坏 state、缺失 errors 字段不返回错误退出码，而是对应 check=false → `healthy:false`、退出 1。
+- 稳定 `error.code`：`invalid_argument`、`invalid_config`、`io_error`、`reload_failed`、`service_error`（P3 新增受控 service 失败码）；`not_found` 未使用。
+- 成功 envelope：`{"schema_version":1,"ok":true,"command":"<canonical>","data":{...}}`；错误：`{"schema_version":1,"ok":false,"command":"<command>","error":{"code","message"}}`；`--json` 错误到 stdout（stderr 空），文本模式错误到 stderr；doctor unhealthy 为成功 envelope + `data.healthy:false` + exit1；`sensors` 缺 hwmon 为成功 envelope + `data.degraded:true` + exit3。
+- `--kv` 成功输出平坦 `key=value` 行（嵌套用 `.`、数组用 `.0`；`null` 字面量），至少覆盖 `status`/`sensors`/`overview`/`policy`/`config`/`doctor`/`pl`/`fan-profile`（以及其余命令的通用 flatten）。`--kv` 与 `--json` 冲突 exit2。
 
-## 3. JSON 形状（`schema_version=1`）
+## 3. doctor 18 项检查与旧项映射
 
-成功：
-```json
-{"schema_version":1,"ok":true,"command":"status","data":{}}
-```
-失败：
-```json
-{"schema_version":1,"ok":false,"command":"pl","error":{"code":"invalid_argument","message":"pl watts 21 out of range 3..=20"}}
-```
+`doctor` 保留原 11 项键/语义/文本格式/退出码并追加 7 项（均为 bool，`healthy = all(checks)`，`ppd_maybe` 仅只读信息不影响 healthy）：
 
-- `status` data：`{"config":{...},"telemetry":{...},"state":{...或null}}`。config 含 version/firmware_handback/tier/fan/pl/turbo；telemetry 含 hwmon、temps_c[5, 缺失 null]、skin_c/vr_c/die_c、errors{acpi_errors,invalid_temp,watchdog_timeouts,thermal_trips,die_source,last_reason}、ownership、heartbeat、observed_curve、observed_pl_uw、rapl_energy_uj、rapl_max_uj、on_battery、battery_present、ppd_maybe、no_turbo；state 缺失为 `null`（非恒 null 遗留字段）。
-- `doctor` data：`{"healthy":bool,"checks":{...},"ppd_maybe":bool,"config":{...或null},"state":{...或null}}`。`checks` 键与判定：
-  - `config`：存在且严格解析成功（缺失/非法/读取失败 false；doctor 不因缺失 config 直接报错退出）。
-  - `hwmon`：发现 `name=panasonic_ec` 的 hwmon。
-  - `ownership`：telemetry ownership 可读（Some）。
-  - `errors`：`acpi_errors==0 && invalid_temp==0`。
-  - `watchdog_timeouts`：`watchdog_timeouts == Some(0)`。
-  - `thermal_trips`：`thermal_trips == Some(0)`。
-  - `die_source`：`die_source == Some("ok")`（degraded/missing false）。
-  - `last_reason`：允许 `none | exit | resume | suspend | reboot`（正常/正常生命周期值）；`thermal | watchdog | acpi_fail`、未知或缺失 false。
-  - `state`：`read_state` 返回 Ok（文件缺失→Ok(None) 视为可解析/通过，daemon 未运行也可 doctor；读取/解析错误 false）。
-  - `rapl`：`energy_uj` 与 `max_energy_range_uj` 都可读。
-  - `no_turbo`：`intel_pstate/no_turbo` 可读。
-  - 任一项缺失/非零/不安全 reason → `healthy:false`、退出 1；`ppd_maybe` 仍只报告、不影响健康。
-- 写命令 data：`{"action":"tier|fan|pl|turbo|firmware","dry_run":bool,"config":{...计划/新配置}}`；成功 text 含 `updated`/`dry-run: would update` 与 TOML。
+| 键 | 判定 |
+|---|---|
+| `config` | config 存在且严格解析成功 |
+| `hwmon` | 发现 `name=panasonic_ec` hwmon |
+| `ownership` | telemetry ownership 可读 |
+| `errors` | `acpi_errors==0 && invalid_temp==0` |
+| `watchdog_timeouts` | `watchdog_timeouts==Some(0)` |
+| `thermal_trips` | `thermal_trips==Some(0)` |
+| `die_source` | `die_source==Some("ok")` |
+| `last_reason` | `none/exit/resume/suspend/reboot` |
+| `state` | `read_state` 返回 Ok（缺失→Ok(None) 通过；读取/解析错误 false） |
+| `rapl` | `energy_uj` 与 `max_energy_range_uj` 可读 |
+| `no_turbo` | `intel_pstate/no_turbo` 可读 |
+| `heartbeat` | `ownership==managed` 时需 `heartbeat==1` 或 state `heartbeat_ok=true`；`firmware`/缺席可 ok |
+| `temps` | `skin_c`/`vr_c`/`die_c` 三温度 present 且可解析/有限 |
+| `curve` | observed curve 为 `cool`/`quiet`（raw 值合法）；缺失时 `ownership==firmware` 或 ownership 缺失可接受；非法/非预期不健康 |
+| `pl` | `panasonic_pl1_w`/`panasonic_pl2_w` 若存在：各为 `0` 或 `3..=20`；旧 `power1_cap` 若存在：解析且 0 或 3..=20 W；缺失不失败 |
+| `vendor_perf` | `panasonic_vendor_perf` 若存在必须 `on\|off`；缺失旧模块可接受 |
+| `intent` | `/var/lib/sv/{tier,mode,turbo}` 缺失/合法为 ok；任一 invalid/读取错误/空 unhealthy |
+| `epp` | 发现的 `cpuN/cpufreq/energy_performance_preference` 值均属 `performance\|balance_performance\|power` 且一致；无节点可接受（只读，不写） |
 
-## 4. 写命令配置流程
+旧 ~17 项映射/删除理由：`executor`/`writer` → `hwmon`/`ownership`/`errors`；`units`/`socket` → 删除（新栈无 socket/旧单元，用 `state`/`ownership`/`heartbeat` 替代）；`heartbeat` → `heartbeat`；`pl_heartbeat` → `pl`；`policy` → `config`/`intent`；`epp` → `epp`；`turbo_guard` → `no_turbo`+`temps`；`privileges`/`deploy`/`versions` → 并入 `config`/`state`/`ownership`（真机权限/部署版本/P4/P5 检查留 P4/P5，离线不 root 探测）；`platform`/`platform_profile`/`power` → 顶层只读 `ppd_maybe` + `rapl`/`on_battery` 展示，不写 `platform_profile`。`doctor --all` 可接受（与默认相同输出）。
 
-1. 读现有 `/etc/sv/config.toml`：不存在→默认 `Config`；存在但解析失败→`invalid_config` exit2，不覆盖、不 reload；读取 I/O 失败→`io_error` exit3。
-2. 参数校验 + set_* 校验；失败 `invalid_argument` exit2。
-3. `--dry-run`：返回计划配置结束。
-4. 非 dry-run：`Config::write_atomic` 原子写（临时文件+sync+rename，显式 0644；真实环境需 root 写 `/etc/sv/config.toml`）；写失败 `io_error` exit3。
-5. 调用 reload hook（默认 `systemctl reload sv` → 单元 ExecReload SIGHUP）；失败 `reload_failed` exit3，**此时配置已更新**但 daemon 未成功 reload；修复后需重新触发 reload/再次写命令。测试注入 closure，不调用真实 systemctl。
-6. 读命令不依赖 daemon；写命令只修改配置并触发 reload，不直接写 sysfs/EC；CLI 无 socket/IPC/网络；不写 EPP/platform_profile；不直接访问 EC/ACPI。读 sysfs 需 root 或 `sv` 组权限；`no_turbo` 写由 daemon 执行，失败按 daemon fail-safe（交还 firmware、phase error、exit 2）。
+## 4. 写命令流程、意图与迁移
 
-## 5. 示例
+1. 读现有 config（缺失→默认；解析失败→`invalid_config` exit2 且不覆盖；读 IO→`io_error` exit3），参数校验，dry-run 结束。
+2. `fan`/`pl`/`fan-profile`/`preset`/`restore`/`config migrate` 走 config/文件/后端，不直接写 sysfs；写 config 用 `Config::write_atomic`（临时文件+sync+rename，0644）后 reload；reload 失败 `reload_failed` exit3（配置已写入）。
+3. `tier`/`intent`、`firmware`/`mode`、`turbo` 双写：先写意图文件（经 backend），再写 config+reload；若 config 写失败但意图写成功 → 视为成功（exit0、不 reload、`data.intent_written=true`、`config_updated=false`）；意图写失败 → `io_error` exit3 且不写 config；dry-run 两者都不写、不 reload。
+4. `fan-speed` 只写/删 `Paths.manual_fan_file`（不写 config、不 reload）；daemon 每 tick 读取执行，vendor on 下按 P2 `LeaveManual`（off→enable→pwm）处理。
+5. `config migrate` 调用 P2 `migrate::migrate`：旧缺失 no-op；目标存在/备份已存在且内容不同/计划错误 fail-closed exit2；IO exit3；dry-run 不创建/覆盖任何文件（含 backup）；成功先备份 `<old>.bak` 再原子写新配置，保留旧文件。
+6. `restore` 写默认 config（`firmware_handback=true`）+ 意图 `auto/system/auto` + 删 marker + reload；不停止服务/不改 autostart。
+
+## 5. 交互菜单与 overview --follow
+
+- `menu`：启动打印 overview 摘要与帮助；命令：`o|overview`、`s|status`、`d|doctor`、`tier <value>`/`t <value>`、`preset <value>`/`p <value>`、`fan-profile quiet|cool|list`（`fan ...` 同义）、`fan-speed <0-100>`/`speed <0-100>`、`pl auto|N|reset|clear`、`firmware on|off`/`mode on|off`、`turbo auto|on|off`、`restore`、`?|help`、`q|quit`。操作经 `execute_with_runner` 走与 CLI 相同语义（同 backend/reload/runner/paths）；无效输入打印提示重提示、不 panic；EOF/非 TTY 正常结束 exit0 且不误写；`--dry-run` 透传为零写模式。无 raw mode/无新依赖/无托盘/GUI/DBus。
+- `overview --follow`/`--watch`：`--interval N` 范围 1..=3600（默认 5），非法/越界 exit2；与 `--json`/`--kv` 冲突 exit2；生产每周期追加完整文本块（无控制符/转义序列），Ctrl-C 默认终止；测试用 `overview_follow_with` 注入 sleep/emit/帧数，不真实 sleep。
+
+## 6. 示例（P3 离线可验证；未见真机）
 
 ```sh
+sv overview --json
+sv overview --kv
+sv overview --follow --interval 5
 sv status --json
-sv doctor --json             # healthy=0；unhealthy=1；检查含 errors/watchdog_timeouts/thermal_trips/die_source/last_reason
-sv tier performance --json   # 原子写配置 + systemctl reload sv（ExecReload SIGHUP）
-sv fan percent 55 --dry-run --json
-sv pl 12 --json              # 2/21/255/非整数拒绝 exit2 且不覆盖
-sv firmware on --json        # 交还固件 handback=true
-sv firmware off --json       # 收回控制 handback=false
+sv sensors --json
+sv doctor --json                  # healthy=0；unhealthy=1
+sv doctor --kv
+sv policy --json
+sv pl --json
+sv pl 12 --json
+sv pl --reset --dry-run --json
+sv fan-profile quiet --json
+sv fan-speed 55 --json
+sv fan-speed 0 --json
+sv tier performance --json        # config + 意图双写 + reload
+sv intent balanced --json         # alias → canonical command tier
+sv mode off --json                # alias → canonical command firmware
+sv turbo on --json
+sv preset cool --json
+sv restore --dry-run --json
+sv config --json
+sv config migrate --from /tmp/sv.conf --to /tmp/config.toml --dry-run --json
+sv completions zsh
+sv probe --ec
+sv off --dry-run --json
+sv on --dry-run --json
+sv autostart status --dry-run --json
+sv menu
 ```
 
-## 6. 未验证边界
+## 7. 未验证边界
 
-- **已验证（M4-6A/6B 历史 48/`0.1.0-1`；M6B/M6D 当时 48/56 模块与 M6D/当前 56/`0.1.0-2`；48 后于 2026-12-23 07:59 被用户 purge，当前仅 56、无 48 备用）**：真实 CLI `status/doctor --json`、help/version、dry-run、非法参数 exit2/不写配置、合法 `tier balanced` 原子写 config 0644 + `systemctl reload sv`（ExecReload SIGHUP）并恢复 `tier auto` 配置哈希；真实 sysfs 读取、hwmon写/no_turbo 0664 root:sv 与 `sv` 组写 access、真实 `/etc/sv/config.toml` 读写均实测通过；M6D 56 cold boot 后 `sv status --json`/`doctor --json` exit0 healthy、hwmon6 权限 0664 root:sv/读写、`no_turbo` 0664 root:sv 且 sv 写测试 rc0、managed/heartbeat1/errors clean、AC 插回后 balanced/17W/no_turbo=0；M6B 安装/升级/幂等 `sv 0.1.0-2`（DKMS-only）；当前新栈活跃健康、旧栈未恢复。
-- **仍未验证 / 风险（M4/M6 保留 waiver/carry-over，逐项不宣称通过）**：cold boot/重启后 udev `no_turbo`/hwmon 时序已由 M6D 56 cold boot 验证关闭（其他硬件/BIOS/内核实测未覆盖）；真实高负载/长时热 soak（M6-3 于 VR 51.25 °C 硬停止线 185.3 s 安全停止，waiver 保留）、M6-4 RTC 可控自唤醒/部分项（真实 suspend/resume 与 FIRMWARE hold/显式 reload 恢复已验证）、PPD 实际状态、真实电源状态切换、M3 G 跳过项（AML 注入、真实超温、reboot/shutdown notifier；真机 suspend/resume 已由 M6-4 部分验证）、M2 carry-over/旧栈恢复（旧栈不恢复）、RPM/Arch 仅静态检查（卸载顺序限制见 `packaging/README.md`）、security 暴露项（`ProtectKernelTunables` 按设计未启用等）、MOK/Secure Boot 签名、`tests/m3/check_static.py` 弱检查、其余 M2 硬件验证项；M4 最终 PASS 按通过+waivers 收口（cold boot 时序 waiver 已关闭）；M5 文档/报告完成（无待 verifier）；M6-3 NOT MET/M6-4 PARTIAL；当前不宣称 M0–M6 全部完整通过、M2/M3 完整通过或 waivers 已通过。
+- **P3 纯离线**：所有 P3 命令/菜单/follow/doctor 新项/意图双写/迁移 CLI/off·on·autostart 均只在 mock backend/临时目录/注入时钟/注入 runner 下测试；**未真机运行 `sv menu`/`overview --follow`/`off`/`on`/`autostart`，未真机部署 P3 代码，未独立 verifier 复核**。
+- **保留历史已验证（M4/M6 真机）**：`sv status/doctor --json`、help/version、dry-run、非法参数 exit2、合法 `tier balanced` 原子写 config 0644 + `systemctl reload sv`、真实 sysfs 读取/权限、M6D 56 cold boot 后 healthy 等（详见 `docs/gates.md`/`docs/test-report.md`；48 已于 2026-12-23 07:59 purge，当前仅 56）。
+- **仍未验证 / 风险（waivers 保留，逐项不宣称通过）**：cold boot 时序 waiver 已由 M6D 关闭，其余真实高负载/长时热 soak（M6-3 NOT MET）、M6-4 RTC 自唤醒/部分项、PPD 真实状态、电源切换、M3 G 跳过项（AML 注入/真实超温/reboot-shutdown notifier 等）、M2 carry-over/旧栈不恢复、RPM/Arch 实际构建、security 暴露项、MOK/Secure Boot、`tests/m3/check_static.py` 弱检查、其余硬件项；P4/P5 系统集成与真机校验未执行；P3 不宣称真机/verifier 通过或 M0–M6 全部完整通过。

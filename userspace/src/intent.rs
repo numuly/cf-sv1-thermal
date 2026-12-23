@@ -1,5 +1,9 @@
 //! Pure three-state reads and merge for `/var/lib/sv/{tier,mode,turbo}` and the
 //! manual-fan marker (no system paths touched in tests).
+pub use crate::epp::{
+    all_nodes_consistent as lever_nodes_consistent, desired_lever as lever_desired,
+    CHECK_NAME as LEVER_CHECK_NAME, CPU_ROOT, EPP_REL as LEVER_REL,
+};
 use crate::model::{Tier, TierIntent, TurboMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

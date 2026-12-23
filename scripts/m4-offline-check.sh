@@ -99,15 +99,19 @@ if grep -RnE 'std::net|UnixListener|TcpListener|UdpSocket|TcpStream|UnixStream|s
 fi
 echo "  network/socket APIs: none"
 cmd_hits="$(grep -Rn 'Command::new' "$ROOT/userspace/src" "$ROOT/userspace/tests" || true)"
-if [ -z "$cmd_hits" ] || [ "$(printf '%s\n' "$cmd_hits" | wc -l)" -ne 1 ] || ! printf '%s\n' "$cmd_hits" | grep -Fq 'Command::new("systemctl")'; then
-  fail "Command::new must be only systemctl reload"
+if [ -z "$cmd_hits" ] || [ "$(printf '%s\n' "$cmd_hits" | wc -l)" -ne 1 ] || ! printf '%s\n' "$cmd_hits" | grep -Fq 'Command::new("systemctl")' || ! printf '%s\n' "$cmd_hits" | grep -Fq '/userspace/src/service.rs:'; then
+  fail "Command::new must be only systemctl in userspace/src/service.rs"
 fi
-echo "  external command: only $cmd_hits"
-noexec_re='py''thon|ba''sh|/bin/s''h'
+echo "  external command: only $cmd_hits (controlled userspace/src/service.rs)"
+noexec_re='py''thon|/bin/s''h'
 if grep -RnE "$noexec_re" "$ROOT/userspace/src" "$ROOT/userspace/tests"; then
   fail "script command token found in userspace"
 fi
-echo "  script command tokens: none"
+bash_hits="$(grep -RnE '\bbash\b' "$ROOT/userspace/src" "$ROOT/userspace/tests" || true)"
+if [ -n "$bash_hits" ] && printf '%s\n' "$bash_hits" | grep -vE '^.*/userspace/src/completions\.rs:[0-9]+:'; then
+  fail "bash token outside controlled completions module"
+fi
+echo "  script command tokens: none (bash literal only in src/completions.rs completion data)"
 acpi_re='/proc/a''cpi|acpi_''call|/dev/port|ioperm|outb\(|inb\(|ec_sys'
 if grep -RnE "$acpi_re" "$ROOT/userspace/src" "$ROOT/userspace/tests"; then
   fail "ACPI/EC direct access token found in userspace"

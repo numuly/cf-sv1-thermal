@@ -1,18 +1,27 @@
-//! Offline-capable CLI: status/doctor plus atomic config writes + reload hook.
+//! Offline-capable CLI: command table, read-only views, writes, service controls.
 use crate::backend::{Backend, FsBackend, Paths};
 use crate::config::Config;
+use crate::intent::{
+    classify_manual_fan, lever_desired, lever_nodes_consistent, merge_policy, ControlMode,
+    ManualFan, PolicyRead, LEVER_CHECK_NAME,
+};
 use crate::json::Json;
-use crate::model::{FanMode, PlMode, TierIntent, TurboMode};
+use crate::migrate::{self, MigrationError};
+use crate::model::{Curve, FanMode, PlMode, Tier, TierIntent, TurboMode};
+use crate::policy::{applied_pl_limits, effective_pl_w, effective_tier, manual_pl_limits};
+use crate::service::{ServiceRunner, UnavailableRunner};
 use crate::state::read_state;
 use crate::sysfs::{discover_hwmon, read_telemetry, ErrorInfo, Telemetry};
-use std::process::Command;
+use std::path::Path;
+
 type Cmd = Result<(Json, String, i32), CliError>;
 pub struct CliResult {
     pub exit_code: i32,
     pub stdout: String,
     pub stderr: String,
 }
-struct CliError {
+#[derive(Debug)]
+pub struct CliError {
     code: &'static str,
     msg: String,
     exit: i32,
@@ -31,13 +40,236 @@ impl CliError {
     fn config(msg: impl Into<String>) -> Self {
         Self::new("invalid_config", 2, msg)
     }
-    fn io(msg: impl Into<String>) -> Self {
+    pub fn io(msg: impl Into<String>) -> Self {
         Self::new("io_error", 3, msg)
     }
     fn reload(msg: impl Into<String>) -> Self {
         Self::new("reload_failed", 3, msg)
     }
+    fn service(msg: impl Into<String>) -> Self {
+        Self::new("service_error", 3, msg)
+    }
 }
+
+pub const VERSION_LINE: &str = "sv 0.1.0";
+const PROC_UPTIME: &str = "/proc/uptime";
+const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
+
+pub struct CommandSpec {
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    pub usage: &'static str,
+    pub summary: &'static str,
+}
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "overview",
+        aliases: &[],
+        usage: "sv overview [--follow [--interval N]|--watch] [--json|--kv]",
+        summary: "one-line summary plus read-only details",
+    },
+    CommandSpec {
+        name: "status",
+        aliases: &[],
+        usage: "sv status [--json|--kv]",
+        summary: "config, telemetry and daemon state",
+    },
+    CommandSpec {
+        name: "sensors",
+        aliases: &[],
+        usage: "sv sensors [--json|--kv]",
+        summary: "read-only telemetry, PL pair, vendor perf, RAPL and PPD",
+    },
+    CommandSpec {
+        name: "doctor",
+        aliases: &[],
+        usage: "sv doctor [--all] [--json|--kv]",
+        summary: "health checks (exit 1 when unhealthy)",
+    },
+    CommandSpec {
+        name: "policy",
+        aliases: &[],
+        usage: "sv policy [--json|--kv]",
+        summary: "effective control/tier/turbo intent and desired lever",
+    },
+    CommandSpec {
+        name: "pl",
+        aliases: &[],
+        usage: "sv pl [auto|N [M]|--reset|--clear] [--dry-run]",
+        summary: "read or set PL limits in config",
+    },
+    CommandSpec {
+        name: "fan-profile",
+        aliases: &[],
+        usage: "sv fan-profile [quiet|cool|list] [--dry-run]",
+        summary: "read or select a fan profile and clear manual marker",
+    },
+    CommandSpec {
+        name: "fan-speed",
+        aliases: &[],
+        usage: "sv fan-speed <0-100> [--dry-run]",
+        summary: "write or clear the manual fan marker (0 clears)",
+    },
+    CommandSpec {
+        name: "restore",
+        aliases: &[],
+        usage: "sv restore [--dry-run]",
+        summary: "reset config, intents and marker to defaults",
+    },
+    CommandSpec {
+        name: "tier",
+        aliases: &["intent"],
+        usage: "sv tier auto|power-saver|balanced|performance [--dry-run]",
+        summary: "set tier intent (config + intent file)",
+    },
+    CommandSpec {
+        name: "firmware",
+        aliases: &["mode"],
+        usage: "sv firmware on|off [--dry-run]",
+        summary: "set firmware handback mode (config + intent file)",
+    },
+    CommandSpec {
+        name: "turbo",
+        aliases: &[],
+        usage: "sv turbo auto|on|off [--dry-run]",
+        summary: "set turbo intent (config + intent file)",
+    },
+    CommandSpec {
+        name: "preset",
+        aliases: &[],
+        usage: "sv preset [quiet|cool|max]",
+        summary: "list or apply fan+tier presets",
+    },
+    CommandSpec {
+        name: "config",
+        aliases: &[],
+        usage: "sv config [migrate [--from PATH] [--to PATH] [--dry-run]]",
+        summary: "show effective config or migrate legacy sv.conf",
+    },
+    CommandSpec {
+        name: "completions",
+        aliases: &[],
+        usage: "sv completions <shell>",
+        summary: "print shell completion script",
+    },
+    CommandSpec {
+        name: "probe",
+        aliases: &[],
+        usage: "sv probe [--ec]",
+        summary: "read-only local adapter health check",
+    },
+    CommandSpec {
+        name: "off",
+        aliases: &[],
+        usage: "sv off [--dry-run]",
+        summary: "stop sv.service via systemctl",
+    },
+    CommandSpec {
+        name: "on",
+        aliases: &[],
+        usage: "sv on [--dry-run]",
+        summary: "reset-failed then start sv.service via systemctl",
+    },
+    CommandSpec {
+        name: "autostart",
+        aliases: &[],
+        usage: "sv autostart [on|off|status] [--dry-run]",
+        summary: "query or change sv.service enablement",
+    },
+    CommandSpec {
+        name: "fan",
+        aliases: &[],
+        usage: "sv fan auto|quiet|cool|percent N [--dry-run]",
+        summary: "set fan mode in config",
+    },
+    CommandSpec {
+        name: "menu",
+        aliases: &[],
+        usage: "sv menu [--dry-run]",
+        summary: "interactive line-mode menu",
+    },
+    CommandSpec {
+        name: "help",
+        aliases: &[],
+        usage: "sv help [command]",
+        summary: "show help for all commands or one command",
+    },
+    CommandSpec {
+        name: "daemon",
+        aliases: &[],
+        usage: "sv daemon",
+        summary: "run the daemon (started by systemd)",
+    },
+];
+
+fn find_command(name: &str) -> Option<&'static CommandSpec> {
+    COMMANDS
+        .iter()
+        .find(|c| c.name == name || c.aliases.contains(&name))
+}
+fn suggestion(name: &str) -> Option<&'static str> {
+    let mut best: Option<(usize, &'static str)> = None;
+    for spec in COMMANDS {
+        for candidate in std::iter::once(spec.name).chain(spec.aliases.iter().copied()) {
+            let dist = edit_distance(name, candidate);
+            if dist <= 3 && best.is_none_or(|(d, _)| dist < d) {
+                best = Some((dist, spec.name));
+            }
+        }
+    }
+    best.map(|(_, name)| name)
+}
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            cur[j + 1] = (prev[j + 1] + 1).min(cur[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+fn unknown_command(name: &str) -> CliError {
+    match suggestion(name) {
+        Some(hint) => {
+            CliError::invalid(format!("unknown command '{name}' (did you mean '{hint}'?)"))
+        }
+        None => CliError::invalid(format!("unknown command '{name}'")),
+    }
+}
+pub fn help_text() -> String {
+    let mut out = String::new();
+    out.push_str(VERSION_LINE);
+    out.push_str(" - Panasonic CF-SV1 thermal/power control\n\n");
+    out.push_str("usage: sv <command> [args] [--json|--kv] [--dry-run]\n\ncommands:\n");
+    for spec in COMMANDS {
+        let alias = if spec.aliases.is_empty() {
+            String::new()
+        } else {
+            format!(" (alias: {})", spec.aliases.join(", "))
+        };
+        out.push_str(&format!("  {:<12} {}{}\n", spec.name, spec.summary, alias));
+    }
+    out.push_str("\nglobal flags: --json --kv --dry-run -h/--help -V/--version\n");
+    out.push_str(
+        "exit codes: 0 ok / 1 unhealthy / 2 usage or invalid config / 3 I/O or service failure",
+    );
+    out
+}
+fn command_help_text(spec: &CommandSpec) -> String {
+    let mut out = format!("{}\n{}\n\nusage: {}\n", spec.name, spec.summary, spec.usage);
+    if !spec.aliases.is_empty() {
+        out.push_str(&format!("aliases: {}\n", spec.aliases.join(", ")));
+    }
+    out.push_str("global flags: --json --kv --dry-run -h/--help -V/--version");
+    out
+}
+
 fn config_json(cfg: &Config) -> Json {
     let fan = match cfg.fan {
         FanMode::Percent(n) => Json::obj([
@@ -92,6 +324,9 @@ fn errors_json(e: &ErrorInfo) -> Json {
 fn opt_f32(v: Option<f32>) -> Json {
     v.map_or(Json::Null, |x| Json::Float(f64::from(x)))
 }
+fn opt_u8(v: Option<u8>) -> Json {
+    v.map_or(Json::Null, |x| Json::Num(i64::from(x)))
+}
 fn telemetry_json(hwmon: Option<&str>, t: &Telemetry) -> Json {
     let temps = Json::arr(
         t.temps_mc
@@ -118,6 +353,12 @@ fn telemetry_json(hwmon: Option<&str>, t: &Telemetry) -> Json {
         (
             "observed_pl_uw",
             t.observed_pl_uw.map_or(Json::Null, |v| Json::Num(v as i64)),
+        ),
+        ("observed_pl1_w", opt_u8(t.observed_pl1_w)),
+        ("observed_pl2_w", opt_u8(t.observed_pl2_w)),
+        (
+            "observed_vendor_perf",
+            t.observed_vendor_perf.map_or(Json::Null, Json::Bool),
         ),
         (
             "rapl_energy_uj",
@@ -146,6 +387,171 @@ fn read_config_for_write<B: Backend>(backend: &mut B, paths: &Paths) -> Result<C
         Ok(Config::default())
     }
 }
+fn read_policy_file<B: Backend>(backend: &mut B, path: &str) -> PolicyRead {
+    if !backend.exists(path) {
+        return PolicyRead::Missing;
+    }
+    match backend.read(path) {
+        Ok(text) => PolicyRead::from_text(&text),
+        Err(e) => PolicyRead::Invalid(e),
+    }
+}
+fn read_uptime<B: Backend>(backend: &mut B) -> Option<u64> {
+    backend.read(PROC_UPTIME).ok().and_then(|text| {
+        text.split_whitespace()
+            .next()
+            .and_then(|s| s.parse::<f64>().ok())
+            .map(|v| {
+                if v.is_finite() && v >= 0.0 {
+                    v.floor() as u64
+                } else {
+                    0
+                }
+            })
+    })
+}
+fn read_manual_fan<B: Backend>(backend: &mut B, path: &str) -> ManualFan {
+    if !backend.exists(path) {
+        return classify_manual_fan(None, None, 0);
+    }
+    let text = backend.read(path).unwrap_or_default();
+    let boot_id = backend
+        .read(BOOT_ID)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let now = read_uptime(backend).unwrap_or(0);
+    classify_manual_fan(Some(&text), boot_id.as_deref(), now)
+}
+fn manual_fan_json(m: &ManualFan) -> Json {
+    let state = match m {
+        ManualFan::Active(_) => "active",
+        ManualFan::Inactive => "inactive",
+        ManualFan::Invalid(_) => "invalid",
+    };
+    Json::obj([
+        ("state", Json::from(state)),
+        ("speed", m.speed().map_or(Json::Null, Json::from)),
+        ("warning", m.warning().map_or(Json::Null, Json::from)),
+    ])
+}
+struct PolicyEval {
+    json: Json,
+    effective_tier: Tier,
+    control: ControlMode,
+    on_battery: Option<bool>,
+    manual_fan: ManualFan,
+}
+fn eval_policy<B: Backend>(
+    backend: &mut B,
+    paths: &Paths,
+    cfg: &Config,
+    tel: &Telemetry,
+) -> PolicyEval {
+    let tier_read = read_policy_file(backend, &paths.tier_file);
+    let mode_read = read_policy_file(backend, &paths.mode_file);
+    let turbo_read = read_policy_file(backend, &paths.turbo_file);
+    let merged = merge_policy(
+        cfg.firmware_handback,
+        cfg.tier,
+        cfg.turbo,
+        tier_read,
+        mode_read,
+        turbo_read,
+    );
+    let manual_fan = read_manual_fan(backend, &paths.manual_fan_file);
+    let on_battery = tel.on_battery;
+    let on_ac = on_battery == Some(false);
+    let manual_tier = match merged.tier {
+        TierIntent::Fixed(t) => Some(t),
+        TierIntent::Auto => None,
+    };
+    let eff = effective_tier(
+        manual_tier,
+        Tier::Balanced,
+        on_battery,
+        merged.mode == ControlMode::System,
+    );
+    let (desired_no_turbo, desired_lever) = lever_desired(
+        merged.mode,
+        merged.mode_source,
+        merged.tier,
+        eff,
+        on_ac,
+        merged.turbo,
+        merged.turbo_source,
+    );
+    let mut errors = merged.errors.clone();
+    if let Some(warning) = manual_fan.warning() {
+        errors.push(warning);
+    }
+    let json = Json::obj([
+        ("control", Json::from(merged.mode.as_str())),
+        ("control_source", Json::from(merged.mode_source.as_str())),
+        ("tier", Json::from(merged.tier.as_str())),
+        ("tier_source", Json::from(merged.tier_source.as_str())),
+        ("turbo", Json::from(merged.turbo.as_str())),
+        ("turbo_source", Json::from(merged.turbo_source.as_str())),
+        ("effective_tier", Json::from(eff.as_str())),
+        ("on_battery", on_battery.map_or(Json::Null, Json::Bool)),
+        ("on_ac", Json::Bool(on_ac)),
+        ("manual_fan", manual_fan_json(&manual_fan)),
+        ("desired_no_turbo", Json::Num(i64::from(desired_no_turbo))),
+        ("desired_lever", Json::from(desired_lever)),
+        (
+            "sources",
+            Json::obj([
+                ("tier", Json::from(merged.tier_source.as_str())),
+                ("mode", Json::from(merged.mode_source.as_str())),
+                ("turbo", Json::from(merged.turbo_source.as_str())),
+            ]),
+        ),
+        (
+            "errors",
+            Json::arr(errors.iter().map(|e| Json::from(e.as_str()))),
+        ),
+        ("ppd_maybe", Json::Bool(tel.ppd_maybe)),
+        ("no_turbo", tel.no_turbo.map_or(Json::Null, Json::from)),
+    ]);
+    PolicyEval {
+        json,
+        effective_tier: eff,
+        control: merged.mode,
+        on_battery,
+        manual_fan,
+    }
+}
+
+fn flatten_kv(prefix: &str, value: &Json, out: &mut String) {
+    match value {
+        Json::Obj(entries) => {
+            for (key, item) in entries {
+                let full = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                flatten_kv(&full, item, out);
+            }
+        }
+        Json::Arr(items) => {
+            for (i, item) in items.iter().enumerate() {
+                flatten_kv(&format!("{prefix}.{i}"), item, out);
+            }
+        }
+        Json::Null => out.push_str(&format!("{prefix}=null\n")),
+        Json::Bool(v) => out.push_str(&format!("{prefix}={v}\n")),
+        Json::Num(v) => out.push_str(&format!("{prefix}={v}\n")),
+        Json::Float(v) => out.push_str(&format!("{prefix}={v}\n")),
+        Json::Str(v) => out.push_str(&format!("{prefix}={}\n", v.replace('\n', "\\n"))),
+    }
+}
+fn kv_text(data: &Json) -> String {
+    let mut out = String::new();
+    flatten_kv("", data, &mut out);
+    out
+}
+
 fn parse_percent_arg(args: &[String]) -> Result<FanMode, CliError> {
     match args {
         [one] if one == "auto" => Ok(FanMode::Auto),
@@ -270,6 +676,53 @@ fn write_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
     action.apply(&mut cfg)?;
     finish_write(cfg, action.name(), dry_run, paths, reload)
 }
+fn write_intent_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
+    backend: &mut B,
+    paths: &Paths,
+    dry_run: bool,
+    action: WriteAction,
+    intent_path: &str,
+    intent_value: &str,
+    reload: &mut F,
+) -> Cmd {
+    let mut cfg = read_config_for_write(backend, paths)?;
+    action.apply(&mut cfg)?;
+    let mut intent_written = false;
+    let mut config_updated = false;
+    let text;
+    if dry_run {
+        text = format!("dry-run: would update {}\n{}", action.name(), cfg.to_toml());
+    } else {
+        backend
+            .write(intent_path, &format!("{intent_value}\n"))
+            .map_err(|e| CliError::io(format!("intent write failed: {e}")))?;
+        intent_written = true;
+        match cfg.write_atomic(&paths.config) {
+            Ok(()) => {
+                reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
+                config_updated = true;
+                text = format!("updated {}\n{}", action.name(), cfg.to_toml());
+            }
+            Err(e) => {
+                text = format!(
+                    "updated intent for {} (config not updated: {e})\n{}",
+                    action.name(),
+                    cfg.to_toml()
+                );
+            }
+        }
+    }
+    let data = Json::obj([
+        ("action", Json::from(action.name())),
+        ("dry_run", Json::Bool(dry_run)),
+        ("config", config_json(&cfg)),
+        ("intent_path", Json::from(intent_path)),
+        ("intent_written", Json::Bool(intent_written)),
+        ("config_updated", Json::Bool(config_updated)),
+    ]);
+    Ok((data, text, 0))
+}
+
 fn cmd_status<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cmd {
     if !args.is_empty() {
         return Err(CliError::invalid("status takes no arguments"));
@@ -302,15 +755,118 @@ fn cmd_status<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
     );
     Ok((data, text, 0))
 }
+
+fn json_bool_field(state: Option<&Json>, key: &str) -> bool {
+    match state {
+        Some(Json::Obj(entries)) => entries
+            .iter()
+            .find(|(k, _)| k == key)
+            .is_some_and(|(_, v)| matches!(v, Json::Bool(true))),
+        _ => false,
+    }
+}
+fn raw_curve_healthy<B: Backend>(
+    backend: &mut B,
+    hwmon: Option<&str>,
+    ownership: Option<&str>,
+) -> bool {
+    let Some(root) = hwmon else {
+        return ownership != Some("managed");
+    };
+    match backend.read(&format!("{root}/panasonic_curve")) {
+        Ok(raw) => Curve::parse(raw.trim()).is_some(),
+        Err(_) => ownership != Some("managed"),
+    }
+}
+fn raw_pl_healthy<B: Backend>(backend: &mut B, hwmon: Option<&str>) -> bool {
+    let Some(root) = hwmon else {
+        return true;
+    };
+    for attr in ["panasonic_pl1_w", "panasonic_pl2_w", "power1_cap"] {
+        let Ok(raw) = backend.read(&format!("{root}/{attr}")) else {
+            continue;
+        };
+        let text = raw.trim();
+        let ok = if attr == "power1_cap" {
+            match text.parse::<u64>() {
+                Ok(uw) => uw == 0 || (3_000_000..=20_000_000).contains(&uw),
+                Err(_) => false,
+            }
+        } else {
+            match text.parse::<u8>() {
+                Ok(v) => v == 0 || (3..=20).contains(&v),
+                Err(_) => false,
+            }
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+fn raw_vendor_healthy<B: Backend>(backend: &mut B, hwmon: Option<&str>) -> bool {
+    let Some(root) = hwmon else {
+        return true;
+    };
+    match backend.read(&format!("{root}/panasonic_vendor_perf")) {
+        Ok(raw) => matches!(raw.trim(), "on" | "off"),
+        Err(_) => true,
+    }
+}
+fn intent_files_healthy<B: Backend>(backend: &mut B, paths: &Paths) -> bool {
+    for (path, kind) in [
+        (&paths.tier_file, 0u8),
+        (&paths.mode_file, 1),
+        (&paths.turbo_file, 2),
+    ] {
+        if !backend.exists(path) {
+            continue;
+        }
+        let Ok(text) = backend.read(path) else {
+            return false;
+        };
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let ok = match kind {
+            0 => TierIntent::parse(trimmed).is_some(),
+            1 => ControlMode::parse(trimmed).is_some(),
+            _ => TurboMode::parse(trimmed).is_some(),
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
 fn cmd_doctor<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cmd {
     if !args.is_empty() {
-        return Err(CliError::invalid("doctor takes no arguments"));
+        return Err(CliError::invalid(
+            "doctor takes no arguments (accepts --all)",
+        ));
     }
     let cfg = read_config_required(backend, paths);
     let hwmon = discover_hwmon(backend);
     let tel = read_telemetry(backend, hwmon.as_deref());
     let state = read_state(&paths.state);
     let e = &tel.errors;
+    let ownership = tel.ownership.as_deref();
+    let state_val = state.as_ref().ok().and_then(|s| s.as_ref());
+    let heartbeat_ok = match ownership {
+        Some("managed") => tel.heartbeat == Some(1) || json_bool_field(state_val, "heartbeat_ok"),
+        _ => true,
+    };
+    let temps_ok = tel
+        .skin_c
+        .zip(tel.vr_c)
+        .zip(tel.die_c)
+        .is_some_and(|((s, v), d)| s.is_finite() && v.is_finite() && d.is_finite());
+    let curve_ok = raw_curve_healthy(backend, hwmon.as_deref(), ownership);
+    let pl_ok = raw_pl_healthy(backend, hwmon.as_deref());
+    let vendor_ok = raw_vendor_healthy(backend, hwmon.as_deref());
+    let intent_ok = intent_files_healthy(backend, paths);
+    let lever_ok = lever_nodes_consistent(backend);
     let checks: Vec<(&str, bool)> = vec![
         ("config", cfg.is_ok()),
         ("hwmon", hwmon.is_some()),
@@ -335,6 +891,13 @@ fn cmd_doctor<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
             tel.rapl_energy_uj.is_some() && tel.rapl_max_uj.is_some(),
         ),
         ("no_turbo", tel.no_turbo.is_some()),
+        ("heartbeat", heartbeat_ok),
+        ("temps", temps_ok),
+        ("curve", curve_ok),
+        ("pl", pl_ok),
+        ("vendor_perf", vendor_ok),
+        ("intent", intent_ok),
+        (LEVER_CHECK_NAME, lever_ok),
     ];
     let healthy = checks.iter().all(|(_, ok)| *ok);
     let data = Json::obj([
@@ -356,6 +919,972 @@ fn cmd_doctor<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
     }
     text.push_str(&format!("ppd_maybe: {}", tel.ppd_maybe));
     Ok((data, text, if healthy { 0 } else { 1 }))
+}
+
+fn cmd_sensors<B: Backend>(backend: &mut B, args: &[String]) -> Cmd {
+    if !args.is_empty() {
+        return Err(CliError::invalid("sensors takes no arguments"));
+    }
+    let hwmon = discover_hwmon(backend);
+    let tel = read_telemetry(backend, hwmon.as_deref());
+    let degraded = hwmon.is_none();
+    let base = telemetry_json(hwmon.as_deref(), &tel);
+    let data = match base {
+        Json::Obj(mut entries) => {
+            entries.push(("degraded".into(), Json::Bool(degraded)));
+            Json::Obj(entries)
+        }
+        other => other,
+    };
+    let text = format!(
+        "hwmon={}\ndegraded={}\nskin_c={:?} vr_c={:?} die_c={:?}\nownership={:?} heartbeat={:?}\nobserved_curve={:?}\nobserved_pl1_w={:?} observed_pl2_w={:?} observed_pl_uw={:?} observed_vendor_perf={:?}\nacpi_errors={:?} invalid_temp={:?} watchdog_timeouts={:?} thermal_trips={:?} die_source={:?} last_reason={:?}\nrapl_energy_uj={:?} rapl_max_uj={:?}\nno_turbo={:?} on_battery={:?} battery_present={}\nppd_maybe={}",
+        hwmon.as_deref().unwrap_or("missing"),
+        degraded,
+        tel.skin_c,
+        tel.vr_c,
+        tel.die_c,
+        tel.ownership,
+        tel.heartbeat,
+        tel.observed_curve.map(Curve::as_str),
+        tel.observed_pl1_w,
+        tel.observed_pl2_w,
+        tel.observed_pl_uw,
+        tel.observed_vendor_perf,
+        tel.errors.acpi_errors,
+        tel.errors.invalid_temp,
+        tel.errors.watchdog_timeouts,
+        tel.errors.thermal_trips,
+        tel.errors.die_source,
+        tel.errors.last_reason,
+        tel.rapl_energy_uj,
+        tel.rapl_max_uj,
+        tel.no_turbo,
+        tel.on_battery,
+        tel.battery_present,
+        tel.ppd_maybe,
+    );
+    Ok((data, text, if degraded { 3 } else { 0 }))
+}
+
+fn cmd_policy<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cmd {
+    if !args.is_empty() {
+        return Err(CliError::invalid("policy takes no arguments"));
+    }
+    let cfg = read_config_required(backend, paths)?;
+    let hwmon = discover_hwmon(backend);
+    let tel = read_telemetry(backend, hwmon.as_deref());
+    let pol = eval_policy(backend, paths, &cfg, &tel);
+    let data = pol.json;
+    let text = format!(
+        "control={} (source={})\ntier={} (source={})\nturbo={} (source={})\neffective_tier={}\non_battery={:?} on_ac={}\nmanual_fan={}\ndesired_no_turbo={} desired_lever={}\nppd_maybe={} no_turbo={:?}",
+        data_str(&data, "control"),
+        data_str(&data, "control_source"),
+        data_str(&data, "tier"),
+        data_str(&data, "tier_source"),
+        data_str(&data, "turbo"),
+        data_str(&data, "turbo_source"),
+        pol.effective_tier.as_str(),
+        pol.on_battery,
+        pol.on_battery == Some(false),
+        data_str(&data, "manual_fan"),
+        data_num(&data, "desired_no_turbo"),
+        data_str(&data, "desired_lever"),
+        tel.ppd_maybe,
+        tel.no_turbo,
+    );
+    Ok((data, text, 0))
+}
+fn data_get<'a>(data: &'a Json, key: &str) -> Option<&'a Json> {
+    match data {
+        Json::Obj(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+        _ => None,
+    }
+}
+fn data_str<'a>(data: &'a Json, key: &str) -> &'a str {
+    match data_get(data, key) {
+        Some(Json::Str(s)) => s.as_str(),
+        _ => "",
+    }
+}
+fn data_num(data: &Json, key: &str) -> i64 {
+    match data_get(data, key) {
+        Some(Json::Num(n)) => *n,
+        _ => 0,
+    }
+}
+
+fn pl_read<B: Backend>(backend: &mut B, paths: &Paths) -> Cmd {
+    let cfg = read_config_required(backend, paths)?;
+    let hwmon = discover_hwmon(backend);
+    let tel = read_telemetry(backend, hwmon.as_deref());
+    let pol = eval_policy(backend, paths, &cfg, &tel);
+    let watts = effective_pl_w(cfg.pl, pol.effective_tier, tel.on_battery);
+    let limits = match cfg.pl {
+        PlMode::Manual(w) => manual_pl_limits(w, tel.on_battery),
+        PlMode::Auto => applied_pl_limits(watts, tel.on_battery),
+    };
+    let data = Json::obj([
+        ("config", config_json(&cfg)),
+        (
+            "effective",
+            Json::obj([
+                ("mode", Json::from(cfg.pl.mode_name())),
+                ("watts", Json::Num(i64::from(watts))),
+                ("pl1_w", Json::Num(i64::from(limits.pl1_w))),
+                ("pl2_w", Json::Num(i64::from(limits.pl2_w))),
+                ("effective_tier", Json::from(pol.effective_tier.as_str())),
+                ("on_battery", pol.on_battery.map_or(Json::Null, Json::Bool)),
+            ]),
+        ),
+        (
+            "observed",
+            Json::obj([
+                ("pl1_w", opt_u8(tel.observed_pl1_w)),
+                ("pl2_w", opt_u8(tel.observed_pl2_w)),
+                (
+                    "power1_cap_uw",
+                    tel.observed_pl_uw
+                        .map_or(Json::Null, |v| Json::Num(v as i64)),
+                ),
+                (
+                    "vendor_perf",
+                    tel.observed_vendor_perf.map_or(Json::Null, Json::Bool),
+                ),
+            ]),
+        ),
+    ]);
+    let text = format!(
+        "pl config: mode={} effective={}W pl1={}W pl2={}W tier={}\nobserved: pl1={:?} pl2={:?} power1_cap_uw={:?} vendor_perf={:?}",
+        cfg.pl.mode_name(),
+        watts,
+        limits.pl1_w,
+        limits.pl2_w,
+        pol.effective_tier.as_str(),
+        tel.observed_pl1_w,
+        tel.observed_pl2_w,
+        tel.observed_pl_uw,
+        tel.observed_vendor_perf,
+    );
+    Ok((data, text, 0))
+}
+fn cmd_pl<B: Backend, F: FnMut() -> Result<(), String>>(
+    backend: &mut B,
+    paths: &Paths,
+    args: &[String],
+    reset: bool,
+    clear: bool,
+    dry_run: bool,
+    reload: &mut F,
+) -> Cmd {
+    if reset || clear {
+        if !args.is_empty() {
+            return Err(CliError::invalid(
+                "usage: pl --reset|--clear (takes no value)",
+            ));
+        }
+        return write_cmd(
+            backend,
+            paths,
+            dry_run,
+            WriteAction::Pl(PlMode::Auto),
+            reload,
+        );
+    }
+    match args {
+        [] => pl_read(backend, paths),
+        [one] => parse_pl_arg(std::slice::from_ref(one))
+            .and_then(|v| write_cmd(backend, paths, dry_run, WriteAction::Pl(v), reload)),
+        [a, b] => {
+            let na = a
+                .parse::<u8>()
+                .ok()
+                .filter(|w| (3..=20).contains(w))
+                .ok_or_else(|| {
+                    CliError::invalid(format!("invalid pl watts '{a}' (integer 3..=20)"))
+                })?;
+            let nb = b
+                .parse::<u8>()
+                .ok()
+                .filter(|w| (3..=20).contains(w))
+                .ok_or_else(|| {
+                    CliError::invalid(format!("invalid pl watts '{b}' (integer 3..=20)"))
+                })?;
+            if na != nb {
+                return Err(CliError::invalid(
+                    "pl N M requires N == M (PL pair is symmetric)",
+                ));
+            }
+            write_cmd(
+                backend,
+                paths,
+                dry_run,
+                WriteAction::Pl(PlMode::Manual(na)),
+                reload,
+            )
+        }
+        _ => Err(CliError::invalid("usage: pl auto|N|N N|--reset|--clear")),
+    }
+}
+
+fn cmd_fan_profile<B: Backend, F: FnMut() -> Result<(), String>>(
+    backend: &mut B,
+    paths: &Paths,
+    args: &[String],
+    dry_run: bool,
+    reload: &mut F,
+) -> Cmd {
+    match args {
+        [] => {
+            let cfg = read_config_required(backend, paths)?;
+            let hwmon = discover_hwmon(backend);
+            let tel = read_telemetry(backend, hwmon.as_deref());
+            let manual = read_manual_fan(backend, &paths.manual_fan_file);
+            let data = Json::obj([
+                ("config", config_json(&cfg)),
+                ("profile", Json::from(cfg.fan.mode_name())),
+                (
+                    "observed_curve",
+                    tel.observed_curve
+                        .map_or(Json::Null, |c| Json::from(c.as_str())),
+                ),
+                ("manual_fan", manual_fan_json(&manual)),
+                (
+                    "observed_vendor_perf",
+                    tel.observed_vendor_perf.map_or(Json::Null, Json::Bool),
+                ),
+            ]);
+            let text = format!(
+                "fan profile: {}\nobserved_curve={:?} raw_observed_curve={:?}\nmanual_fan={}",
+                cfg.fan.mode_name(),
+                tel.observed_curve.map(Curve::as_str),
+                tel.observed_curve.map(Curve::as_str),
+                manual_fan_json(&manual),
+            );
+            Ok((data, text, 0))
+        }
+        [one] if one == "list" => {
+            let data = Json::obj([(
+                "profiles",
+                Json::arr([
+                    Json::obj([
+                        ("name", Json::from("cool")),
+                        ("fan_mode", Json::from("cool")),
+                        ("summary", Json::from("cooler auto curve")),
+                    ]),
+                    Json::obj([
+                        ("name", Json::from("quiet")),
+                        ("fan_mode", Json::from("quiet")),
+                        ("summary", Json::from("quieter auto curve")),
+                    ]),
+                ]),
+            )]);
+            let text =
+                "profiles:\n  cool  - cooler auto curve\n  quiet - quieter auto curve".to_string();
+            Ok((data, text, 0))
+        }
+        [one] if one == "quiet" || one == "cool" => {
+            let mode = if one == "quiet" {
+                FanMode::Quiet
+            } else {
+                FanMode::Cool
+            };
+            let mut cfg = read_config_for_write(backend, paths)?;
+            cfg.set_fan(mode)
+                .map_err(|e| CliError::invalid(e.to_string()))?;
+            let mut marker_cleared = false;
+            let text = if dry_run {
+                format!(
+                    "dry-run: would set fan profile {one}, clear manual marker and reload\n{}",
+                    cfg.to_toml()
+                )
+            } else {
+                marker_cleared = backend.exists(&paths.manual_fan_file);
+                backend
+                    .remove(&paths.manual_fan_file)
+                    .map_err(|e| CliError::io(format!("marker remove failed: {e}")))?;
+                cfg.write_atomic(&paths.config)
+                    .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
+                reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
+                format!("updated fan-profile {one}\n{}", cfg.to_toml())
+            };
+            let data = Json::obj([
+                ("action", Json::from("fan-profile")),
+                ("profile", Json::from(one.as_str())),
+                ("dry_run", Json::Bool(dry_run)),
+                ("config", config_json(&cfg)),
+                ("marker_cleared", Json::Bool(marker_cleared)),
+            ]);
+            Ok((data, text, 0))
+        }
+        _ => Err(CliError::invalid("usage: fan-profile [quiet|cool|list]")),
+    }
+}
+
+fn cmd_fan_speed<B: Backend>(
+    backend: &mut B,
+    paths: &Paths,
+    args: &[String],
+    dry_run: bool,
+) -> Cmd {
+    let [raw] = args else {
+        return Err(CliError::invalid("usage: fan-speed <0-100>"));
+    };
+    let speed = raw
+        .parse::<u16>()
+        .ok()
+        .filter(|v| *v <= 100)
+        .ok_or_else(|| CliError::invalid(format!("invalid fan speed '{raw}' (0..=100)")))?
+        as u8;
+    if speed == 0 {
+        if !dry_run {
+            backend
+                .remove(&paths.manual_fan_file)
+                .map_err(|e| CliError::io(format!("marker remove failed: {e}")))?;
+        }
+        let data = Json::obj([
+            ("action", Json::from("fan-speed")),
+            ("dry_run", Json::Bool(dry_run)),
+            ("speed", Json::Num(0)),
+            (
+                "marker",
+                Json::from(if dry_run { "would_remove" } else { "removed" }),
+            ),
+        ]);
+        let text = if dry_run {
+            "dry-run: would remove manual-fan marker"
+        } else {
+            "manual-fan marker removed"
+        };
+        Ok((data, text.to_string(), 0))
+    } else {
+        let uptime_text = backend
+            .read(PROC_UPTIME)
+            .map_err(|e| CliError::io(format!("read {PROC_UPTIME}: {e}")))?;
+        let uptime = uptime_text
+            .split_whitespace()
+            .next()
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .ok_or_else(|| CliError::io(format!("invalid {PROC_UPTIME}")))?;
+        let boottime = uptime.floor() as u64;
+        let boot_id = backend
+            .read(BOOT_ID)
+            .map_err(|e| CliError::io(format!("read {BOOT_ID}: {e}")))?
+            .trim()
+            .to_string();
+        if boot_id.is_empty() {
+            return Err(CliError::io("empty boot_id"));
+        }
+        let content = format!("boottime={boottime}\nboot_id={boot_id}\nspeed={speed}\n");
+        if !dry_run {
+            backend
+                .write(&paths.manual_fan_file, &content)
+                .map_err(|e| CliError::io(format!("marker write failed: {e}")))?;
+        }
+        let data = Json::obj([
+            ("action", Json::from("fan-speed")),
+            ("dry_run", Json::Bool(dry_run)),
+            ("speed", Json::Num(i64::from(speed))),
+            (
+                "marker",
+                Json::obj([
+                    ("boottime", Json::Num(boottime as i64)),
+                    ("boot_id", Json::from(boot_id.as_str())),
+                    ("speed", Json::Num(i64::from(speed))),
+                    (
+                        "state",
+                        Json::from(if dry_run { "would_write" } else { "written" }),
+                    ),
+                ]),
+            ),
+        ]);
+        let text = if dry_run {
+            format!("dry-run: would write manual-fan marker speed={speed}")
+        } else {
+            format!("manual-fan marker written speed={speed}")
+        };
+        Ok((data, text, 0))
+    }
+}
+
+fn cmd_restore<B: Backend, F: FnMut() -> Result<(), String>>(
+    backend: &mut B,
+    paths: &Paths,
+    args: &[String],
+    dry_run: bool,
+    reload: &mut F,
+) -> Cmd {
+    if !args.is_empty() {
+        return Err(CliError::invalid("restore takes no arguments"));
+    }
+    let steps = [
+        "write config defaults (firmware_handback=true)",
+        "write tier intent auto",
+        "write mode intent system",
+        "write turbo intent auto",
+        "remove manual-fan marker",
+        "reload sv",
+    ];
+    let json_steps = if dry_run {
+        steps
+            .iter()
+            .map(|s| Json::from(format!("would {s}")))
+            .collect::<Vec<_>>()
+    } else {
+        steps.iter().map(|s| Json::from(*s)).collect::<Vec<_>>()
+    };
+    if !dry_run {
+        let cfg = Config {
+            firmware_handback: true,
+            ..Config::default()
+        };
+        cfg.write_atomic(&paths.config)
+            .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
+        backend
+            .write(&paths.tier_file, "auto\n")
+            .map_err(|e| CliError::io(format!("tier intent write failed: {e}")))?;
+        backend
+            .write(&paths.mode_file, "system\n")
+            .map_err(|e| CliError::io(format!("mode intent write failed: {e}")))?;
+        backend
+            .write(&paths.turbo_file, "auto\n")
+            .map_err(|e| CliError::io(format!("turbo intent write failed: {e}")))?;
+        backend
+            .remove(&paths.manual_fan_file)
+            .map_err(|e| CliError::io(format!("marker remove failed: {e}")))?;
+        reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
+    }
+    let data = Json::obj([
+        ("action", Json::from("restore")),
+        ("dry_run", Json::Bool(dry_run)),
+        ("steps", Json::arr(json_steps)),
+    ]);
+    let mut text = if dry_run {
+        "dry-run: restore plan:".to_string()
+    } else {
+        "restored:".to_string()
+    };
+    for step in steps {
+        text.push_str(&format!("\n  - {step}"));
+    }
+    Ok((data, text, 0))
+}
+
+fn preset_def(name: &str) -> Option<(TierIntent, FanMode)> {
+    match name {
+        "quiet" => Some((TierIntent::Fixed(Tier::Balanced), FanMode::Quiet)),
+        "cool" => Some((TierIntent::Fixed(Tier::Balanced), FanMode::Cool)),
+        "max" => Some((TierIntent::Fixed(Tier::Performance), FanMode::Cool)),
+        _ => None,
+    }
+}
+fn cmd_preset<B: Backend, F: FnMut() -> Result<(), String>>(
+    backend: &mut B,
+    paths: &Paths,
+    args: &[String],
+    dry_run: bool,
+    reload: &mut F,
+) -> Cmd {
+    match args {
+        [] => {
+            let cfg = read_config_required(backend, paths)?;
+            let presets = [
+                ("quiet", "balanced", "quiet"),
+                ("cool", "balanced", "cool"),
+                ("max", "performance", "cool"),
+            ];
+            let data = Json::obj([
+                (
+                    "presets",
+                    Json::arr(presets.iter().map(|(name, tier, fan)| {
+                        Json::obj([
+                            ("name", Json::from(*name)),
+                            ("tier", Json::from(*tier)),
+                            ("fan", Json::from(*fan)),
+                        ])
+                    })),
+                ),
+                (
+                    "current",
+                    Json::obj([
+                        ("tier", Json::from(cfg.tier.as_str())),
+                        ("fan", Json::from(cfg.fan.mode_name())),
+                    ]),
+                ),
+            ]);
+            let text = format!(
+                "presets:\n  quiet tier=balanced fan=quiet\n  cool  tier=balanced fan=cool\n  max   tier=performance fan=cool\ncurrent: tier={} fan={}",
+                cfg.tier.as_str(),
+                cfg.fan.mode_name()
+            );
+            Ok((data, text, 0))
+        }
+        [name] => {
+            let Some((tier, fan)) = preset_def(name) else {
+                return Err(CliError::invalid(format!(
+                    "invalid preset '{name}' (quiet|cool|max)"
+                )));
+            };
+            let mut cfg = read_config_for_write(backend, paths)?;
+            cfg.set_tier(tier)
+                .map_err(|e| CliError::invalid(e.to_string()))?;
+            cfg.set_fan(fan)
+                .map_err(|e| CliError::invalid(e.to_string()))?;
+            let text = if dry_run {
+                format!("dry-run: would apply preset {name}\n{}", cfg.to_toml())
+            } else {
+                cfg.write_atomic(&paths.config)
+                    .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
+                reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
+                format!("applied preset {name}\n{}", cfg.to_toml())
+            };
+            let data = Json::obj([
+                ("action", Json::from("preset")),
+                ("preset", Json::from(name.as_str())),
+                ("dry_run", Json::Bool(dry_run)),
+                ("config", config_json(&cfg)),
+            ]);
+            Ok((data, text, 0))
+        }
+        _ => Err(CliError::invalid("usage: preset [quiet|cool|max]")),
+    }
+}
+
+fn cmd_config<B: Backend>(
+    backend: &mut B,
+    paths: &Paths,
+    args: &[String],
+    from: Option<&str>,
+    to: Option<&str>,
+    dry_run: bool,
+) -> Cmd {
+    match args.first().map(String::as_str) {
+        None => {
+            let cfg = read_config_required(backend, paths)?;
+            let data = Json::obj([
+                ("path", Json::from(paths.config.as_str())),
+                ("config", config_json(&cfg)),
+                ("toml", Json::from(cfg.to_toml())),
+            ]);
+            Ok((data, cfg.to_toml(), 0))
+        }
+        Some("migrate") => {
+            if args.len() != 1 {
+                return Err(CliError::invalid(
+                    "usage: config migrate [--from PATH] [--to PATH] [--dry-run]",
+                ));
+            }
+            let from_path = from.unwrap_or("/etc/sv.conf");
+            let to_path = to.unwrap_or("/etc/sv/config.toml");
+            let outcome = migrate::migrate(Path::new(from_path), Path::new(to_path), dry_run)
+                .map_err(|e| match e {
+                    MigrationError::Io(m) => CliError::io(m),
+                    other => CliError::config(other.to_string()),
+                })?;
+            let backup_path = outcome
+                .plan
+                .as_ref()
+                .map(|p| p.backup_path.clone())
+                .unwrap_or_else(|| migrate::backup_path_for(Path::new(from_path)));
+            let warnings = outcome
+                .plan
+                .as_ref()
+                .map(|p| p.warnings.clone())
+                .unwrap_or_default();
+            let errors = outcome
+                .plan
+                .as_ref()
+                .map(|p| p.errors.clone())
+                .unwrap_or_default();
+            let toml = outcome.plan.as_ref().map(|p| p.toml.clone());
+            let data = Json::obj([
+                ("action", Json::from("config-migrate")),
+                ("from", Json::from(from_path)),
+                ("to", Json::from(to_path)),
+                ("dry_run", Json::Bool(outcome.dry_run)),
+                ("applied", Json::Bool(outcome.applied)),
+                ("noop", Json::Bool(outcome.noop)),
+                ("backup_written", Json::Bool(outcome.backup_written)),
+                ("new_written", Json::Bool(outcome.new_written)),
+                (
+                    "backup_path",
+                    Json::from(backup_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "warnings",
+                    Json::arr(warnings.iter().map(|w| Json::from(w.as_str()))),
+                ),
+                (
+                    "errors",
+                    Json::arr(errors.iter().map(|e| Json::from(e.as_str()))),
+                ),
+                ("toml", toml.as_deref().map_or(Json::Null, Json::from)),
+            ]);
+            let mut lines = Vec::new();
+            if outcome.noop {
+                lines.push(format!("no old config at {from_path} (no-op)"));
+            } else if outcome.dry_run {
+                lines.push(format!("dry-run: would migrate {from_path} -> {to_path}"));
+                lines.push(format!("backup plan: {}", backup_path.display()));
+            } else {
+                lines.push(format!("migrated {from_path} -> {to_path}"));
+                lines.push(format!(
+                    "backup: {} (written={})",
+                    backup_path.display(),
+                    outcome.backup_written
+                ));
+            }
+            for warning in &warnings {
+                lines.push(format!("warning: {warning}"));
+            }
+            if let Some(toml) = &toml {
+                lines.push(toml.trim_end().to_string());
+            }
+            Ok((data, lines.join("\n"), 0))
+        }
+        Some(other) => Err(CliError::invalid(format!(
+            "unknown config subcommand '{other}' (expected migrate)"
+        ))),
+    }
+}
+
+fn command_names() -> Vec<String> {
+    let mut names = Vec::new();
+    for spec in COMMANDS {
+        names.push(spec.name.to_string());
+        for alias in spec.aliases {
+            names.push((*alias).to_string());
+        }
+    }
+    names
+}
+fn cmd_completions(args: &[String]) -> Cmd {
+    let [shell] = args else {
+        return Err(CliError::invalid(format!(
+            "usage: completions <{}>",
+            crate::completions::shell_names_text()
+        )));
+    };
+    let names = command_names();
+    let Some(script) = crate::completions::completion_script(shell, &names) else {
+        return Err(CliError::invalid(format!(
+            "unknown shell '{shell}' (expected {})",
+            crate::completions::shell_names_text()
+        )));
+    };
+    let data = Json::obj([
+        ("shell", Json::from(shell.as_str())),
+        (
+            "commands",
+            Json::arr(names.iter().map(|n| Json::from(n.as_str()))),
+        ),
+        ("script", Json::from(script.as_str())),
+    ]);
+    Ok((data, script, 0))
+}
+
+fn cmd_probe<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cmd {
+    if !args.is_empty() {
+        return Err(CliError::invalid("usage: probe [--ec]"));
+    }
+    let hwmon = discover_hwmon(backend)
+        .ok_or_else(|| CliError::new("io_error", 3, "hwmon panasonic_ec not found"))?;
+    let tel = read_telemetry(backend, Some(hwmon.as_str()));
+    let state = read_state(&paths.state).map_err(CliError::io)?;
+    let readable = tel.ownership.is_some()
+        || tel.skin_c.is_some()
+        || tel.vr_c.is_some()
+        || tel.die_c.is_some()
+        || tel.temps_mc.iter().any(Option::is_some);
+    if !readable {
+        return Err(CliError::new("io_error", 3, "hwmon telemetry not readable"));
+    }
+    let data = Json::obj([
+        ("healthy", Json::Bool(true)),
+        ("hwmon", Json::from(hwmon.as_str())),
+        ("telemetry", telemetry_json(Some(hwmon.as_str()), &tel)),
+        ("state", state.unwrap_or(Json::Null)),
+    ]);
+    Ok((data, String::new(), 0))
+}
+
+fn overview_once<B: Backend>(backend: &mut B, paths: &Paths) -> Result<(Json, String), CliError> {
+    let cfg = read_config_required(backend, paths)?;
+    let hwmon = discover_hwmon(backend);
+    let tel = read_telemetry(backend, hwmon.as_deref());
+    let state = read_state(&paths.state).map_err(CliError::io)?;
+    let pol = eval_policy(backend, paths, &cfg, &tel);
+    let curve = tel
+        .observed_curve
+        .map_or("missing".to_string(), |c| c.as_str().to_string());
+    let pl1 = tel
+        .observed_pl1_w
+        .map_or("?".to_string(), |v| v.to_string());
+    let pl2 = tel
+        .observed_pl2_w
+        .map_or("?".to_string(), |v| v.to_string());
+    let skin = tel.skin_c.map_or("?".to_string(), |v| format!("{v:.1}C"));
+    let vr = tel.vr_c.map_or("?".to_string(), |v| format!("{v:.1}C"));
+    let die = tel.die_c.map_or("?".to_string(), |v| format!("{v:.1}C"));
+    let owner = tel.ownership.as_deref().unwrap_or("missing");
+    let vendor = tel.observed_vendor_perf.map_or("?".to_string(), |v| {
+        if v { "on" } else { "off" }.to_string()
+    });
+    let errors = format!(
+        "acpi={:?} invalid_temp={:?} watchdog={:?} trips={:?} die_source={:?} last_reason={:?}",
+        tel.errors.acpi_errors,
+        tel.errors.invalid_temp,
+        tel.errors.watchdog_timeouts,
+        tel.errors.thermal_trips,
+        tel.errors.die_source,
+        tel.errors.last_reason,
+    );
+    let line = format!(
+        "control={} tier={} effective={} turbo={} fan={} curve={} pl={}/{}W vendor={} skin={} vr={} die={} owner={} ppd_maybe={}",
+        pol.control.as_str(),
+        data_str(&pol.json, "tier"),
+        pol.effective_tier.as_str(),
+        data_str(&pol.json, "turbo"),
+        cfg.fan.mode_name(),
+        curve,
+        pl1,
+        pl2,
+        vendor,
+        skin,
+        vr,
+        die,
+        owner,
+        tel.ppd_maybe,
+    );
+    let state_text = state
+        .as_ref()
+        .map_or_else(|| "missing".to_string(), |s| s.to_string());
+    let details = Json::obj([
+        ("config", config_json(&cfg)),
+        ("policy", pol.json.clone()),
+        ("telemetry", telemetry_json(hwmon.as_deref(), &tel)),
+        ("state", state.unwrap_or(Json::Null)),
+    ]);
+    let text = format!(
+        "{line}\ndetails:\n  tier={} effective={} control={} turbo={} fan_profile={} curve={}\n  pl={}/{}W vendor={}\n  temps: skin={} vr={} die={}\n  owner={} errors: {}\n  power: rapl_energy_uj={:?} no_turbo={:?} ppd_maybe={}\n  manual_fan={}\n  state: {}",
+        data_str(&pol.json, "tier"),
+        pol.effective_tier.as_str(),
+        pol.control.as_str(),
+        data_str(&pol.json, "turbo"),
+        cfg.fan.mode_name(),
+        curve,
+        pl1,
+        pl2,
+        vendor,
+        skin,
+        vr,
+        die,
+        owner,
+        errors,
+        tel.rapl_energy_uj,
+        tel.no_turbo,
+        tel.ppd_maybe,
+        manual_fan_json(&pol.manual_fan),
+        state_text,
+    );
+    let data = Json::obj([("line", Json::from(line.as_str())), ("details", details)]);
+    Ok((data, text))
+}
+pub fn overview_follow_with<B: Backend>(
+    backend: &mut B,
+    paths: &Paths,
+    interval: u64,
+    max_frames: usize,
+    sleep: &mut dyn FnMut(u64),
+    emit: &mut dyn FnMut(&str),
+) -> Result<(), CliError> {
+    if !(1..=3600).contains(&interval) {
+        return Err(CliError::invalid("interval out of range 1..=3600"));
+    }
+    let mut frames = 0usize;
+    loop {
+        let (_, text) = overview_once(backend, paths)?;
+        emit(&format!("{text}\n"));
+        frames += 1;
+        if max_frames != 0 && frames >= max_frames {
+            break;
+        }
+        sleep(interval);
+    }
+    Ok(())
+}
+fn cmd_overview<B: Backend>(
+    backend: &mut B,
+    paths: &Paths,
+    args: &[String],
+    follow: bool,
+    interval: Option<u64>,
+    json_or_kv: bool,
+) -> Cmd {
+    if !args.is_empty() {
+        return Err(CliError::invalid("overview takes no arguments"));
+    }
+    if let Some(seconds) = interval {
+        if !(1..=3600).contains(&seconds) {
+            return Err(CliError::invalid("interval out of range 1..=3600"));
+        }
+    }
+    if follow {
+        if json_or_kv {
+            return Err(CliError::invalid(
+                "overview --follow conflicts with --json/--kv",
+            ));
+        }
+        let step = interval.unwrap_or(5);
+        let mut sleep = |secs: u64| std::thread::sleep(std::time::Duration::from_secs(secs));
+        let mut emit = |block: &str| {
+            print!("{block}");
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+        };
+        overview_follow_with(backend, paths, step, 0, &mut sleep, &mut emit)?;
+        return Ok((Json::Null, String::new(), 0));
+    }
+    let (data, text) = overview_once(backend, paths)?;
+    Ok((data, text, 0))
+}
+
+fn service_error(e: String) -> CliError {
+    CliError::service(e)
+}
+fn service_steps<R: ServiceRunner + ?Sized>(
+    runner: &mut R,
+    steps: &[&[&str]],
+    dry_run: bool,
+) -> Result<(Vec<String>, Vec<String>), CliError> {
+    let mut done = Vec::new();
+    let mut plan = Vec::new();
+    for args in steps {
+        let label = format!("systemctl {}", args.join(" "));
+        if dry_run {
+            plan.push(format!("would run {label}"));
+        } else {
+            runner.systemctl(args).map_err(service_error)?;
+            done.push(label);
+        }
+    }
+    Ok((done, plan))
+}
+fn json_steps(items: &[String]) -> Json {
+    Json::arr(items.iter().map(|s| Json::from(s.as_str())))
+}
+fn cmd_off_on<R: ServiceRunner + ?Sized>(
+    runner: &mut R,
+    args: &[String],
+    dry_run: bool,
+    on: bool,
+) -> Cmd {
+    if !args.is_empty() {
+        return Err(CliError::invalid(if on {
+            "on takes no arguments"
+        } else {
+            "off takes no arguments"
+        }));
+    }
+    let steps: &[&[&str]] = if on {
+        &[&["reset-failed", "sv.service"], &["start", "sv.service"]]
+    } else {
+        &[&["stop", "sv.service"]]
+    };
+    let (done, plan) = service_steps(runner, steps, dry_run)?;
+    let steps_out = if dry_run { plan } else { done };
+    let data = Json::obj([
+        ("action", Json::from(if on { "on" } else { "off" })),
+        ("dry_run", Json::Bool(dry_run)),
+        ("steps", json_steps(&steps_out)),
+    ]);
+    let text = if dry_run {
+        format!("dry-run: plan:\n  - {}", steps_out.join("\n  - "))
+    } else {
+        format!("service steps:\n  - {}", steps_out.join("\n  - "))
+    };
+    Ok((data, text, 0))
+}
+fn cmd_autostart<R: ServiceRunner + ?Sized>(runner: &mut R, args: &[String], dry_run: bool) -> Cmd {
+    let sub = args.first().map(String::as_str).unwrap_or("status");
+    if args.len() > 1 {
+        return Err(CliError::invalid("usage: autostart [on|off|status]"));
+    }
+    match sub {
+        "status" => {
+            let label = "systemctl is-enabled sv.service".to_string();
+            if dry_run {
+                let data = Json::obj([
+                    ("action", Json::from("autostart")),
+                    ("dry_run", Json::Bool(true)),
+                    ("units", Json::obj([("sv", Json::Null)])),
+                    ("steps", json_steps(&[format!("would run {label}")])),
+                ]);
+                return Ok((data, format!("dry-run: would run {label}"), 0));
+            }
+            let value = runner
+                .systemctl(&["is-enabled", "sv.service"])
+                .map_err(service_error)?
+                .trim()
+                .to_string();
+            let data = Json::obj([
+                ("action", Json::from("autostart")),
+                ("dry_run", Json::Bool(false)),
+                ("units", Json::obj([("sv", Json::from(value.as_str()))])),
+                ("steps", json_steps(std::slice::from_ref(&label))),
+            ]);
+            Ok((data, format!("sv.service: {value}"), 0))
+        }
+        "on" | "off" => {
+            let enable = sub == "on";
+            let args_step: &[&str] = if enable {
+                &["enable", "sv.service"]
+            } else {
+                &["disable", "sv.service"]
+            };
+            let (done, plan) = service_steps(runner, &[args_step], dry_run)?;
+            let steps_out = if dry_run { plan } else { done };
+            let unit_state = if enable { "enabled" } else { "disabled" };
+            let data = Json::obj([
+                ("action", Json::from("autostart")),
+                ("dry_run", Json::Bool(dry_run)),
+                ("units", Json::obj([("sv", Json::from(unit_state))])),
+                ("steps", json_steps(&steps_out)),
+            ]);
+            let text = if dry_run {
+                format!("dry-run: plan:\n  - {}", steps_out.join("\n  - "))
+            } else {
+                format!("autostart sv.service: {unit_state}")
+            };
+            Ok((data, text, 0))
+        }
+        other => Err(CliError::invalid(format!(
+            "invalid autostart subcommand '{other}' (on|off|status)"
+        ))),
+    }
+}
+
+fn cmd_menu<B: Backend, F: FnMut() -> Result<(), String>, R: ServiceRunner>(
+    backend: &mut B,
+    paths: &Paths,
+    args: &[String],
+    dry_run: bool,
+    reload: &mut F,
+    runner: &mut R,
+) -> Cmd {
+    if !args.is_empty() {
+        return Err(CliError::invalid("menu takes no arguments"));
+    }
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let input = stdin.lock();
+    let mut output = stdout.lock();
+    crate::menu::run_menu_with(backend, paths, reload, runner, dry_run, input, &mut output)?;
+    Ok((
+        Json::obj([("action", Json::from("menu"))]),
+        String::new(),
+        0,
+    ))
 }
 fn wrapper(ok: bool, command: &str, key: &str, value: Json) -> CliResult {
     let out = Json::obj([
@@ -387,86 +1916,283 @@ fn fail(json: bool, command: &str, err: &CliError) -> CliResult {
         }
     }
 }
-pub fn execute<B: Backend, F: FnMut() -> Result<(), String>>(
+
+#[derive(Default)]
+struct Flags {
+    json: bool,
+    kv: bool,
+    dry_run: bool,
+    help: bool,
+    version: bool,
+    all: bool,
+    follow: bool,
+    watch: bool,
+    reset: bool,
+    clear: bool,
+    ec: bool,
+    interval: Option<u64>,
+    from: Option<String>,
+    to: Option<String>,
+}
+fn parse_args(args: &[String]) -> Result<(Flags, Vec<String>), CliError> {
+    let mut flags = Flags::default();
+    let mut words = Vec::new();
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        let take_value = |i: &mut usize, inline: Option<&str>| -> Result<String, CliError> {
+            if let Some(v) = inline {
+                return Ok(v.to_string());
+            }
+            *i += 1;
+            args.get(*i)
+                .cloned()
+                .ok_or_else(|| CliError::invalid(format!("flag '{arg}' requires a value")))
+        };
+        match arg {
+            "--json" => flags.json = true,
+            "--kv" => flags.kv = true,
+            "--dry-run" => flags.dry_run = true,
+            "-h" | "--help" => flags.help = true,
+            "-V" | "--version" => flags.version = true,
+            "--all" => flags.all = true,
+            "--follow" => flags.follow = true,
+            "--watch" => flags.watch = true,
+            "--reset" => flags.reset = true,
+            "--clear" => flags.clear = true,
+            "--ec" => flags.ec = true,
+            "--interval" => {
+                let value = take_value(&mut i, None)?;
+                flags.interval = Some(
+                    value
+                        .parse::<u64>()
+                        .map_err(|_| CliError::invalid(format!("invalid interval '{value}'")))?,
+                );
+            }
+            "--from" => flags.from = Some(take_value(&mut i, None)?),
+            "--to" => flags.to = Some(take_value(&mut i, None)?),
+            s if s.starts_with("--interval=") => {
+                let value = &s["--interval=".len()..];
+                flags.interval = Some(
+                    value
+                        .parse::<u64>()
+                        .map_err(|_| CliError::invalid(format!("invalid interval '{value}'")))?,
+                );
+            }
+            s if s.starts_with("--from=") => {
+                flags.from = Some(s["--from=".len()..].to_string());
+            }
+            s if s.starts_with("--to=") => {
+                flags.to = Some(s["--to=".len()..].to_string());
+            }
+            s if s.starts_with('-') => {
+                return Err(CliError::invalid(format!("unknown flag '{s}'")));
+            }
+            _ => words.push(arg.to_string()),
+        }
+        i += 1;
+    }
+    Ok((flags, words))
+}
+fn help_result(topic: Option<&str>) -> Result<CliResult, CliError> {
+    let text = match topic {
+        None => help_text(),
+        Some(name) => match find_command(name) {
+            Some(spec) => command_help_text(spec),
+            None => return Err(unknown_command(name)),
+        },
+    };
+    Ok(CliResult {
+        exit_code: 0,
+        stdout: format!("{text}\n"),
+        stderr: String::new(),
+    })
+}
+
+pub fn execute_with_runner<B: Backend, F: FnMut() -> Result<(), String>, R: ServiceRunner>(
     args: &[String],
     backend: &mut B,
     paths: &Paths,
     reload: &mut F,
+    runner: &mut R,
 ) -> CliResult {
-    let mut json = false;
-    let mut dry_run = false;
-    let mut words: Vec<String> = Vec::new();
+    let json_pre = args.iter().any(|a| a == "--json");
+    let kv_pre = args.iter().any(|a| a == "--kv");
     let hint = args
         .iter()
         .find(|a| !a.starts_with('-'))
         .cloned()
         .unwrap_or_default();
-    for arg in args {
-        match arg.as_str() {
-            "--json" => json = true,
-            "--dry-run" => dry_run = true,
-            s if s.starts_with('-') => {
-                return fail(
-                    json,
-                    &hint,
-                    &CliError::invalid(format!("unknown flag '{s}'")),
-                );
-            }
-            _ => words.push(arg.clone()),
-        }
+    if json_pre && kv_pre {
+        return fail(
+            json_pre,
+            &hint,
+            &CliError::invalid("--json and --kv cannot be combined"),
+        );
     }
-    let Some(command) = words.first().cloned() else {
-        return fail(json, "", &CliError::invalid("missing command"));
+    let (flags, words) = match parse_args(args) {
+        Ok(v) => v,
+        Err(e) => return fail(json_pre, &hint, &e),
     };
+    if flags.help {
+        return match help_result(words.first().map(String::as_str)) {
+            Ok(r) => r,
+            Err(e) => fail(flags.json, words.first().map_or("", String::as_str), &e),
+        };
+    }
+    if flags.version {
+        return CliResult {
+            exit_code: 0,
+            stdout: format!("{VERSION_LINE}\n"),
+            stderr: String::new(),
+        };
+    }
+    let Some(raw_command) = words.first().cloned() else {
+        return fail(flags.json, "", &CliError::invalid("missing command"));
+    };
+    let Some(spec) = find_command(&raw_command) else {
+        return fail(flags.json, &raw_command, &unknown_command(&raw_command));
+    };
+    let command = spec.name.to_string();
     let rest = &words[1..];
-    let outcome = match command.as_str() {
+    let dry_run = flags.dry_run;
+    let outcome: Cmd = match command.as_str() {
+        "help" => match rest {
+            [] => return help_result(None).unwrap_or_else(|e| fail(flags.json, "help", &e)),
+            [topic] => match help_result(Some(topic)) {
+                Ok(r) => return r,
+                Err(e) => return fail(flags.json, "help", &e),
+            },
+            _ => Err(CliError::invalid("usage: help [command]")),
+        },
+        "daemon" => Err(CliError::invalid(
+            "daemon is started by systemd (usage: sv daemon)",
+        )),
+        "menu" => cmd_menu(backend, paths, rest, dry_run, reload, runner),
         "status" => cmd_status(backend, paths, rest),
         "doctor" => cmd_doctor(backend, paths, rest),
-        "tier" => parse_tier_arg(rest)
-            .and_then(|v| write_cmd(backend, paths, dry_run, WriteAction::Tier(v), reload)),
+        "sensors" => cmd_sensors(backend, rest),
+        "policy" => cmd_policy(backend, paths, rest),
+        "pl" => cmd_pl(
+            backend,
+            paths,
+            rest,
+            flags.reset,
+            flags.clear,
+            dry_run,
+            reload,
+        ),
+        "fan-profile" => cmd_fan_profile(backend, paths, rest, dry_run, reload),
+        "fan-speed" => cmd_fan_speed(backend, paths, rest, dry_run),
+        "restore" => cmd_restore(backend, paths, rest, dry_run, reload),
+        "preset" => cmd_preset(backend, paths, rest, dry_run, reload),
+        "config" => cmd_config(
+            backend,
+            paths,
+            rest,
+            flags.from.as_deref(),
+            flags.to.as_deref(),
+            dry_run,
+        ),
+        "completions" => cmd_completions(rest),
+        "probe" => cmd_probe(backend, paths, rest),
+        "overview" => cmd_overview(
+            backend,
+            paths,
+            rest,
+            flags.follow || flags.watch,
+            flags.interval,
+            flags.json || flags.kv,
+        ),
+        "off" => cmd_off_on(runner, rest, dry_run, false),
+        "on" => cmd_off_on(runner, rest, dry_run, true),
+        "autostart" => cmd_autostart(runner, rest, dry_run),
+        "tier" => parse_tier_arg(rest).and_then(|v| {
+            write_intent_cmd(
+                backend,
+                paths,
+                dry_run,
+                WriteAction::Tier(v),
+                &paths.tier_file,
+                v.as_str(),
+                reload,
+            )
+        }),
         "fan" => parse_percent_arg(rest)
             .and_then(|v| write_cmd(backend, paths, dry_run, WriteAction::Fan(v), reload)),
-        "pl" => parse_pl_arg(rest)
-            .and_then(|v| write_cmd(backend, paths, dry_run, WriteAction::Pl(v), reload)),
-        "turbo" => parse_turbo_arg(rest)
-            .and_then(|v| write_cmd(backend, paths, dry_run, WriteAction::Turbo(v), reload)),
-        "firmware" => parse_firmware_arg(rest)
-            .and_then(|v| write_cmd(backend, paths, dry_run, WriteAction::Firmware(v), reload)),
+        "turbo" => parse_turbo_arg(rest).and_then(|v| {
+            write_intent_cmd(
+                backend,
+                paths,
+                dry_run,
+                WriteAction::Turbo(v),
+                &paths.turbo_file,
+                v.as_str(),
+                reload,
+            )
+        }),
+        "firmware" => parse_firmware_arg(rest).and_then(|v| {
+            let mode_value = if v { "system" } else { "sv" };
+            write_intent_cmd(
+                backend,
+                paths,
+                dry_run,
+                WriteAction::Firmware(v),
+                &paths.mode_file,
+                mode_value,
+                reload,
+            )
+        }),
         other => Err(CliError::invalid(format!("unknown command '{other}'"))),
     };
     match outcome {
         Ok((data, text, exit)) => {
-            if json {
+            if flags.json {
+                let mut r = wrapper(true, &command, "data", data);
+                r.exit_code = exit;
+                r
+            } else if flags.kv {
+                CliResult {
+                    exit_code: exit,
+                    stdout: kv_text(&data),
+                    stderr: String::new(),
+                }
+            } else if command == "probe" && flags.ec {
                 let mut r = wrapper(true, &command, "data", data);
                 r.exit_code = exit;
                 r
             } else {
                 CliResult {
                     exit_code: exit,
-                    stdout: format!("{text}\n"),
+                    stdout: if text.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{text}\n")
+                    },
                     stderr: String::new(),
                 }
             }
         }
-        Err(err) => fail(json, &command, &err),
+        Err(err) => fail(flags.json, &command, &err),
     }
 }
-pub fn default_reload() -> Result<(), String> {
-    let status = Command::new("systemctl")
-        .args(["reload", "sv"])
-        .status()
-        .map_err(|e| format!("systemctl reload sv: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("systemctl reload sv exited with {status}"))
-    }
+
+pub fn execute<B: Backend, F: FnMut() -> Result<(), String>>(
+    args: &[String],
+    backend: &mut B,
+    paths: &Paths,
+    reload: &mut F,
+) -> CliResult {
+    let mut runner = UnavailableRunner;
+    execute_with_runner(args, backend, paths, reload, &mut runner)
 }
+
 pub fn run_fs(args: &[String]) -> i32 {
     let mut backend = FsBackend::new();
     let paths = Paths::default();
-    let mut reload = default_reload;
-    let result = execute(args, &mut backend, &paths, &mut reload);
+    let mut reload = || crate::service::default_reload(&mut crate::service::RealRunner);
+    let mut runner = crate::service::RealRunner;
+    let result = execute_with_runner(args, &mut backend, &paths, &mut reload, &mut runner);
     print!("{}", result.stdout);
     eprint!("{}", result.stderr);
     result.exit_code

@@ -232,6 +232,28 @@ pub fn discover_epp_nodes<B: Backend>(backend: &mut B, cpu_root: &str) -> Vec<(S
     }
     out
 }
+/// Doctor check name for the cpuN lever preference nodes.
+pub const CHECK_NAME: &str = "epp";
+/// Read-only doctor check: all present cpuN nodes hold one valid lever value.
+pub fn all_nodes_consistent<B: Backend>(backend: &mut B) -> bool {
+    let nodes = discover_epp_nodes(backend, CPU_ROOT);
+    let mut seen: Option<String> = None;
+    for (_, path) in nodes {
+        let Ok(raw) = backend.read(&path) else {
+            return false;
+        };
+        let value = raw.trim().to_string();
+        if !matches!(value.as_str(), EPP_PERFORMANCE | EPP_BALANCE | EPP_POWER) {
+            return false;
+        }
+        match &seen {
+            Some(first) if *first != value => return false,
+            Some(_) => {}
+            None => seen = Some(value),
+        }
+    }
+    true
+}
 /// Write only nodes whose current value differs; no cpuN nodes is a no-op.
 pub fn write_epp_desired<B: Backend>(
     backend: &mut B,

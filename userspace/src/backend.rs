@@ -6,6 +6,7 @@ pub trait Backend {
     fn write(&mut self, path: &str, value: &str) -> Result<(), String>;
     fn exists(&self, path: &str) -> bool;
     fn list(&mut self, dir: &str) -> Vec<String>;
+    fn remove(&mut self, path: &str) -> Result<(), String>;
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
@@ -67,5 +68,12 @@ impl Backend for FsBackend {
             .unwrap_or_default();
         names.sort();
         names
+    }
+    fn remove(&mut self, path: &str) -> Result<(), String> {
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("{path}: {e}")),
+        }
     }
 }

@@ -89,6 +89,10 @@ impl Backend for MockBackend {
         names.sort();
         names
     }
+    fn remove(&mut self, path: &str) -> Result<(), String> {
+        self.state.borrow_mut().files.remove(path);
+        Ok(())
+    }
 }
 fn base_sysfs(state: &Rc<RefCell<MockState>>) {
     let mut s = state.borrow_mut();

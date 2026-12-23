@@ -66,31 +66,18 @@ fn run_daemon(paths: Paths) -> i32 {
         }
     }
 }
-fn print_help() {
-    println!(
-        "sv 0.1.0 - Panasonic CF-SV1 thermal/power control\n\n\
-         usage: sv <command> [args] [--dry-run] [--json]\n\n\
-         commands:\n  daemon, status, doctor,\n  \
-         tier auto|power-saver|balanced|performance,\n  \
-         fan auto|quiet|cool|percent N, pl auto|N (3..=20),\n  \
-         turbo auto|on|off, firmware on|off, --help, --version"
-    );
-}
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        print_help();
+        use std::io::IsTerminal;
+        if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+            let menu_args = vec!["menu".to_string()];
+            std::process::exit(cli::run_fs(&menu_args));
+        }
+        println!("{}", cli::help_text());
         std::process::exit(2);
     }
     let code = match args[0].as_str() {
-        "--help" | "-h" | "help" => {
-            print_help();
-            0
-        }
-        "--version" | "-V" => {
-            println!("sv 0.1.0");
-            0
-        }
         "daemon" if args.len() == 1 => run_daemon(Paths::default()),
         "daemon" => {
             eprintln!("error: daemon takes no arguments");
