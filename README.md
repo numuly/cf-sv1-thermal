@@ -144,9 +144,10 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
     module and no 48 fallback boot entry** (48 purged by user 2026-12-23 07:59
     after M6D cold boot; no kernel package reinstalled — risk noted); old stack
     remains uninstalled/backup untouched/not restored; `acpi_call`/`/proc/acpi/
-    call` absent. Current live (P5-1 后) is `sv 0.2.0-1`/`panasonic-ec/0.2.0`,
-    MainPID 196762 `sv:sv` no CAP, doctor 18 checks healthy — see the P5 bullet
-    below.
+    call` absent. At the P5-1 time point live was `sv 0.2.0-1`/
+    `panasonic-ec/0.2.0`, MainPID 196762 `sv:sv` no CAP, doctor 18 checks
+    healthy; current live after P5-2 is MainPID 212268 — see the P5/P5-1 and
+    P5-2 bullets below.
   - **Not all milestones M0–M6 are claimed fully passed**: M6-3/M6-4 waivers
     and M2/M3/M4 retained carry-over (except the closed cold-boot timing
     waiver) remain; M5 docs completed (no pending verifier), `sv-tray`
@@ -167,14 +168,54 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   offline gates) and P5-1 real-machine upgrade/switch + read-only verification
   completed (`sv 0.1.0-2` -> `sv 0.2.0-1`/`panasonic-ec/0.2.0`, kernel
   `7.0.0-56-generic`, DKMS only 0.2.0 installed, module zst sha `a738f1a0...`);
-  current live MainPID 196762 `sv:sv` no CAP, managed/balanced/17 W dual
-  17/17, EPP/`no_turbo` `0664 root:sv`, `doctor` 18 checks healthy, default
-  `/etc/sv/config.toml` unchanged (sha `c2b9c0b1...`), rollback not triggered,
-  old `sv` stack not restored, old evidence/old repo/old debs unchanged; P5-2+
-  (controlled EC writes/faults/RTC/reboot/soak/rollback drill) not executed;
-  **P5 not yet reviewed by independent L2 verifier; do not claim P5 full pass
-  or old waivers closed**; evidence `ec/evidence/p5/`.
-
+  P5-1 historical time point live MainPID 196762 `sv:sv` no CAP,
+  managed/balanced/17 W dual 17/17, EPP/`no_turbo` `0664 root:sv`, `doctor`
+  18 checks healthy, default `/etc/sv/config.toml` unchanged (sha
+  `c2b9c0b1...`), rollback not triggered, old `sv` stack not restored, old
+  evidence/old repo/old debs unchanged; P5-1 was later reviewed PASS by the
+  independent L2 verifier (`29df6b05...`, parent `8fd345c...`, no blockers);
+  at the P5-1 time point P5-2+ (controlled EC writes/faults/RTC/reboot/soak/
+  rollback drill) was not executed; evidence `ec/evidence/p5/`.
+- **P5-2 (2026-12-23, controlled EC-write real-machine specialist; P5-2-C-1
+  doc sync; not yet independently L2-verified)**: P5-2-A authorization/precheck/
+  rollback plan (zero writes); P5-2-B steps 0–4 passed (stop `sv` -> FIRMWARE
+  non-MANAGED reject -> MANAGED takeover -> curve quiet/cool/bad reject ->
+  manual `_FSL` 1/50/100, release, PL write does not release manual `_FSL`)
+  and then hit one **unplanned watchdog stop-line event** because two
+  independent shell calls were >15 s apart (last HB 19:19:52 -> ~19:20:07
+  auto firmware -> 19:20:10 HB EPERM; `watchdog_timeouts` 0->1,
+  `last_reason=watchdog`, firmware/mode3/cool/hb0/pwm1=0/vendor off/pen1,2
+  0x0, other errors 0, temps low); the matrix was stopped immediately per the
+  hard stop line (steps 5–8 not run in B), counts cleared via firmware
+  `rmmod`/`modprobe` and `systemctl start sv` restored health (then PID 205150);
+  rollback not triggered (no `p5-2-rollback.txt`); B raw record kept unchanged.
+  **P5-2-B2 corrective round** ran the remaining matrix in one single
+  continuous script (83 heartbeats all exit 0): steps 5–7 + planned step 8
+  passed — PL pair 10/17 -> 10/10 -> 17/10 -> 17/17 -> 17/20 ->
+  `power1_cap=12000000` -> 12/12; 18 safe invalid writes (`2`/`21`/`abc`/
+  `3.5`/`12x`/multi-newline) all exit 1 EINVAL zero writes; vendor on/off
+  interaction/idempotence/illegal rejects; explicit `ownership=firmware`
+  handback and FIRMWARE rejections zero writes; planned watchdog (~16 s,
+  timeout 15 unchanged) -> firmware/mode3/cool/hb0/pwm1=0/vendor off/pair
+  17/20, `watchdog_timeouts` exact 0->1, `last_reason=watchdog`;
+  `CEFM/EPLE/PEN1/PEN2` observed only as read-only attributes/AML state
+  (never claimed as `0x79` register readback); max skin/VR/die temps far
+  below 42/51/88 degC stop lines; no PL 0/0xFF/255 sent. Restore: firmware
+  `rmmod`/`modprobe` then `systemctl start sv` -> current live **MainPID
+  212268** `sv:sv` (UID/GID 974, no CAP, NoNewPrivs=1), active/enabled/
+  Result=success/NRestarts=0, managed/balanced/17/17/quiet/vendor off/
+  no_turbo=0/errors clean, doctor 18/18 healthy, read-only CLI exit 0,
+  config sha `c2b9c0b1...` unchanged, `/etc/sv.conf` absent, old evidence/
+  old repo/old debs unchanged; rollback not triggered; `sv --version` still
+  prints `0.1.0` (known constant). Unverified/not executed: P5-3 suspend/
+  resume/RTC/reboot/cold boot, P5-4 soak/rollback/reinstall drills, real
+  `off/on/autostart`/menu/follow, load/heating, real over-temp/critical/
+  ACPI failure injection, real-machine PL 0/0xFF/255 rejection (offline
+  only), `0x79` readback, `pl_active` direct readback, real config
+  migration, rollback drill, `systemd-analyze security` for 0.2.0, RPM/Arch
+  actual builds. **P5-2 has not yet been reviewed by an independent L2
+  verifier; do not claim a P5-2 verifier pass, full P5 pass, or old waivers
+  closed**; evidence `ec/evidence/p5/p5-2-*`.
 M4 is closed as passed with the explicit waivers/carry-over listed above (the
 cold-boot timing waiver is now closed by M6D; the rest remain); do not claim
 the retained waivers passed, all M0–M6 fully passed, or M2/M3 complete. The old `sv` stack
