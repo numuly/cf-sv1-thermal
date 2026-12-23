@@ -1,0 +1,379 @@
+# sv-next 旧功能保留与补齐实施计划
+
+> **文档性质**：计划文档，**尚未实施**（2026-12-23 重写；本轮仅文档/决策/契约，不改代码、系统或证据）。
+> **实施主体**：`/root/sv-next`。当前基线 commit `bfe94d9505910984fb8b48f1f9cf61ed1046b9e5`；当前已验运行栈为 `panasonic_ec` 内核模块 + `sv 0.1.0-2`（kernel `7.0.0-56-generic`）；旧栈未恢复、`acpi-call-dkms` 未重装、`linux-image-7.0.0-48-generic`/headers 已 purge、仅 56、无 48 备用。
+> **只读来源**：`/root/sv1/sv`（HEAD `4b517f6f6940b42837d98bcc883149b852dac50e`，只读参考，不改不运行）。
+> **决策依据**：用户 2026-12-23 最新决策，记录于 `docs/decisions/2026-12-23-sv-next-refactor.md`；冻结契约与 ABI 规格见 `tasks/TASKS.md` 顶部 P0 契约。先前计划草案与相关旧结论已被该决策记录标记 superseded，本文件为独立重写。
+> **本轮边界**：仅完成 P0 的文档部分（本计划、决策记录、superseded 指注、P0 冻结契约），不开始任何实现/真机操作/证据文件创建。
+
+---
+
+## 0. 结论摘要
+
+在 `/root/sv-next` 已验安全底盘（内核模块 `panasonic-ec` 唯一 EC 写者 + 非特权单 crate daemon/CLI + systemd/udev + DKMS-only 打包）之上，**保留并补齐除 `sv-tray` 外的全部旧 `sv` 功能**：
+
+1. **P0**：冻结方案/决策/ABI 规格/功能矩阵/弱基线与测试分拣方法（本轮完成文档；实现须另行授权）。
+2. **P1**：在现有模块上受控扩展 planned ABI：PL1/PL2 双值（保留 `power1_cap` 兼容）与受控 vendor 0xFF（`panasonic_vendor_perf`）；先做 host/静态/离线测试，不真机。
+3. **P2**：用户态策略补齐：连续 PI 风扇、skin-trust、vendor/staging、双值 PL 输出、EPP/`no_turbo`、启动/恢复重断言、`/var/lib/sv` 意图文件与配置迁移；纯逻辑 + mock 测试。
+4. **P3**：完整 CLI/菜单/`overview --follow`/doctor ~17 项/`preset`/`completions`/`probe`/`off`/`on`/`autostart`/`restore`/`config` 等用户可见命令面（不做托盘）。
+5. **P4**：systemd/udev（EPP 仅权限规则、`sv-ctl` 组、`/var/lib/sv`、配置迁移）、打包、`sv 0.1.0-2 → 0.2.0-1` 升级/回退与旧包过渡回退。
+6. **P5**：离线门禁与按授权分阶段的真机验证（只读、受控写、故障、cold boot、soak、suspend/RTC、回滚）及文档收口；live A/B、内核升级/额外内核、恢复旧栈均需单独授权。
+
+**安全/行为硬事实不变**：单一 EC 写者、先读后写、fail-safe 方向（失败交还固件/更凉）；DMI `CFSV1*` fail-closed；内核临界保护 skin ≥43 °C / VR ≥52 °C / die ≥90 °C 连续 3 次（1 s 采样）不放宽；PL 整数 3..20 W、EPLT=`0x0A`、永久拒绝 `0x00`/`0xFF`；曲线仅 cool/quiet；`_FSL` 仅 0 或 1..100；新模块 ABI 在验证前一律标 **planned/未实现**，不写入 `docs/abi.md` 已验证事实。行数上限仅为计划目标/监控指标，不作安全/验收硬门禁，不得为压行数删功能或降低安全阈值/保护。
+
+---
+
+## 1. 目标、非目标与边界
+
+### 1.1 目标
+
+1. **在 sv-next 已验安全底盘上补齐旧功能**：保留除 `sv-tray` 外全部旧用户可见能力与自动调度；不重新引入被替换的旧架构内部件。
+2. **安全边界不回退**：模块继续是唯一 EC 写者；白名单 AML/寄存器、单一 mutex、归属状态机、心跳看门狗、临界保护、PM/reboot/rmmod fail-safe、默认 FIRMWARE 零普通写全部保留；新增 ABI 仅受控值域与受控序列。
+3. **行为可回归**：旧控制律标定值、阈值、序列、状态机经新栈单测/契约测试/host 自检/仿真/授权真机证据逐项验收；旧 trace/corpus 仅作参考，不直接当新 ABI 验收。
+4. **完整用户面**：CLI/菜单/`overview --follow`/doctor ~17 项/EPP+`no_turbo`/意图文件/配置迁移/Deb-RPM-Arch 打包/升级回退。
+5. **可审计、可回退**：阶段化交付；保留 `sv 0.1.0-2` + `panasonic-ec/0.1.0` + `ec/evidence/m6` 作过渡回退；每阶段不跳过安全/fail-safe/独立 verifier/证据纪律。
+
+### 1.2 非目标
+
+- 不做多机型/配置式新增机型；不写 `platform_profile`、不替代 PPD、不竞争 PPD 所有权（PPD/`platform_profile` 只读）；不伪造 RPM；不实现 S4/hibernate。
+- 不重新引入 `acpi_call`/`/proc/acpi/call`、root `sv-hw` 执行器、自定义 socket/JSON IPC、root shell 哨兵、运行时 Python/Bash、旧 `--python` 回滚分支、旧多文件内部状态协议。
+- 不恢复旧栈（`/root/sv1/sv` 只读）；不重装 `acpi-call-dkms`；不卸载当前实测栈；不额外安装内核/包（这些均需单独授权）。
+- 不做 live A/B（弱基线 + 明确限制；后续单独授权）。
+- 不把 planned ABI 写成已实现；不修改 `docs/abi.md` 已验证事实。
+
+### 1.3 边界与红线
+
+- 单一 EC 写者：`panasonic_ec` 模块 + 非特权 `sv` daemon；任何阶段不得出现第二 EC 写者；写入前先读后写；失败/退出/心跳超时/临界/suspend/reboot/rmmod 均交还固件（fail-safe）。
+- 所有真机操作、模块加载/写 EC、部署/回滚须另行契约写明授权来源、旧栈/当前栈停用与回滚步骤、逐项测试与证据；保留 L2 独立 verifier 与证据纪律。
+- 本计划不授权任何实现或系统操作；本轮仅文档。
+
+---
+
+## 2. 复用资产（当前 sv-next 安全底盘）与新增工作
+
+### 2.1 复用资产（已验证/已有，不重做安全底盘）
+
+| 资产 | 现状 | 复用方式 |
+|---|---|---|
+| 内核模块 `kernel/panasonic-ec/` | 白名单 AML（`EC50`/`CEFM`/`EPLE`/`PEN1`/`PEN2`/`SEFM`/`SEPL`/`EC88` 命令 `0xB5` 寄存器 `0x79`/`0xCA`/`0xCB`/`TFN1._FSL`）、单一 mutex、归属 FIRMWARE/MANAGED、唯一参数 `heartbeat_timeout` 5–30、默认 15、心跳看门狗、临界保护 skin≥43/VR≥52/die≥90×3、PM/reboot/rmmod 交还、DMI `CFSV1*` fail-closed、错误计数/原因 | 保留全部既有 ABI/安全语义；在其上做受控扩展（P1） |
+| 模块测试与静态检查 | `tests/m1`/`m2`/`m3` host 自检与静态检查、`scripts/m{1,2,3}-offline-check.sh`、`tests/m3/check_static.py`（已知弱检查保留待补强） | 扩展 host/static 覆盖新 ABI；不删既有断言 |
+| 用户态 `userspace/` | 单 crate std-only；daemon/CLI/config/state/policy；已有自动档 10/60/5/60、电池强制省电+10 W、单值 PL 包络/皮肤背板/地板 3 W、cool/quiet 曲线、auto/quiet/cool/percent 风扇、turbo guard、`no_turbo` 写、启动/漂移安全 gate、`/run/sv/state.json` | 保留结构；补齐 PI/skin-trust/vendor/双值 PL/EPP/重断言/意图文件/完整命令面（P2–P3） |
+| 系统集成 `systemd/`、`packaging/` | 非特权 `sv.service`（无 CAP、`RestartPreventExitStatus=2`、安全加固）、`sv` 用户/组、hwmon `chgrp sv`、`no_turbo` 仅权限规则、DKMS-only `sv 0.1.0-2`（`Depends: systemd, dkms`）、Deb 实测；RPM/Arch 仅静态骨架 | 增 `sv-ctl`/`/var/lib/sv`/EPP 仅权限规则/配置迁移；补 RPM/Arch 实际构建安装（P4） |
+| 测试与语料 | `tests/behavior/` M0 语料/决策；`userspace/tests/` 31 个测试；离线脚本 `scripts/m4-offline-check.sh` | 扩展行为契约测试；旧 trace/场景作参考，新建/重定基线（P2/P5） |
+| 证据与文档 | M0–M6 证据（`ec/evidence/m0..m6`；`m6` 49 文件）与 `docs/{abi,contract,daemon,cli,gates,test-report,upstream}.md` | 保留历史证据不改写；新阶段证据另建 `ec/evidence/p*`（仅实现阶段经授权） |
+
+### 2.2 新增/补齐工作
+
+1. **内核模块**：新增 planned `panasonic_pl1_w`/`panasonic_pl2_w` 与 `panasonic_vendor_perf` 属性及受控序列/失败 fail-safe（P1）。
+2. **用户态策略**：连续 PI 风扇、skin-trust 投票、vendor/staging、双值 PL、EPP、启动/恢复/漂移重断言、`/var/lib/sv/{tier,mode,turbo}` 意图合并、旧 `/etc/sv.conf` → `/etc/sv/config.toml` 迁移（P2）。
+3. **用户界面/运维**：完整 CLI 命令面、交互菜单、`overview --follow`、doctor ~17 项、`preset`/`completions`/`probe`/`off`/`on`/`autostart`/`restore`/`config`（P3）。
+4. **部署/打包/升级**：systemd/udev/sysusers/tmpfiles 补齐、Deb/RPM/Arch 实际构建安装、`0.1.0-2 → 0.2.0-1` 升级/回退、旧包保留（P4）。
+5. **验证/门禁**：新 ABI host/static 测试、行为契约测试、仿真/场景、授权真机分阶段验证、独立 verifier、文档收口（P5）。
+
+---
+
+## 3. 冻结的新模块 ABI（planned / 未实现；P0 冻结）
+
+> 以下为**计划新增**，与本轮契约 `tasks/TASKS.md` P0 契约 §3 完全对齐。**在 P1 实现/测试/真机验证通过并经独立 verifier 前不得写成已实现，不得改写 `docs/abi.md` 已验证事实**；实现验证后才可在 `docs/abi.md` 追加 documented 状态。任何实现/文档改写须另行契约/授权。
+
+### 3.1 现有已验证 ABI 全部不变
+
+- sysfs 位置：`/sys/devices/panasonic_ec/hwmon/hwmonN/`（同现有 vendor/hwmon 属性组）。
+- 温度 `temp1..5_input`/`label`（0444）；`pwm1`/`pwm1_enable`（0664）；`power1_cap`（0664，µW 整数，3..20 W = 3,000,000..20,000,000）、`power1_cap_min/max`（0444 = 3000000/20000000）。
+- vendor 属性 `panasonic_ownership`、`panasonic_curve`、`panasonic_heartbeat`（0664）与 `panasonic_cefm`/`panasonic_eple`/`panasonic_pen1`/`panasonic_pen2`/`panasonic_errors`（0444）。
+- 唯一模块参数 `heartbeat_timeout`（5–30，默认 15）；DMI `CFSV1*` fail-closed；归属状态机 FIRMWARE/MANAGED、心跳看门狗、临界保护、suspend/resume/reboot/rmmod 交还与 `panasonic_errors` 六字段格式全部不变。
+
+### 3.2 PL1/PL2 双值（planned）
+
+- **新属性名**：`panasonic_pl1_w`、`panasonic_pl2_w`（0664，与现有属性同 hwmon 组）。
+- **读**：十进制整数瓦 + `\n`；从未写入 PL 时为 `0`；否则为最后声明的 3..20 整数值。
+- **写**：仅 `MANAGED` 允许（否则 `-EPERM`、零 EC 写）；仅接受十进制整数 `[3,20]`（可带单个尾随换行）；`0`、`0xFF`/`255`、非整数、越界、多余字节均 `-EINVAL`，零 EC 写、状态不变。
+- **原子提交对 `(pl1_w, pl2_w)`**：写其中一个时，若另一个从未设置（0）则同步设为本次值（避免向 EC 写 0）；否则保留另一个最后声明值；每次有效写执行完整序列（整段持锁）：
+  `SEFM(0x00) → SEPL(0x01) → EC88(B5,0x79,current_curve,0) → EC88(B5,0xCA,pl1_w,0x0A) → EC88(B5,0xCB,pl2_w,0x00)`；
+  **不调用 `Fsl(0)`**（保留手动 `_FSL` 覆盖）；绝不写 PL `0` 或 `0xFF`；成功后 `pl_active=1`。若 `panasonic_vendor_perf=on`，该写自动执行离开 0xFF 序列（见 3.3）并将 `vendor_perf=off`。
+- **兼容旧 `power1_cap`**：接口/权限/µW 语义不变；写 `W×1,000,000`（3..20 整数瓦）通过同一序列设置 `(W,W)` 并更新两者；读返回 `pl1_w×1,000,000` µW（0 表示尚未声明）；使当前 `sv 0.1.0-2` 可继续使用（旧行为 PL1=PL2=W）。`power1_cap_min/max` 不变。
+
+### 3.3 受控 vendor 0xFF（planned）
+
+- **新属性名**：`panasonic_vendor_perf`（0664，同 hwmon 组）；读 `on\n`/`off\n`（默认 `off`）；写仅接受 `on`/`off`（可带单个尾随换行），其他 `-EINVAL` 零 EC 写；写需 `MANAGED`（否则 `-EPERM` 零 EC 写）；写当前同状态为幂等成功且零 EC 写。**不暴露裸 `0xFF`/`SEPL(0)` 属性或任意值**。
+- **`on` 序列**：`Fsl(0) → SEFM(0x00) → SEPL(0x00) → EC88(B5,0x79,current_curve,0)`；成功后 `vendor_perf=on`、`pwm_mode=2(auto)`、`override_pct=0`、`pl_active=0`（保留 `pl1_w/pl2_w` 声明值用于读和 `off` 重发）；期望外部状态 `CEFM=0x0`/`EPLE=0x0` 属真机/受控验证观测项，不得声称寄存器读回。
+- **`off` 序列**：`SEFM(0x00) → SEPL(0x01) → EC88(B5,0x79,current_curve,0)`；若已声明 PL 对（两者非 0）追加 `EC88(B5,0xCA,pl1_w,0x0A) → EC88(B5,0xCB,pl2_w,0x00)`；**不调用 `Fsl(0)`**（保留手动覆盖）；成功后 `vendor_perf=off`（有 PL 对则 `pl_active=1`，否则 0）。
+- **交互**：`vendor_perf=on` 期间有效 PL 写自动先执行 `SEFM(0)→SEPL(1)→curve→PL1→PL2` 并置 `vendor_perf=off`；`pwm1_enable=1`/`pwm1=1..100` 返回 `-EPERM` 零 EC 写（daemon 必须先 `off`）；`panasonic_curve` 写允许（不改变 `vendor_perf`）；`ownership=firmware`/`pwm1_enable=3`/`ownership=managed` 的 handback/takeover 以及心跳超时、临界触发、suspend/resume、reboot、rmmod、写序列失败均走既有 fail-safe/handback（含 `SEPL(1)`，离开 0xFF）并置 `vendor_perf=off`；任何失败 `acpi_errors++`、`last_reason=acpi_fail`（生命周期事件按既有 reason）、零 EC 写校验拒绝且状态不变、返回 `-EIO`。任何路径都不得让固件停在 0xFF 且归属 FIRMWARE。
+- 现有 `panasonic_errors` 六字段格式不变；`panasonic_vendor_perf` 状态只经该属性读写（无需新增 errors 字段）。
+
+### 3.4 EPP / `no_turbo`（不扩模块 ABI；planned 用户态/udev）
+
+- 模块**不新增** EPP/`no_turbo`/`platform_profile` 属性或 AML 路径。
+- `no_turbo` 继续由 daemon 经 udev 权限直接写 `/sys/devices/system/cpu/intel_pstate/no_turbo`（现有权限规则）。
+- EPP 由 daemon 经 udev **仅权限规则**（计划：`cpu[0-9]+` 的 `cpufreq/energy_performance_preference` 在 add/change 时 `chgrp sv` + `chmod 0664`，无值写/脚本/服务/root helper）直接写。
+- 保留旧 `epp_for`/AC 边沿语义与 `platform_profile`/PPD 只读；**不写 `platform_profile`**、不竞争 PPD 所有权。
+
+### 3.5 后续 host/静态测试要求（P1+ 实现契约必须纳入）
+
+- **模块 host 自检**：新属性解析/权限/未 MANAGED 拒绝/非法值（0、0xFF、2、21、非整数、额外尾随字节）零写；PL 对 unset 镜像、双值独立、旧 `power1_cap` 兼容/读映射、PL 写不调用 `Fsl(0)`、EPLT=0x0A/PL2 hi=0、从不产生 0/0xFF 写；`vendor_perf` on/off 序列精确顺序、幂等、on 期间 PL 自动离开 0xFF、手动写拒绝、curve 交互；每一步 AML/EC88 失败注入→fail-safe 序列（`Fsl(0)→SEFM(0)→SEPL(1)→cool`）、FIRMWARE、vendor off、计数/reason；心跳超时/临界触发/suspend/resume/reboot/exit 在 vendor on 时仍 fail-safe 离开 0xFF；既有 M1/M2/M3 行为回归不退化。
+- **静态检查**：仅白名单 AML/命令 0xB5/寄存器 0x79/0xCA/0xCB；无裸端口/任意 AML/`acpi_call`/`/proc/acpi/call`；无新增放宽参数（唯一 `heartbeat_timeout` 5–30）；无 0/0xFF PL 常量写入；新属性名精确冻结、权限 0664；模块不引用 EPP/`platform_profile`；udev 规则仅权限（无 `ATTR{...}=` 值写/脚本/服务）；旧 `docs/abi.md` 事实不改。
+- **行数检查**：旧行数硬检查改为计划目标报告（不得因行数拒绝验收/删功能）；安全/静态/行为断言全部保留并扩展。
+
+---
+
+## 4. 阶段计划（P0–P5）
+
+> 每阶段独立可回溯、可回滚；**任何阶段不得跳过安全/fail-safe/独立 verifier/证据纪律**；真机操作/写入需按阶段契约另行授权。实现阶段的提交/证据/验证要求由对应阶段契约细化。
+
+### P0 — 冻结、方案、决策与契约（本轮完成文档部分；实现另行授权）
+
+- **目的**：把 2026-12-23 用户决策固化为计划/决策/最小指注/P0 契约（含冻结 ABI 规格），确保后续实现不偏离“sv-next 主体、保留旧功能、安全不回退”。
+- **动作（本轮）**：重写 `docs/refactor-plan.md`；新增 `docs/decisions/2026-12-23-sv-next-refactor.md`；在 `design.md`、`tests/behavior/decisions.md`、`docs/contract.md §9.1` 加最小 superseded 指注；`tasks/TASKS.md` 顶部 P0 契约由 lead 写入并原样纳入提交；`docs/abi.md` 不动。
+- **产物**：计划（功能矩阵/阶段/弱基线/869 分拣方法/冻结 ABI/包版本/回退/授权边界/风险）、决策记录、最小指注、P0 契约。
+- **出口**：文档一致性经独立 verifier 复核 PASS；无代码/系统/证据改动；`docs/abi.md` 无差异。
+- **回滚/授权**：纯文档，可回退提交；实现须另立契约/授权。
+
+### P1 — 内核受控 ABI 扩展（先离线，不真机）
+
+- **目的**：在不破坏现有 ABI/安全语义的前提下实现 P0 冻结的 planned 属性与序列。
+- **动作**：在 `kernel/panasonic-ec/` 实现 `panasonic_pl1_w`/`panasonic_pl2_w`（含 `power1_cap` 兼容映射）与 `panasonic_vendor_perf`（on/off/交互/fail-safe）；模块 host 自检覆盖 P0 契约 §4 全项；静态检查扩展（白名单/权限/禁止 0/0xFF/无放宽参数/无 EPP 引用/udev 仅权限）；更新离线脚本与文档草案（`docs/abi.md` 不写 planned 为已实现；实现验证后另行追加）；**不加载模块、不写真机**。
+- **产物**：模块源码/头文件、host/static 测试、离线构建与检查记录（实现阶段经授权写证据）。
+- **出口**：模块离线构建、host 自检、静态检查、既有 M1/M2/M3 回归全绿；独立 verifier PASS；无真机操作。
+- **回滚/授权**：代码回退提交；保留当前已验证 `panasonic-ec 0.1.0` 与 `sv 0.1.0-2` 包不动；真机加载/验证须阶段契约授权。
+
+### P2 — 用户态策略补齐（纯逻辑 + mock 测试，不真机）
+
+- **目的**：在保守安全 gate/状态机基础上补齐全部旧控制律与状态语义。
+- **动作**：
+  - 连续 PI 风扇：移植 `fan_duty` 纯公式（Kp=6/Ki=20/bleed=500/deadband=1/rate=5/die target 88/scale 5）、idle/load gate（7/10 W，30/5 s，kick 30%）、boot grace 60 s、写拒绝 60 s 退避、3 次回退 cool、duty 0 释放；通过 `pwm1_enable=1`+`pwm1`（或 auto 曲线/释放）输出；
+  - skin-trust 投票（range/settle/debounce/freeze/latch/VR/die 域投票）纯逻辑移植 + 轻量有效性校验；内核临界保护仍为独立第二层；
+  - vendor 0xFF/staging 状态机（busy≥50%×2、duty≥90%×5 且 VR≤48、90 s 超时、300 s 重试块、VR fallback 55）与 `panasonic_vendor_perf`/双值 PL 适配；
+  - 双值 PL 输出：`applied_pl_limits`（10/10、17/17、17/20 与 PL1=min(w,17)、PL2=w）映射新 ABI，保留电池 10 W/地板 3 W/皮肤背板/步进/回差；
+  - EPP/`no_turbo`：移植 `epp_for`/AC 边沿语义，daemon 经 udev 权限写 EPP 与 `no_turbo`；`platform_profile`/PPD 只读；
+  - 启动/恢复重断言：bootstrap 45/180 s、reassert cool 300 s/quiet 1800 s、gap reset 30 s、BOOTTIME/MONOTONIC 短挂起检测、漂移检测重断言、失败退避 60 s；与模块 ownership/安全 gate 组合；
+  - `/var/lib/sv/{tier,mode,turbo}` 意图文件合并与旧 `/etc/sv.conf` → `/etc/sv/config.toml` 迁移逻辑（含 retired key 告警/备份/`--dry-run` 语义）；
+  - 纯逻辑/契约测试与 mock sysfs/back-end 测试覆盖上述全部；旧 trace/corpus 作为参考向量重建。
+- **产物**：策略模块/测试、mock 测试、行为契约测试草案、配置迁移逻辑。
+- **出口**：离线测试/clippy/fmt 全绿；无真机写；独立 verifier PASS。
+- **回滚/授权**：代码回退提交；不触碰现有 `panasonic_ec`/运行服务；真机验证留 P5 并按授权。
+
+### P3 — 完整用户可见命令面与 doctor（不做托盘）
+
+- **目的**：补齐除 `sv-tray` 外全部用户可见 CLI、菜单、overview/follow、doctor ~17 项与意图控制。
+- **动作**：
+  - 全命令面：`overview`（含 `--follow`）、`status`、`sensors`、`doctor`、`policy`、`pl`、`fan-profile`、`fan-speed`、`restore`、`tier`/`intent`、`firmware`/`mode`、`turbo`、`preset`、`config`、`completions`、`probe`、`off`/`on`/`autostart`、`daemon`、`help`；`--json`/`--kv`/`--dry-run` 语义保留；`off`/`on`/`autostart` 内部改调 `systemctl`；保留旧别名中仍有文档承诺的部分，不引入旧的 `--python` 死分支；
+  - 交互菜单保留（接新后端与配置/意图）；
+  - doctor ~17 项适用检查语义（executor/ownership/errors/heartbeat/PL 心跳/三温度/曲线/PL/EPP/`no_turbo`/权限/service 用户 CAP/部署哈希或包 manifest/DKMS 状态/config/state/意图/PPD 只读/platform/turbo guard/power 等），删除已无对象的旧 socket/第二执行器/旧 unit 项；
+  - 意图文件非特权控制：`/var/lib/sv/{tier,mode,turbo}` 与 `sv-ctl` 组语义保留（普通用户可写意图；root 写配置）；
+  - 托盘 `sv-tray` 不实现（旧 3,646 行/47 测试归档为只读历史）。
+- **产物**：CLI/菜单/doctor/意图模块与测试、文档更新（`docs/cli.md`/`docs/daemon.md` 等实现阶段修订）。
+- **出口**：CLI 契约测试/JSON 形状/退出码/意图文件/menu/doctor 测试全绿；静态无 `acpi_call`/无运行时 Python/Bash/无第二写者；独立 verifier PASS。
+- **回滚/授权**：代码回退提交；不真机部署；真机部署归 P4/P5 授权。
+
+### P4 — systemd/udev、打包与 0.1.0-2 → 0.2.0-1 升级/回退
+
+- **目的**：把新功能变成可安装、可升级、可回滚、运行时最小的系统栈。
+- **动作**：
+  - systemd/udev：`sv.service` 保持非特权/安全加固；新增 `sv-ctl` 组（sysusers）；udev 增加 EPP **仅权限规则**（`cpu[0-9]+` 的 `cpufreq/energy_performance_preference` add/change `chgrp sv`+`chmod 0664`，无值写/脚本/服务），保留 no_turbo 仅权限规则；tmpfiles 保留 `/run/sv`，新增/保留 `/var/lib/sv 2775 sv:sv-ctl`（`tier/mode/turbo` 意图文件 0664）与 `/etc/sv`；
+  - 配置迁移：旧 `/etc/sv.conf` → `/etc/sv/config.toml`（映射 tier/mode/turbo/fan/PI/PL/vendor_perf/EPP/turbo guard 等有效键；retired key 警告/备份 `/etc/sv.conf.bak`；不删除旧文件；`--dry-run` 预览）；
+  - 打包：包名 `sv`、版本计划 `0.2.0-1`、DKMS 源 `panasonic-ec/0.2.0`（planned）；`Depends: systemd, dkms`、无 Python/Bash/`acpi_call`；Deb/RPM/Arch 实际构建/安装/卸载验证（记录发行版差异与已知限制）；postinst 幂等 DKMS add/build/install 当前内核；prerm/postrm 清理；
+  - 升级/回退：实现阶段必须覆盖 `sv 0.1.0-2`（`panasonic-ec/0.1.0`）→ `sv 0.2.0-1`（`panasonic-ec/0.2.0`）升级与回退，确保无重复/歧义模块（`dkms status` 单一版本/唯一模块路径，无静态 `extra/.ko` 残留，vermagic/加载模块一致）；保留 `sv 0.1.0-2` deb/包与 `ec/evidence/m6` 作过渡回退；旧栈不恢复。
+- **产物**：systemd/udev/sysusers/tmpfiles、打包脚本、迁移逻辑、升级/回退步骤与证据（实现阶段授权）。
+- **出口**：离线打包/静态检查/模拟迁移通过；真机安装/升级/回退/无重复模块验证按授权通过；独立 verifier PASS；包内容检查通过。
+- **回滚/授权**：回退到保留的 `sv 0.1.0-2` + `panasonic-ec/0.1.0`（同一 `panasonic_ec` 模块路径，verify `dkms status` 单一条目）；真机安装/升级/回退须另行契约授权。
+
+### P5 — 离线门禁、授权真机分阶段验证与文档收口
+
+- **目的**：证明新栈功能对等、安全不回退、可恢复；清理 waiver；文档/证据与实现一致。
+- **动作**：
+  - 离线门禁：`cargo test`（含行为契约测试）、clippy `-D warnings`、fmt、模块 host 自检+静态检查、白名单/无 `acpi_call`/无裸端口/无 0/0xFF 写/权限/udev 仅权限/文档真值校验、旧 trace/场景参考对照（diff 审阅）；
+  - 真机分阶段（按单独授权契约与回滚步骤）：只读验证（属性/权限/温度/errors/无 EC 写）→受控写（曲线/PL 10/5/20 与双值 17/20/`power1_cap` 兼容、手动 `_FSL` 1/50/100、vendor on/off 与 fail-safe、非法输入零写、PL 写不释放手动 `_FSL`）→故障（心跳超时/临界逻辑 host+低风险观察/suspend/resume/RTC 自唤醒/reboot/rmmod 交还）→cold boot/服务/权限→长时安全 soak→回滚；
+  - 保留旧 waivers 并逐项如实记录（M6-3 长时满载 soak、M6-4 RTC 自唤醒、M3 G 跳过项、M2 carry-over/旧栈恢复、RPM/Arch 实际构建、security 暴露项、PPD/真实电源状态、MOK/Secure Boot、`tests/m3/check_static.py` 弱检查等）；不宣称未验证项通过；
+  - 文档收口：`README`/`docs/abi.md`（仅实现并验证后追加 documented）/`docs/contract.md`/`docs/daemon.md`/`docs/cli.md`/`docs/gates.md`/`docs/test-report.md` 与代码一致；旧文档/证据只读保留；
+  - **live A/B、内核升级/额外内核、恢复旧栈、重装 `acpi-call-dkms` 均需单独授权**（不在本计划默认授权内）。
+- **产物**：离线门禁结果、授权真机分阶段证据（`ec/evidence/p*`，仅授权实现阶段创建）、独立 verifier 记录、文档收口。
+- **出口**：所有保留行为有对应测试/验收证据；安全/静态断言全绿；未验证项如实列出；独立 verifier PASS；不跳过安全/fail-safe/证据纪律。
+- **回滚/授权**：每类真机验证前写回滚步骤（保留 `sv 0.1.0-2`/旧包、停止服务/交还固件）；任何越界/失败按停止线与安全原则停止并如实报告。
+
+---
+
+## 5. 功能对等矩阵
+
+> 状态口径：**已有**（当前 sv-next 已实现并有测试/证据）、**部分**（已有骨架/子集，需补齐语义/标定/入口）、**缺失**（当前 sv-next 未实现）、**需 ABI 扩展**（依赖 P1 新模块属性）、**不保留/不迁移**（用户决策/架构内部件）、**不变**（安全硬事实）。旧阈值/标定值保留为移植基线：见 `docs/contract.md §8` 与旧 `systemd/sv.conf.example`；新内核临界保护仍 skin≥43/VR≥52/die≥90 ×3/1 s，不放宽。
+
+| # | 行为组 | 旧来源（文件/常量/trace） | 当前 sv-next 现状 | 计划阶段 | 验收测试/证据类型 |
+|---|---|---|---|---|---|
+| 1 | 自动档 10/60/5/60、全核忙进（每核 >50%、`busy_cores==ncpu`）、任一核闲出、最小驻留、缺遥测保持、手动优先 | `crates/sv-core/src/policy_state.rs`（`AUTO_ENTRY_S=10`/`AUTO_EXIT_S=60`/`AUTO_MIN_UP_S=5`/`AUTO_MIN_DOWN_S=60`）；traces `auto-load`/`auto-manual`/`auto-telemetry-none` | 已有（核心规则；支持配置手动档；意图文件与旧 manual marker 见 #17） | P2/P3/P5 | 新栈单测/契约测试（旧向量重组）+ mock/真机授权证据 |
+| 2 | 电池强制 power-saver、`BATTERY_PL_CAP_W=10`、AC unknown 按电池 fail-safe | `governor.rs effective_tier`/`battery_failsafe`/`BATTERY_PL_CAP_W`；trace `auto-battery`/`battery-clamp` | 已有 | P2/P5 | 单测/契约测试 + 授权真机 |
+| 3 | PL 档位包络 10/17/20、`PL_CONTINUOUS_CEILING_W=17`、单值包络/步进/回差/皮肤背板/地板 3 W | `governor.rs`（`pl_envelope_step`/`applied_pl_limits`/`pl_skin_backstop`/`VR/DIE` 常量）；`sv.conf.example`；traces `battery-clamp`/`load-step` | 部分（单值 `power1_cap` 包络与背板已有；双值语义见 #4） | P1/P2/P5 | host/static + 纯逻辑/契约测试 + 授权真机 RAPL 验证 |
+| 4 | PL1/PL2 双值（PL1=min(w,17)、PL2=w；10/10、17/17、17/20）与旧 `power1_cap` 兼容 | `governor.rs applied_pl_limits`；`crates/sv-hw/src/platform.rs` PL1/PL2 序列；旧 `power1_cap` ABI | **需 ABI 扩展**（planned `panasonic_pl1_w`/`panasonic_pl2_w`；`power1_cap` 兼容映射） | P1/P2/P5 | host 自检/静态 + mock + 授权真机（不写 0/0xFF、EPLT=0x0A、不释放 `_FSL`） |
+| 5 | cool/quiet 曲线（skin 42/39 滞回、die 92、缺皮肤→cool；字节 0x00/0x05） | `governor.rs skin_desired`/`gate_step`；`model.rs`；traces `claim-mismatch`/`sensor-loss` 等 | 已有 | P2/P5 | 单测/契约测试 + 授权真机（无常驻 RPM/0x79 读回，只做外部效果/序列审查） |
+| 6 | 手动 `_FSL` 1–100%（0=释放）、`pwm1_enable=1`/`pwm1` 控制、PL 写不释放手动 `_FSL` | `crates/sv-hw/src/platform.rs` `fan_speed_actions`/`leave_vendor_with_limits_actions`；`sv-spec.md §4` | 已有（`pwm1_enable`/`pwm1`）；需补 PL 写保留 `_FSL` 的回归验证 | P1/P2/P5 | 模块 host/静态 + 授权真机（PEN1 0x1/0x32/0x64） |
+| 7 | 连续 PI 风扇全部机制：Kp=6/Ki=20/bleed=500/deadband=1/rate=5/die 88×5、idle gate 7/10 W 30/5 s、kick 30%、boot grace 60 s、写拒绝 60 s 退避、3 次回退 cool、duty 0 释放 | `crates/sv-core/src/{governor,fan}.rs`；`sv.conf.example`（`fan_continuous`/target 34/28/28）；traces `load-step`/`battery-clamp`；fan.rs 13 tests | **缺失**（当前仅 auto/quiet/cool/percent，无 PI 闭环） | P2/P5 | 纯公式/状态机契约测试（旧向量重组）+ mock + 授权真机（PI 质量验证不用于删功能） |
+| 8 | skin-trust 投票（range 5–80/settle 120/debounce 3/recover 300/freeze 300/latch 60/VR-die 域投票等） | `crates/sv-core/src/skin_trust.rs`（46 tests）；`sensor_runtime.rs`；traces `auto-telemetry-none`/`external-release` | **缺失**（内核临界保护为独立第二层已有） | P2/P5 | 契约测试（46 旧投票向量迁移/重组）+ mock + 授权真机（不人为加热） |
+| 9 | vendor 0xFF/staging（busy≥50%×2、duty≥90%×5 且 VR≤48、90 s、300 s 重试、VR fallback 55） | `crates/sv-core/src/{pl,vendor,engine}.rs`；`sv.conf.example`；trace `vendor-refusal` | **需 ABI 扩展 + 缺失**（planned `panasonic_vendor_perf`；staging 状态机待补） | P1/P2/P5 | host/static + 契约测试 + mock + 授权真机（on/off 序列/fail-safe，未验证前不宣称已实现） |
+| 10 | vendor 交互与 fail-safe（on 期间 PL 自动离开 0xFF、手动写拒绝、curve 允许、退出/失败/心跳/临界/suspend/resume/reboot/rmmod 全部离 0xFF 且置 off） | `platform.rs leave_vendor_with_limits_actions`；`vendor.rs` 顺序表；旧 `engine.rs` vendor tests | **需 ABI 扩展 + 缺失** | P1/P2/P5 | host 失败注入/静态 + 授权真机观测 `CEFM/EPLE`（观测非读回） |
+| 11 | turbo guard（deny skin 43/VR 52/die 85；allow 40/48/78；30 s 恢复；refresh 5 s/max age 15 s；非热 deny 即时） | `crates/sv-core/src/turbo_guard.rs`（8 tests）；`sv.conf.example`；`policy.rs lever` | 部分（核心 allow/deny/30 s 已有；5 s/15 s 发布时效与旧交互需补齐/对齐） | P2/P5 | 单测/契约测试 + 授权真机 `no_turbo` 观测 |
+| 12 | EPP + `no_turbo` 映射（`epp_for`/AC 边沿、`platform_profile`/PPD 只读、不写 `platform_profile`） | `crates/sv-core/src/policy.rs`（`epp_for`/`desired_lever`/`lever_check`）；`sv-client/src/{ppd,platform_profile}.rs`；旧 `sv-epp.sh` 功能 | 部分（`no_turbo` 写已有；EPP 写缺失；PPD 只读报告已有） | P2/P3/P4/P5 | 契约测试 + udev 静态（仅权限规则）+ 授权真机（不写 `platform_profile`） |
+| 13 | 启动/恢复重断言（bootstrap 45/180、reassert cool 300/quiet 1800、gap reset 30、BOOTTIME/MONOTONIC 短挂起检测、漂移重断言、60 s 退避） | `governor.rs plan_action`/`due_bootstrap`/`reassert_period`；`engine.rs` boot/resume tests；`sv.conf.example`；traces `firmware-eple`/`claim-mismatch`/`external-release` | 部分（ownership/控制漂移重断言已有；周期 bootstrap/reassert/resume 事件语义待补） | P2/P5 | 契约测试（时钟注入）+ mock + 授权真机（suspend/resume/reload） |
+| 14 | 传感器丢失 fail-safe、外部写者漂移恢复、固件交还（`firmware`/`mode`/`restore`） | `sensor_runtime.rs`/`curve.rs`；`platform.rs release_to_firmware_actions`；traces `sensor-loss`/`system-handback`/`corrupt-policy` | 部分（安全 gate/交还已有；`mode`/`restore` CLI 与漂移细化待补） | P2/P3/P5 | 契约测试 + mock + 授权真机 |
+| 15 | 旧架构内部件（`acpi_call`/root `sv-hw`/自定义 socket/IPC/root shell 哨兵/运行时 Python-Bash/旧多文件内部状态协议/`--python`） | `crates/sv-hw`、`sv-ipc`、`sv-client::rpc`、`sentinel/`、`scripts/sv-epp.sh`、旧 `rollback.sh` | 不迁移、不重新引入（已由新栈替代） | —（P1–P5 持续红线） | 静态检查（无 `acpi_call`/无裸端口/无运行时 Python-Bash/无第二写者）+ 既有 M1–M6 证据 |
+| 16 | `/var/lib/sv/{tier,mode,turbo}` 意图文件、`sv-ctl` 组、非特权用户控制 | `crates/sv-core/src/policy.rs`；旧 sysusers/tmpfiles/udev；旧 CLI `tier/intent`/`mode`/`turbo` | 缺失（当前仅 root 写 `/etc/sv/config.toml`） | P2/P3/P4/P5 | 契约/权限测试 + 静态 sysusers/tmpfiles + 授权真机普通用户写测试 |
+| 17 | 旧配置 `/etc/sv.conf` → `/etc/sv/config.toml` 迁移（含 PI/PL/vendor/EPP/turbo guard 等键、retired key 告警/备份、`--dry-run`） | `crates/sv/src/config.rs`、`crates/sv-core/src/{config,ini}.rs`、`systemd/sv.conf.example` | 缺失 | P2/P3/P4/P5 | 迁移单测/契约测试 + 打包 postinst 检查 + 授权真机迁移 |
+| 18 | 完整 CLI 命令面（`overview`/`--follow`、`status`、`sensors`、`doctor`、`policy`、`pl`、`fan-profile`、`fan-speed`、`restore`、`tier`/`intent`、`firmware`/`mode`、`turbo`、`preset`、`config`、`completions`、`probe`、`off`/`on`/`autostart`、`daemon`、`help`；`--json`/`--kv`/`--dry-run`） | `crates/sv/src/{cli,main,service,follow}.rs`；`crates/sv-client/src/present.rs`；`docs/cli.md` | 部分（当前仅 `status`/`doctor`/`tier`/`fan`/`pl`/`turbo`/`firmware`/`daemon`/`help`/`version`/`--json`/`--dry-run`） | P2/P3/P5 | CLI 契约测试（命令/参数/退出码/JSON/kv/dry-run）+ 授权真机 smoke |
+| 19 | 交互式 TTY 菜单 | `crates/sv/src/menu.rs`（43 tests） | 缺失 | P3/P5 | 菜单状态机/输入测试 + 授权真机 smoke |
+| 20 | `doctor` ~17 项适用检查 | `crates/sv/src/doctor.rs`（executor/writer/units/socket/limits/heartbeat/pl_heartbeat/policy/epp/privileges/deploy/versions/config/turbo_guard/platform/platform_profile/power） | 部分（当前 11 项：config/hwmon/ownership/errors/watchdog_timeouts/thermal_trips/die_source/last_reason/state/rapl/no_turbo） | P3/P5 | doctor 契约测试 + 静态/授权真机 healthy/unhealthy 验证（删无对象项需说明） |
+| 21 | 传感器/RAPL/PPD/平台只读展示与 `sensors` | `sv-client/src/{sensors,snapshot,platform_profile,ppd}.rs`；`crates/sv/src/host.rs` | 部分（内部读取已有；`sensors` 命令与完整展示缺） | P3/P5 | CLI/JSON 契约测试 + 授权真机只读对照 |
+| 22 | Deb/RPM/Arch 打包、DKMS-only、升级/回滚、无重复/歧义模块 | `debian/`、`packaging/`（旧依赖 python/bash/acpi-call）；新栈 `packaging/{deb,rpm,arch,dkms}`、`sv 0.1.0-2` | 部分（Deb `0.1.0-2` DKMS-only 已验；RPM/Arch 仅静态骨架；新版本/新功能打包待做） | P4/P5 | 离线构建/静态 + 授权真机安装/卸载/升级/回退 + 包内容检查 |
+| 23 | 13 条旧 trace/18 场景行为语料与仿真 | `crates/sv-sim/{traces,scenarios}`（13 trace、18 scenario、89 tests）；`tests/behavior/corpus.json` | 部分（M0 语料 39 cases；无新仿真 crate；旧 trace 仅参考） | P2/P5 | 旧 trace 对照审阅（不直接当新 ABI 验收）+ 新契约/场景测试 + diff 记录 |
+| 24 | 长时 soak/满载热变化/suspend+RTC/cold boot/内核升级/回滚/故障演练 | 旧 `GATES.md`/`ROADMAP.md`/`bench`；新栈 `docs/gates.md`、`ec/evidence/m6`、保留 waivers | 部分（56 cold boot 时序已验；M6-3 soak 未达时长、M6-4 RTC 未验证；新功能未真机） | P5（真机按授权） | 授权真机分阶段证据 + 停止线/回滚 + 独立 verifier；waivers 逐项如实保留 |
+| 25 | 安全硬事实：临界保护 skin≥43/VR≥52/die≥90×3/1 s、PL 3..20/EPLT 0x0A/拒绝 0/0xFF、曲线 cool/quiet、`_FSL` 0/1..100、DMI `CFSV1*` fail-closed、单一 EC 写者、先读后写、fail-safe | `docs/contract.md §7/§8.4/§9.1`、`docs/abi.md`、旧 `platform.rs`/`governor.rs` | 已有（模块已有既验实现；扩展不得放宽） | P1 起全程不变 | 模块 host/静态回归 + 授权真机低风险观察 + 独立 verifier |
+| 26 | `sv-tray` 托盘 | `crates/sv-tray/src/main.rs`（3,646 行/47 tests） | **不保留**（唯一明确不保留的旧功能；GUI/DBus 依赖不引入，状态/控制由 CLI/菜单/意图文件提供） | — | 归档为只读历史；无新实现/无测试要求 |
+| 27 | 旧行数/门禁与 UI 行为断言 | 旧 `check-*.sh`/`present/tests.rs`；旧行数硬检查 | 计划目标/监控（非硬门禁）；展示文案断言不逐字锁；行为断言保留 | P0/P5 | 报告行数目标；静态/行为断言扩展；不得因行数删功能/降安全 |
+
+---
+
+## 6. 弱基线证据清单与限制
+
+### 6.1 弱基线来源（只读/既有，不新增）
+
+**旧仓库 `/root/sv1/sv`（HEAD `4b517f6f6940b42837d98bcc883149b852dac50e`）**：
+- 测试：869 个 `#[test]`（按 crate：`sv-core` 288、`sv` 254、`sv-client` 82、`sv-hw` 101、`sv-sim` 89、`sv-ipc` 8、`sv-tray` 47；合计 869）。
+- 仿真：13 个 trace 文件（`crates/sv-sim/traces/`）：`auto-battery.json`、`auto-load.json`、`auto-manual.json`、`auto-telemetry-none.json`、`battery-clamp.json`、`claim-mismatch.json`、`corrupt-policy.json`、`external-release.json`、`firmware-eple.json`、`load-step.json`、`sensor-loss.json`、`system-handback.json`、`vendor-refusal.json`；18 个场景（`crates/sv-sim/scenarios/`）：`auto-battery.toml`、`auto-load.toml`、`auto-manual.toml`、`auto-telemetry-none.toml`、`battery-clamp.toml`、`claim-mismatch.toml`、`corrupt-policy.toml`、`external-release.toml`、`firmware-eple.toml`、`firmware-move-fan.toml`、`firmware-move.toml`、`load-step-heavy.toml`、`load-step.toml`、`ppd-change.toml`、`sensor-loss.toml`、`system-handback.toml`、`unreachable.toml`、`vendor-refusal.toml`。
+- 旧文档/归档：`docs/GATES.md`、`docs/ROADMAP.md`、`docs/OWNERSHIP.md`、`docs/sv-spec.md`、`docs/FINDINGS.md`、`docs/SKIN-THERMAL.md`、`docs/GLOSSARY.md`、`docs/PLATFORMS.md`；`docs/archive/`（`BENCHMARK.md`、`CLOSED-LOOP.md`、`HISTORY.md`、`capability-matrix.md`、`M4-plan.md`、`TASKS.md`、`UI-DESIGN.md`、`legacy-scripts/`、`upstream-patches/`）；`AGENTS.md`/`DESIGN.md`/`DEPLOYMENT.md`/`README*`；`systemd/sv.conf.example`（旧标定/常量来源）；`tests/bench/bench-ab-*.jsonl/.md` 与 `tests/shadow-summary.jsonl`（历史 bench/对拍记录，规模小、为历史时点）。
+
+**sv-next 既有证据**：
+- 文档：`docs/contract.md`、`docs/abi.md`、`docs/daemon.md`、`docs/cli.md`、`docs/gates.md`、`docs/test-report.md`、`docs/upstream.md`、`docs/authorization.md`。
+- 证据目录：`ec/evidence/m0`–`m5`（历史）、`ec/evidence/m6`（49 文件，保持不动）；M0–M6 各阶段结果/waivers（M6-3 NOT MET、M6-4 PARTIAL、cold boot 时序 waiver 关闭等）。
+- 代码/测试：当前 `kernel/panasonic-ec/`（M1–M3 阻断/安全机制）、`userspace/`（31 测试）、`tests/behavior/corpus.json`（39 cases）、`tests/m{1,2,3}`、`scripts/m{1,2,3,4}-offline-check.sh`。
+
+### 6.2 限制（必须如实对待）
+
+- **无 live A/B**：旧栈已卸载且保持不恢复，`acpi-call-dkms` 未重装，当前仅 `7.0.0-56-generic`（48 内核/headers 已 purge，无 48 备用）；无法在旧栈与 sv-next 上做同机实时 A/B 对照；本计划只做**弱基线**（静态旧测试/仿真/归档 + sv-next 既有证据）。
+- **环境/架构差异**：旧证据多来自旧内核/旧架构（7 crate + `acpi_call` + root 执行器 + Python/Bash + `sv-tray`）与旧用户态内部协议；其 expected 含旧内部动作、文案、文件路径/状态发布协议，**不能直接作为新 ABI 验收**；只能作为行为意图/常量/向量来源，经重新映射到新 ABI 与安全边界后再用于测试。
+- **无法证明实机等价**：弱基线不能证明温度/功耗/噪声/风扇行为与旧实现在真机上等价；需 P5 按授权真机验证；live A/B、内核升级/额外内核、恢复旧栈、重装 `acpi-call-dkms` 均需**单独授权**。
+- 旧 bench/shadow 记录样本少、为历史时点、环境不可复现；旧 `GATES.md`/`ROADMAP.md` 自述为历史/阶段证据（部分常量为历史值）；以旧代码/`sv.conf.example`/`docs/contract.md §8` 为移植基线。
+- 新模块 ABI 为 **planned**，尚未实现/验证；其行为/寄存器外部效果须 P1 离线测试 + P5 授权真机确认；真机观测受无 RPM/`0x79` 不可读回限制。
+
+---
+
+## 7. 869 测试分拣方法（旧测试资产处置规则）
+
+- **总数约束**：逐条覆盖旧仓库 869 个 `#[test]`（`sv-core` 288、`sv` 254、`sv-client` 82、`sv-hw` 101、`sv-sim` 89、`sv-ipc` 8、`sv-tray` 47；合计 869），清单行数必须=869；不遗漏/不重复。
+- **逐条清单字段**：
+  - `crate` / `file` / `test_name`
+  - `类别`：`KEEP` / `ADAPT` / `DROP` / `TBD`
+  - `对应功能矩阵项`（上表 #）
+  - `目标测试与去向`（新栈单测/契约测试/host 自检/静态检查/仿真场景/授权真机验收项；无对应则写明）
+  - `理由`（行为保留/接口适配/架构内部件/待定）
+- **分类规则**：
+  - `KEEP`：锁行为/常量/安全不变量/状态机（如自动档、PL 包络、PI 公式、skin-trust 投票、vendor/staging、EPP/lever 映射、turbo guard、handback、配置校验、DMI 白名单、安全阈值等），在新栈有对应测试/验收项；
+  - `ADAPT`：保留意图但换接口/存储/边界（如 engine 决策、CLI/doctor/菜单字段、旧 trace 重建、状态发布、模拟场景等），在新栈有对应测试/验收项；
+  - `DROP`：**仅限架构内部件**——旧 IPC/`sv-ipc` 线缆、root `sv-hw` 执行器实现/计划器/socket、root shell 哨兵/`sv-epp.sh` 实现、`--python` 旧回滚实现、`sv-tray`；**不得删除行为断言**（行为断言必须改挂到 KEEP/ADAPT 的新栈测试）；
+  - `TBD`：证据/映射暂不足，须在实现阶段关闭并说明去向；不得把行为断言留在 TBD 直接丢弃。
+- **旧 trace/corpus expected**：只作参考/历史留档；含旧内部动作/文案/路径的期望不直接当新 ABI 验收；新栈以映射后的契约测试/场景/授权真机证据验收。
+- **产出时机**：本轮（P0 文档）只完成方法与规则；**详细 869 条清单在 P0/P1 实现阶段产出**（新建清单文件由该阶段契约授权），并与功能对等矩阵逐项对应、可机检总数=869；不得为减测试删行为断言。
+
+---
+
+## 8. 过渡回退与包版本
+
+- **过渡回退（保留不动）**：当前 `sv 0.1.0-2` 包 + `panasonic-ec/0.1.0` DKMS 源/模块 + `ec/evidence/m6` 证据保留，作为实现/升级期间与失败时的过渡回退；当前旧栈（`/root/sv1/sv`）**不恢复**。任何实现/验证不得移除/破坏现有可回退包与证据（历史证据不改写）。
+- **新包与版本（planned）**：
+  - 包名保持 `sv`；新版本计划 `0.2.0-1`；DKMS 源计划 `panasonic-ec/0.2.0`；依赖保持 `systemd, dkms`（运行时无 Python/Bash/`acpi_call`）。
+  - 实现阶段必须覆盖 `sv 0.1.0-2` → `sv 0.2.0-1`（`panasonic-ec/0.1.0` → `panasonic-ec/0.2.0`）升级/回退，并验证无重复/歧义模块：`dkms status` 单一版本/路径；`/lib/modules/<kver>/updates/dkms/` 无多版本并存；无静态 `extra/panasonic-ec.ko` 残留；加载模块与目标版本/vermagic 一致；回退后 `dkms status`/`modinfo`/服务健康恢复。
+  - 打包实际构建/安装在 P4/P5 按契约授权执行；旧包/旧模块不删除（过渡回退），旧栈不恢复。
+- **回滚方向**：先停服务/交还固件（若真机）→ 回退到保留的 `sv 0.1.0-2` + `panasonic-ec/0.1.0` → 清理新版本 DKMS 注册避免冲突 → 验证 `sv` 单写者/权限/健康；不涉及恢复旧 `sv` 栈。
+
+---
+
+## 9. 验证与门禁策略
+
+| 层 | 内容 | 时机 | 通过标准 |
+|---|---|---|---|
+| 静态/安全红线 | 白名单 AML/命令/寄存器；无裸端口/任意 AML/`acpi_call`/`/proc/acpi/call`；无运行时 Python/Bash/第二写者；无新增放宽参数（仅 `heartbeat_timeout` 5–30）；PL 不写 0/0xFF、EPLT=0x0A、曲线 cool/quiet、`_FSL` 0/1..100；新属性权限 0664；udev 仅权限（EPP/no_turbo 无值写/脚本/服务）；`docs/abi.md` 已验证事实不改 | 每次代码/配置/打包提交 | 0 违规；检查器自检能失败；独立 verifier |
+| 模块 host 自检 | 新属性解析/权限/未 MANAGED/非法值零写；PL 双值/兼容/序列/不释放 `_FSL`；vendor on/off/交互/失败注入/fail-safe/lifecycle；M1–M3 回归 | P1 起每次模块改动 | 全断言通过；覆盖 P0 契约 §4 |
+| 用户态离线测试 | `cargo test`（含行为契约测试）、clippy `-D warnings`、fmt；配置/迁移/意图/CLI/doctor/菜单/mock sysfs | P2/P3 起每次提交 | 全绿；关键常量/行为逐项断言 |
+| 语料/仿真 | 旧 trace/场景作参考重建 + 新场景（ownership/drift/suspend/dual-PL/vendor/EPP/PI/skin-trust）；diff 审阅记录 | 行为变更/阶段门禁 | 期望一致；有意差异有批准记录 |
+| 文档真值/一致性 | 阈值/命令/ABI/计划/决策/历史指注一致；旧文档不改写；planned 不写成已实现 | 每次文档/实现提交 | 独立 verifier PASS |
+| 真机（按授权） | 只读→受控写→故障→cold boot→soak→suspend/RTC→回滚；停止线与回滚步骤；证据落 `ec/evidence/p*`（仅授权阶段） | P5 及阶段契约授权窗口 | 每项通过或如实记未验证/waiver；无第二写者；fail-safe 验证；独立 verifier |
+| 打包/升级/回退（按授权） | Deb/RPM/Arch 构建/安装/卸载；`0.1.0-2→0.2.0-1` 升级/回退；无重复模块 | P4/P5 授权 | 包内容/权限/DKMS/服务/回滚验证通过 |
+| 保留 waivers | M6-3 满载 soak、M6-4 RTC 自唤醒、M3 G 跳过项、M2 carry-over/旧栈恢复、RPM/Arch、security 暴露项、PPD/真实电源状态、MOK/Secure Boot、`tests/m3/check_static.py` 弱检查等 | 全程 | 逐项如实保留/关闭，不宣称未验证项通过 |
+
+- **独立 verifier**：每阶段/实现/真机/文档收口保留独立 verifier（L2），不得以 lead/executor 结论替代；证据纪律：原始命令/输出/未验证项如实记录，不伪造/不隐瞒。
+- **行数目标只报告不硬拒**：计划目标/监控指标（例如内核 C 与用户态生产/测试行数随功能补齐增长只作报告与评审参考），非安全/验收硬门禁；不得为压行数删功能或降低安全阈值/保护。
+- **旧门禁/waivers**：旧仓库门禁不直接搬到新栈；新栈门禁在保留既有断言语义前提下扩展；旧 waivers 保留并按 P5 逐项处理。
+
+---
+
+## 10. 风险与缓解
+
+| 风险 | 影响 | 缓解/兜底 |
+|---|---|---|
+| 新 ABI（PL 双值、vendor_perf）实现/固件行为与预期不符 | 功能失效或危险状态（0xFF/0 写） | P0 冻结精确属性/序列/值域；P1 host/静态/失败注入测试；不写 `Fsl(0)` 的 PL/off 序列与 fail-safe 断言；P5 受控真机观测（不声称读回）；失败回滚保留 `0.1.0-2`/旧模块 |
+| vendor on 时退出/异常未离开 0xFF 或停在 FIRMWARE | 固件无限功耗/保护失效 | 所有退出/失败/心跳/临界/suspend/resume/reboot/rmmod 路径强制 `SEPL(1)`+`vendor_perf=off`；host 注错与静态检查；真机受控观测 `CEFM/EPLE`；任何路径不得固件停 0xFF 且 FIRMWARE |
+| 连续 PI/skin-trust 移植偏差 | 噪声/温度退化/误触发 | 纯公式/状态机原样移植旧标定与向量；契约测试逐项对齐；内核临界保护独立第二层不放宽；P5 真机质量验证（不用于删功能） |
+| 无 live A/B / 旧证据环境差异导致误判 | 高估等价性 | 明确弱基线限制；旧 trace/corpus 仅参考；真机分阶段验证与独立 verifier；live A/B 单独授权 |
+| 旧栈不可用、仅 56 内核、无 48 备用 | 升级/内核问题回退受限 | 保留 `sv 0.1.0-2`+`panasonic-ec/0.1.0` 过渡回退；DKMS 升级/回退演练；不触碰当前内核/包，除非单独授权；失败保持安全固件并回退新包 |
+| EPP/no_turbo 与 PPD/内核写者竞争 | 状态抖动 | daemon 经 udev 权限直接写 EPP/no_turbo；不写 `platform_profile`；PPD 只读；udev 仅权限规则；doctor 报告一致性 |
+| `sv-ctl`/意图文件权限/兼容问题 | 普通用户无法控档 | 保留 `/var/lib/sv`/`sv-ctl` 语义；sysusers/tmpfiles/doctor/真机普通用户写测试；根因失败回退配置路径不提升权限 |
+| 配置迁移丢设置/误解 | 用户设置丢失 | 全键映射/retired 告警/备份 `/etc/sv.conf.bak`/`--dry-run`/不删旧文件；迁移测试 + 真机 |
+| 旧包/新包并存或重复模块 | 加载歧义/回退失败 | 版本/包名/DKMS 源固定；postinst/prerm 幂等；升级/回退验证 `dkms status` 单一与模块路径；保留旧包直到通过 |
+| 功能补齐导致范围/行数膨胀 | 工期/维护压力 | 仅 `sv-tray` 不保留；模型/控制器按阶段复用纯逻辑；行数仅报告不硬拒，禁止为压行走删功能/降安全 |
+| 测试分拣漏行为 | 回归漏检 | 869 逐条清单字段/总数=869；DROP 仅架构内部件；行为断言必须 KEEP/ADAPT 到新栈测试；旧 trace 映射审阅 |
+| 真机验证触发停止线/异常 | 热风险/中断 | 沿用旧/新安全停止线；不加热/不改阈值/不硬撑；授权契约与回滚步骤；失败如实报告并保持安全固件 |
+
+---
+
+## 11. 授权边界
+
+- 本轮（P0 文档）仅改允许文档与纳入 lead 的 P0 契约；不改代码/测试/脚本/内核/userspace/systemd/packaging/系统/服务/配置/GRUB/包/内核/证据/旧仓库/`docs/abi.md`/`tasks/TASKS.md` 内容。
+- 后续实现（P1–P5）必须另立契约/授权：模块新 ABI 实现与离线验证、用户态功能、系统/打包改动、真机加载/写 EC/部署/回滚、证据创建。`docs/authorization.md` 长期授权须结合契约与安全边界使用，且不覆盖本轮明确禁止操作。
+- **单独授权事项**：live A/B、内核升级/额外内核安装、恢复旧栈、重装 `acpi-call-dkms`、卸载当前实测栈、修改 `/root/sv1/**` 之外的系统状态；未经单独授权不做。
+- 全程保留：单一 EC 写者、先读后写、fail-safe、DMI `CFSV1*` fail-closed、PL 3..20/EPLT 0x0A/拒绝 0/0xFF、曲线 cool/quiet、`_FSL` 0/1..100、临界保护 skin≥43/VR≥52/die≥90×3/1 s、不做多机型/不写 `platform_profile`/不伪造 RPM、L2 独立 verifier 与证据纪律。
+
+---
+
+## 12. 未决项
+
+- **预计无真实阻塞项**。用户决策 1–5 已明确，P0 契约已冻结 planned ABI 名称/语义/序列与验收规则；实现阶段按阶段契约推进，无需再询问是否保留旧功能/是否用 sv-next 主体/是否 live A/B（均已有明确结论）。
+- 后续仅存在按阶段验证/授权的事项（P5 真机分阶段、live A/B 单独授权、内核升级/额外内核单独授权、恢复旧栈/重装 `acpi-call-dkms` 单独授权），不构成本计划阻塞。
+
+---
+
+## 13. 来源索引
+
+- 决策与契约：`docs/decisions/2026-12-23-sv-next-refactor.md`、`tasks/TASKS.md` P0 契约、`docs/authorization.md`。
+- 当前已验 ABI/契约/门禁：`docs/abi.md`（不改）、`docs/contract.md`、`docs/gates.md`、`docs/test-report.md`、`docs/daemon.md`、`docs/cli.md`、`docs/upstream.md`。
+- 旧只读仓库 `/root/sv1/sv`（`4b517f6f6940b42837d98bcc883149b852dac50e`）：`docs/{sv-spec,FINDINGS,GATES,ROADMAP,OWNERSHIP,SKIN-THERMAL,GLOSSARY,PLATFORMS}.md`、`docs/archive/`、`systemd/sv.conf.example`、`crates/sv-hw/src/platform.rs`、`crates/sv-core/src/{governor,fan,pl,curve,skin_trust,turbo_guard,policy_state,vendor,engine,policy}.rs`、`crates/sv-sim/{traces,scenarios}`、`crates/sv/src/{cli,menu,doctor,follow}.rs`、`crates/sv-tray`、`tests/bench`、`tests/shadow-summary.jsonl`。
+- 当前代码/证据（只读参考）：`kernel/panasonic-ec/`、`userspace/`、`systemd/`、`packaging/`、`tests/`、`scripts/`、`ec/evidence/m0..m6`。
+
+---
+
+## 附录 A：旧控制常量速查（移植基线；来源见列）
+
+| 类别 | 常量/值（旧实现，来源 `docs/contract.md §8`、旧 `systemd/sv.conf.example`、旧代码） |
+|---|---|
+| 节拍/超时 | tick 5 s；`gap_reset=30`；`bootstrap_at=45,180`；`reassert_cool=300`；`reassert_quiet=1800`；`RETRY_BACKOFF_S=60`；`HEARTBEAT_STALE_S=150`；`GRACE_S=90`；`FAN_SOURCE_MAX_AGE_S=180`；`AUTO_TIER_MAX_AGE_S=180`；`FAN_SOURCE_REFRESH_S=60`；短挂起判据 BOOTTIME−MONOTONIC >3 s |
+| 自动档 | `AUTO_ENTRY_S=10`、`AUTO_EXIT_S=60`、`AUTO_MIN_UP_S=5`、`AUTO_MIN_DOWN_S=60`；每核 busy >50%、`busy_cores==ncpu`；电池/缺遥测/`mode=system`/传感器丢失保持；电池强制 power-saver；AC unknown=battery |
+| PL | 包络 10/17/20 W；`applied_pl_limits`: PL1=min(w,17)、PL2=w（10/10、17/17、17/20）；`BATTERY_PL_CAP_W=10`；`PL_FLOOR_W=3`；`PL_CONTINUOUS_CEILING_W=17`；步进 20 s、升档 60 s（VR≤43 快升 20 s）；`PL_ROOM_HYST_C=2`；`PL_DUTY_STABLE_PCT=2`；VR 50/47/52；die 88/85/92；皮肤背板 43 → −3 W |
+| 曲线 | `skin_gate_c=42`、`hyst=3`（释放 39）、die reflex 92；缺皮肤→cool；字节 cool 0x00/quiet 0x05 |
+| PI 风扇 | `fan_target_c=34`、perf/balanced=28、idle=34；deadband=1；Kp=6；Ki=20 centi；bleed=500 centi；rate=5；die target 88/scale 5；idle gate 7/10 W、dwell 30/5 s、kick 30%；boot grace 60 s（idle dwell 5 s）；硬线 skin 43/die 92 → 100%；缺皮肤 100%；拒绝退避 60 s、3 次回退 cool；duty 0=释放 |
+| 操作阈值/安全 | `_FSL` 0..100；`SEFM`/`SEPL`；EC path `\_SB.PC00.LPCB.EC0`；`TFN1._FSL`；命令 0xB5；PL 寄存器 0xCA/0xCB；`EPLT=0x0A`；曲线 0x79；覆盖 0x77；DMI `CFSV1*`；新内核临界保护 skin≥43/VR≥52/die≥90 ×3/1 s（不放宽） |
+| turbo guard | deny skin 43/VR 52/die 85；allow 40/48/78；recover 30 s；refresh 5 s；max age 15 s；无 EC 写者时 die-only 85/78；非热 deny 即时 |
+| EPP/lever | `epp_for`：`mode=system`→`balance_performance`，`sv`+AC 按 tier `performance`/`balance_performance`/`power`（power-saver→`power`）；电池/未知→`power`；turbo auto：AC balanced/performance 开，power-saver 关；电池关（手动 tier 可例外）；不写 `platform_profile` |
+| 旧文件/路径（参考） | `/etc/sv.conf`；`/var/lib/sv/{tier,mode,turbo}`；`/var/lib/sv` 意图文件保留；旧 `/run/sv/control.sock`、`/run/sv-sentinel/*`、`/run/sv/executor.lock`、`/run/sv-platform/platform`、`/proc/acpi/call` 为旧架构内部件（不迁移） |
+
+> 注：旧 `model.rs` 注释曾写“balanced 15 W”，实际代码 `pl_envelope_w()` 为 17 W（`governor.rs` 常量/测试为准）；本计划以代码实际值为移植基线，不照抄过时注释。
+
+## 附录 B：旧来源 → sv-next 计划落点（参考映射）
+
+| 旧来源（只读） | 行为/资产 | sv-next 落点（计划） |
+|---|---|---|
+| `crates/sv-hw/src/platform.rs` | 白名单 AML 动作/序列、DMI `CFSV1*`、PL 序列/EPLT | 模块内部已有同序列；P1 扩展双值/受控 vendor 序列（host/静态断言） |
+| `crates/sv-core/src/{governor,fan,pl,curve,skin_trust,turbo_guard,policy_state,vendor,engine,policy}.rs` | 控制律/状态机/映射/投票/重断言 | `userspace/` 纯逻辑/状态机扩展（P2），保持现有安全 gate/ownership 边界 |
+| `crates/sv/src/{cli,menu,doctor,follow,service}.rs`、`sv-client/src/present.rs` | 用户命令面/菜单/doctor/overview | `userspace/` CLI/菜单/doctor 扩展（P3；不做托盘） |
+| `systemd/sv.conf.example`、旧 `config.rs`/`ini.rs` | 标定/配置键/旧 INI | 常量基线；`/etc/sv/config.toml` + `/etc/sv.conf` 迁移（P2/P4） |
+| `systemd/`、`debian/`、`packaging/`、部署/回滚脚本 | 交付形态与打包经验 | 新 `systemd/`/`packaging/`（DKMS-only；P4，Deb/RPM/Arch 实际验证） |
+| `crates/sv-sim/{traces,scenarios}`、旧测试/`tests/bench`/`shadow-summary` | 行为证据/参考向量 | 参考/重建为契约测试/场景（P2/P5）；不直接当新 ABI 验收 |
+| `crates/sv-tray` | 托盘 | **不保留**（唯一不保留项；归档只读历史） |
+| `sentinel/`、`scripts/sv-epp.sh`、`sv-api`/`sv-ipc`/`sv-hw` 执行器、`--python` | 旧架构内部件 | 不迁移；安全由模块 + daemon + systemd 承担；EPP/no_turbo 由 daemon 经 udev 权限写 |
+
+---
+
+*文档完（2026-12-23 重写；计划未实施）。后续阶段须独立契约/授权；本轮仅文档/决策/契约与最小 superseded 指注。*

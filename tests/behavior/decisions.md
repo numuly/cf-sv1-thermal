@@ -5,6 +5,8 @@
 > 本决策表已收口：连续 PI 风扇环、skin trust voting、vendor 0xFF/perf staging 均按 `design.md §1/§3.1/§3.2/§7` **丢弃**；`corpus.json` 保留其 expected 作为历史参考，不要求新实现复刻。
 > `docs/contract.md §8` 的旧标定阈值是旧实现值；其中自动档/电池/缺遥测等基线值已明确保留（见 §B），§C 现为已落盘决定与 M1/M2 验证清单（非阻塞）。
 
+> **2026-12-23 决策覆盖（superseded 指注）**：用户 2026-12-23 最新决策（`docs/decisions/2026-12-23-sv-next-refactor.md`、`docs/refactor-plan.md`、`tasks/TASKS.md` P0 契约）覆盖本文件关于连续 PI 风扇/idle gate、skin trust voting、vendor 0xFF/staging、EPP/platform_profile 管理等的“丢弃”结论：上述行为除 `sv-tray` 外全部保留为功能；`sv-tray` 不保留。旧表与旧 trace/corpus 作为 M0 历史参考保留不改写，不直接作为新 ABI 验收；新模块 ABI（PL 双值、受控 `panasonic_vendor_perf`）为 planned/未实现，`docs/abi.md` 已验证事实不变。
+
 ## A. 13 个旧 trace 的决策
 
 | Trace（`crates/sv-sim/traces/`） | 结论 | 依据（design + 旧来源） | 去向 |

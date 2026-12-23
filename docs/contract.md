@@ -241,6 +241,8 @@
 | 旧行为去留 | 连续 PI fan、skin trust voting、vendor 0xFF/perf staging、旧 shell 哨兵丢弃；turbo thermal guard 适配保留为安全能力；非 B.1 旧 allow/deny 线采用前按 M1/M2 验证清单实测确认 | `design.md §1/§3.1/§3.2/§7`；`tests/behavior/decisions.md` | 推断（决策记录） |
 | `S4` 休眠 | 本机旧记录不可用；`design.md §1` 不实现；非待办 | `sv-spec.md §5/§9`；`design.md §1` | 实测（本机不适用） |
 
+> **2026-12-23 决策覆盖（superseded 指注）**：本表“旧行为去留”行关于连续 PI fan、skin trust voting、vendor 0xFF/perf staging、EPP/platform_profile 管理的“丢弃”结论已由用户 2026-12-23 决策覆盖（见 `docs/decisions/2026-12-23-sv-next-refactor.md`、`docs/refactor-plan.md`、`tasks/TASKS.md` P0 契约）：除 `sv-tray` 外旧功能保留；新模块 ABI（PL 双值、受控 `panasonic_vendor_perf`）为 planned/未实现；`docs/abi.md` 已验证事实不变；本表其余历史决定与记录不改写。
+
 ### 9.2 M1/M2/M3/M4 验证清单（非阻塞；后续轮次按授权执行）
 
 **M1 已完成（离线 + 真机只读验收通过，2026-12-22）**：内核头文件/编译、静态无写路径审计（含可见性/通道配置检查）、ABI/udev 冻结；M1-7 可见性修复后 M1-8 真机重试通过：`insmod`/`rmmod` 成功且无残留，hwmon/vendor 只读属性、5 路温度与 SEN1/SEN2/SEN3/SEN4/SEN6 对照（差值 0 m°C）、只读权限/无写属性、零 EC 写入审计均实测通过。**未验证（非阻塞）**：跨 SKU/BIOS 兼容性（M2+，白名单不放宽）、udev 规则实际安装/组权限与 `sv` 组创建（M4）。**M2 离线实现已完成并经 M2-1/M2-2/M2-3 独立 verifier 快速复核 PASS（接受 `86cf40f`+`d3dd9ac`+`40a85b0`；2026-12-22；M2-0 旧栈已卸载）；M2-4A 真机写 EC 步骤 0–6 已按长期授权执行并实测通过（`real-write-summary.txt`）；M2-4A 真机步骤 0–6 与 M2-4B/4C 文档收口已由独立 verifier 最终复核 PASS（接受 `4bcd49e`）；M2 完整门禁仍未全关（旧栈恢复演练未执行、suspend/resume 归 M3/未执行；曲线短窗热差有限、20W 实测偏低但容差内观察项），不标 M2 全量通过/完成**：默认 `allow_writes=0` 只读兼容锁定、`allow_writes=1` 受控写 ABI、归属状态机/顺序/失败回退、静态与 host 自检、离线模块构建/udev 校验完成；**下列 M2 硬件验证项仍为未验证**：EPLT 语义受控观测（值固定 10）、0x79 不可读回、曲线 0x02 S0i3/0x0D+、冷启动窗口、电池 80% 充电阈值、TFN2、跨 SKU/BIOS 兼容性、自动档/电池基线真机复核、其余旧阈值采用前实测确认、PL 0x00 仅拒绝路径验证、旧文档 S0i1/S0i3 分支。**当时 M3–M5 未执行（当前 M3 状态/真机低风险演练与跳过项见下；当时 M4–M5 未执行，历史时点记录）**。

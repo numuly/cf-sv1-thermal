@@ -3,6 +3,8 @@
 > 状态：已定稿（2026-12-22），作为新工作区的唯一设计基线。
 > 旧实现 `/root/sv1/sv` **只读参考**，不修改。新代码全部在本目录。
 > 硬件写入类里程碑（M2 起）必须先满足本文件的阶段门禁。
+>
+> **2026-12-23 决策覆盖（superseded 指注）**：用户 2026-12-23 最新决策已由 `docs/decisions/2026-12-23-sv-next-refactor.md` 记录，实施方案见重写后的 `docs/refactor-plan.md`，冻结契约见 `tasks/TASKS.md` 顶部 P0 契约。要点：实施主体为 `/root/sv-next`（旧仓库只读来源）；保留除 `sv-tray` 外全部旧功能（含连续 PI、skin-trust、vendor 0xFF/staging、EPP）；行数上限仅计划目标/监控指标，非安全/验收硬门禁；新增模块 ABI（PL 双值、受控 `panasonic_vendor_perf`）为 planned/未实现；`docs/abi.md` 已验证事实不变。
 
 ## 0. 一句话定论
 
@@ -19,7 +21,7 @@
 3. 运行栈只有内核模块 + Rust 二进制 + systemd。发行包不依赖 `python3`、`bash`、`acpi_call`。
 4. 用户态进程无特权，不需要 root 执行器。
 5. 终态把驱动提交上游 `drivers/platform/x86`（扩展现有 `panasonic-laptop` 或新平台驱动）；树外 DKMS 只是过渡。
-6. 规模受控：内核 C ≤ 1500 行；用户态 Rust 生产代码 ≤ 2500 行、含测试 ≤ 6000 行。
+6. 规模受控：内核 C ≤ 1500 行；用户态 Rust 生产代码 ≤ 2500 行、含测试 ≤ 6000 行。（2026-12-23 决策覆盖：行数上限仅计划目标/监控指标，非安全/验收硬门禁，不得为压行删功能或降低安全阈值/保护；见 `docs/decisions/2026-12-23-sv-next-refactor.md`。）
 
 ### 非目标
 
@@ -27,7 +29,7 @@
 - 不写 GUI、不把托盘算进 MVP；托盘若做，是独立小二进制。
 - 不用 Rust 写内核驱动（对齐 ACPI/EC/hwmon 上游惯例，C 的接受度和可维护性更好）。
 - 不通过直接写 EC 端口（0x62/0x66）绕过 AML：`SEFM`/`SEPL` 等方法的固件重派生副作用会丢，还会和内核 ACPI EC 驱动冲突。
-- 不替代 PPD/thermald：PPD 的 `platform_profile` 只作为输入信号，不竞争写；EPP 留给内核/PPD，本项目管理器不重复实现。
+- 不替代 PPD/thermald：PPD 的 `platform_profile` 只作为输入信号，不竞争写；EPP 留给内核/PPD，本项目管理器不重复实现。（2026-12-23 决策覆盖：EPP 恢复为保留功能，由 daemon 经 udev 权限直接写；仍不写 `platform_profile`、不替代 PPD、不竞争 PPD 所有权；见 `docs/decisions/2026-12-23-sv-next-refactor.md`。）
 - 不实现休眠（S4）支持；本机旧记录显示不可用。
 
 ## 2. 现状与可复用资产
@@ -140,7 +142,7 @@ sv-next/
   scripts/                  # 仅开发/门禁脚本；安装包不携带
 ```
 
-预算硬约束：内核 C ≤ 1500 行；Rust 生产代码 ≤ 2500 行、含测试 ≤ 6000 行；运行时零 Python/Bash。超预算必须回到设计评审，不许用“暂时多一个 crate”。
+预算硬约束：内核 C ≤ 1500 行；Rust 生产代码 ≤ 2500 行、含测试 ≤ 6000 行；运行时零 Python/Bash。超预算必须回到设计评审，不许用“暂时多一个 crate”。（2026-12-23 决策覆盖：上列行数为计划目标/监控指标，非安全/验收硬门禁；超目标只报告并评估，不得为压行删功能或降低安全阈值/保护；见 `docs/decisions/2026-12-23-sv-next-refactor.md`。）
 
 ## 6. 里程碑与门禁
 
@@ -191,7 +193,7 @@ sv-next/
 3. hwmon 为主；不匹配标准语义的属性走文档化 vendor sysfs。
 4. 默认固件归属；只有显式声明 + 心跳才接管；写路径 M2 才启用。
 5. daemon 非特权；安全校验全部在内核，不靠用户态自律。
-6. 不做多机型、不做 EPP 管理、不写 `platform_profile`、不伪造 RPM。
+6. 不做多机型、不做 EPP 管理、不写 `platform_profile`、不伪造 RPM。（2026-12-23 决策覆盖：EPP 恢复为保留功能，由 daemon 经 udev 权限直接写；仍不做多机型、不写 `platform_profile`、不伪造 RPM；见 `docs/decisions/2026-12-23-sv-next-refactor.md`。）
 7. 树外模块先行、上游为终态；DKMS 不算终态。
 
 ## 8. 未决与必须先验证的假设（不得当作事实直接实现）
