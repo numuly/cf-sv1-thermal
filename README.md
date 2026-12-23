@@ -149,13 +149,14 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
     healthy; at the P5-2 final time point MainPID 212268; at the P5-3A-2 time point
     MainPID was 239680; at the P5-4A-1 time point
     MainPID was 261676; after the P5-4A-IR-2 recovery the current live MainPID
-    is 284949 (unchanged through P5-4B; P5-4B-1 soak hit the stop-line at
-    12.195 s, no thermal trip/no recovery) — see the P5/P5-1, P5-2, P5-3A,
+    is 284949 (unchanged through P5-4B; P5-4B-1 stop-line condition was met at sample n=11 (elapsed 10.969 s;
+    STOPLINE log 11.418 s; soak end 12.195 s [unit wall 12.214 s]),
+    no thermal trip/no recovery) — see the P5/P5-1, P5-2, P5-3A,
     P5-4A, P5-4A-IR and P5-4B bullets below.
   - **Not all milestones M0–M6 are claimed fully passed**: M6-3/M6-4 waivers
     and M2/M3/M4 retained carry-over (except the closed cold-boot timing
     waiver) remain; **P5-4B soak did not reach 1800 s (STOPLINE early stop),
-    M6-3 long-soak waiver retained, P5-4B has no independent L2 verifier yet**;
+    M6-3 long-soak waiver retained; P5-4B subsequently passed independent L2 verifier re-review (HEAD=d43dbbf..., parent 113ca86...; P5-4B execution/evidence/docs PASS; soak did not reach 1800 s, M6-3 long-soak waiver retained; 3 low-severity blemishes fixed in P5-4B-P: errata corrects high_n summary to raw n=1/8/9/10 high_n=1/high_maxc=1% [1% CPU transient only, never >=80% CPU for 10 ticks, stop-line not triggered], exact timing/window wording, tasks stale progress updated; P5-4A-P doc fix/record also received verifier PASS, P5-4A+IR PASS 86c8c92... historical record retained)**;
     M5 docs completed (no pending verifier), `sv-tray` deferred/not
     implemented, no upstream patch/email submitted.
 - **P4 (offline, 2026-12-23; independent verifier PASS `8fd345c`, 183 tests)**:
@@ -374,8 +375,7 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   `p5-4-git-check.txt` pre-commit, `p5-4-sha256sum.txt`).
 - **P5-4B (2026-12-23, controlled CPU-load soak; L2 real machine; P5-4B-1
   STOPLINE early stop — 1800 s target NOT reached; no thermal trip/no recovery
-  needed; P5-4B has no independent L2 verifier yet; M6-3 long-soak waiver
-  retained; doc-sync only, no commit/push)**:
+  needed; P5-4B subsequently passed independent L2 verifier re-review (HEAD=d43dbbf..., parent 113ca86...; P5-4B execution/evidence/docs PASS; soak did not reach 1800 s, M6-3 long-soak waiver retained; 3 low-severity blemishes fixed in P5-4B-P: errata corrects high_n summary to raw n=1/8/9/10 high_n=1/high_maxc=1% [1% CPU transient only, never >=80% CPU for 10 ticks, stop-line not triggered], exact timing/window wording, tasks stale progress updated; P5-4A-P doc fix/record also received verifier PASS, P5-4A+IR PASS 86c8c92... historical record retained); doc-sync only, no commit/push)**:
   P5-4B-0 appended the authorization to `docs/authorization.md §5` before any
   load and wrote a read-only precheck (`p5-4b-precheck.txt`; zero load/zero
   system writes; baseline HEAD `113ca866...`, parent `86c8c928...`; live PID
@@ -387,8 +387,10 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   independent monitor with automatic stop-line (state/errors, sv PID/service/
   failures, journal/dmesg, external llama/ports/high CPU, 10 s temperature
   window, timeout/trap self-load cleanup); target 1800 s (30 min minimum
-  acceptance boundary; old M6-3 30–60 min scope). **The stop-line triggered
-  early at elapsed 12.195 s: `rise10_die>=5000(49000-41000)`** (sample n=1
+  acceptance boundary; old M6-3 30–60 min scope). **The stop-line condition was met at sample n=11 (elapsed 10.969 s):
+  `rise10_die>=5000(49000-41000)`** (STOPLINE log elapsed 11.418 s; 10 s window
+  by 10-sample index ~10.6 s, exact 10 s window still >= +7–8 °C (trigger valid);
+  soak end/total duration 12.195 s [unit wall 12.214 s]; sample n=1
   die=41000 m°C, n=11 die=49000 m°C, +8000 m°C over a 10 s window; 11 samples;
   max skin=27250 m°C=27.25 °C, VR=34450 m°C=34.45 °C, die=49000 m°C=49 °C;
   `panasonic_errors` stayed acpi/invalid/watchdog/thermal_trips=0,
@@ -405,8 +407,8 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   ports; no `/tmp/p5-4b*` residue; old evidence/old repo/old debs unchanged.
   **Conclusion: the soak did NOT reach the 1800 s target (early stop-line
   auto-stopped the load) — do not claim soak met/P5-4B PASS/M6-3 waiver
-  closed. The M6-3 30–60 min long-soak waiver remains retained; P5-4B has no
-  independent L2 verifier yet; no second round was re-run (stopped on trigger
+  closed. The M6-3 30–60 min long-soak waiver remains retained; P5-4B subsequently passed independent L2 verifier re-review (HEAD=d43dbbf..., parent 113ca86...; P5-4B execution/evidence/docs PASS; soak did not reach 1800 s, M6-3 long-soak waiver retained; 3 low-severity blemishes fixed in P5-4B-P: errata corrects high_n summary to raw n=1/8/9/10 high_n=1/high_maxc=1% [1% CPU transient only, never >=80% CPU for 10 ticks, stop-line not triggered], exact timing/window wording, tasks stale progress updated; P5-4A-P doc fix/record also received verifier PASS, P5-4A+IR PASS 86c8c92... historical record retained);
+  no second round was re-run (stopped on trigger
   unless a later contract/authorization says otherwise); do not enter P5-3B or
   the rest of P5-4; do not claim P5 full pass or old waivers closed; M6-4 RTC
   self-wakeup waiver remains open.** Still unverified: real `/etc/sv.conf`
