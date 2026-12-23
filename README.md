@@ -9,9 +9,10 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
 - `kernel/panasonic-ec/` — out-of-tree hwmon module (`panasonic-ec.ko`, modinfo
   name `panasonic_ec`); M1/M2/M3 ABI and host/M3 tests.
 - `userspace/` — single std-only Rust crate: `model`/`config`/`json`/`policy`
-  core, `backend`/`sysfs`/`state`, `daemon`, `cli`, `sv` binary, and
-  `tests/{core_behavior,io_cli_daemon}.rs` (production 2489 lines / with tests
-  4177 lines, within the 2500/6000 budget).
+  core, `backend`/`sysfs`/`state`, `daemon`, `cli`, `sv` binary, and tests
+  (including `p1..p4` integration suites). Line counts are report-only
+  (current production 10933 / test 10865 / combined 21798; the plan targets
+  2500/6000 are exceeded and reported only, not a hard gate).
 - `systemd/` — `sv.service`, sysusers/tmpfiles/modules-load, default
   `config.toml`, permission-only udev rules.
 - `packaging/` — Debian maintainer/build files, RPM spec and Arch PKGBUILD
@@ -135,19 +136,44 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
     keeping M6B/M6D 48 records as historical time points. No evidence/system/
     code/packaging change, no kernel reinstalled (M6F creates no evidence
     file; `ec/evidence/m6/` stays 49 files recursively).
-  - Current live (2026-12-23, read-only): `/root/sv-next` runs `sv 0.1.0-2` on
-    `7.0.0-56-generic`, boot_id `a75266d8-...`, PID 848 `sv:sv` no CAP,
-    NRestarts=0, enabled+active, hwmon6, DKMS only `7.0.0-56-generic`
-    installed, managed/balanced/17 W/no_turbo=0/quiet/errors clean/doctor
-    healthy, AC online=1/BAT1 Full/100; **no 48 kernel/headers/module and no
-    48 fallback boot entry** (48 purged by user 2026-12-23 07:59 after M6D
-    cold boot; no kernel package reinstalled — risk noted); old stack remains
-    uninstalled/backup untouched/not restored; `acpi_call`/`/proc/acpi/call`
-    absent.
+  - Historical live (2026-12-23, P5-1 前 read-only): `/root/sv-next` ran
+    `sv 0.1.0-2` on `7.0.0-56-generic`, boot_id `a75266d8-...`, PID 848
+    `sv:sv` no CAP, NRestarts=0, enabled+active, hwmon6, DKMS only
+    `7.0.0-56-generic` installed, managed/balanced/17 W/no_turbo=0/quiet/errors
+    clean/doctor healthy, AC online=1/BAT1 Full/100; **no 48 kernel/headers/
+    module and no 48 fallback boot entry** (48 purged by user 2026-12-23 07:59
+    after M6D cold boot; no kernel package reinstalled — risk noted); old stack
+    remains uninstalled/backup untouched/not restored; `acpi_call`/`/proc/acpi/
+    call` absent. Current live (P5-1 后) is `sv 0.2.0-1`/`panasonic-ec/0.2.0`,
+    MainPID 196762 `sv:sv` no CAP, doctor 18 checks healthy — see the P5 bullet
+    below.
   - **Not all milestones M0–M6 are claimed fully passed**: M6-3/M6-4 waivers
     and M2/M3/M4 retained carry-over (except the closed cold-boot timing
     waiver) remain; M5 docs completed (no pending verifier), `sv-tray`
     deferred/not implemented, no upstream patch/email submitted.
+- **P4 (offline, 2026-12-23; independent verifier PASS `8fd345c`, 183 tests)**:
+  systemd/udev/sysusers/tmpfiles (`sv-ctl` group, `/var/lib/sv`, EPP
+  permission-only rule, tmpfiles 4 active lines without pre-created
+  `manual-fan`), `sv 0.2.0-1`/DKMS `panasonic-ec/0.2.0` Debian deb (payload 13,
+  no static `.ko`; `preinst` cleans old `panasonic-ec/0.1.0` DKMS before dpkg
+  removes old source; `postinst` assertions/install/verify + optional default
+  config migrate; RPM/Arch static only) and `FsBackend::write_atomic` O_EXCL +
+  unique-suffix retry. P4 is purely offline: it did not install/upgrade/
+  rollback/deploy on the real machine; P4 real-machine upgrade/switch was
+  executed and read-only verified by P5-1 (P4 real-machine rollback/purge not
+  executed/drilled). Do not claim the full P4 real-machine install/upgrade/
+  rollback flow passed.
+- **P5-0/P5-1 (2026-12-23)**: P5-0 offline final check (183 tests, `m3`/`m4`
+  offline gates) and P5-1 real-machine upgrade/switch + read-only verification
+  completed (`sv 0.1.0-2` -> `sv 0.2.0-1`/`panasonic-ec/0.2.0`, kernel
+  `7.0.0-56-generic`, DKMS only 0.2.0 installed, module zst sha `a738f1a0...`);
+  current live MainPID 196762 `sv:sv` no CAP, managed/balanced/17 W dual
+  17/17, EPP/`no_turbo` `0664 root:sv`, `doctor` 18 checks healthy, default
+  `/etc/sv/config.toml` unchanged (sha `c2b9c0b1...`), rollback not triggered,
+  old `sv` stack not restored, old evidence/old repo/old debs unchanged; P5-2+
+  (controlled EC writes/faults/RTC/reboot/soak/rollback drill) not executed;
+  **P5 not yet reviewed by independent L2 verifier; do not claim P5 full pass
+  or old waivers closed**; evidence `ec/evidence/p5/`.
 
 M4 is closed as passed with the explicit waivers/carry-over listed above (the
 cold-boot timing waiver is now closed by M6D; the rest remain); do not claim
