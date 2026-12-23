@@ -1,40 +1,111 @@
 #!/bin/sh
 set -e
 fail() { echo "sv postinst: $*" >&2; exit 1; }
+
+# Non-fatal legacy config migration /etc/sv.conf -> /etc/sv/config.toml.
+# Runs after sysusers/tmpfiles/chown/chmod so the group and directories exist.
+# Only migrates when /etc/sv.conf exists and /etc/sv/config.toml is missing or
+# still byte-identical to the shipped default. Any failure is an explicit
+# warning (never aborts package configuration) and leaves the old file and the
+# current new config untouched. The old /etc/sv.conf is never deleted.
+migrate_legacy_config() {
+  new=/etc/sv/config.toml
+  old=/etc/sv.conf
+  default=/usr/share/doc/sv/config.toml.default
+  [ -f "$old" ] || return 0
+  if [ -f "$new" ] && ! cmp -s "$new" "$default"; then
+    echo "sv postinst: note: $new differs from the default; skipping migration from $old; migrate manually with /usr/bin/sv config migrate" >&2
+    return 0
+  fi
+  tmp="/etc/sv/config.toml.migrate.$$"
+  out=""
+  if ! out="$(/usr/bin/sv config migrate --from "$old" --to "$tmp" 2>&1)"; then
+    echo "sv postinst: warning: migration from $old failed (non-fatal); old file and current config retained: $out" >&2
+    rm -f "$tmp" || echo "sv postinst: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  if [ ! -f "$tmp" ]; then
+    echo "sv postinst: warning: migration from $old produced no file $tmp (non-fatal); current config retained: $out" >&2
+    rm -f "$tmp" || echo "sv postinst: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  if ! chown root:root "$tmp"; then
+    echo "sv postinst: warning: chown of $tmp failed (non-fatal); current config retained" >&2
+    rm -f "$tmp" || echo "sv postinst: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  if ! chmod 0644 "$tmp"; then
+    echo "sv postinst: warning: chmod of $tmp failed (non-fatal); current config retained" >&2
+    rm -f "$tmp" || echo "sv postinst: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  if ! mv -f "$tmp" "$new"; then
+    echo "sv postinst: warning: replacing $new with migrated config failed (non-fatal); current config retained" >&2
+    rm -f "$tmp" || echo "sv postinst: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  echo "sv postinst: migrated $old -> $new; old file kept (backup $old.bak); review and remove $old manually" >&2
+  return 0
+}
+
 case "$1" in
   configure)
-    for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo; do
+    for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo chown chmod cmp mv rm getent; do
       command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
     done
     kver="$(uname -r)"
     [ -d "/lib/modules/$kver/build" ] || fail "kernel headers/build tree missing: /lib/modules/$kver/build"
     [ -f "/lib/modules/$kver/build/Makefile" ] || fail "kernel build Makefile missing: /lib/modules/$kver/build/Makefile"
-    [ -f /usr/src/panasonic-ec-0.1.0/dkms.conf ] || fail "DKMS source missing: /usr/src/panasonic-ec-0.1.0/dkms.conf"
-    if ! dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-      dkms add -m panasonic-ec -v 0.1.0 || fail "dkms add panasonic-ec/0.1.0 failed"
+    [ -f /usr/src/panasonic-ec-0.2.0/dkms.conf ] || fail "DKMS source missing: /usr/src/panasonic-ec-0.2.0/dkms.conf"
+
+    # Upgrade cleanup: remove old panasonic-ec/0.1.0 registration before
+    # registering/building 0.2.0. Never unload a loaded module or touch the
+    # running service; user data/config/intents are preserved.
+    if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+      dkms remove -m panasonic-ec -v 0.1.0 --all || fail "dkms remove panasonic-ec/0.1.0 failed"
+    fi
+    if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+      fail "old DKMS panasonic-ec/0.1.0 still registered after removal"
+    fi
+
+    if ! dkms status -m panasonic-ec -v 0.2.0 2>/dev/null | grep -Fq 'panasonic-ec/0.2.0'; then
+      dkms add -m panasonic-ec -v 0.2.0 || fail "dkms add panasonic-ec/0.2.0 failed"
     fi
     st=""
-    if dkms status -m panasonic-ec -v 0.1.0 -k "$kver" >/dev/null 2>&1; then
-      st="$(dkms status -m panasonic-ec -v 0.1.0 -k "$kver")"
+    if dkms status -m panasonic-ec -v 0.2.0 -k "$kver" >/dev/null 2>&1; then
+      st="$(dkms status -m panasonic-ec -v 0.2.0 -k "$kver")"
     fi
     if printf '%s\n' "$st" | grep -Fq ": installed"; then
       :
     elif printf '%s\n' "$st" | grep -Fq ": built"; then
-      dkms install -m panasonic-ec -v 0.1.0 -k "$kver" || fail "dkms install panasonic-ec/0.1.0 for $kver failed"
+      dkms install -m panasonic-ec -v 0.2.0 -k "$kver" || fail "dkms install panasonic-ec/0.2.0 for $kver failed"
     else
-      dkms build -m panasonic-ec -v 0.1.0 -k "$kver" || fail "dkms build panasonic-ec/0.1.0 for $kver failed"
-      dkms install -m panasonic-ec -v 0.1.0 -k "$kver" || fail "dkms install panasonic-ec/0.1.0 for $kver failed"
+      dkms build -m panasonic-ec -v 0.2.0 -k "$kver" || fail "dkms build panasonic-ec/0.2.0 for $kver failed"
+      dkms install -m panasonic-ec -v 0.2.0 -k "$kver" || fail "dkms install panasonic-ec/0.2.0 for $kver failed"
     fi
-    dkms status -m panasonic-ec -v 0.1.0 -k "$kver" | grep -Fq ": installed" || fail "DKMS status does not show installed for panasonic-ec/0.1.0 on $kver"
+    dkms status -m panasonic-ec -v 0.2.0 -k "$kver" | grep -Fq ": installed" || fail "DKMS status does not show installed for panasonic-ec/0.2.0 on $kver"
+    if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+      fail "old DKMS panasonic-ec/0.1.0 registered after 0.2.0 install"
+    fi
     modpath="$(modinfo -k "$kver" -F filename panasonic_ec)" || fail "modinfo failed for panasonic_ec on $kver"
     if [ -z "$modpath" ] || [ ! -f "$modpath" ]; then fail "installed module file missing for $kver: $modpath"; fi
+    modname="$(modinfo -k "$kver" -F name panasonic_ec)" || fail "modinfo name failed for $kver"
+    [ "$modname" = "panasonic_ec" ] || fail "modinfo name mismatch for $kver: $modname"
     vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec)" || fail "modinfo vermagic failed for $kver"
     case "$vermagic" in *"$kver"*) ;; *) fail "vermagic mismatch for $kver: $vermagic" ;; esac
+
     systemd-sysusers /usr/lib/sysusers.d/sv.conf || fail "systemd-sysusers failed"
     systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || fail "systemd-tmpfiles failed"
+    getent group sv-ctl >/dev/null || fail "group sv-ctl missing after systemd-sysusers"
+    chown sv:sv-ctl /var/lib/sv || fail "chown sv:sv-ctl /var/lib/sv failed"
+    chmod 2775 /var/lib/sv || fail "chmod 2775 /var/lib/sv failed"
+
+    migrate_legacy_config
+
     depmod -a "$kver" || fail "depmod failed"
     systemctl daemon-reload || fail "systemctl daemon-reload failed"
     udevadm control --reload-rules || fail "udevadm reload-rules failed"
+    echo "sv postinst: note: add desktop user(s) to group sv-ctl to write intents/manual-fan, e.g. usermod -aG sv-ctl <user>" >&2
     ;;
 esac
 exit 0

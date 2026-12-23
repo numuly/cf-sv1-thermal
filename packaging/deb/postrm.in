@@ -3,7 +3,7 @@ set -e
 fail() { echo "sv postrm: $*" >&2; exit 1; }
 case "$1" in
   remove|purge)
-    for tool in depmod systemctl udevadm getent dkms; do
+    for tool in depmod systemctl udevadm getent dkms rm rmdir; do
       command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
     done
     if [ "$1" = "purge" ]; then
@@ -11,8 +11,8 @@ case "$1" in
         command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
       done
     fi
-    if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-      dkms remove -m panasonic-ec -v 0.1.0 --all || fail "dkms remove panasonic-ec/0.1.0 failed"
+    if dkms status -m panasonic-ec -v 0.2.0 2>/dev/null | grep -Fq 'panasonic-ec/0.2.0'; then
+      dkms remove -m panasonic-ec -v 0.2.0 --all || fail "dkms remove panasonic-ec/0.2.0 failed"
     fi
     systemctl daemon-reload || fail "systemctl daemon-reload failed"
     udevadm control --reload-rules || fail "udevadm reload-rules failed"
@@ -22,12 +22,35 @@ case "$1" in
     if [ -d /run/sv ]; then
       rm -rf /run/sv || fail "cannot remove /run/sv"
     fi
+    if [ -e /run/sv-sentinel/manual-fan ]; then
+      rm -f /run/sv-sentinel/manual-fan || fail "cannot remove /run/sv-sentinel/manual-fan"
+    fi
+    if [ -d /run/sv-sentinel ]; then
+      if ! rmdir /run/sv-sentinel 2>/dev/null; then
+        echo "sv postrm: note: /run/sv-sentinel retained (non-empty)" >&2
+      fi
+    fi
     if [ "$1" = "purge" ]; then
+      # Only remove package-owned known intent files; other user data in
+      # /var/lib/sv is preserved and a non-empty directory is kept.
+      for f in tier mode turbo; do
+        if [ -e "/var/lib/sv/$f" ]; then
+          rm -f "/var/lib/sv/$f" || fail "cannot remove /var/lib/sv/$f"
+        fi
+      done
+      if [ -d /var/lib/sv ]; then
+        if ! rmdir /var/lib/sv 2>/dev/null; then
+          echo "sv postrm: note: /var/lib/sv retained (non-empty user data)" >&2
+        fi
+      fi
       if getent passwd sv >/dev/null 2>&1; then
         userdel sv || fail "userdel sv failed"
       fi
       if getent group sv >/dev/null 2>&1; then
         groupdel sv || fail "groupdel sv failed"
+      fi
+      if getent group sv-ctl >/dev/null 2>&1; then
+        groupdel sv-ctl || fail "groupdel sv-ctl failed"
       fi
     fi
     if [ -d /etc/sv ]; then

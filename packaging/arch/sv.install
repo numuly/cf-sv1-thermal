@@ -1,51 +1,114 @@
 #!/bin/bash
-# Arch .INSTALL scriptlets for sv (static/ syntax checked only in offline gate).
+# Arch .INSTALL scriptlets for sv (static/syntax checked only in offline gate).
+migrate_legacy_config() {
+  set -e
+  local new=/etc/sv/config.toml old=/etc/sv.conf default=/usr/share/doc/sv/config.toml.default tmp out
+  [ -f "$old" ] || return 0
+  if [ -f "$new" ] && ! cmp -s "$new" "$default"; then
+    echo "sv: note: $new differs from default; skipping migration from $old; migrate manually with /usr/bin/sv config migrate" >&2
+    return 0
+  fi
+  tmp="/etc/sv/config.toml.migrate.$$"
+  out=""
+  if ! out="$(/usr/bin/sv config migrate --from "$old" --to "$tmp" 2>&1)"; then
+    echo "sv: warning: migration from $old failed (non-fatal); old file and current config retained: $out" >&2
+    rm -f "$tmp" || echo "sv: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  if [ ! -f "$tmp" ]; then
+    echo "sv: warning: migration from $old produced no file $tmp (non-fatal); current config retained: $out" >&2
+    rm -f "$tmp" || echo "sv: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  if ! chown root:root "$tmp"; then
+    echo "sv: warning: chown of $tmp failed (non-fatal); current config retained" >&2
+    rm -f "$tmp" || echo "sv: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  if ! chmod 0644 "$tmp"; then
+    echo "sv: warning: chmod of $tmp failed (non-fatal); current config retained" >&2
+    rm -f "$tmp" || echo "sv: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  if ! mv -f "$tmp" "$new"; then
+    echo "sv: warning: replacing $new failed (non-fatal); current config retained" >&2
+    rm -f "$tmp" || echo "sv: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  echo "sv: migrated $old -> $new; old file kept (backup $old.bak); review and remove $old manually" >&2
+  return 0
+}
 post_install() {
   set -e
-  for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo; do
+  for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo chown chmod cmp mv rm getent; do
     command -v "$tool" >/dev/null 2>&1 || { echo "sv post_install: required tool missing: $tool" >&2; exit 1; }
   done
-  local kver modpath vermagic st
+  local kver modpath modname vermagic st
   kver="$(uname -r)"
   [ -d "/lib/modules/$kver/build" ] || { echo "sv post_install: kernel headers/build tree missing: /lib/modules/$kver/build" >&2; exit 1; }
   [ -f "/lib/modules/$kver/build/Makefile" ] || { echo "sv post_install: kernel build Makefile missing: /lib/modules/$kver/build/Makefile" >&2; exit 1; }
-  [ -f /usr/src/panasonic-ec-0.1.0/dkms.conf ] || { echo "sv post_install: DKMS source missing: /usr/src/panasonic-ec-0.1.0/dkms.conf" >&2; exit 1; }
-  if ! dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-    dkms add -m panasonic-ec -v 0.1.0 || { echo "sv post_install: dkms add failed" >&2; exit 1; }
+  [ -f /usr/src/panasonic-ec-0.2.0/dkms.conf ] || { echo "sv post_install: DKMS source missing: /usr/src/panasonic-ec-0.2.0/dkms.conf" >&2; exit 1; }
+  if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+    dkms remove -m panasonic-ec -v 0.1.0 --all || { echo "sv post_install: dkms remove panasonic-ec/0.1.0 failed" >&2; exit 1; }
+  fi
+  if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+    echo "sv post_install: old DKMS panasonic-ec/0.1.0 still registered after removal" >&2
+    exit 1
+  fi
+  if ! dkms status -m panasonic-ec -v 0.2.0 2>/dev/null | grep -Fq 'panasonic-ec/0.2.0'; then
+    dkms add -m panasonic-ec -v 0.2.0 || { echo "sv post_install: dkms add failed" >&2; exit 1; }
   fi
   st=""
-  if dkms status -m panasonic-ec -v 0.1.0 -k "$kver" >/dev/null 2>&1; then
-    st="$(dkms status -m panasonic-ec -v 0.1.0 -k "$kver")"
+  if dkms status -m panasonic-ec -v 0.2.0 -k "$kver" >/dev/null 2>&1; then
+    st="$(dkms status -m panasonic-ec -v 0.2.0 -k "$kver")"
   fi
   if printf '%s\n' "$st" | grep -Fq ': installed'; then
     :
   elif printf '%s\n' "$st" | grep -Fq ': built'; then
-    dkms install -m panasonic-ec -v 0.1.0 -k "$kver" || { echo "sv post_install: dkms install failed for $kver" >&2; exit 1; }
+    dkms install -m panasonic-ec -v 0.2.0 -k "$kver" || { echo "sv post_install: dkms install failed for $kver" >&2; exit 1; }
   else
-    dkms build -m panasonic-ec -v 0.1.0 -k "$kver" || { echo "sv post_install: dkms build failed for $kver" >&2; exit 1; }
-    dkms install -m panasonic-ec -v 0.1.0 -k "$kver" || { echo "sv post_install: dkms install failed for $kver" >&2; exit 1; }
+    dkms build -m panasonic-ec -v 0.2.0 -k "$kver" || { echo "sv post_install: dkms build failed for $kver" >&2; exit 1; }
+    dkms install -m panasonic-ec -v 0.2.0 -k "$kver" || { echo "sv post_install: dkms install failed for $kver" >&2; exit 1; }
   fi
-  dkms status -m panasonic-ec -v 0.1.0 -k "$kver" | grep -Fq ': installed' || { echo "sv post_install: DKMS status not installed for $kver" >&2; exit 1; }
+  dkms status -m panasonic-ec -v 0.2.0 -k "$kver" | grep -Fq ': installed' || { echo "sv post_install: DKMS status not installed for $kver" >&2; exit 1; }
+  if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+    echo "sv post_install: old DKMS panasonic-ec/0.1.0 registered after 0.2.0 install" >&2
+    exit 1
+  fi
   modpath="$(modinfo -k "$kver" -F filename panasonic_ec)" || { echo "sv post_install: modinfo failed for $kver" >&2; exit 1; }
   [ -n "$modpath" ] && [ -f "$modpath" ] || { echo "sv post_install: installed module file missing for $kver" >&2; exit 1; }
+  modname="$(modinfo -k "$kver" -F name panasonic_ec)" || { echo "sv post_install: modinfo name failed for $kver" >&2; exit 1; }
+  [ "$modname" = "panasonic_ec" ] || { echo "sv post_install: modinfo name mismatch for $kver" >&2; exit 1; }
   vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec)" || { echo "sv post_install: modinfo vermagic failed for $kver" >&2; exit 1; }
   case "$vermagic" in *"$kver"*) ;; *) echo "sv post_install: vermagic mismatch for $kver" >&2; exit 1 ;; esac
   systemd-sysusers /usr/lib/sysusers.d/sv.conf || { echo "sv post_install: systemd-sysusers failed" >&2; exit 1; }
   systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || { echo "sv post_install: systemd-tmpfiles failed" >&2; exit 1; }
+  getent group sv-ctl >/dev/null || { echo "sv post_install: group sv-ctl missing after systemd-sysusers" >&2; exit 1; }
+  chown sv:sv-ctl /var/lib/sv || { echo "sv post_install: chown sv:sv-ctl /var/lib/sv failed" >&2; exit 1; }
+  chmod 2775 /var/lib/sv || { echo "sv post_install: chmod 2775 /var/lib/sv failed" >&2; exit 1; }
+  migrate_legacy_config
   depmod -a "$kver" || { echo "sv post_install: depmod failed" >&2; exit 1; }
   systemctl daemon-reload || { echo "sv post_install: systemctl daemon-reload failed" >&2; exit 1; }
   udevadm control --reload-rules || { echo "sv post_install: udevadm reload-rules failed" >&2; exit 1; }
+  echo "sv post_install: note: add desktop user(s) to group sv-ctl to write intents/manual-fan, e.g. usermod -aG sv-ctl <user>" >&2
 }
 post_upgrade() {
   post_install
 }
+pre_remove() {
+  set -e
+  command -v dkms >/dev/null 2>&1 || { echo "sv pre_remove: required tool missing: dkms" >&2; exit 1; }
+  if dkms status -m panasonic-ec -v 0.2.0 2>/dev/null | grep -Fq 'panasonic-ec/0.2.0'; then
+    dkms remove -m panasonic-ec -v 0.2.0 --all || { echo "sv pre_remove: dkms remove panasonic-ec/0.2.0 failed" >&2; exit 1; }
+  fi
+}
 post_remove() {
   set -e
-  for tool in depmod systemctl udevadm getent userdel groupdel dkms; do
+  for tool in depmod systemctl udevadm getent userdel groupdel dkms rm rmdir; do
     command -v "$tool" >/dev/null 2>&1 || { echo "sv post_remove: required tool missing: $tool" >&2; exit 1; }
   done
-  if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-    dkms remove -m panasonic-ec -v 0.1.0 --all || { echo "sv post_remove: dkms remove failed" >&2; exit 1; }
+  if dkms status -m panasonic-ec -v 0.2.0 2>/dev/null | grep -Fq 'panasonic-ec/0.2.0'; then
+    dkms remove -m panasonic-ec -v 0.2.0 --all || { echo "sv post_remove: dkms remove panasonic-ec/0.2.0 failed" >&2; exit 1; }
   fi
   systemctl daemon-reload || { echo "sv post_remove: systemctl daemon-reload failed" >&2; exit 1; }
   udevadm control --reload-rules || { echo "sv post_remove: udevadm reload-rules failed" >&2; exit 1; }
@@ -56,15 +119,29 @@ post_remove() {
   if [ -d /run/sv ]; then
     rm -rf /run/sv || { echo "sv post_remove: cannot remove /run/sv" >&2; exit 1; }
   fi
+  if [ -e /run/sv-sentinel/manual-fan ]; then
+    rm -f /run/sv-sentinel/manual-fan || { echo "sv post_remove: cannot remove /run/sv-sentinel/manual-fan" >&2; exit 1; }
+  fi
+  if [ -d /run/sv-sentinel ]; then
+    if ! rmdir /run/sv-sentinel 2>/dev/null; then
+      echo "sv post_remove: note: /run/sv-sentinel retained (non-empty)" >&2
+    fi
+  fi
+  if [ -d /var/lib/sv ]; then
+    echo "sv post_remove: note: /var/lib/sv retained (user data/intent files)" >&2
+  fi
   if getent passwd sv >/dev/null 2>&1; then
     userdel sv || { echo "sv post_remove: userdel sv failed" >&2; exit 1; }
   fi
   if getent group sv >/dev/null 2>&1; then
     groupdel sv || { echo "sv post_remove: groupdel sv failed" >&2; exit 1; }
   fi
+  if getent group sv-ctl >/dev/null 2>&1; then
+    groupdel sv-ctl || { echo "sv post_remove: groupdel sv-ctl failed" >&2; exit 1; }
+  fi
   if [ -d /etc/sv ]; then
     if ! rmdir /etc/sv 2>/dev/null; then
-      echo "sv post_remove: note: /etc/sv retained (conffile or non-empty)" >&2
+      echo "sv post_remove: note: /etc/sv retained (config or non-empty)" >&2
     fi
   fi
 }

@@ -1,9 +1,15 @@
 //! Minimal filesystem abstraction for sysfs/state/config testability.
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 pub trait Backend {
     fn read(&mut self, path: &str) -> Result<String, String>;
     fn write(&mut self, path: &str, value: &str) -> Result<(), String>;
+    // Atomic same-directory write for intent/marker files (never sysfs/proc).
+    fn write_atomic(&mut self, path: &str, value: &str) -> Result<(), String> {
+        self.write(path, value)
+    }
     fn exists(&self, path: &str) -> bool;
     fn list(&mut self, dir: &str) -> Vec<String>;
     fn remove(&mut self, path: &str) -> Result<(), String>;
@@ -54,6 +60,35 @@ impl Backend for FsBackend {
     }
     fn write(&mut self, path: &str, value: &str) -> Result<(), String> {
         fs::write(path, value).map_err(|e| format!("{path}: {e}"))
+    }
+    fn write_atomic(&mut self, path: &str, value: &str) -> Result<(), String> {
+        let target = Path::new(path);
+        let name = target
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| format!("{path}: no file name"))?;
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let tmp = parent.join(format!(".{name}.tmp.{}", std::process::id()));
+        let result = (|| -> std::io::Result<()> {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&tmp)?;
+            file.set_permissions(fs::Permissions::from_mode(0o664))?;
+            file.write_all(value.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&tmp, target)
+        })();
+        if let Err(e) = result {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("{path}: {e}"));
+        }
+        Ok(())
     }
     fn exists(&self, path: &str) -> bool {
         Path::new(path).exists()

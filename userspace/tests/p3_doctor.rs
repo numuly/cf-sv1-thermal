@@ -347,3 +347,47 @@ fn doctor_new_checks_failures_and_missing_paths() {
     }
     cleanup(&dir);
 }
+
+#[test]
+fn doctor_pl_and_vendor_read_errors_are_unhealthy() {
+    // Existing-but-unreadable PL attrs must not be treated as missing.
+    for attr in ["panasonic_pl1_w", "panasonic_pl2_w", "power1_cap"] {
+        let (dir, paths, mut backend, state) = fresh("p3-doctor-pl-readerr");
+        state.borrow_mut().fail_reads.insert(hw(attr));
+        let (exit, out, raw) = doctor(&mut backend, &paths);
+        assert_eq!(exit, 1, "{attr}: {raw}");
+        assert!(!healthy(&out), "{attr}");
+        assert!(!check_ok(&out, "pl"), "{attr}");
+        state.borrow_mut().fail_reads.remove(&hw(attr));
+        let (exit, out, raw) = doctor(&mut backend, &paths);
+        assert_eq!(exit, 0, "{attr}: {raw}");
+        assert!(check_ok(&out, "pl"), "{attr}");
+        cleanup(&dir);
+    }
+
+    // Existing-but-unreadable vendor attr is unhealthy; missing stays ok.
+    let (dir, paths, mut backend, state) = fresh("p3-doctor-vendor-readerr");
+    state
+        .borrow_mut()
+        .fail_reads
+        .insert(hw("panasonic_vendor_perf"));
+    let (exit, out, raw) = doctor(&mut backend, &paths);
+    assert_eq!(exit, 1, "{raw}");
+    assert!(!healthy(&out));
+    assert!(!check_ok(&out, "vendor_perf"));
+    state
+        .borrow_mut()
+        .fail_reads
+        .remove(&hw("panasonic_vendor_perf"));
+    let (exit, out, raw) = doctor(&mut backend, &paths);
+    assert_eq!(exit, 0, "{raw}");
+    assert!(check_ok(&out, "vendor_perf"));
+    state
+        .borrow_mut()
+        .files
+        .remove(&hw("panasonic_vendor_perf"));
+    let (exit, out, raw) = doctor(&mut backend, &paths);
+    assert_eq!(exit, 0, "{raw}");
+    assert!(check_ok(&out, "vendor_perf"));
+    cleanup(&dir);
+}

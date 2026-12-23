@@ -1,13 +1,14 @@
-# sv CLI 参考（M4 离线 + M4-6 真机实测；P2 策略层；P3 完整用户可见命令面离线实现）
+# sv CLI 参考（M4 离线 + M4-6 真机实测；P2 策略层；P3 完整用户可见命令面；P4 观察项小修）
 
-> **状态边界（当前，2026-12-23）**：M0–M6 历史结论/waivers 保留（M4 最终 PASS 按“通过 + 明确保留 waiver/carry-over”收口；M6D 56 cold boot 关闭 cold boot 时序 waiver；M6-3 NOT MET/M6-4 PARTIAL 等保留；不宣称 M0–M6 全部完整通过）。**P2 离线实现 + P2 独立 verifier FAIL 修复轮 8 项已获 verifier PASS**（`e25887e`，161 tests）。**P3 当前为纯离线实现/测试/离线门禁（未真机部署、未真机运行真实 daemon 写路径、未独立 verifier 复核）**：完整用户可见命令面、交互菜单 `menu`、`overview --follow`、doctor 18 项、`preset`/`completions`/`probe`/`off`/`on`/`autostart`/`restore`/`config migrate`/`fan-speed` 与意图控制 CLI；全部测试使用 mock backend/临时目录/注入时钟/注入 runner，不调用真实 `systemctl`（仅 `userspace/src/service.rs` 内唯一 `Command::new("systemctl")` 供生产 `run_fs`）；`systemd/config.toml` 未改且与 `Config::default().to_toml()` 逐字一致。**未验证=真机/部署/独立 verifier 复核**；P3 详见 `docs/gates.md` 与 `ec/evidence/p3/`。
+> **状态边界（当前，2026-12-23）**：M0–M6 历史结论/waivers 保留（M4 最终 PASS 按“通过 + 明确保留 waiver/carry-over”收口；M6D 56 cold boot 关闭 cold boot 时序 waiver；M6-3 NOT MET/M6-4 PARTIAL 等保留；不宣称 M0–M6 全部完整通过）。**P2 离线实现 + P2 独立 verifier FAIL 修复轮 8 项已获 verifier PASS**（`e25887e`，161 tests）。**P3 当前为纯离线实现/测试/离线门禁（未真机部署、未真机运行真实 daemon 写路径、未独立 verifier 复核）**：完整用户可见命令面、交互菜单 `menu`、`overview --follow`、doctor 18 项、`preset`/`completions`/`probe`/`off`/`on`/`autostart`/`restore`/`config migrate`/`fan-speed` 与意图控制 CLI；全部测试使用 mock backend/临时目录/注入时钟/注入 runner，不调用真实 `systemctl`（仅 `userspace/src/service.rs` 内唯一 `Command::new("systemctl")` 供生产 `run_fs`）；`systemd/config.toml` 未改且与 `Config::default().to_toml()` 逐字一致。**未验证=真机/部署/独立 verifier 复核**；P3 详见 `docs/gates.md` 与 `ec/evidence/p3/`。 **P4（纯离线，未真机/未部署/未 verifier 复核）**：P3 观察项小修完成——意图文件/manual marker `FsBackend::write_atomic`（同目录临时文件+sync+rename+权限 0664；MockBackend 回退记录写入；不用于 sysfs/proc）、doctor `pl`/`vendor_perf` 属性缺失可接受但存在读失败/非法/越界不健康、命令级 flag 严格校验（不适用 exit2）；测试 182 passed（P3 179 + 3 新：`p3_fixes.rs::fs_backend_atomic_write_intent_and_marker`、`p3_fixes.rs::command_scoped_flags_rejected_when_misplaced`、`p3_doctor.rs::doctor_pl_and_vendor_read_errors_are_unhealthy`）；无新 CLI 命令；postinst 在默认配置时调用 `config migrate --from /etc/sv.conf --to /etc/sv/config.toml.migrate.$$`（失败非致命告警、保留旧文件/配置、不覆盖已改新配置）。P3 历史说明保留。
 
-## 1. 入口与命令表（P3）
+## 1. 入口与命令表（P3；P4 命令级 flag 校验）
 
 `sv` 二进制（`userspace/src/main.rs`）：
 - `sv daemon`：运行 daemon（M4-6A/6B 真机已运行；额外参数退出 2）。启动/tick/shutdown 失败退出码 **2**（systemd `RestartPreventExitStatus=2`）；正常 SIGTERM/SIGINT shutdown 退出 0；SIGHUP reload 失败只记录并继续等待。
 - `sv menu`：显式进入线性交互菜单（std-only，无 raw mode/无新依赖/无托盘）；裸 `sv` 在 TTY（stdin+stdout 均为终端，`std::io::IsTerminal`）进入菜单；非 TTY 保持既有打印帮助并退出 2。
 - `sv --help`/`-h`/`help [command]`/`<cmd> --help`：帮助退出 0（未知帮助主题 exit2）；`sv --version`/`-V`：输出 `sv 0.1.0` 退出 0。
+- **命令级 flag 严格校验（P4）**：非全局 flags 仅允许所属命令：`--all` 仅 `doctor`；`--follow`/`--watch`/`--interval` 仅 `overview`；`--reset`/`--clear` 仅 `pl`；`--ec` 仅 `probe`；`--from`/`--to` 仅 `config migrate`（`config --from`/`config --to` 无 `migrate` exit2）。不适用组合（如 `status --reset`、`doctor --follow`、`pl --ec`、`sensors --all`）exit2（human stderr 或 `--json` error envelope `invalid_argument`）；`--dry-run` 为全局 flag（任意命令可用），`--json`/`--kv`/`-h/--help`/`-V/--version` 全局；既有合法用法不回归。
 - 其余命令由 `userspace/src/cli.rs` 的命令表 `COMMANDS` 驱动 dispatch/help/completions；`run_fs` 使用 `FsBackend`+默认路径，reload 经 `service::default_reload`（`systemctl reload sv` → 单元 `ExecReload=/bin/kill -HUP $MAINPID` → SIGHUP）；`off`/`on`/`autostart` 经注入 `ServiceRunner` 调 `systemctl`，测试一律 mock runner。
 
 全局标志（任意位置）：`--json`、`--kv`、`--dry-run`、`-h/--help`、`-V/--version`。
@@ -76,8 +77,8 @@
 | `heartbeat` | `ownership==managed` 时需 `heartbeat==1` 或 state `heartbeat_ok=true`；`firmware`/缺席可 ok |
 | `temps` | `skin_c`/`vr_c`/`die_c` 三温度 present 且可解析/有限 |
 | `curve` | observed curve 为 `cool`/`quiet`（raw 值合法）；缺失时 `ownership==firmware` 或 ownership 缺失可接受；非法/非预期不健康 |
-| `pl` | `panasonic_pl1_w`/`panasonic_pl2_w` 若存在：各为 `0` 或 `3..=20`；旧 `power1_cap` 若存在：解析且 0 或 3..=20 W；缺失不失败 |
-| `vendor_perf` | `panasonic_vendor_perf` 若存在必须 `on\|off`；缺失旧模块可接受 |
+| `pl` | `panasonic_pl1_w`/`panasonic_pl2_w` 若存在：各为 `0` 或 `3..=20`；旧 `power1_cap` 若存在：解析且 0 或 3..=20 W；缺失不失败；**P4：属性存在但读取失败/解析非法/越界 → 不健康（不得当缺失）** |
+| `vendor_perf` | `panasonic_vendor_perf` 若存在必须 `on\|off`；缺失旧模块可接受；**P4：属性存在但读取失败 → 不健康** |
 | `intent` | `/var/lib/sv/{tier,mode,turbo}` 缺失/合法为 ok；任一 invalid/读取错误/空 unhealthy |
 | `epp` | 发现的 `cpuN/cpufreq/energy_performance_preference` 值均属 `performance\|balance_performance\|power` 且一致；无节点可接受（只读，不写） |
 
@@ -86,10 +87,10 @@
 ## 4. 写命令流程、意图与迁移
 
 1. 读现有 config（缺失→默认；解析失败→`invalid_config` exit2 且不覆盖；读 IO→`io_error` exit3），参数校验，dry-run 结束。
-2. `fan`/`pl`/`fan-profile`/`preset`/`restore`/`config migrate` 走 config/文件/后端，不直接写 sysfs；写 config 用 `Config::write_atomic`（临时文件+sync+rename，0644）后 reload；reload 失败 `reload_failed` exit3（配置已写入）。
-3. `tier`/`intent`、`firmware`/`mode`、`turbo` 双写：先写意图文件（经 backend），再写 config+reload；若 config 写失败但意图写成功 → 视为成功（exit0、不 reload、`data.intent_written=true`、`config_updated=false`）；意图写失败 → `io_error` exit3 且不写 config；dry-run 两者都不写、不 reload。
-4. `fan-speed` 只写/删 `Paths.manual_fan_file`（不写 config、不 reload）；daemon 每 tick 读取执行，vendor on 下按 P2 `LeaveManual`（off→enable→pwm）处理。
-5. `config migrate` 调用 P2 `migrate::migrate`：旧缺失 no-op；目标存在/备份已存在且内容不同/计划错误 fail-closed exit2；IO exit3；dry-run 不创建/覆盖任何文件（含 backup）；成功先备份 `<old>.bak` 再原子写新配置，保留旧文件。
+2. `fan`/`pl`/`fan-profile`/`preset`/`restore`/`config migrate` 走 config/文件/后端，不直接写 sysfs；写 config 用 `Config::write_atomic`（临时文件+sync+rename，0644）后 reload；reload 失败 `reload_failed` exit3（配置已写入）。**P4 原子写语义**：意图文件 `/var/lib/sv/{tier,mode,turbo}` 与 manual marker `/run/sv-sentinel/manual-fan` 经 `Backend::write_atomic`：`FsBackend` 实现为同目录隐藏临时文件（`.name.tmp.<pid>`）+ `sync_all` + `rename` + 显式权限 0664，失败清理临时文件且不破坏原目标；不用于 sysfs/proc；`MockBackend` 走 trait 默认回退 `write` 并记录写入。
+3. `tier`/`intent`、`firmware`/`mode`、`turbo` 双写：先原子写意图文件（经 backend `write_atomic`），再写 config+reload；若 config 写失败但意图写成功 → 视为成功（exit0、不 reload、`data.intent_written=true`、`config_updated=false`）；意图写失败 → `io_error` exit3 且不写 config；dry-run 两者都不写、不 reload。
+4. `fan-speed` 只原子写/删 `Paths.manual_fan_file`（不写 config、不 reload）；daemon 每 tick 读取执行，vendor on 下按 P2 `LeaveManual`（off→enable→pwm）处理。
+5. `config migrate` 调用 P2 `migrate::migrate`（P4 中 Debian postinst 在默认配置时以 `--from /etc/sv.conf --to /etc/sv/config.toml.migrate.$$` 调用并仅在成功后 `mv -f`；失败非致命告警且保留旧文件/现有配置；CLI 语义不变）：旧缺失 no-op；目标存在/备份已存在且内容不同/计划错误 fail-closed exit2；IO exit3；dry-run 不创建/覆盖任何文件（含 backup）；成功先备份 `<old>.bak` 再原子写新配置，保留旧文件。
 6. `restore` 写默认 config（`firmware_handback=true`）+ 意图 `auto/system/auto` + 删 marker + reload；不停止服务/不改 autostart。
 
 ## 5. 交互菜单与 overview --follow
@@ -132,6 +133,6 @@ sv menu
 
 ## 7. 未验证边界
 
-- **P3 纯离线**：所有 P3 命令/菜单/follow/doctor 新项/意图双写/迁移 CLI/off·on·autostart 均只在 mock backend/临时目录/注入时钟/注入 runner 下测试；**未真机运行 `sv menu`/`overview --follow`/`off`/`on`/`autostart`，未真机部署 P3 代码，未独立 verifier 复核**。
+- **P3/P4 纯离线**：所有 P3 命令/菜单/follow/doctor 新项/意图双写/迁移 CLI/off·on·autostart 均只在 mock backend/临时目录/注入时钟/注入 runner 下测试；**未真机运行 `sv menu`/`overview --follow`/`off`/`on`/`autostart`，未真机部署 P3/P4 代码，未独立 verifier 复核**。P4 观察项小修（原子写/doctor 读错误/命令级 flag 严格校验）已有离线测试（总计 182 passed），仍未真机验证；postinst 真实迁移（含旧配置无效/备份冲突/已改新配置跳过）未真机执行。
 - **保留历史已验证（M4/M6 真机）**：`sv status/doctor --json`、help/version、dry-run、非法参数 exit2、合法 `tier balanced` 原子写 config 0644 + `systemctl reload sv`、真实 sysfs 读取/权限、M6D 56 cold boot 后 healthy 等（详见 `docs/gates.md`/`docs/test-report.md`；48 已于 2026-12-23 07:59 purge，当前仅 56）。
-- **仍未验证 / 风险（waivers 保留，逐项不宣称通过）**：cold boot 时序 waiver 已由 M6D 关闭，其余真实高负载/长时热 soak（M6-3 NOT MET）、M6-4 RTC 自唤醒/部分项、PPD 真实状态、电源切换、M3 G 跳过项（AML 注入/真实超温/reboot-shutdown notifier 等）、M2 carry-over/旧栈不恢复、RPM/Arch 实际构建、security 暴露项、MOK/Secure Boot、`tests/m3/check_static.py` 弱检查、其余硬件项；P4/P5 系统集成与真机校验未执行；P3 不宣称真机/verifier 通过或 M0–M6 全部完整通过。
+- **仍未验证 / 风险（waivers 保留，逐项不宣称通过）**：cold boot 时序 waiver 已由 M6D 关闭，其余真实高负载/长时热 soak（M6-3 NOT MET）、M6-4 RTC 自唤醒/部分项、PPD 真实状态、电源切换、M3 G 跳过项（AML 注入/真实超温/reboot-shutdown notifier 等）、M2 carry-over/旧栈不恢复、RPM/Arch 实际构建、security 暴露项、MOK/Secure Boot、`tests/m3/check_static.py` 弱检查、其余硬件项；P4 离线系统集成/打包完成但真机安装/升级/回退/部署未执行（留 P5/另行授权）；P3/P4 不宣称真机/verifier 通过或 M0–M6 全部完整通过。

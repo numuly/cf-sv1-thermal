@@ -18,3 +18,11 @@ SUBSYSTEM=="hwmon", ACTION=="add|change", ATTR{name}=="panasonic_ec", RUN+="/usr
 # assumption); M4 real deployment must verify stat/getfacl and sv-group write
 # access for /sys/devices/system/cpu/intel_pstate/no_turbo.
 SUBSYSTEM=="cpu", ACTION=="add|change", KERNEL=="cpu*", RUN+="/usr/bin/chgrp sv /sys/devices/system/cpu/intel_pstate/no_turbo", RUN+="/usr/bin/chmod 0664 /sys/devices/system/cpu/intel_pstate/no_turbo"
+
+# Permissions-only authorization for intel_pstate EPP
+# (energy_performance_preference is 0644 root:root by default). Only group
+# ownership and mode 0664 are changed; no EPP value is written here, no TEST
+# guard, no script/service and no platform-profile capability. Glob cpu[0-9]*
+# matches cpu0..cpuN only (not cpufreq/cpuidle). Real-machine driver-load
+# timing is UNVERIFIED until P5.
+SUBSYSTEM=="cpu", ACTION=="add|change", KERNEL=="cpu[0-9]*", RUN+="/usr/bin/chgrp sv /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference", RUN+="/usr/bin/chmod 0664 /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference"

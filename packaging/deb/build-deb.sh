@@ -2,9 +2,9 @@
 # Development-only offline .deb builder; not shipped in the package.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-VERSION=0.1.0
-REVISION=2
-OUT=${1:-"$ROOT/ec/evidence/m6/m6b-sv_${VERSION}-${REVISION}_amd64.deb"}
+VERSION=0.2.0
+REVISION=1
+OUT=${1:-"$ROOT/ec/evidence/p4/p4-sv_${VERSION}-${REVISION}_amd64.deb"}
 (
   cd "$ROOT/userspace"
   CARGO_NET_OFFLINE=true cargo build --offline --locked --release
@@ -24,6 +24,7 @@ install -D -m 0644 "$ROOT/systemd/modules-load.d/panasonic-ec.conf" "$STAGE/usr/
 install -D -m 0644 "$ROOT/systemd/70-panasonic-ec.rules" "$STAGE/usr/lib/udev/rules.d/70-panasonic-ec.rules"
 install -D -m 0644 "$ROOT/systemd/config.toml" "$STAGE/etc/sv/config.toml"
 install -D -m 0644 "$ROOT/packaging/README.md" "$STAGE/usr/share/doc/sv/README.md"
+install -D -m 0644 "$ROOT/systemd/config.toml" "$STAGE/usr/share/doc/sv/config.toml.default"
 install -D -m 0644 "$ROOT/packaging/deb/control.in" "$STAGE/DEBIAN/control"
 install -D -m 0644 "$ROOT/packaging/deb/conffiles" "$STAGE/DEBIAN/conffiles"
 install -D -m 0755 "$ROOT/packaging/deb/postinst.in" "$STAGE/DEBIAN/postinst"

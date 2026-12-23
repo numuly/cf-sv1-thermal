@@ -694,7 +694,7 @@ fn write_intent_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
         text = format!("dry-run: would update {}\n{}", action.name(), cfg.to_toml());
     } else {
         backend
-            .write(intent_path, &format!("{intent_value}\n"))
+            .write_atomic(intent_path, &format!("{intent_value}\n"))
             .map_err(|e| CliError::io(format!("intent write failed: {e}")))?;
         intent_written = true;
         match cfg.write_atomic(&paths.config) {
@@ -783,8 +783,12 @@ fn raw_pl_healthy<B: Backend>(backend: &mut B, hwmon: Option<&str>) -> bool {
         return true;
     };
     for attr in ["panasonic_pl1_w", "panasonic_pl2_w", "power1_cap"] {
-        let Ok(raw) = backend.read(&format!("{root}/{attr}")) else {
+        let path = format!("{root}/{attr}");
+        if !backend.exists(&path) {
             continue;
+        }
+        let Ok(raw) = backend.read(&path) else {
+            return false;
         };
         let text = raw.trim();
         let ok = if attr == "power1_cap" {
@@ -808,9 +812,13 @@ fn raw_vendor_healthy<B: Backend>(backend: &mut B, hwmon: Option<&str>) -> bool 
     let Some(root) = hwmon else {
         return true;
     };
-    match backend.read(&format!("{root}/panasonic_vendor_perf")) {
+    let path = format!("{root}/panasonic_vendor_perf");
+    if !backend.exists(&path) {
+        return true;
+    }
+    match backend.read(&path) {
         Ok(raw) => matches!(raw.trim(), "on" | "off"),
-        Err(_) => true,
+        Err(_) => false,
     }
 }
 fn intent_files_healthy<B: Backend>(backend: &mut B, paths: &Paths) -> bool {
@@ -1278,7 +1286,7 @@ fn cmd_fan_speed<B: Backend>(
         let content = format!("boottime={boottime}\nboot_id={boot_id}\nspeed={speed}\n");
         if !dry_run {
             backend
-                .write(&paths.manual_fan_file, &content)
+                .write_atomic(&paths.manual_fan_file, &content)
                 .map_err(|e| CliError::io(format!("marker write failed: {e}")))?;
         }
         let data = Json::obj([
@@ -1341,13 +1349,13 @@ fn cmd_restore<B: Backend, F: FnMut() -> Result<(), String>>(
         cfg.write_atomic(&paths.config)
             .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
         backend
-            .write(&paths.tier_file, "auto\n")
+            .write_atomic(&paths.tier_file, "auto\n")
             .map_err(|e| CliError::io(format!("tier intent write failed: {e}")))?;
         backend
-            .write(&paths.mode_file, "system\n")
+            .write_atomic(&paths.mode_file, "system\n")
             .map_err(|e| CliError::io(format!("mode intent write failed: {e}")))?;
         backend
-            .write(&paths.turbo_file, "auto\n")
+            .write_atomic(&paths.turbo_file, "auto\n")
             .map_err(|e| CliError::io(format!("turbo intent write failed: {e}")))?;
         backend
             .remove(&paths.manual_fan_file)
@@ -2056,6 +2064,32 @@ pub fn execute_with_runner<B: Backend, F: FnMut() -> Result<(), String>, R: Serv
     let command = spec.name.to_string();
     let rest = &words[1..];
     let dry_run = flags.dry_run;
+    let migrate_cmd = command == "config" && rest.first().map(String::as_str) == Some("migrate");
+    let flag_checks: [(&str, bool, bool); 5] = [
+        ("--all", flags.all, command != "doctor"),
+        (
+            "--follow/--watch/--interval",
+            flags.follow || flags.watch || flags.interval.is_some(),
+            command != "overview",
+        ),
+        (
+            "--reset/--clear",
+            flags.reset || flags.clear,
+            command != "pl",
+        ),
+        ("--ec", flags.ec, command != "probe"),
+        (
+            "--from/--to",
+            flags.from.is_some() || flags.to.is_some(),
+            !migrate_cmd,
+        ),
+    ];
+    for (flag, used, misplaced) in flag_checks {
+        if used && misplaced {
+            let msg = format!("flag {flag} is not valid for command '{command}'");
+            return fail(flags.json, &command, &CliError::invalid(msg));
+        }
+    }
     let outcome: Cmd = match command.as_str() {
         "help" => match rest {
             [] => return help_result(None).unwrap_or_else(|e| fail(flags.json, "help", &e)),

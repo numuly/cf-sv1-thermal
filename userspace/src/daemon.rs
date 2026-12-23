@@ -1057,10 +1057,10 @@ impl<B: Backend> Daemon<B> {
         {
             let r = self
                 .backend
-                .write(&self.paths.tier_file, &format!("{}\n", edge.tier))
+                .write_atomic(&self.paths.tier_file, &format!("{}\n", edge.tier))
                 .and_then(|()| {
                     self.backend
-                        .write(&self.paths.turbo_file, &format!("{}\n", edge.turbo))
+                        .write_atomic(&self.paths.turbo_file, &format!("{}\n", edge.turbo))
                 });
             match self.ac_edge.note_result(r.is_ok(), now) {
                 Some(warn) => self.last_error = Some(warn),

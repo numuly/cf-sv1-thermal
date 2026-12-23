@@ -144,7 +144,7 @@ for needle in \
   'ConditionPathExists=/sys/devices/panasonic_ec' 'User=sv' 'Group=sv' \
   'ExecStart=/usr/bin/sv daemon' 'ExecReload=/bin/kill -HUP $MAINPID' \
   'Restart=on-failure' 'RestartPreventExitStatus=2' 'ProtectSystem=strict' \
-  'ReadWritePaths=/run/sv' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' \
+  'ReadWritePaths=/run/sv /var/lib/sv' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' \
   'ProtectKernelModules=yes' 'SystemCallArchitectures=native'; do
   grep -Fqx "$needle" "$ROOT/systemd/sv.service" || fail "missing unit directive: $needle"
 done
@@ -166,13 +166,32 @@ while IFS= read -r run_cmd; do
     *) fail "unexpected udev RUN command: $run_cmd" ;;
   esac
 done < <(printf '%s\n' "$active_rules" | grep -o 'RUN+="[^"]*"' | sed 's/^RUN+="//; s/"$//')
-echo "  udev rules active audit: permission-only chgrp/chmod, no value write/script/EC"
+epp_rule="$(printf '%s\n' "$active_rules" | grep -F 'cpufreq/energy_performance_preference')"
+[ -n "$epp_rule" ] || fail "EPP permission rule missing from udev rules"
+printf '%s\n' "$epp_rule" | grep -Fq 'SUBSYSTEM=="cpu"' || fail "EPP rule subsystem mismatch"
+printf '%s\n' "$epp_rule" | grep -Fq 'ACTION=="add|change"' || fail "EPP rule action mismatch"
+printf '%s\n' "$epp_rule" | grep -Fq 'KERNEL=="cpu[0-9]*"' || fail "EPP rule glob must be cpu[0-9]*"
+printf '%s\n' "$epp_rule" | grep -Fq 'RUN+="/usr/bin/chgrp sv /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference"' || fail "EPP rule missing chgrp sv RUN"
+printf '%s\n' "$epp_rule" | grep -Fq 'RUN+="/usr/bin/chmod 0664 /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference"' || fail "EPP rule missing chmod 0664 RUN"
+if printf '%s\n' "$epp_rule" | grep -Eq 'ATTR\{|TEST|PROGRAM|IMPORT|ENV\{|/bin/sh|py''thon|systemctl'; then
+  fail "EPP rule contains forbidden value write/test/script/service"
+fi
+if grep -REn 'energy_performance_preference' "$ROOT/systemd" | grep -Eq 'ATTR\{[^}]*\}[[:space:]]*(=|!=)|TEST[[:space:]]*=='; then
+  fail "udev systemd tree contains an EPP value write or TEST guard"
+fi
+if grep -RnE 'platform_''profile' "$ROOT/systemd"; then
+  fail "systemd tree contains platform_profile token"
+fi
+echo "  udev rules active audit: permission-only chgrp/chmod, no value write/script/EC; EPP glob/cpu[0-9]* and paths verified"
 tmp_active="$(grep -v '^[[:space:]]*#' "$ROOT/systemd/sv.tmpfiles.conf" | grep -v '^[[:space:]]*$')"
-expected_tmp="$(printf 'd /run/sv 0755 sv sv -\nd /etc/sv 0755 root root -')"
+expected_tmp="$(printf 'd /run/sv 0755 sv sv -\nd /etc/sv 0755 root root -\nd /var/lib/sv 2775 sv sv-ctl -\nd /run/sv-sentinel 2775 sv sv-ctl -\nf /run/sv-sentinel/manual-fan 0664 sv sv-ctl -')"
 [ "$tmp_active" = "$expected_tmp" ] || fail "sv.tmpfiles.conf content mismatch"
+grep -Fqx 'g sv -' "$ROOT/systemd/sv.sysusers.conf" || fail "sysusers missing group sv"
+grep -Fqx 'g sv-ctl -' "$ROOT/systemd/sv.sysusers.conf" || fail "sysusers missing group sv-ctl"
+grep -Eq '^u sv - ' "$ROOT/systemd/sv.sysusers.conf" || fail "sysusers missing user sv"
 grep -Fqx 'panasonic-ec' "$ROOT/systemd/modules-load.d/panasonic-ec.conf" || fail "modules-load entry missing"
 grep -Fq 'modinfo name is' "$ROOT/systemd/modules-load.d/panasonic-ec.conf" || fail "modules-load naming comment missing"
-echo "  tmpfiles/modules-load config: OK"
+echo "  tmpfiles/sysusers/modules-load config: OK"
 cat > "$TMP/expected-config.toml" <<'CFG'
 [sv]
 version = 1
@@ -208,7 +227,24 @@ fi
 if grep -REn '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; then
   fail "packaging maintainer/scriptlet silently ignores failures (|| true / || :)"
 fi
-echo "  packaging static scan: no forbidden runtime/system-write tokens (maintenance reload/reload-rules text only); no silent || true/|| :"
+for f in "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/PKGBUILD"; do
+  grep -Fq 'panasonic-ec-0.2.0' "$f" || fail "packaging file missing 0.2.0 DKMS path: $f"
+  grep -Fq 'config.toml.default' "$f" || fail "packaging file missing default config: $f"
+  if grep -Fq 'panasonic-ec-0.1.0' "$f"; then
+    fail "packaging file still contains 0.1.0 DKMS path: $f"
+  fi
+done
+grep -Fq 'Version:        0.2.0' "$ROOT/packaging/rpm/sv.spec" || fail "rpm spec Version not 0.2.0"
+grep -Fq 'pkgver=0.2.0' "$ROOT/packaging/arch/PKGBUILD" || fail "PKGBUILD pkgver not 0.2.0"
+for f in "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; do
+  grep -Fq 'dkms remove -m panasonic-ec -v 0.1.0 --all' "$f" || fail "scriptlet missing old 0.1.0 cleanup: $f"
+  grep -Fq 'dkms remove -m panasonic-ec -v 0.2.0 --all' "$f" || fail "scriptlet missing 0.2.0 cleanup: $f"
+  grep -Fq 'chown sv:sv-ctl /var/lib/sv' "$f" || fail "scriptlet missing chown /var/lib/sv: $f"
+  grep -Fq 'chmod 2775 /var/lib/sv' "$f" || fail "scriptlet missing chmod /var/lib/sv: $f"
+  grep -Fq '/usr/bin/sv config migrate --from "$old" --to "$tmp"' "$f" || fail "scriptlet missing config migration: $f"
+  grep -Fq 'groupdel sv-ctl' "$f" || fail "scriptlet missing sv-ctl groupdel: $f"
+done
+echo "  packaging static scan: no forbidden runtime/system-write tokens (maintenance reload/reload-rules text only); no silent || true/|| :; 0.2.0 paths/scripts consistent"
 
 echo "== 5. udev / systemd verify =="
 udevadm verify "$ROOT/systemd/70-panasonic-ec.rules"
@@ -242,6 +278,7 @@ fi
 cat "$SYS_OUT"
 grep -Fq "Creating group 'sv'" "$SYS_OUT" || fail "sysusers dry-run did not create group sv"
 grep -Fq "Creating user 'sv'" "$SYS_OUT" || fail "sysusers dry-run did not create user sv"
+grep -Fq "Creating group 'sv-ctl'" "$SYS_OUT" || fail "sysusers dry-run did not create group sv-ctl"
 [ "$before_pw" = "$(sha256sum /etc/passwd | awk '{print $1}')" ] || fail "real /etc/passwd changed"
 [ "$before_gr" = "$(sha256sum /etc/group | awk '{print $1}')" ] || fail "real /etc/group changed"
 echo "systemd-sysusers dry-run OK (temporary root; real /etc/passwd|group hashes unchanged; preexisting sv account from deployed stack is not modified)"
@@ -254,8 +291,15 @@ if ! systemd-tmpfiles --root="$TMP_ROOT" --cat-config /usr/lib/tmpfiles.d/sv.con
   fail "systemd-tmpfiles --cat-config failed"
 fi
 cat "$TMPF_OUT"
-grep -Fq 'd /run/sv 0755 sv sv -' "$TMPF_OUT" || fail "tmpfiles output missing /run/sv line"
-grep -Fq 'd /etc/sv 0755 root root -' "$TMPF_OUT" || fail "tmpfiles output missing /etc/sv line"
+for line in \
+  'd /run/sv 0755 sv sv -' \
+  'd /etc/sv 0755 root root -' \
+  'd /var/lib/sv 2775 sv sv-ctl -' \
+  'd /run/sv-sentinel 2775 sv sv-ctl -' \
+  'f /run/sv-sentinel/manual-fan 0664 sv sv-ctl -'; do
+  grep -Fqx "$line" "$TMPF_OUT" || fail "tmpfiles output missing line: $line"
+done
+[ "$(grep -Ec '^(d|f) ' "$TMPF_OUT")" -eq 5 ] || fail "tmpfiles output unexpected active line count"
 echo "systemd-tmpfiles cat-config OK (temporary root)"
 echo "NOTE: systemd-analyze security not executed (requires running/system state; unverified in this offline gate)"
 
@@ -270,11 +314,14 @@ for tool in rpmbuild makepkg; do
     echo "  $tool missing: recorded, static checks only, no build claimed"
   fi
 done
-DEB="$TMP/m4-sv_0.1.0-2_amd64.deb"
+DEB="$TMP/m4-sv_0.2.0-1_amd64.deb"
+if grep -q 'panasonic-ec-0\.1\.0' "$ROOT/packaging/deb/build-deb.sh"; then
+  fail "build-deb.sh still references 0.1.0 DKMS path"
+fi
 bash "$ROOT/packaging/deb/build-deb.sh" "$DEB"
 [ -f "$DEB" ] || fail ".deb output missing: $DEB"
 deb_version="$(dpkg-deb -f "$DEB" Version)"
-[ "$deb_version" = "0.1.0-2" ] || fail "unexpected .deb Version: $deb_version"
+[ "$deb_version" = "0.2.0-1" ] || fail "unexpected .deb Version: $deb_version"
 echo "deb Version: $deb_version"
 deps="$(dpkg-deb -f "$DEB" Depends)"
 [ "$deps" = "systemd, dkms" ] || fail "unexpected .deb Depends: $deps"
@@ -282,28 +329,32 @@ echo "deb Depends: $deps"
 deb_list="$(dpkg-deb -c "$DEB")"
 for path in \
   "./usr/bin/sv" \
-  "./usr/src/panasonic-ec-0.1.0/Makefile" \
-  "./usr/src/panasonic-ec-0.1.0/panasonic-ec.c" \
-  "./usr/src/panasonic-ec-0.1.0/panasonic-ec-core.h" \
-  "./usr/src/panasonic-ec-0.1.0/dkms.conf" \
+  "./usr/src/panasonic-ec-0.2.0/Makefile" \
+  "./usr/src/panasonic-ec-0.2.0/panasonic-ec.c" \
+  "./usr/src/panasonic-ec-0.2.0/panasonic-ec-core.h" \
+  "./usr/src/panasonic-ec-0.2.0/dkms.conf" \
   "./usr/lib/systemd/system/sv.service" \
   "./usr/lib/sysusers.d/sv.conf" \
   "./usr/lib/tmpfiles.d/sv.conf" \
   "./usr/lib/modules-load.d/panasonic-ec.conf" \
   "./usr/lib/udev/rules.d/70-panasonic-ec.rules" \
   "./etc/sv/config.toml" \
-  "./usr/share/doc/sv/README.md"; do
+  "./usr/share/doc/sv/README.md" \
+  "./usr/share/doc/sv/config.toml.default"; do
   printf '%s\n' "$deb_list" | grep -Fq "$path" || fail "deb missing payload file: $path"
 done
+if printf '%s\n' "$deb_list" | grep -Eq 'panasonic-ec-0\.1\.0|0\.1\.0'; then
+  fail "deb payload still references 0.1.0"
+fi
 if printf '%s\n' "$deb_list" | grep -Eq '\./lib/modules|extra/panasonic-ec\.ko|\.ko($|\.zst)'; then
   fail "deb contains a static kernel module payload (must ship DKMS source only)"
 fi
 payload_count="$(printf '%s\n' "$deb_list" | grep -c '^-' || true)"
-[ "$payload_count" -eq 12 ] || fail "unexpected deb payload file count: $payload_count (expected 12)"
+[ "$payload_count" -eq 13 ] || fail "unexpected deb payload file count: $payload_count (expected 13)"
 if printf '%s\n' "$deb_list" | awk '{print $NF}' | grep -E '^\./(scripts|tests|evidence|target|\.git)(/|$)|\.(py|sh)$'; then
   fail "deb contains forbidden payload path"
 fi
-echo "deb payload manifest: 12 files, no static module, DKMS source present; no scripts/tests/evidence/target/.git"
+echo "deb payload manifest: 13 files, no static module, DKMS 0.2.0 source + default config present; no scripts/tests/evidence/target/.git"
 DEB_ROOT="$TMP/deb-root"
 DEB_CTRL="$TMP/deb-ctrl"
 mkdir -p "$DEB_ROOT" "$DEB_CTRL"
@@ -312,25 +363,53 @@ dpkg-deb -e "$DEB" "$DEB_CTRL"
 [ -x "$DEB_ROOT/usr/bin/sv" ] || fail "deb /usr/bin/sv not executable"
 [ "$(stat -c '%a' "$DEB_ROOT/usr/bin/sv")" = "755" ] || fail "deb /usr/bin/sv mode not 755"
 [ "$(stat -c '%a' "$DEB_ROOT/etc/sv/config.toml")" = "644" ] || fail "deb config mode not 644"
+[ "$(stat -c '%a' "$DEB_ROOT/usr/share/doc/sv/config.toml.default")" = "644" ] || fail "deb default config mode not 644"
 for f in Makefile panasonic-ec.c panasonic-ec-core.h; do
-  cmp -s "$DEB_ROOT/usr/src/panasonic-ec-0.1.0/$f" "$ROOT/kernel/panasonic-ec/$f" || fail "deb DKMS source differs from repo: $f"
+  cmp -s "$DEB_ROOT/usr/src/panasonic-ec-0.2.0/$f" "$ROOT/kernel/panasonic-ec/$f" || fail "deb DKMS source differs from repo: $f"
 done
-cmp -s "$DEB_ROOT/usr/src/panasonic-ec-0.1.0/dkms.conf" "$ROOT/packaging/dkms/dkms.conf" || fail "deb dkms.conf differs from repo"
-echo "deb DKMS source/dkms.conf matches repo"
+cmp -s "$DEB_ROOT/usr/src/panasonic-ec-0.2.0/dkms.conf" "$ROOT/packaging/dkms/dkms.conf" || fail "deb dkms.conf differs from repo"
+grep -Fq 'PACKAGE_VERSION="0.2.0"' "$DEB_ROOT/usr/src/panasonic-ec-0.2.0/dkms.conf" || fail "dkms.conf PACKAGE_VERSION is not 0.2.0"
+grep -Fq 'PACKAGE_NAME="panasonic-ec"' "$DEB_ROOT/usr/src/panasonic-ec-0.2.0/dkms.conf" || fail "dkms.conf PACKAGE_NAME mismatch"
+cmp -s "$DEB_ROOT/usr/share/doc/sv/config.toml.default" "$ROOT/systemd/config.toml" || fail "deb config.toml.default differs from systemd/config.toml"
+cmp -s "$DEB_ROOT/etc/sv/config.toml" "$ROOT/systemd/config.toml" || fail "deb config.toml differs from systemd/config.toml"
+echo "deb DKMS 0.2.0 source/dkms.conf/default config matches repo"
 for script in postinst prerm postrm; do
   [ -f "$DEB_CTRL/$script" ] || fail "deb control script missing: $script"
   [ -x "$DEB_CTRL/$script" ] || fail "deb control script not executable: $script"
   sh -n "$DEB_CTRL/$script" || fail "deb control script syntax error: $script"
 done
-grep -Fq 'dkms add -m panasonic-ec -v 0.1.0' "$DEB_CTRL/postinst" || fail "postinst missing DKMS registration"
-grep -Fq 'dkms build -m panasonic-ec -v 0.1.0' "$DEB_CTRL/postinst" || fail "postinst missing DKMS build"
-grep -Fq 'dkms install -m panasonic-ec -v 0.1.0' "$DEB_CTRL/postinst" || fail "postinst missing DKMS install"
-grep -Fq 'dkms remove -m panasonic-ec -v 0.1.0 --all' "$DEB_CTRL/prerm" || fail "prerm missing DKMS removal"
-grep -Fq 'dkms remove -m panasonic-ec -v 0.1.0 --all' "$DEB_CTRL/postrm" || fail "postrm missing DKMS fallback removal"
+for needle in \
+  'dkms add -m panasonic-ec -v 0.2.0' \
+  'dkms build -m panasonic-ec -v 0.2.0' \
+  'dkms install -m panasonic-ec -v 0.2.0' \
+  'dkms remove -m panasonic-ec -v 0.1.0 --all' \
+  'panasonic-ec/0.1.0' \
+  'systemd-sysusers /usr/lib/sysusers.d/sv.conf' \
+  'systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf' \
+  'chown sv:sv-ctl /var/lib/sv' \
+  'chmod 2775 /var/lib/sv' \
+  '/usr/bin/sv config migrate --from "$old" --to "$tmp"' \
+  'cmp -s "$new" "$default"' \
+  '/usr/share/doc/sv/config.toml.default' \
+  'mv -f "$tmp" "$new"' \
+  'usermod -aG sv-ctl'; do
+  grep -Fq "$needle" "$DEB_CTRL/postinst" || fail "postinst missing required logic: $needle"
+done
+grep -Fq 'dkms remove -m panasonic-ec -v 0.2.0 --all' "$DEB_CTRL/prerm" || fail "prerm missing DKMS removal"
+grep -Fq 'dkms remove -m panasonic-ec -v 0.2.0 --all' "$DEB_CTRL/postrm" || fail "postrm missing DKMS fallback removal"
+for needle in \
+  'userdel sv' 'groupdel sv' 'groupdel sv-ctl' \
+  'for f in tier mode turbo' '/var/lib/sv' \
+  '/run/sv-sentinel/manual-fan'; do
+  grep -Fq "$needle" "$DEB_CTRL/postrm" || fail "postrm missing required logic: $needle"
+done
 if grep -REn 'insmod|modprobe|rmmod|acpi_call|/proc/acpi/call' "$DEB_CTRL" "$DEB_ROOT/usr/src" "$DEB_ROOT/usr/lib" "$DEB_ROOT/usr/bin" "$DEB_ROOT/etc" 2>/dev/null; then
   fail "deb payload/control contains forbidden module-load/ACPI token"
 fi
-echo "deb control scripts: postinst/prerm/postrm executable, sh -n OK, DKMS registration/build/install/remove present"
+if grep -REn 'systemctl[[:space:]]+(start|stop|restart|enable|disable)|dkms[[:space:]]+(unload|load)|rm[[:space:]][^#]*/etc/sv\.conf' "$DEB_CTRL" 2>/dev/null; then
+  fail "deb control scripts contain forbidden service/account/file-delete actions"
+fi
+echo "deb control scripts: postinst/prerm/postrm executable, sh -n OK; 0.2.0 DKMS registration/build/install/remove, old 0.1.0 cleanup, sysusers/tmpfiles/chown/chmod, config migration present"
 execs="$(find "$DEB_ROOT" -type f -perm /111)"
 [ "$execs" = "$DEB_ROOT/usr/bin/sv" ] || fail "deb contains unexpected executable files: $execs"
 if find "$DEB_ROOT" -type f \( -name '*.py' -o -name '*.sh' \) | grep -q .; then

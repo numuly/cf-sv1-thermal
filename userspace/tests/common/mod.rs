@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -20,6 +20,7 @@ pub struct MockState {
     pub dirs: HashMap<String, Vec<String>>,
     pub writes: Vec<(String, String)>,
     pub fail_writes: HashMap<String, usize>,
+    pub fail_reads: HashSet<String>,
     pub removed: Vec<String>,
 }
 impl MockState {
@@ -47,8 +48,11 @@ impl MockBackend {
 }
 impl Backend for MockBackend {
     fn read(&mut self, path: &str) -> Result<String, String> {
-        self.state
-            .borrow()
+        let state = self.state.borrow();
+        if state.fail_reads.contains(path) {
+            return Err(format!("injected read failure: {path}"));
+        }
+        state
             .files
             .get(path)
             .cloned()
