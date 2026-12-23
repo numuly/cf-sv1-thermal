@@ -146,9 +146,10 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
     remains uninstalled/backup untouched/not restored; `acpi_call`/`/proc/acpi/
     call` absent. At the P5-1 time point live was `sv 0.2.0-1`/
     `panasonic-ec/0.2.0`, MainPID 196762 `sv:sv` no CAP, doctor 18 checks
-    healthy; at the P5-2 final time point MainPID 212268; current live after
-    At the P5-3A-2 time point MainPID was 239680; after P5-4A-1 the current live
-    MainPID is 261676 — see the P5/P5-1, P5-2, P5-3A and P5-4A bullets below.
+    healthy; at the P5-2 final time point MainPID 212268; at the P5-3A-2 time point
+    MainPID was 239680; at the P5-4A-1 time point
+    MainPID was 261676; after the P5-4A-IR-2 recovery the current live MainPID
+    is 284949 — see the P5/P5-1, P5-2, P5-3A, P5-4A and P5-4A-IR bullets below.
   - **Not all milestones M0–M6 are claimed fully passed**: M6-3/M6-4 waivers
     and M2/M3/M4 retained carry-over (except the closed cold-boot timing
     waiver) remain; M5 docs completed (no pending verifier), `sv-tray`
@@ -276,8 +277,8 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   firmware/mode3/cool/hb0/pwm1=0/cap0/pl1=0/pl2=0/vendor off/errors clean/
   srcversion `7B7E06B9BE1E882C9734FB3`/vermagic 56/`heartbeat_timeout=15`;
   `systemctl start sv` -> at the P5-3A-2 time point **MainPID 239680**
-  `sv:sv` (UID/GID 974 no CAP/NoNewPrivs=1; current live after P5-4A-1 is
-  261676), active+enabled/NRestarts=0, managed/balanced/17/17/
+  `sv:sv` (UID/GID 974 no CAP/NoNewPrivs=1; current live after P5-4A-IR-2 is
+  284949), active+enabled/NRestarts=0, managed/balanced/17/17/
   quiet/vendor off/no_turbo=0/errors clean, doctor 18/18, read-only CLI exit 0,
   config sha `c2b9c0b1...` unchanged, `/etc/sv.conf` absent, no `manual-fan`,
   no `acpi_call`, temps safe/AC=1, old evidence/P5-1/P5-2 evidence/old repo/old
@@ -296,7 +297,9 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   waivers closed. Evidence `ec/evidence/p5/p5-3-*`.
 - **P5-4A (2026-12-23, real-machine rollback `0.2.0-1` -> `0.1.0-2` ->
   reinstall `0.2.0-1` + installed-CLI config-migrate temp-file verification;
-  L2 real machine; P5-4A has no independent L2 verifier review yet)**:
+  L2 real machine; P5-4A independent L2 verifier concluded FAIL (only item C
+  current live; post-commit external llama-server 269881 thermal trip/safety-
+  hold); IR-1/IR-2 recovery recorded below; P5-4A awaits re-verification)**:
   P5-4A-0 appended the authorization to `docs/authorization.md §5` before any
   system write and wrote read-only precheck / full rollback plan / auth note
   (`p5-4-precheck.txt`, `p5-4-rollback-plan.txt`, `p5-4-auth-note.txt`; zero
@@ -322,7 +325,7 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   `intel_pstate/no_turbo` `0664 root:sv` (read-only check, no value write) ->
   modprobe default firmware/mode3/cool/hb0/pwm1=0/cap0/pl1=pl2=0/vendor
   off/pen1=0x0/pen2=0x0/cefm=0x0/eple=0x1/errors clean/`heartbeat_timeout=15`
-  -> start sv **new MainPID 261676** (`sv:sv` 974, Cap=0, NoNewPrivs=1,
+  -> start sv **new MainPID 261676** (P5-4A-1 time point; after IR-2 current live 284949; `sv:sv` 974, Cap=0, NoNewPrivs=1,
   active+enabled/running/NRestarts=0, state managed/balanced/17/17/quiet/
   vendor off/no_turbo=0/errors clean/last_reason=none, hwmon
   managed/mode2/quiet/hb1/pwm1=0/power1_cap=17000000/pl1=pl2=17/vendor off,
@@ -347,7 +350,10 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   `c2b9c0b1...` unchanged throughout, `/etc/sv.conf` always absent). No stop
   line triggered; no `p5-4-rollback-failure.txt`/`p5-4-reinstall-failure.txt`
   (normal rollback/reinstall succeeded; failure-recovery path not drilled).
-  P5-4A has **no independent L2 verifier review yet**; rollback/reinstall
+  P5-4A independent L2 verifier concluded **FAIL** (only item C current live,
+  high severity; A/B/D PASS); after the IR-2 recovery the live state is healthy
+  again (new MainPID 284949) and **P5-4A awaits re-verification** (do not
+  claim verifier/P5-4A PASS); rollback/reinstall
   failure-recovery drills, real `/etc/sv.conf` migration (file absent;
   postinst migrate no-op), P5-3B reboot/cold boot, P5-4 remaining soak/load,
   real `off/on/autostart/menu/follow`, heating/real over-temp/ACPI failure
@@ -357,6 +363,53 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   P5-4 verifier / P5-4 full / P5 full pass or old waivers closed. Evidence
   `ec/evidence/p5/p5-4-*` (`p5-4-cli-migrate.txt` addendum,
   `p5-4-git-check.txt` pre-commit, `p5-4-sha256sum.txt`).
+- **P5-4A-IR (2026-12-23, incident handling + recovery; L2 real machine;
+  P5-4A independent L2 verifier FAIL item C current live only; awaits
+  re-verification)**:
+  P5-4A execution/evidence passed at the 21:46–22:19 time point (normal
+  rollback `0.2.0-1` -> `0.1.0-2` PID 259140, reinstall `0.2.0-1` PID 261676,
+  CLI temp-file migration; no failure files), but after commit/push
+  `dcba7a1` an external `llama-server` PID 269881 (non-sv-next; shared
+  opencode-pty 4600 session) started 22:19:54 -> i915 22:19:56 -> client
+  PID 270270 22:20:25 -> 22:21:40 state frozen firmware/firmware ownership/
+  pl1=pl2=14/no_turbo=1/temps [44.25,33.95,30.65,52.75,32.55] (VR
+  52.75 °C)/die_c=64/thermal_trips=2/last_reason=thermal, sysfs
+  thermal_trips=4, doctor unhealthy (thermal_trips/last_reason); PID 261676
+  stayed alive without ticking; protection action fail-safe by design.
+  IR-1 stopped external llama/bench process trees (SIGTERM only, no KILL,
+  protected PIDs 4433/4600 untouched), temps fell, first recovery succeeded
+  **PID 279256** (22:46:39; 5 stable samples 22:46:50–22:47:11, doctor 18/18,
+  managed/balanced/17/17/quiet/vendor off/no_turbo=0/errors clean), then
+  22:47:40 the external opencode session again ran a benchmark and
+  concurrently wrote CPU sysfs (governor/EPP/no_turbo), causing
+  `sv[279256]: energy_performance_preference: Device or resource busy (os
+  error 16)` and sv.service failed (exit-code); per stop-line 22:48:32
+  `systemctl stop sv` + `rmmod panasonic_ec` held safe FIRMWARE (no retry);
+  external llama-server PID 282086 was seen at 22:51. User confirmed the
+  external model tests finished/closed; IR-2 read-confirmed no external
+  llama process/listener (5 s quiet second check; PIDs 4433/4600 alive/
+  untouched) and safe temps; CPU sysfs handling: `scaling_governor` baseline
+  was not recorded in `p5-4-precheck.txt`/`p5-4-final-state.txt`, so current
+  state is recorded as-is without manual change (pre-recovery
+  governor=powersave/EPP=balance_performance/no_turbo=1; EPP/no_turbo are
+  daemon-managed, no manual concurrent write; after recovery no_turbo=0);
+  recovery via `systemctl reset-failed sv` -> `modprobe panasonic_ec` +
+  `udevadm settle` -> `systemctl start sv` succeeded with new MainPID
+  **284949** `sv:sv` (UID/GID 974, no CAP, NoNewPrivs=1), active+enabled/
+  running/Result=success/NRestarts=0, state managed/balanced/pl_w=17/
+  pl1=17/pl2=17/quiet/vendor off/no_turbo=0/errors clean/thermal_trips=0/
+  last_reason=none, hwmon managed/mode2/quiet/hb1/pwm1=0/cap17000000/pl17/17/
+  vendor off/pen1=0x0/pen2=0x0/cefm=0x0/eple=0x1/errors clean, doctor 18/18
+  healthy, read-only CLI exit 0, config sha `c2b9c0b1...` unchanged,
+  `/etc/sv.conf` absent, no `acpi_call`, dirs 2775 `sv:sv-ctl` empty,
+  EPP/no_turbo 0664 root:sv, stable 5 samples 23:04:48–23:05:06 (~18 s) no
+  errors growth/EBUSY/temp jump, temps skin ~21–22 °C/VR ~25–26 °C/die_zone
+  29–31 °C, no external load during period. Evidence
+  `ec/evidence/p5/p5-4-thermal-incident.txt` (IR-0/IR-1/IR-2 sections),
+  `p5-4-final-state-ir2.txt`; old evidence/old repo/old deb/config unchanged;
+  `p5-4-git-check.txt`/`p5-4-sha256sum.txt` not refreshed in IR-2a (deferred
+  to IR-2b). **P5-4A awaits re-verification by an independent L2 verifier;
+  do not claim P5-4A/verifier PASS, P5 full pass, or old waivers closed.**
 M4 is closed as passed with the explicit waivers/carry-over listed above (the
 cold-boot timing waiver is now closed by M6D; the rest remain); do not claim
 the retained waivers passed, all M0–M6 fully passed, or M2/M3 complete. The old `sv` stack
