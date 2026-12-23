@@ -147,7 +147,8 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
     call` absent. At the P5-1 time point live was `sv 0.2.0-1`/
     `panasonic-ec/0.2.0`, MainPID 196762 `sv:sv` no CAP, doctor 18 checks
     healthy; at the P5-2 final time point MainPID 212268; current live after
-    P5-3A-2 is MainPID 239680 — see the P5/P5-1, P5-2 and P5-3A bullets below.
+    At the P5-3A-2 time point MainPID was 239680; after P5-4A-1 the current live
+    MainPID is 261676 — see the P5/P5-1, P5-2, P5-3A and P5-4A bullets below.
   - **Not all milestones M0–M6 are claimed fully passed**: M6-3/M6-4 waivers
     and M2/M3/M4 retained carry-over (except the closed cold-boot timing
     waiver) remain; M5 docs completed (no pending verifier), `sv-tray`
@@ -220,15 +221,18 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   vendor off/no_turbo=0/errors clean, doctor 18/18 healthy, read-only CLI
   exit 0, config sha `c2b9c0b1...` unchanged, `/etc/sv.conf` absent, old
   evidence/old repo/old debs unchanged; rollback not triggered; `sv --version`
-  still prints `0.1.0` (known constant). Unverified/not executed: P5-3A/P5-3B/
-  P5-4 (P5-3A results in the next bullet), real `off/on/autostart`/menu/follow,
+  still prints `0.1.0` (known constant). Unverified/not executed (P5-2 time point): P5-3A/P5-3B/
+  P5-4 (P5-3A results in the next bullet, P5-4A in the following bullet),
+  real `off/on/autostart`/menu/follow,
   load/heating, real over-temp/critical/ACPI failure injection, real-machine
   PL 0/0xFF/255 rejection (offline only), `0x79` readback, `pl_active` direct
-  readback, real config migration, rollback drill, `systemd-analyze security`
-  for 0.2.0, RPM/Arch actual builds. Evidence `ec/evidence/p5/p5-2-*`.
+  readback, real `/etc/sv.conf` migration, failure-recovery/rollback drill,
+  `systemd-analyze security` for 0.2.0, RPM/Arch actual builds. Evidence
+  `ec/evidence/p5/p5-2-*`.
 - **P5-3A (2026-12-23, new-stack suspend/resume (RTC self-wakeup) + MANAGED
-  `rmmod` handback; L2 real machine; P5-3A overall PARTIAL; no independent L2
-  verifier review of P5-3A yet)**: P5-3A-0 authorization/precheck/rollback plan
+  `rmmod` handback; L2 real machine; P5-3A overall PARTIAL; P5-3A later
+  passed the independent L2 verifier (`3dba230...`, parent `f488fb1...`;
+  functional conclusion PARTIAL))**: P5-3A-0 authorization/precheck/rollback plan
   (zero writes; `mem_sleep=[s2idle]`, wakealarm empty,
   `/proc/driver/rtc alarm_IRQ=no`, RTC wakeup path
   `/sys/class/rtc/rtc0/device/power/wakeup=enabled`, AC online=1, baseline PID
@@ -271,21 +275,88 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   readback claimed); `modprobe`+settle restored 0.2.0 56 module default
   firmware/mode3/cool/hb0/pwm1=0/cap0/pl1=0/pl2=0/vendor off/errors clean/
   srcversion `7B7E06B9BE1E882C9734FB3`/vermagic 56/`heartbeat_timeout=15`;
-  `systemctl start sv` -> **current live MainPID 239680** `sv:sv` (UID/GID
-  974 no CAP/NoNewPrivs=1), active+enabled/NRestarts=0, managed/balanced/17/17/
+  `systemctl start sv` -> at the P5-3A-2 time point **MainPID 239680**
+  `sv:sv` (UID/GID 974 no CAP/NoNewPrivs=1; current live after P5-4A-1 is
+  261676), active+enabled/NRestarts=0, managed/balanced/17/17/
   quiet/vendor off/no_turbo=0/errors clean, doctor 18/18, read-only CLI exit 0,
   config sha `c2b9c0b1...` unchanged, `/etc/sv.conf` absent, no `manual-fan`,
   no `acpi_call`, temps safe/AC=1, old evidence/P5-1/P5-2 evidence/old repo/old
-  debs unchanged, no rollback. **P5-3A overall PARTIAL; no independent L2
-  verifier review of P5-3A yet; M6-4 RTC self-wakeup waiver STILL NOT CLOSED**;
-  P5-3B reboot/cold boot, P5-4 soak/rollback/reinstall, real
-  `off/on/autostart/menu/follow`, load/heating, real over-temp/ACPI failure
+  debs unchanged, no rollback. **P5-3A overall PARTIAL; P5-3A later passed the
+  independent L2 verifier (`3dba230...`, parent `f488fb1...`; functional
+  conclusion PARTIAL); M6-4 RTC self-wakeup waiver STILL NOT CLOSED**; P5-3B
+  reboot/cold boot, P5-4 remaining (soak/load etc.) and failure-recovery/
+  rollback drill, real `off/on/autostart/menu/follow`, load/heating, real
+  over-temp/ACPI failure injection, real PL 0/0xFF/255, `0x79` readback,
+  `pl_active` direct readback, real `/etc/sv.conf` migration (installed CLI
+  temp-file migration verified in P5-4A), failure-recovery/rollback drill,
+  `systemd-analyze security` 0.2.0, RPM/Arch actual builds remain unverified;
+  historical PIDs 196762 (P5-1), 205150 (P5-2-B restore), 212268 (P5-2 final),
+  236232 (P5-3A-1 safe restore), 239680 (P5-3A-2), 259140 (P5-4A-1 rollback
+  old stack) are time-point records; do not claim P5-3/P5 full pass or old
+  waivers closed. Evidence `ec/evidence/p5/p5-3-*`.
+- **P5-4A (2026-12-23, real-machine rollback `0.2.0-1` -> `0.1.0-2` ->
+  reinstall `0.2.0-1` + installed-CLI config-migrate temp-file verification;
+  L2 real machine; P5-4A has no independent L2 verifier review yet)**:
+  P5-4A-0 appended the authorization to `docs/authorization.md §5` before any
+  system write and wrote read-only precheck / full rollback plan / auth note
+  (`p5-4-precheck.txt`, `p5-4-rollback-plan.txt`, `p5-4-auth-note.txt`; zero
+  writes). Rollback `sv 0.2.0-1` + DKMS `panasonic-ec/0.2.0` -> `sv 0.1.0-2`
+  + DKMS `0.1.0` succeeded: stop sv -> rmmod no residue -> `dkms remove -m
+  panasonic-ec -v 0.2.0 --all` -> `dpkg --install
+  ec/evidence/m6/m6b-sv_0.1.0-2_amd64.deb` (sha `d4cb6b98...`; old postinst
+  registered/built/installed `0.1.0` for 56; old 0.2.0 source/tree removed,
+  `/var/lib/dkms` only 0.1.0) -> verified `sv 0.1.0-2`, module only `0.1.0`
+  (zst sha `64cbf0d6...`/decompressed `21fc3a62...`/srcversion
+  `CE3CBEE2672F7F6EED8176C`/vermagic 56/`heartbeat_timeout=15`; new ABI
+  `panasonic_pl1_w`/`pl2_w`/`vendor_perf` ABSENT on the old 0.1.0-2 package,
+  old ABI observed, errors clean) -> modprobe default
+  firmware/mode3/cool/hb0/pwm1=0 -> start sv old stack **PID 259140**
+  (active+enabled/running/NRestarts=0, `sv:sv` no CAP/NoNewPrivs=1,
+  managed/balanced/pl_w=17/quiet/errors clean, doctor 11/11 healthy, config
+  sha unchanged, `/etc/sv.conf` absent, dirs preserved, no acpi_call, temps
+  safe). Reinstall `0.1.0-2` -> `0.2.0-1` succeeded: stop sv -> rmmod no
+  residue -> `dpkg --install ec/evidence/p4/p4-sv_0.2.0-1_amd64.deb` (sha
+  `9982aa0a...`; preinst cleaned old 0.1.0 DKMS, postinst installed 0.2.0;
+  `/usr/src/panasonic-ec-0.2.0` and unit/sysusers/tmpfiles/udev match repo;
+  0.1.0 source/tree absent) -> cpu udev trigger+settle left EPP cpu0..7 and
+  `intel_pstate/no_turbo` `0664 root:sv` (read-only check, no value write) ->
+  modprobe default firmware/mode3/cool/hb0/pwm1=0/cap0/pl1=pl2=0/vendor
+  off/pen1=0x0/pen2=0x0/cefm=0x0/eple=0x1/errors clean/`heartbeat_timeout=15`
+  -> start sv **new MainPID 261676** (`sv:sv` 974, Cap=0, NoNewPrivs=1,
+  active+enabled/running/NRestarts=0, state managed/balanced/17/17/quiet/
+  vendor off/no_turbo=0/errors clean/last_reason=none, hwmon
+  managed/mode2/quiet/hb1/pwm1=0/power1_cap=17000000/pl1=pl2=17/vendor off,
+  doctor **18/18 healthy**, read-only CLI `status`/`doctor`/`overview`/
+  `sensors`/`policy`/`probe`/`config` exit 0, config sha `c2b9c0b1...`
+  unchanged, `/etc/sv.conf` absent, no acpi_call, journal/dmesg no new
+  error/WARN/Oops/trip, temps safe). CLI migrate temp-file verification (only
+  `/tmp/p5-4-mig-1K0Vtq`, cleaned afterwards; old `/tmp/p5-*` preserved):
+  dry-run rc0 (`dry_run=true/applied=false/new_written=false/backup_written=false/errors=[]`,
+  warnings `high`/`reset_band` retired + `socket` + `[other] custom`
+  no-equivalent), actual rc0 (`applied=true/new_written=true/backup_written=true/errors=[]`,
+  old retained sha `108ee9eb...`, `old.conf.bak` byte-identical, target 0644
+  251 B sha `e096dfb8...` byte-identical to dry-run JSON `toml` (cmp/diff rc0)
+  and `tomllib`-parseable; mapped `low=45`/`gap_reset=31`/`reassert_cool=30`/
+  `reassert_quiet=181`/`bootstrap_at="30,200"`/fan `pi`/`skin_trust=false`/pl
+  `manual watts=12`; the sample `skin_gate_c=42`/`skin_gate_hyst_c=3`/
+  `die_reflex_c=92` equal Config defaults 42/3/92, so `to_toml` omits defaults
+  normally — not ignored/unmapped, clarified in `p5-4-cli-migrate.txt`
+  post-run addendum; installed CLI `sv config --json` read-only default config
+  exit0; target validated via dry-run TOML equality + tomllib because the
+  installed CLI has no arbitrary-path flag; `/etc/sv/config.toml` sha
+  `c2b9c0b1...` unchanged throughout, `/etc/sv.conf` always absent). No stop
+  line triggered; no `p5-4-rollback-failure.txt`/`p5-4-reinstall-failure.txt`
+  (normal rollback/reinstall succeeded; failure-recovery path not drilled).
+  P5-4A has **no independent L2 verifier review yet**; rollback/reinstall
+  failure-recovery drills, real `/etc/sv.conf` migration (file absent;
+  postinst migrate no-op), P5-3B reboot/cold boot, P5-4 remaining soak/load,
+  real `off/on/autostart/menu/follow`, heating/real over-temp/ACPI failure
   injection, real PL 0/0xFF/255, `0x79` readback, `pl_active` direct readback,
-  real config migration, rollback drill, `systemd-analyze security` 0.2.0,
-  RPM/Arch actual builds remain unverified; historical PIDs 196762 (P5-1),
-  205150 (P5-2-B restore), 212268 (P5-2 final), 236232 (P5-3A-1 safe restore)
-  are time-point records; do not claim P5-3/P5 full pass or old waivers
-  closed. Evidence `ec/evidence/p5/p5-3-*`.
+  `systemd-analyze security` for 0.2.0, RPM/Arch actual builds remain
+  unverified; M6-4 RTC self-wakeup waiver still not closed; do not claim
+  P5-4 verifier / P5-4 full / P5 full pass or old waivers closed. Evidence
+  `ec/evidence/p5/p5-4-*` (`p5-4-cli-migrate.txt` addendum,
+  `p5-4-git-check.txt` pre-commit, `p5-4-sha256sum.txt`).
 M4 is closed as passed with the explicit waivers/carry-over listed above (the
 cold-boot timing waiver is now closed by M6D; the rest remain); do not claim
 the retained waivers passed, all M0–M6 fully passed, or M2/M3 complete. The old `sv` stack
