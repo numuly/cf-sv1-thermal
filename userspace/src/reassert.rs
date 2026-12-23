@@ -151,13 +151,13 @@ impl ReassertSchedule {
         reassert_quiet: u64,
         low: f32,
     ) -> bool {
-        if self.pending_resume {
-            return true;
-        }
         if let Some(failed) = self.fail_at {
             if now.saturating_sub(failed) < RETRY_BACKOFF_S {
                 return false;
             }
+            return true;
+        }
+        if self.pending_resume {
             return true;
         }
         let period = reassert_period(desired_cool, skin_c, reassert_cool, reassert_quiet, low);
@@ -171,6 +171,7 @@ impl ReassertSchedule {
             self.pending_resume = false;
         } else {
             self.fail_at = Some(now);
+            self.pending_resume = false;
         }
     }
     pub fn force_resume(&mut self) {

@@ -189,40 +189,82 @@ fn ac_edge_defaults_state_machine() {
         .expect("unplug edge");
     assert_eq!((e.tier, e.turbo), ("power-saver", "off"));
     assert!(st.pending());
-    // Repeat tick returns same pending until success.
+    // Repeat tick returns same pending until failure/success; failure arms 60 s backoff.
     assert_eq!(
         st.step(25, Some(true), EppControl::Sv, Some("performance"))
             .map(|e| (e.tier, e.turbo)),
         Some(("power-saver", "off"))
     );
-    // Failure keeps pending; warning limited to 60 s.
     assert!(st.note_result(false, 25).is_some());
+    assert!(st.pending());
+    assert_eq!(
+        st.step(25, Some(true), EppControl::Sv, Some("performance")),
+        None,
+        "immediate retry is suppressed"
+    );
+    assert_eq!(
+        st.step(84, Some(true), EppControl::Sv, Some("performance")),
+        None,
+        "59 s after failure still backed off"
+    );
+    assert_eq!(
+        st.step(85, Some(true), EppControl::Sv, Some("performance"))
+            .map(|e| (e.tier, e.turbo)),
+        Some(("power-saver", "off")),
+        "60 s after failure retries pending write"
+    );
+    // Warning limited to 60 s from first failure.
     assert!(st.note_result(false, 30).is_none());
     assert!(st.note_result(false, 84).is_none());
     assert!(st.note_result(false, 85).is_some());
+    // Latest failure at 85 re-arms the 60 s retry window.
+    assert_eq!(
+        st.step(144, Some(true), EppControl::Sv, Some("performance")),
+        None
+    );
+    assert_eq!(
+        st.step(145, Some(true), EppControl::Sv, Some("performance"))
+            .map(|e| (e.tier, e.turbo)),
+        Some(("power-saver", "off"))
+    );
     // Success consumes once.
-    assert!(st.note_result(true, 90).is_none());
+    assert!(st.note_result(true, 145).is_none());
     assert!(!st.pending());
     assert_eq!(
-        st.step(95, Some(true), EppControl::Sv, Some("performance")),
+        st.step(150, Some(true), EppControl::Sv, Some("performance")),
         None
     );
     // Plug back: balanced/on.
     let e = st
-        .step(100, Some(false), EppControl::Sv, Some("performance"))
+        .step(155, Some(false), EppControl::Sv, Some("performance"))
         .expect("plug edge");
     assert_eq!((e.tier, e.turbo), ("balanced", "on"));
-    // New edge overwrites pending.
-    let e = st
-        .step(105, Some(true), EppControl::Sv, Some("performance"))
-        .expect("new edge overwrite");
-    assert_eq!((e.tier, e.turbo), ("power-saver", "off"));
-    // Changing manual tier drops pending.
+    // Fail this edge, then a new edge resets backoff and is immediately writable.
+    assert!(st.note_result(false, 156).is_some());
     assert_eq!(
-        st.step(110, Some(true), EppControl::Sv, Some("balanced")),
+        st.step(160, Some(false), EppControl::Sv, Some("performance")),
+        None
+    );
+    let e = st
+        .step(161, Some(true), EppControl::Sv, Some("performance"))
+        .expect("new edge resets backoff");
+    assert_eq!((e.tier, e.turbo), ("power-saver", "off"));
+    // New edge first failure warns again and re-arms backoff.
+    assert!(st.note_result(false, 161).is_some());
+    assert_eq!(
+        st.step(162, Some(true), EppControl::Sv, Some("performance")),
+        None
+    );
+    // Changing manual tier drops pending and clears retry/warning state.
+    assert_eq!(
+        st.step(163, Some(true), EppControl::Sv, Some("balanced")),
         None
     );
     assert!(!st.pending());
+    let e = st
+        .step(164, Some(false), EppControl::Sv, Some("balanced"))
+        .expect("edge after drop");
+    assert_eq!((e.tier, e.turbo), ("balanced", "on"));
     // Auto tier / system never triggers.
     let mut auto = AcEdgeState::new();
     auto.step(0, Some(false), EppControl::Sv, None);
@@ -254,6 +296,15 @@ fn ac_edge_defaults_state_machine() {
     );
 }
 
+fn epp_writes(state: &std::rc::Rc<std::cell::RefCell<MockState>>) -> Vec<(String, String)> {
+    state
+        .borrow()
+        .writes
+        .iter()
+        .filter(|(p, _)| p.ends_with("energy_performance_preference"))
+        .cloned()
+        .collect()
+}
 fn add_cpu_nodes(state: &std::rc::Rc<std::cell::RefCell<MockState>>) {
     let mut s = state.borrow_mut();
     s.dirs.insert(
@@ -401,44 +452,44 @@ fn daemon_writes_epp_nodes_and_failure_failsafe() {
 }
 
 #[test]
-fn daemon_system_mode_hands_back_epp_once_and_sv_resumes_correction() {
+fn daemon_system_mode_transition_epp_once_and_sv_resumes_correction() {
     let cfg = Config {
         tier: TierIntent::Fixed(Tier::Performance),
         ..Config::default()
     };
     let (dir, paths, backend, state) = daemon_fixture("p2-epp-system-once", &cfg);
-    state
-        .borrow_mut()
-        .files
-        .insert(paths.mode_file.clone(), "system\n".into());
     add_cpu_nodes(&state);
     state.borrow_mut().clear_writes();
-    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start system mode");
-    let epp_writes = |state: &std::rc::Rc<std::cell::RefCell<MockState>>| -> Vec<(String, String)> {
-        state
-            .borrow()
-            .writes
-            .iter()
-            .filter(|(p, _)| p.ends_with("energy_performance_preference"))
-            .cloned()
-            .collect()
-    };
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start sv default");
+    assert_eq!(d.phase(), Phase::Managed);
     let w = epp_writes(&state);
-    assert_eq!(w.len(), 2, "only cpu0/cpu10 differed -> balance once");
-    assert!(w.iter().all(|(_, v)| v == "balance_performance\n"));
-    // Simulate PPD changing the nodes: system mode must not fight over EPP.
+    assert_eq!(w.len(), 3, "sv performance writes all differing nodes");
+    assert!(w.iter().all(|(_, v)| v == "performance\n"));
+    // Simulate PPD/other change then mode=system: write neutral once.
     for name in ["cpu0", "cpu1", "cpu10"] {
         state.borrow_mut().files.insert(
             format!("{CPU_ROOT}/{name}/cpufreq/energy_performance_preference"),
             "power\n".into(),
         );
     }
-    state.borrow_mut().files.insert(
-        sv::sysfs::PROC_STAT.into(),
-        "cpu0 100 0 0 100 0 0 0 0\n".into(),
-    );
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "system\n".into());
     state.borrow_mut().clear_writes();
-    d.tick_at(1).expect("system tick with ppd change");
+    d.tick_at(1).expect("system transition tick");
+    let w = epp_writes(&state);
+    assert_eq!(w.len(), 3, "system transition writes neutral once");
+    assert!(w.iter().all(|(_, v)| v == "balance_performance\n"));
+    // PPD changes again: system mode must not fight over EPP.
+    for name in ["cpu0", "cpu1", "cpu10"] {
+        state.borrow_mut().files.insert(
+            format!("{CPU_ROOT}/{name}/cpufreq/energy_performance_preference"),
+            "power\n".into(),
+        );
+    }
+    state.borrow_mut().clear_writes();
+    d.tick_at(2).expect("system steady tick");
     assert!(
         epp_writes(&state).is_empty(),
         "system mode must not rewrite EPP"
@@ -461,7 +512,7 @@ fn daemon_system_mode_hands_back_epp_once_and_sv_resumes_correction() {
         .files
         .insert(paths.mode_file.clone(), "sv\n".into());
     state.borrow_mut().clear_writes();
-    d.tick_at(2).expect("sv tick");
+    d.tick_at(3).expect("sv tick");
     let w = epp_writes(&state);
     assert_eq!(w.len(), 3, "all three power nodes corrected to performance");
     assert!(w.iter().all(|(_, v)| v == "performance\n"));
@@ -471,7 +522,7 @@ fn daemon_system_mode_hands_back_epp_once_and_sv_resumes_correction() {
         "power\n".into(),
     );
     state.borrow_mut().clear_writes();
-    d.tick_at(3).expect("sv correction tick");
+    d.tick_at(4).expect("sv correction tick");
     let w = epp_writes(&state);
     assert_eq!(w.len(), 1, "only drifted cpu0 rewritten in sv mode");
     assert_eq!(
@@ -485,7 +536,7 @@ fn daemon_system_mode_hands_back_epp_once_and_sv_resumes_correction() {
         .files
         .insert(paths.mode_file.clone(), "system\n".into());
     state.borrow_mut().clear_writes();
-    d.tick_at(4).expect("sv to system tick");
+    d.tick_at(5).expect("sv to system tick");
     let w = epp_writes(&state);
     assert_eq!(w.len(), 3);
     assert!(w.iter().all(|(_, v)| v == "balance_performance\n"));
@@ -494,20 +545,289 @@ fn daemon_system_mode_hands_back_epp_once_and_sv_resumes_correction() {
         "power\n".into(),
     );
     state.borrow_mut().clear_writes();
-    d.tick_at(5).expect("system steady tick");
+    d.tick_at(6).expect("system steady tick 2");
     assert!(epp_writes(&state).is_empty());
     let _ = fs::remove_dir_all(&dir);
 
-    // No cpuN nodes: system transition is a silent skip (no error/no write).
+    // No cpuN nodes: managed system transition is a silent skip (no error/no write).
     let (dir2, paths2, backend2, state2) = daemon_fixture("p2-epp-system-nonodes", &cfg);
+    let mut d2 = Daemon::start(backend2, paths2.clone(), 0).expect("start no nodes");
     state2
         .borrow_mut()
         .files
         .insert(paths2.mode_file.clone(), "system\n".into());
     state2.borrow_mut().clear_writes();
-    let mut d2 = Daemon::start(backend2, paths2.clone(), 0).expect("start no nodes");
-    assert!(epp_writes(&state2).is_empty());
     d2.tick_at(1).expect("no nodes tick");
     assert!(epp_writes(&state2).is_empty());
+    assert_eq!(d2.phase(), Phase::Managed);
     let _ = fs::remove_dir_all(&dir2);
+}
+
+#[test]
+fn daemon_mode_file_overrides_handback_on_start_reload_and_epp_failure() {
+    let mut cfg = Config {
+        tier: TierIntent::Fixed(Tier::Performance),
+        ..Config::default()
+    };
+    cfg.set_firmware_handback(true).unwrap();
+
+    // A) config handback=true + valid mode=sv -> managed takeover (mode overrides config).
+    let (dir, paths, backend, state) = daemon_fixture("p2-epp-handback-sv", &cfg);
+    add_cpu_nodes(&state);
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "sv\n".into());
+    state.borrow_mut().clear_writes();
+    let d = Daemon::start(backend, paths.clone(), 0).expect("mode sv overrides handback");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&hw("panasonic_ownership"))
+            .unwrap(),
+        "managed\n"
+    );
+    let w = epp_writes(&state);
+    assert_eq!(w.len(), 3);
+    assert!(w.iter().all(|(_, v)| v == "performance\n"));
+    let _ = fs::remove_dir_all(&dir);
+
+    // B1) config handback=true + mode=system -> handback with neutral EPP once.
+    let (dir, paths, backend, state) = daemon_fixture("p2-epp-handback-sys", &cfg);
+    add_cpu_nodes(&state);
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "system\n".into());
+    state.borrow_mut().clear_writes();
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start system handback");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&hw("panasonic_ownership"))
+            .unwrap(),
+        "firmware\n"
+    );
+    let w = epp_writes(&state);
+    assert_eq!(w.len(), 2, "neutral EPP once for differing cpu0/cpu10");
+    assert!(w.iter().all(|(_, v)| v == "balance_performance\n"));
+    for name in ["cpu0", "cpu1", "cpu10"] {
+        state.borrow_mut().files.insert(
+            format!("{CPU_ROOT}/{name}/cpufreq/energy_performance_preference"),
+            "power\n".into(),
+        );
+    }
+    state.borrow_mut().clear_writes();
+    assert!(d.tick_at(1).is_err(), "firmware phase does not tick");
+    assert!(
+        epp_writes(&state).is_empty(),
+        "no EPP overwrite after handback"
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    // B2) config handback=true + missing mode -> config handback with neutral EPP once.
+    let (dir, paths, backend, state) = daemon_fixture("p2-epp-handback-missing", &cfg);
+    add_cpu_nodes(&state);
+    state.borrow_mut().clear_writes();
+    let d = Daemon::start(backend, paths.clone(), 0).expect("start missing mode handback");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&hw("panasonic_ownership"))
+            .unwrap(),
+        "firmware\n"
+    );
+    let w = epp_writes(&state);
+    assert_eq!(w.len(), 2);
+    assert!(w.iter().all(|(_, v)| v == "balance_performance\n"));
+    let _ = fs::remove_dir_all(&dir);
+
+    // C) config handback=false + mode=system -> handback neutral EPP once.
+    let (dir, paths, backend, state) = daemon_fixture("p2-epp-sys-override", &Config::default());
+    add_cpu_nodes(&state);
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "system\n".into());
+    state
+        .borrow_mut()
+        .files
+        .insert(hw("panasonic_ownership"), "managed\n".into());
+    state.borrow_mut().clear_writes();
+    let d = Daemon::start(backend, paths.clone(), 0).expect("start mode system handback");
+    assert_eq!(d.phase(), Phase::Firmware);
+    let w = epp_writes(&state);
+    assert_eq!(w.len(), 2);
+    assert!(w.iter().all(|(_, v)| v == "balance_performance\n"));
+    assert!(state
+        .borrow()
+        .writes
+        .iter()
+        .any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n"));
+    let _ = fs::remove_dir_all(&dir);
+
+    // Invalid mode file is conservative System -> handback.
+    let (dir, paths, backend, state) = daemon_fixture("p2-epp-invalid-mode", &Config::default());
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "s v\n".into());
+    state.borrow_mut().clear_writes();
+    let d = Daemon::start(backend, paths.clone(), 0).expect("invalid mode handback");
+    assert_eq!(d.phase(), Phase::Firmware);
+    let _ = fs::remove_dir_all(&dir);
+
+    // D) reload mode overrides config both ways (managed -> firmware -> managed).
+    let (dir, paths, backend, state) = daemon_fixture(
+        "p2-epp-reload-mode",
+        &Config {
+            tier: TierIntent::Fixed(Tier::Performance),
+            ..Config::default()
+        },
+    );
+    add_cpu_nodes(&state);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start reload mode");
+    assert_eq!(d.phase(), Phase::Managed);
+    install_config(&state, &paths, &cfg);
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "sv\n".into());
+    state.borrow_mut().clear_writes();
+    d.reload_at(5).expect("reload handback config with mode sv");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&hw("panasonic_ownership"))
+            .unwrap(),
+        "managed\n"
+    );
+    for name in ["cpu0", "cpu1", "cpu10"] {
+        state.borrow_mut().files.insert(
+            format!("{CPU_ROOT}/{name}/cpufreq/energy_performance_preference"),
+            "power\n".into(),
+        );
+    }
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "system\n".into());
+    state.borrow_mut().clear_writes();
+    d.reload_at(10).expect("reload mode system handback");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&hw("panasonic_ownership"))
+            .unwrap(),
+        "firmware\n"
+    );
+    let w = epp_writes(&state);
+    assert_eq!(w.len(), 3, "reload handback writes neutral once");
+    assert!(w.iter().all(|(_, v)| v == "balance_performance\n"));
+    for name in ["cpu0", "cpu1", "cpu10"] {
+        state.borrow_mut().files.insert(
+            format!("{CPU_ROOT}/{name}/cpufreq/energy_performance_preference"),
+            "power\n".into(),
+        );
+    }
+    state.borrow_mut().clear_writes();
+    assert!(d.tick_at(11).is_err());
+    assert!(epp_writes(&state).is_empty());
+    // Back to mode=sv: explicit takeover and Sv EPP correction despite config handback=true.
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "sv\n".into());
+    state.borrow_mut().clear_writes();
+    d.reload_at(15).expect("reload mode sv takeover");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&hw("panasonic_ownership"))
+            .unwrap(),
+        "managed\n"
+    );
+    let w = epp_writes(&state);
+    assert_eq!(w.len(), 3, "Sv corrects EPP after takeover");
+    assert!(w.iter().all(|(_, v)| v == "performance\n"));
+    let _ = fs::remove_dir_all(&dir);
+
+    // E) neutral EPP failure on start handback -> fail-safe firmware ownership/error.
+    let (dir, paths, backend, state) = daemon_fixture("p2-epp-neutral-fail", &Config::default());
+    add_cpu_nodes(&state);
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "system\n".into());
+    for name in ["cpu0", "cpu1", "cpu10"] {
+        state.borrow_mut().files.insert(
+            format!("{CPU_ROOT}/{name}/cpufreq/energy_performance_preference"),
+            "power\n".into(),
+        );
+    }
+    state.borrow_mut().fail_writes.insert(
+        format!("{CPU_ROOT}/cpu0/cpufreq/energy_performance_preference"),
+        1,
+    );
+    let err = match Daemon::start(backend, paths.clone(), 0) {
+        Ok(_) => panic!("expected neutral EPP failure"),
+        Err(e) => e.to_string(),
+    };
+    assert!(err.contains("neutral handback write failed"), "{err}");
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&hw("panasonic_ownership"))
+            .unwrap(),
+        "firmware\n"
+    );
+    assert_eq!(as_str(get(&state_json(&paths), "phase")), "error");
+    let _ = fs::remove_dir_all(&dir);
+
+    // E2) neutral EPP failure on reload handback -> abort, not managed.
+    let (dir, paths, backend, state) =
+        daemon_fixture("p2-epp-neutral-reload-fail", &Config::default());
+    add_cpu_nodes(&state);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start reload neutral fail");
+    assert_eq!(d.phase(), Phase::Managed);
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "system\n".into());
+    for name in ["cpu0", "cpu1", "cpu10"] {
+        state.borrow_mut().files.insert(
+            format!("{CPU_ROOT}/{name}/cpufreq/energy_performance_preference"),
+            "power\n".into(),
+        );
+    }
+    state.borrow_mut().fail_writes.insert(
+        format!("{CPU_ROOT}/cpu0/cpufreq/energy_performance_preference"),
+        1,
+    );
+    let err = d.reload_at(5).expect_err("reload neutral fail");
+    assert!(err.to_string().contains("neutral handback write failed"));
+    assert_eq!(d.phase(), Phase::Error);
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&hw("panasonic_ownership"))
+            .unwrap(),
+        "firmware\n"
+    );
+    assert_eq!(as_str(get(&state_json(&paths), "phase")), "error");
+    let _ = fs::remove_dir_all(&dir);
 }

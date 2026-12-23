@@ -170,3 +170,48 @@ fn gap_tracker_short_suspend_and_long_gap() {
     assert_eq!(g.observe(500, Some(500), 30), None);
     let _ = ();
 }
+
+#[test]
+fn resume_force_failure_backs_off_60s_and_success_does_not_repeat() {
+    let mut r = ReassertSchedule::new(0);
+    r.force_resume();
+    assert!(r.pending_resume());
+    assert!(r.due(10, false, Some(30.0), 300, 1800, 40.0));
+    // Failure consumes pending_resume and arms 60 s backoff.
+    r.record(10, false);
+    assert!(!r.pending_resume());
+    assert_eq!(r.fail_at(), Some(10));
+    for t in 11..=69 {
+        assert!(
+            !r.due(t, false, Some(30.0), 300, 1800, 40.0),
+            "backoff must hold within 60 s at t={t}"
+        );
+    }
+    assert!(r.due(70, false, Some(30.0), 300, 1800, 40.0));
+    // A new resume clears the existing backoff and is immediately due.
+    r.force_resume();
+    assert!(r.pending_resume());
+    assert_eq!(r.fail_at(), None);
+    assert!(r.due(70, false, Some(30.0), 300, 1800, 40.0));
+    // Failure again after the new resume re-arms the 60 s backoff.
+    r.record(70, false);
+    assert!(!r.pending_resume());
+    assert_eq!(r.fail_at(), Some(70));
+    assert!(!r.due(129, false, Some(30.0), 300, 1800, 40.0));
+    assert!(r.due(130, false, Some(30.0), 300, 1800, 40.0));
+    // Success clears fail_at/pending_resume, updates last_ok, and does not repeat.
+    r.record(130, true);
+    assert_eq!(r.fail_at(), None);
+    assert!(!r.pending_resume());
+    assert_eq!(r.last_ok(), Some(130));
+    assert!(!r.due(131, false, Some(30.0), 300, 1800, 40.0));
+    assert!(r.due(130 + 1800, false, Some(30.0), 300, 1800, 40.0));
+    // clear_backoff clears fail_at without setting pending_resume.
+    let mut c = ReassertSchedule::new(0);
+    c.force_resume();
+    c.record(10, false);
+    assert_eq!(c.fail_at(), Some(10));
+    c.clear_backoff();
+    assert_eq!(c.fail_at(), None);
+    assert!(!c.pending_resume());
+}

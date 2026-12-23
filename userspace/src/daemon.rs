@@ -3,17 +3,18 @@ use crate::backend::{Backend, Paths};
 use crate::config::Config;
 use crate::epp::{self, AcEdgeState, CPU_ROOT};
 use crate::fan::{self, FanController, FanInput, FanStep, IdleGateCfg};
-use crate::intent::{classify_manual_fan, merge_policy, ControlMode, ManualFan, PolicyRead};
+use crate::intent::{
+    classify_manual_fan, classify_mode, merge_policy, ControlMode, ManualFan, PolicyRead,
+};
 use crate::json::Json;
 use crate::model::{
     BootTime, Curve, FanMode, Limits1P2, PlMode, Tier, TierIntent, PL_FAR_VR_C, PL_MIN_W,
-    PL_STEP_INTERVAL_S, PL_UP_FAST_S, PL_UP_INTERVAL_S, SAFETY_DIE_MAX_C, SAFETY_SKIN_MAX_C,
-    SAFETY_VR_MAX_C,
+    PL_UP_FAST_S, PL_UP_INTERVAL_S, SAFETY_DIE_MAX_C, SAFETY_SKIN_MAX_C, SAFETY_VR_MAX_C,
 };
 use crate::policy::{
     applied_pl_fallback_w, applied_pl_limits, battery_failsafe, curve_desired_cfg,
     desired_no_turbo, effective_fan_plan, effective_pl_w, effective_tier, manual_pl_limits,
-    pl_envelope_step, pl_skin_backstop, AutoTier, FanPlan, TurboGuard,
+    pl_duty_stable, pl_envelope_step, pl_skin_backstop, AutoTier, FanPlan, TurboGuard,
 };
 use crate::reassert::{Bootstrap, GapTracker, ReassertSchedule, ResumeGap};
 use crate::skin_trust::{skin_hi_c, SkinSample, SkinTrust};
@@ -26,6 +27,12 @@ use crate::sysfs::{
 use crate::vendor::{wants_vendor_perf, VendorController, VendorInput};
 use std::fmt;
 
+/// Production control tick period; 1 s signal polling stays in `main.rs`.
+pub const DAEMON_TICK_S: u64 = 5;
+/// Whether the next control tick is due (first tick at 5 s, then every 5 s).
+pub fn tick_due(last_tick: u64, now: u64) -> bool {
+    now.saturating_sub(last_tick) >= DAEMON_TICK_S
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonError(pub String);
 impl fmt::Display for DaemonError {
@@ -182,6 +189,9 @@ fn read_policy<B: Backend>(backend: &mut B, path: &str) -> PolicyRead {
         Err(e) => PolicyRead::Invalid(e),
     }
 }
+fn mode_is_handback<B: Backend>(backend: &mut B, path: &str, firmware_handback: bool) -> bool {
+    classify_mode(read_policy(backend, path), firmware_handback).value == ControlMode::System
+}
 const PROC_UPTIME: &str = "/proc/uptime";
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 fn read_marker_clock<B: Backend>(backend: &mut B, boot_fallback: u64) -> (u64, Option<String>) {
@@ -230,7 +240,9 @@ pub struct Daemon<B: Backend> {
     pl_cur: Option<u8>,
     pl_last_step: Option<u64>,
     pl_last_up: Option<u64>,
+    pl_last_send: Option<u64>,
     pl_hyst: bool,
+    last_pl_duty: Option<u8>,
     last_cpu: Option<CpuSample>,
     last_busy: Option<CpuBusy>,
     telemetry: Telemetry,
@@ -238,6 +250,7 @@ pub struct Daemon<B: Backend> {
     heartbeat_ok: bool,
     drift_count: u64,
     last_error: Option<String>,
+    policy_errors: Vec<String>,
     safety_ack: Option<ErrorInfo>,
     fan: FanController,
     skin: SkinTrust,
@@ -269,8 +282,10 @@ impl<B: Backend> Daemon<B> {
             write_error_state(&paths.state, now, "error", &msg);
             return Err(msg.into());
         };
+        let handback = mode_is_handback(&mut backend, &paths.mode_file, config.firmware_handback);
         let mut gap = GapTracker::new();
         let _ = gap.observe(now, Some(now), config.gap_reset);
+        let bootstrap = Bootstrap::new(now, config.bootstrap_at.clone());
         let mut d = Daemon {
             backend,
             paths,
@@ -289,7 +304,9 @@ impl<B: Backend> Daemon<B> {
             pl_cur: None,
             pl_last_step: None,
             pl_last_up: None,
+            pl_last_send: None,
             pl_hyst: false,
+            last_pl_duty: None,
             last_cpu: None,
             last_busy: None,
             telemetry: Telemetry::default(),
@@ -297,12 +314,13 @@ impl<B: Backend> Daemon<B> {
             heartbeat_ok: false,
             drift_count: 0,
             last_error: None,
+            policy_errors: Vec::new(),
             safety_ack: None,
             fan: FanController::new(),
             skin: SkinTrust::new(),
             vendor: VendorController::new(),
             reassert: ReassertSchedule::new(now),
-            bootstrap: Bootstrap::default_points(now),
+            bootstrap,
             gap,
             ac_edge: AcEdgeState::new(),
             boot_origin: now,
@@ -313,7 +331,11 @@ impl<B: Backend> Daemon<B> {
         let tel = read_telemetry(&mut d.backend, Some(&d.hwmon));
         d.telemetry = tel.clone();
         d.ownership = tel.ownership.clone();
-        if d.config.firmware_handback {
+        if handback {
+            if let Err(e) = epp::write_epp_desired(&mut d.backend, CPU_ROOT, epp::EPP_BALANCE) {
+                let msg = d.abort(now, format!("neutral handback write failed: {e}"));
+                return Err(msg.into());
+            }
             if tel.ownership.as_deref() != Some("firmware") {
                 if let Err(e) = write_ownership(&mut d.backend, &d.hwmon, "firmware") {
                     d.phase = Phase::Error;
@@ -373,7 +395,9 @@ impl<B: Backend> Daemon<B> {
         self.pl_cur = None;
         self.pl_last_step = None;
         self.pl_last_up = None;
+        self.pl_last_send = None;
         self.pl_hyst = false;
+        self.last_pl_duty = None;
         self.fan.on_reconnect();
     }
     fn fan_label(&self) -> String {
@@ -418,6 +442,12 @@ impl<B: Backend> Daemon<B> {
         ];
         if let Some(err) = &self.last_error {
             entries.push(("last_error", Json::from(err.as_str())));
+        }
+        if !self.policy_errors.is_empty() {
+            entries.push((
+                "policy_errors",
+                Json::arr(self.policy_errors.iter().cloned().map(Json::from)),
+            ));
         }
         Json::obj(entries)
     }
@@ -476,6 +506,7 @@ impl<B: Backend> Daemon<B> {
         tier: Tier,
         on_battery: Option<bool>,
         tel: &Telemetry,
+        current_duty: Option<u8>,
     ) -> u8 {
         if let PlMode::Manual(_) = self.config.pl {
             return effective_pl_w(self.config.pl, tier, on_battery);
@@ -505,13 +536,15 @@ impl<B: Backend> Daemon<B> {
             self.pl_ceiling = Some(ceiling);
         } else if self
             .pl_last_step
-            .is_none_or(|t| now.saturating_sub(t) >= PL_STEP_INTERVAL_S)
+            .is_none_or(|t| now.saturating_sub(t) >= self.config.pl_step_interval)
         {
             let far = tel.vr_c.is_some_and(|v| v <= PL_FAR_VR_C);
             let up_interval = if far { PL_UP_FAST_S } else { PL_UP_INTERVAL_S };
-            let up_allowed = self
+            let rate_ok = self
                 .pl_last_up
                 .is_none_or(|t| now.saturating_sub(t) >= up_interval);
+            let duty_stable = pl_duty_stable(self.last_pl_duty, current_duty);
+            let up_allowed = rate_ok && (duty_stable || far);
             let stepped = pl_envelope_step(
                 ceiling,
                 cur,
@@ -530,6 +563,7 @@ impl<B: Backend> Daemon<B> {
             }
             cur = next;
             self.pl_last_step = Some(now);
+            self.last_pl_duty = current_duty;
         }
         cur = cur.clamp(PL_MIN_W, ceiling);
         self.pl_cur = Some(cur);
@@ -637,6 +671,7 @@ impl<B: Backend> Daemon<B> {
             mode_read,
             turbo_read,
         );
+        self.policy_errors = merged.errors.clone();
         let manual_path = self.paths.manual_fan_file.clone();
         let (marker_now, current_boot_id) = read_marker_clock(&mut self.backend, boot);
         let manual_state = read_manual_fan(
@@ -745,7 +780,7 @@ impl<B: Backend> Daemon<B> {
         let vendor_on = vout.vendor_on;
         if vout.off_pending || vout.left_vendor || vout.entered_vendor {
             if vout.left_vendor && !vout.off_pending {
-                if let Some(speed) = manual_speed {
+                if let Some(speed) = vout.manual_written.filter(|s| Some(*s) == manual_speed) {
                     self.fan.note_manual_retake(speed);
                     self.last_fan = Some(FanPlan::Manual(speed));
                 }
@@ -917,7 +952,7 @@ impl<B: Backend> Daemon<B> {
             let desired_limits = match self.config.pl {
                 PlMode::Manual(w) => manual_pl_limits(w, tel.on_battery),
                 PlMode::Auto => {
-                    let w = self.desired_pl(now, eff_tier, tel.on_battery, &tel);
+                    let w = self.desired_pl(now, eff_tier, tel.on_battery, &tel, applied_duty);
                     applied_pl_limits(w, tel.on_battery)
                 }
             };
@@ -936,7 +971,11 @@ impl<B: Backend> Daemon<B> {
             if self.last_pl == Some(desired_limits) && mismatch {
                 self.drift_count += 1;
             }
-            if self.last_pl != Some(desired_limits) || mismatch || force {
+            let manual_resend = matches!(self.config.pl, PlMode::Manual(_))
+                && self
+                    .pl_last_send
+                    .is_none_or(|t| now.saturating_sub(t) >= self.config.pl_reassert);
+            if self.last_pl != Some(desired_limits) || mismatch || force || manual_resend {
                 let r = if use_pair {
                     write_pl_pair(&mut self.backend, &self.hwmon, desired_limits)
                 } else {
@@ -946,6 +985,9 @@ impl<B: Backend> Daemon<B> {
                         applied_pl_fallback_w(desired_limits),
                     )
                 };
+                if matches!(self.config.pl, PlMode::Manual(_)) {
+                    self.pl_last_send = Some(now);
+                }
                 self.chk(now, r)?;
             }
             self.last_pl = Some(desired_limits);
@@ -1105,12 +1147,21 @@ impl<B: Backend> Daemon<B> {
         };
         self.config = cfg;
         self.last_error = None;
+        self.policy_errors.clear();
         self.epp_system_done = false;
         self.reset_applied();
+        self.bootstrap = Bootstrap::new(now, self.config.bootstrap_at.clone());
+        let mode_path = self.paths.mode_file.clone();
+        let handback =
+            mode_is_handback(&mut self.backend, &mode_path, self.config.firmware_handback);
         let tel = read_telemetry(&mut self.backend, Some(&self.hwmon));
         let own = tel.ownership.clone();
         self.telemetry = tel.clone();
-        if self.config.firmware_handback {
+        if handback {
+            if let Err(e) = epp::write_epp_desired(&mut self.backend, CPU_ROOT, epp::EPP_BALANCE) {
+                let msg = self.abort(now, format!("neutral handback write failed: {e}"));
+                return Err(msg.into());
+            }
             if own.as_deref() != Some("firmware") {
                 let r = write_ownership(&mut self.backend, &self.hwmon, "firmware");
                 self.chk(now, r)?;
@@ -1140,9 +1191,9 @@ impl<B: Backend> Daemon<B> {
             self.telemetry = Telemetry::default();
             self.reset_applied();
             self.reassert.reset_origin(now);
-            self.bootstrap.reset_origin(now);
             self.gap.reset();
             let _ = self.gap.observe(now, Some(now), self.config.gap_reset);
+            self.skin.note_gap(BootTime(now));
             self.ac_edge.reset();
             self.apply_at(now)
         }

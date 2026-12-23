@@ -1,10 +1,10 @@
 # sv-next 旧功能保留与补齐实施计划
 
-> **文档性质**：计划文档（2026-12-23 重写；P0 文档/决策/契约完成；P1 受控 ABI 离线实现完成；**当前阶段：P2 用户态策略层离线实现完成**（纯离线，未真机加载/验证/部署），尚未开始真机/部署阶段）。
+> **文档性质**：计划文档（2026-12-23 重写；P0 文档/决策/契约完成；P1 受控 ABI 离线实现完成；**当前阶段：P2 用户态策略层离线实现完成 + P2 独立 verifier FAIL 修复轮（8 项）完成**（纯离线，未真机加载/验证/部署，未 verifier 复核），尚未开始真机/部署阶段）。
 > **实施主体**：`/root/sv-next`。当前基线 commit `a08b832acebb50c156a3c4e98e6fbfd9a044cad0`（P0 文档轮基线曾为 `bfe94d9505910984fb8b48f1f9cf61ed1046b9e5`，P1 基线 `9917c1065a47eb48ffc6d0fabcbc514f91302c80`）；当前已验运行栈为 `panasonic_ec` 内核模块 + `sv 0.1.0-2`（kernel `7.0.0-56-generic`）；旧栈未恢复、`acpi-call-dkms` 未重装、`linux-image-7.0.0-48-generic`/headers 已 purge、仅 56、无 48 备用。
 > **只读来源**：`/root/sv1/sv`（HEAD `4b517f6f6940b42837d98bcc883149b852dac50e`，只读参考，不改不运行）。
 > **决策依据**：用户 2026-12-23 最新决策，记录于 `docs/decisions/2026-12-23-sv-next-refactor.md`；冻结契约与 ABI 规格见 `tasks/TASKS.md` 顶部 P0/P1/P2 契约。先前计划草案与相关旧结论已被该决策记录标记 superseded，本文件为独立重写。
-> **当前阶段边界**：P0 文档轮已完成；P1 仅完成受控 ABI 离线实现与离线门禁（未真机加载/写入/部署）；**P2 已完成用户态策略层离线实现/测试/离线门禁（PI 风扇、skin-trust、vendor/staging、PL 双值、EPP/no_turbo、重断言、意图/配置迁移纯逻辑；mock/临时目录/注入时钟，未真机加载/写入/验证/部署，未运行真实 daemon 写路径，未改系统/旧栈/旧证据/旧仓库；未验证=真机/部署/独立 verifier）**；后续 P3–P5 按阶段契约/授权推进。
+> **当前阶段边界**：P0 文档轮已完成；P1 仅完成受控 ABI 离线实现与离线门禁（未真机加载/写入/部署）；**P2 已完成用户态策略层离线实现/测试/离线门禁与 P2 独立 verifier FAIL 修复轮 8 项（PI 风扇、skin-trust、vendor/staging、PL 双值/duty 稳定门控、EPP/no_turbo、重断言/60 s 退避、配置定时接入、外部 vendor on + manual marker、生产 5 s tick、reload 重开 skin settle、意图错误 `policy_errors`、mode 覆盖 handback/中性 EPP、意图/配置迁移纯逻辑；mock/临时目录/注入时钟，未真机加载/写入/验证/部署，未运行真实 daemon 写路径，未改系统/旧栈/旧证据/旧仓库；未验证=真机/部署/独立 verifier 复核）**；后续 P3–P5 按阶段契约/授权推进。
 
 ---
 
@@ -150,7 +150,7 @@
   - `/var/lib/sv/{tier,mode,turbo}` 意图文件合并与旧 `/etc/sv.conf` → `/etc/sv/config.toml` 迁移逻辑（含 retired key 告警/备份/`--dry-run` 语义）；
   - 纯逻辑/契约测试与 mock sysfs/back-end 测试覆盖上述全部；旧 trace/corpus 作为参考向量重建。
 - **产物**：策略模块/测试、mock 测试、行为契约测试草案、配置迁移逻辑。
-- **出口**：离线测试/clippy/fmt 全绿；无真机写；独立 verifier PASS。
+- **出口**：离线测试/clippy/fmt 全绿；无真机写；独立 verifier PASS（P2 首轮 verifier FAIL 8 项已按 P2 修复轮契约纯离线修复并重跑门禁/证据；仍待独立 verifier 复核）。
 - **回滚/授权**：代码回退提交；不触碰现有 `panasonic_ec`/运行服务；真机验证留 P5 并按授权。
 
 ### P3 — 完整用户可见命令面与 doctor（不做托盘）

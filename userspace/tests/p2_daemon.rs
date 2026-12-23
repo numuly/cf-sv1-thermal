@@ -1129,15 +1129,452 @@ fn intent_files_merge_into_daemon_and_ac_edge_writes_defaults() {
     d3.tick_at(1).expect("failed edge tick");
     assert_eq!(d3.phase(), Phase::Managed);
     assert_eq!(state3.borrow().files.get(&paths3.turbo_file), None);
-    d3.tick_at(2).expect("retry edge tick");
+    assert_eq!(
+        as_str(get(&state_json(&paths3), "last_error")),
+        "AC edge defaults not written (retrying)"
+    );
+    state3.borrow_mut().clear_writes();
+    for t in [2u64, 30, 60] {
+        d3.tick_at(t).expect("ac backoff tick");
+        assert_eq!(d3.phase(), Phase::Managed);
+        assert_eq!(state3.borrow().files.get(&paths3.turbo_file), None);
+        assert_eq!(
+            as_str(get(&state_json(&paths3), "last_error")),
+            "AC edge defaults not written (retrying)",
+            "warning stays while pending within 60 s"
+        );
+    }
+    assert!(
+        !state3
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| { p == &paths3.tier_file || p == &paths3.turbo_file }),
+        "no tier/turbo rewrites within 60 s backoff"
+    );
+    state3.borrow_mut().clear_writes();
+    d3.tick_at(61).expect("retry edge tick");
     assert_eq!(d3.phase(), Phase::Managed);
+    let edge_writes: Vec<_> = state3
+        .borrow()
+        .writes
+        .iter()
+        .filter(|(p, _)| p == &paths3.tier_file || p == &paths3.turbo_file)
+        .cloned()
+        .collect();
+    assert_eq!(
+        edge_writes.len(),
+        2,
+        "one retry writes tier+turbo: {edge_writes:?}"
+    );
     assert_eq!(
         state3.borrow().files.get(&paths3.turbo_file),
         Some(&"off\n".to_string())
+    );
+    assert_eq!(
+        state3.borrow().files.get(&paths3.tier_file),
+        Some(&"power-saver\n".to_string())
     );
     assert!(
         !state_json(&paths3).to_string().contains("last_error"),
         "successful retry clears the AC edge warning"
     );
     let _ = fs::remove_dir_all(&dir3);
+}
+
+#[test]
+fn external_vendor_on_with_manual_marker_leaves_off_enable_pwm_and_retries() {
+    // Startup observes vendor on + valid manual marker: off -> enable -> pwm, state manual.
+    let (dir, paths, backend, state) = daemon_fixture("p2-vendor-ext-manual", &Config::default());
+    state
+        .borrow_mut()
+        .files
+        .insert(hw("panasonic_vendor_perf"), "on\n".into());
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.manual_fan_file.clone(), marker_text(0, 55));
+    let d = Daemon::start(backend, paths.clone(), 0).expect("start ext manual");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert_eq!(d.vendor_mode(), sv::vendor::PlModeInternal::TierEnvelope);
+    let w = state.borrow().writes.clone();
+    let off = w
+        .iter()
+        .position(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "off\n")
+        .expect("off written");
+    let en = w
+        .iter()
+        .position(|(p, v)| p == &hw("pwm1_enable") && v == "1\n")
+        .expect("enable written");
+    let pwm = w
+        .iter()
+        .position(|(p, v)| p == &hw("pwm1") && v == "55\n")
+        .expect("pwm written");
+    assert!(off < en && en < pwm, "strict off -> enable -> pwm order");
+    assert_eq!(state.borrow().files.get(&hw("pwm1")).unwrap(), "55\n");
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&hw("panasonic_vendor_perf"))
+            .unwrap(),
+        "off\n"
+    );
+    assert_eq!(as_str(get(&state_json(&paths), "fan")), "manual:55");
+    let _ = fs::remove_dir_all(&dir);
+
+    // Off failure keeps vendor on/pending, never writes manual or fakes manual state; retries at 60 s.
+    let (dir2, paths2, backend2, state2) =
+        daemon_fixture("p2-vendor-ext-manual-fail", &Config::default());
+    state2
+        .borrow_mut()
+        .files
+        .insert(hw("panasonic_vendor_perf"), "on\n".into());
+    state2
+        .borrow_mut()
+        .files
+        .insert(paths2.manual_fan_file.clone(), marker_text(0, 55));
+    state2
+        .borrow_mut()
+        .fail_writes
+        .insert(hw("panasonic_vendor_perf"), 1);
+    let mut d2 = Daemon::start(backend2, paths2.clone(), 0).expect("start ext fail");
+    assert_eq!(d2.phase(), Phase::Managed);
+    assert_eq!(d2.vendor_mode(), sv::vendor::PlModeInternal::TierEnvelope);
+    let w = state2.borrow().writes.clone();
+    assert!(
+        !w.iter().any(|(p, _)| p == &hw("pwm1_enable")
+            || p == &hw("pwm1")
+            || p == &hw("panasonic_vendor_perf")),
+        "failed off must not write manual controls: {w:?}"
+    );
+    assert_eq!(
+        state2
+            .borrow()
+            .files
+            .get(&hw("panasonic_vendor_perf"))
+            .unwrap(),
+        "on\n"
+    );
+    assert_eq!(as_str(get(&state_json(&paths2), "fan")), "auto:cool");
+    state2.borrow_mut().clear_writes();
+    d2.tick_at(30).expect("backoff tick");
+    assert!(
+        !state2
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_vendor_perf")
+                || p == &hw("pwm1_enable")
+                || p == &hw("pwm1")),
+        "no retry/manual writes inside 60 s"
+    );
+    assert_eq!(as_str(get(&state_json(&paths2), "fan")), "auto:cool");
+    state2.borrow_mut().clear_writes();
+    d2.tick_at(60).expect("retry off");
+    let w = state2.borrow().writes.clone();
+    let off = w
+        .iter()
+        .position(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "off\n")
+        .expect("retry off");
+    let en = w
+        .iter()
+        .position(|(p, v)| p == &hw("pwm1_enable") && v == "1\n")
+        .expect("retry enable");
+    let pwm = w
+        .iter()
+        .position(|(p, v)| p == &hw("pwm1") && v == "55\n")
+        .expect("retry pwm");
+    assert!(off < en && en < pwm, "retry strict order");
+    assert_eq!(state2.borrow().files.get(&hw("pwm1")).unwrap(), "55\n");
+    assert_eq!(
+        as_str(get(&state_json(&paths2), "fan")),
+        "manual:55",
+        "only after successful off+manual write"
+    );
+    assert_eq!(d2.vendor_mode(), sv::vendor::PlModeInternal::TierEnvelope);
+    let _ = fs::remove_dir_all(&dir2);
+
+    // Manual write failure after off returns Err -> fail-safe abort, state not manual.
+    let (dir3, paths3, backend3, state3) =
+        daemon_fixture("p2-vendor-ext-manual-pwm-fail", &Config::default());
+    state3
+        .borrow_mut()
+        .files
+        .insert(hw("panasonic_vendor_perf"), "on\n".into());
+    state3
+        .borrow_mut()
+        .files
+        .insert(paths3.manual_fan_file.clone(), marker_text(0, 55));
+    state3.borrow_mut().fail_writes.insert(hw("pwm1"), 1);
+    let err = match Daemon::start(backend3, paths3.clone(), 0) {
+        Ok(_) => panic!("expected manual write failure abort"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("manual fan after vendor_perf=off failed"),
+        "{err}"
+    );
+    assert_eq!(
+        state3
+            .borrow()
+            .files
+            .get(&hw("panasonic_ownership"))
+            .unwrap(),
+        "firmware\n"
+    );
+    let st = state_json(&paths3);
+    assert_eq!(as_str(get(&st, "phase")), "error");
+    assert!(as_str(get(&st, "fan")) != "manual:55");
+    assert_ne!(
+        state3.borrow().files.get(&hw("pwm1")).map(String::as_str),
+        Some("55\n")
+    );
+    let _ = fs::remove_dir_all(&dir3);
+
+    // pwm1_enable failure after off also aborts fail-safe without a manual state.
+    let (dir4, paths4, backend4, state4) =
+        daemon_fixture("p2-vendor-ext-manual-en-fail", &Config::default());
+    state4
+        .borrow_mut()
+        .files
+        .insert(hw("panasonic_vendor_perf"), "on\n".into());
+    state4
+        .borrow_mut()
+        .files
+        .insert(paths4.manual_fan_file.clone(), marker_text(0, 55));
+    state4.borrow_mut().fail_writes.insert(hw("pwm1_enable"), 1);
+    let err = match Daemon::start(backend4, paths4.clone(), 0) {
+        Ok(_) => panic!("expected enable write failure abort"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("manual fan after vendor_perf=off failed"),
+        "{err}"
+    );
+    assert_eq!(
+        state4
+            .borrow()
+            .files
+            .get(&hw("panasonic_ownership"))
+            .unwrap(),
+        "firmware\n"
+    );
+    let st = state_json(&paths4);
+    assert_eq!(as_str(get(&st, "phase")), "error");
+    assert!(as_str(get(&st, "fan")) != "manual:55");
+    assert!(!state4.borrow().files.contains_key(&hw("pwm1")));
+    let _ = fs::remove_dir_all(&dir4);
+}
+
+#[test]
+fn daemon_auto_pl_duty_stability_gate_nonfar_vs_far() {
+    let mut cfg = Config {
+        tier: TierIntent::Fixed(sv::model::Tier::Performance),
+        bootstrap_at: vec![],
+        ..Config::default()
+    };
+    cfg.set_fan(FanMode::Pi).unwrap();
+    let (dir, paths, backend, state) = daemon_fixture("p2-pl-duty-gate", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start duty gate");
+    assert_eq!(as_i64(get(&state_json(&paths), "pl_w")), 20);
+    // Step down once at t=20 (VR50) and record duty at that step.
+    temp_mc(&state, "temp4_input", 50000);
+    for t in [5u64, 10, 15, 20, 35] {
+        set_load(&state, t);
+        d.tick_at(t).expect("prime/down tick");
+    }
+    assert_eq!(as_i64(get(&state_json(&paths), "pl_w")), 19);
+    // t=60: VR44 (not far), enough fan duty movement since last step -> blocked.
+    temp_mc(&state, "temp4_input", 44000);
+    temp_mc(&state, "temp2_input", 28000);
+    temp_mc(&state, "temp3_input", 28000);
+    set_load(&state, 60);
+    d.tick_at(60).expect("unstable nonfar tick");
+    assert_eq!(
+        as_i64(get(&state_json(&paths), "pl_w")),
+        19,
+        "VR44 nonfar with >=2% duty change must not step up"
+    );
+    // t=80: same stable duty, VR44 nonfar -> allowed up to ceiling 20.
+    set_load(&state, 80);
+    d.tick_at(80).expect("stable nonfar tick");
+    assert_eq!(
+        as_i64(get(&state_json(&paths), "pl_w")),
+        20,
+        "stable duty <2% steps up at VR44"
+    );
+    // Drop with VR52 at t=100, then big duty change and far VR42 at t=120 -> up anyway.
+    temp_mc(&state, "temp4_input", 52000);
+    set_load(&state, 100);
+    d.tick_at(100).expect("drop tick");
+    assert_eq!(as_i64(get(&state_json(&paths), "pl_w")), 17);
+    for t in [105u64, 110, 115] {
+        temp_mc(&state, "temp2_input", 40000);
+        temp_mc(&state, "temp3_input", 41000);
+        set_load(&state, t);
+        d.tick_at(t).expect("duty move tick");
+    }
+    temp_mc(&state, "temp4_input", 42000);
+    set_load(&state, 120);
+    d.tick_at(120).expect("far unstable tick");
+    assert_eq!(
+        as_i64(get(&state_json(&paths), "pl_w")),
+        18,
+        "VR<=43 far allows up despite >=2% duty change"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn daemon_tick_constant_is_5s_with_heartbeat_margin_and_schedule() {
+    const {
+        assert!(sv::daemon::DAEMON_TICK_S == 5);
+    }
+    const {
+        assert!(sv::daemon::DAEMON_TICK_S < 15);
+    }
+    assert!(!sv::daemon::tick_due(0, 0));
+    assert!(!sv::daemon::tick_due(0, 4));
+    assert!(sv::daemon::tick_due(0, 5));
+    assert!(!sv::daemon::tick_due(5, 9));
+    assert!(sv::daemon::tick_due(5, 10));
+    assert!(!sv::daemon::tick_due(10, 10));
+    assert!(sv::daemon::tick_due(10, 15));
+    assert!(!sv::daemon::tick_due(10, 5), "backwards clock never due");
+    let mut last_tick = 0u64;
+    let mut ticks = Vec::new();
+    for now in 1..=20u64 {
+        if sv::daemon::tick_due(last_tick, now) {
+            ticks.push(now);
+            last_tick = now;
+        }
+    }
+    assert_eq!(
+        ticks,
+        vec![5, 10, 15, 20],
+        "first tick at 5 s then every 5 s"
+    );
+}
+
+#[test]
+fn reload_restarts_skin_settle_before_trust_votes_again() {
+    let (dir, paths, backend, state) = daemon_fixture("p2-reload-skin-settle", &Config::default());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start settle");
+    // Complete the startup settle window with healthy skin samples.
+    for t in (5..=125u64).step_by(5) {
+        d.tick_at(t).expect("healthy settle tick");
+    }
+    // Two bad-skin ticks are inside the debounce allowance (still trusted; quiet curve).
+    temp_mc(&state, "temp2_input", 2000);
+    temp_mc(&state, "temp3_input", 2000);
+    d.tick_at(130).expect("bad tick 1");
+    d.tick_at(135).expect("bad tick 2");
+    assert_ne!(
+        as_str(get(&state_json(&paths), "curve")),
+        "cool",
+        "two bad ticks not yet untrusted"
+    );
+    // Reload restarts the settle window; bad readings inside 120 s must not vote.
+    d.reload_at(140).expect("reload restarts settle");
+    assert_eq!(d.phase(), Phase::Managed);
+    for t in (145..=165u64).step_by(5) {
+        d.tick_at(t).expect("settle bad tick");
+        assert_ne!(
+            as_str(get(&state_json(&paths), "curve")),
+            "cool",
+            "reload settle must mute bad skin votes (t={t})"
+        );
+    }
+    // Still inside settle just before 120 s after reload.
+    for t in (170..=255u64).step_by(5) {
+        d.tick_at(t).expect("below settle");
+    }
+    assert_ne!(
+        as_str(get(&state_json(&paths), "curve")),
+        "cool",
+        "no bad-skin vote before 120 s settle ends"
+    );
+    // After settle closes, three debounce ticks of out-of-range skin drop trust -> cool.
+    for t in [260u64, 265, 270] {
+        d.tick_at(t).expect("post settle bad tick");
+    }
+    assert_eq!(
+        as_str(get(&state_json(&paths), "curve")),
+        "cool",
+        "bad skin still untrusts after the reloaded settle window"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn invalid_intent_files_surface_additive_policy_errors_without_last_error() {
+    let (dir, paths, backend, state) = daemon_fixture("p2-policy-errors", &Config::default());
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.tier_file.clone(), "turbo\n".into());
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.turbo_file.clone(), "of\n".into());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start policy errors");
+    let st = state_json(&paths);
+    let errs = match get(&st, "policy_errors") {
+        sv::json::Json::Arr(items) => items.clone(),
+        other => panic!("policy_errors not array: {other}"),
+    };
+    assert_eq!(errs.len(), 2);
+    assert!(errs
+        .iter()
+        .any(|e| as_str(e).contains("intent file invalid")));
+    assert!(errs
+        .iter()
+        .any(|e| as_str(e).contains("turbo file invalid")));
+    assert_eq!(as_str(get(&st, "effective_tier")), "balanced");
+    assert_eq!(state.borrow().files.get(NO_TURBO).unwrap(), "1\n");
+    assert!(
+        !st.to_string().contains("last_error"),
+        "policy errors must not overwrite last_error"
+    );
+    // Invalid mode file also carries an error while running and stays System safe.
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "s v\n".into());
+    d.tick_at(1).expect("invalid mode tick");
+    let st = state_json(&paths);
+    let errs = match get(&st, "policy_errors") {
+        sv::json::Json::Arr(items) => items.clone(),
+        other => panic!("policy_errors not array: {other}"),
+    };
+    assert_eq!(errs.len(), 3);
+    assert!(errs.iter().any(|e| as_str(e).contains("mode file invalid")));
+    assert_eq!(as_str(get(&st, "effective_tier")), "balanced");
+    // Valid files clear the additive field entirely.
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.tier_file.clone(), "balanced\n".into());
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "sv\n".into());
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.turbo_file.clone(), "auto\n".into());
+    d.tick_at(2).expect("valid policy tick");
+    assert!(
+        !state_json(&paths).to_string().contains("policy_errors"),
+        "valid/missing intents omit policy_errors"
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    // Default/missing files never emit policy_errors.
+    let (dir2, paths2, backend2, _state2) =
+        daemon_fixture("p2-policy-errors-none", &Config::default());
+    let _d2 = Daemon::start(backend2, paths2.clone(), 0).expect("start clean intents");
+    assert!(!state_json(&paths2).to_string().contains("policy_errors"));
+    let _ = fs::remove_dir_all(&dir2);
 }

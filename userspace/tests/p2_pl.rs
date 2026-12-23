@@ -3,9 +3,11 @@ use common::*;
 use std::fs;
 use sv::config::Config;
 use sv::daemon::{Daemon, Phase};
-use sv::model::{Limits1P2, PlMode, Tier};
-use sv::policy::{applied_pl_fallback_w, applied_pl_limits, manual_pl_limits};
-use sv::sysfs::{write_pl_pair, write_pl_watts};
+use sv::model::{
+    Limits1P2, PlMode, Tier, PL_DUTY_STABLE_PCT, PL_FAR_VR_C, PL_ROOM_C, PL_ROOM_HYST_C,
+};
+use sv::policy::{applied_pl_fallback_w, applied_pl_limits, manual_pl_limits, pl_duty_stable};
+use sv::sysfs::{write_pl_pair, write_pl_watts, NO_TURBO, POWER_SUPPLY_ROOT};
 
 #[test]
 fn applied_pl_limits_examples_and_battery_cap() {
@@ -268,4 +270,240 @@ fn manual_pl_keeps_symmetric_pair_and_failure_failsafe() {
     );
     let _ = fs::remove_dir_all(&dir2);
     let _ = Tier::Balanced;
+}
+
+#[test]
+fn pl_duty_stability_constants_and_helper_boundaries() {
+    assert_eq!(PL_DUTY_STABLE_PCT, 2);
+    assert_eq!(PL_ROOM_HYST_C, 2.0);
+    assert_eq!(PL_ROOM_C, 47.0);
+    assert_eq!(PL_FAR_VR_C, PL_ROOM_C - 2.0 * PL_ROOM_HYST_C);
+    assert_eq!(PL_FAR_VR_C, 43.0);
+    assert!(pl_duty_stable(Some(10), Some(11)), "diff 1 < 2");
+    assert!(pl_duty_stable(Some(10), Some(10)));
+    assert!(pl_duty_stable(Some(11), Some(10)));
+    assert!(!pl_duty_stable(Some(10), Some(12)), "diff 2 is unstable");
+    assert!(!pl_duty_stable(Some(12), Some(10)));
+    assert!(
+        !pl_duty_stable(Some(10), None),
+        "one-sided unknown unstable"
+    );
+    assert!(!pl_duty_stable(None, Some(10)));
+    assert!(
+        pl_duty_stable(None, None),
+        "curve/no-fan stays non-blocking"
+    );
+}
+
+#[test]
+fn daemon_bootstrap_config_empty_custom_and_reload_points() {
+    // Empty bootstrap_at disables bootstrap writes entirely.
+    let cfg = Config {
+        bootstrap_at: vec![],
+        ..Config::default()
+    };
+    let (dir, paths, backend, state) = daemon_fixture("p2-boot-empty", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start empty boot");
+    state.borrow_mut().clear_writes();
+    for t in [15u64, 30, 44, 45, 46, 60, 90, 120, 150, 170, 179, 180, 181] {
+        d.tick_at(t).expect("empty boot tick");
+    }
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_curve")
+                || p == &hw("panasonic_pl1_w")
+                || p.as_str() == NO_TURBO),
+        "disabled bootstrap never force-writes controls at 45/180"
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    // Custom points 10,40 re-assert exactly once each.
+    let cfg = Config {
+        bootstrap_at: vec![10, 40],
+        ..Config::default()
+    };
+    let (dir, paths, backend, state) = daemon_fixture("p2-boot-custom", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start custom boot");
+    state.borrow_mut().clear_writes();
+    for t in [5u64, 9] {
+        d.tick_at(t).expect("pre custom");
+    }
+    assert!(!state
+        .borrow()
+        .writes
+        .iter()
+        .any(|(p, _)| p == &hw("panasonic_curve")));
+    d.tick_at(10).expect("custom 10");
+    let at10 = state
+        .borrow()
+        .writes
+        .iter()
+        .filter(|(p, _)| p == &hw("panasonic_curve"))
+        .count();
+    assert_eq!(at10, 1, "bootstrap point 10 writes once");
+    state.borrow_mut().clear_writes();
+    for t in [11u64, 20, 30, 39] {
+        d.tick_at(t).expect("between custom");
+    }
+    assert!(!state
+        .borrow()
+        .writes
+        .iter()
+        .any(|(p, _)| p == &hw("panasonic_curve") || p == &hw("panasonic_pl1_w")));
+    d.tick_at(40).expect("custom 40");
+    let at40 = state
+        .borrow()
+        .writes
+        .iter()
+        .filter(|(p, _)| p == &hw("panasonic_curve"))
+        .count();
+    assert_eq!(at40, 1, "bootstrap point 40 writes once");
+    state.borrow_mut().clear_writes();
+    d.tick_at(41).expect("after custom");
+    assert!(!state
+        .borrow()
+        .writes
+        .iter()
+        .any(|(p, _)| p == &hw("panasonic_curve") || p == &hw("panasonic_pl1_w")));
+    let _ = fs::remove_dir_all(&dir);
+
+    // reload_at rebuilds bootstrap from the new config points with origin=now.
+    let (dir, paths, backend, state) = daemon_fixture("p2-boot-reload", &Config::default());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start reload boot");
+    let new_cfg = Config {
+        bootstrap_at: vec![10],
+        ..Config::default()
+    };
+    install_config(&state, &paths, &new_cfg);
+    d.reload_at(5).expect("reload boot config");
+    state.borrow_mut().clear_writes();
+    for t in [10u64, 14] {
+        d.tick_at(t).expect("pre new point");
+    }
+    assert!(!state
+        .borrow()
+        .writes
+        .iter()
+        .any(|(p, _)| p == &hw("panasonic_curve")));
+    d.tick_at(15).expect("reloaded point due at 5+10");
+    assert!(state
+        .borrow()
+        .writes
+        .iter()
+        .any(|(p, _)| p == &hw("panasonic_curve")));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn daemon_pl_step_interval_and_manual_pl_reassert_timers() {
+    // pl_step_interval=40 blocks the VR50 step at 20 s and steps at 40 s.
+    let cfg = Config {
+        pl_step_interval: 40,
+        bootstrap_at: vec![],
+        ..Config::default()
+    };
+    let (dir, paths, backend, state) = daemon_fixture("p2-pl-step40", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start step40");
+    state
+        .borrow_mut()
+        .files
+        .insert(hw("temp4_input"), "50000\n".into());
+    state.borrow_mut().clear_writes();
+    d.tick_at(20).expect("step interval blocked");
+    assert_eq!(as_i64(get(&state_json(&paths), "pl_w")), 17);
+    assert!(!state
+        .borrow()
+        .writes
+        .iter()
+        .any(|(p, _)| p == &hw("panasonic_pl1_w")));
+    d.tick_at(40).expect("step interval due");
+    assert_eq!(as_i64(get(&state_json(&paths), "pl_w")), 16);
+    assert!(state
+        .borrow()
+        .writes
+        .iter()
+        .any(|(p, v)| p == &hw("panasonic_pl1_w") && v == "16\n"));
+    let _ = fs::remove_dir_all(&dir);
+
+    // Manual PL default pl_reassert=60 resends the same pair once at +60.
+    let mut cfg = Config {
+        bootstrap_at: vec![],
+        ..Config::default()
+    };
+    cfg.set_pl(PlMode::Manual(15)).unwrap();
+    let (dir, paths, backend, state) = daemon_fixture("p2-pl-manual-60", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start manual60");
+    state.borrow_mut().clear_writes();
+    for t in [30u64, 59] {
+        d.tick_at(t).expect("manual pre resend");
+    }
+    assert!(!state
+        .borrow()
+        .writes
+        .iter()
+        .any(|(p, _)| p == &hw("panasonic_pl1_w") || p == &hw("panasonic_pl2_w")));
+    d.tick_at(60).expect("manual default resend");
+    let resend: Vec<_> = state
+        .borrow()
+        .writes
+        .iter()
+        .filter(|(p, _)| p == &hw("panasonic_pl1_w") || p == &hw("panasonic_pl2_w"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        resend,
+        vec![
+            (hw("panasonic_pl1_w"), "15\n".to_string()),
+            (hw("panasonic_pl2_w"), "15\n".to_string()),
+        ]
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    // Custom pl_reassert=30 resends at +30; write failure still fails safe.
+    let mut cfg = Config {
+        pl_reassert: 30,
+        bootstrap_at: vec![],
+        ..Config::default()
+    };
+    cfg.set_pl(PlMode::Manual(15)).unwrap();
+    let (dir, paths, backend, state) = daemon_fixture("p2-pl-manual-30", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start manual30");
+    state.borrow_mut().clear_writes();
+    d.tick_at(15).expect("manual30 pre");
+    assert!(!state
+        .borrow()
+        .writes
+        .iter()
+        .any(|(p, _)| p == &hw("panasonic_pl1_w")));
+    d.tick_at(30).expect("manual30 resend");
+    assert!(state
+        .borrow()
+        .writes
+        .iter()
+        .any(|(p, v)| p == &hw("panasonic_pl1_w") && v == "15\n"));
+    let _ = fs::remove_dir_all(&dir);
+
+    let (dir, paths, backend, state) = daemon_fixture("p2-pl-manual-30-fail", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start manual30 fail");
+    state.borrow_mut().clear_writes();
+    state
+        .borrow_mut()
+        .fail_writes
+        .insert(hw("panasonic_pl1_w"), 1);
+    let err = d.tick_at(30).expect_err("manual resend fail");
+    assert!(err.to_string().contains("panasonic_pl1_w"));
+    assert_eq!(d.phase(), Phase::Error);
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&hw("panasonic_ownership"))
+            .unwrap(),
+        "firmware\n"
+    );
+    let _ = fs::remove_dir_all(&dir);
+    let _ = POWER_SUPPLY_ROOT;
 }

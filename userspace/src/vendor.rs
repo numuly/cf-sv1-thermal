@@ -169,6 +169,7 @@ pub struct VendorOutcome {
     pub off_pending: bool,
     pub entered_vendor: bool,
     pub left_vendor: bool,
+    pub manual_written: Option<u8>,
     pub manual_block: bool,
     pub warnings: Vec<String>,
     pub events: Vec<String>,
@@ -288,6 +289,7 @@ impl VendorController {
                     if let Err(e) = write_manual_fan(backend, hwmon, speed) {
                         return Err(format!("manual fan after vendor_perf=off failed: {e}"));
                     }
+                    outcome.manual_written = Some(speed);
                     outcome.events.push(format!(
                         "vendor perf: manual fan retaken after off ({}%)",
                         speed
@@ -325,10 +327,13 @@ impl VendorController {
             && input.observed == Some(true)
         {
             self.off_pending = true;
+            self.manual_after_leave = input.manual;
             outcome.off_pending = true;
         }
         if self.off_pending {
-            if input.manual.is_none() {
+            if self.mode != PlModeInternal::VendorPerf && input.observed == Some(true) {
+                self.manual_after_leave = input.manual;
+            } else if input.manual.is_none() {
                 self.manual_after_leave = None;
             }
             self.attempt_off(input.now, backend, hwmon, &mut outcome)?;

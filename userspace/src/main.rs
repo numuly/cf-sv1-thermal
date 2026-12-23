@@ -3,7 +3,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use sv::backend::{FsBackend, Paths};
 use sv::cli;
-use sv::daemon::{Daemon, Phase};
+use sv::daemon::{tick_due, Daemon, Phase};
 static RELOAD: AtomicBool = AtomicBool::new(false);
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 const SIGHUP: i32 = 1;
@@ -36,6 +36,7 @@ fn run_daemon(paths: Paths) -> i32 {
         }
     };
     let started = Instant::now();
+    let mut last_tick = 0u64;
     loop {
         thread::sleep(Duration::from_secs(1));
         let now = started.elapsed().as_secs();
@@ -53,12 +54,15 @@ fn run_daemon(paths: Paths) -> i32 {
                 eprintln!("sv daemon reload failed: {e}");
             }
         }
-        if daemon.phase() == Phase::Managed {
+        // 1 s polls keep SIGHUP/SIGTERM/SIGINT responsive; control ticks stay on the
+        // 5 s calibration cadence (heartbeat every 5 s vs default 15 s watchdog).
+        if daemon.phase() == Phase::Managed && tick_due(last_tick, now) {
             if let Err(e) = daemon.tick_at(now) {
                 eprintln!("sv daemon tick failed: {e}");
                 let _ = daemon.shutdown(now);
                 return 2;
             }
+            last_tick = now;
         }
     }
 }

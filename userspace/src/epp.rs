@@ -124,6 +124,7 @@ pub struct AcEdgeState {
     prev_battery: Option<bool>,
     pending: Option<PendingEdge>,
     warn_at: Option<u64>,
+    fail_at: Option<u64>,
 }
 impl AcEdgeState {
     pub fn new() -> Self {
@@ -136,12 +137,13 @@ impl AcEdgeState {
         self.prev_battery = None;
         self.pending = None;
         self.warn_at = None;
+        self.fail_at = None;
     }
     /// Detect one AC edge and return the pending default write (if any). A returned
-    /// write stays pending until `note_result(true)`; retries return it again.
+    /// write stays pending until `note_result(true)`; failed writes retry after 60 s.
     pub fn step(
         &mut self,
-        _now: u64,
+        now: u64,
         battery_now: Option<bool>,
         control: ControlMode,
         manual_intent: Option<&str>,
@@ -162,6 +164,7 @@ impl AcEdgeState {
                         turbo,
                     });
                     self.warn_at = None;
+                    self.fail_at = None;
                 }
             }
         }
@@ -173,6 +176,13 @@ impl AcEdgeState {
         if control != ControlMode::Sv || !still_manual {
             self.pending = None;
             self.warn_at = None;
+            self.fail_at = None;
+            return None;
+        }
+        if self
+            .fail_at
+            .is_some_and(|failed| now.saturating_sub(failed) < crate::model::RETRY_BACKOFF_S)
+        {
             return None;
         }
         Some(AcEdgeWrite {
@@ -180,13 +190,15 @@ impl AcEdgeState {
             turbo: pending.turbo,
         })
     }
-    /// Consume on success; on failure keep pending and rate-limit warning to 60 s.
+    /// Consume on success; on failure keep pending, arm 60 s retry and rate-limit warning.
     pub fn note_result(&mut self, ok: bool, now: u64) -> Option<String> {
         if ok {
             self.pending = None;
             self.warn_at = None;
+            self.fail_at = None;
             return None;
         }
+        self.fail_at = Some(now);
         let due = self
             .warn_at
             .is_none_or(|at| now.saturating_sub(at) >= crate::model::RETRY_BACKOFF_S);

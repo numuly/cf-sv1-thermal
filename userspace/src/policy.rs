@@ -2,7 +2,7 @@
 use crate::model::{
     Curve, FanMode, Limits1P2, PlMode, Tier, TurboMode, AUTO_ENTRY_S, AUTO_EXIT_S, AUTO_MIN_DOWN_S,
     AUTO_MIN_UP_S, BATTERY_CAP_W, CURVE_DIE_REFLEX_C, CURVE_SKIN_GATE_C, CURVE_SKIN_HYST_C,
-    PL_MAX_W, PL_MIN_W, TIER_ENVELOPE_BALANCED_W, TIER_ENVELOPE_PERFORMANCE_W,
+    PL_DUTY_STABLE_PCT, PL_MAX_W, PL_MIN_W, TIER_ENVELOPE_BALANCED_W, TIER_ENVELOPE_PERFORMANCE_W,
     TIER_ENVELOPE_POWER_SAVER_W, TURBO_DIE_ALLOW_C, TURBO_DIE_DENY_C, TURBO_RECOVER_S,
     TURBO_SKIN_ALLOW_C, TURBO_SKIN_DENY_C, TURBO_VR_ALLOW_C, TURBO_VR_DENY_C,
 };
@@ -191,6 +191,15 @@ pub fn manual_pl_limits(w: u8, on_battery: Option<bool>) -> Limits1P2 {
 /// Legacy single continuous watts helper used by the `power1_cap` fallback path.
 pub fn applied_pl_fallback_w(limits: Limits1P2) -> u8 {
     limits.pl1_w.min(limits.pl2_w).clamp(PL_MIN_W, PL_MAX_W)
+}
+/// Legacy ±2% duty-stability gate: only continuous/PI fan duty both known counts;
+/// (None, None) keeps curve/no-fan control non-blocking, one-sided unknown is unstable.
+pub fn pl_duty_stable(prev: Option<u8>, current: Option<u8>) -> bool {
+    match (prev, current) {
+        (Some(a), Some(b)) => a.abs_diff(b) < PL_DUTY_STABLE_PCT,
+        (None, None) => true,
+        _ => false,
+    }
 }
 pub fn pl_envelope_step(
     ceiling: u8,
