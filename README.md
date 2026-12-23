@@ -146,8 +146,8 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
     remains uninstalled/backup untouched/not restored; `acpi_call`/`/proc/acpi/
     call` absent. At the P5-1 time point live was `sv 0.2.0-1`/
     `panasonic-ec/0.2.0`, MainPID 196762 `sv:sv` no CAP, doctor 18 checks
-    healthy; current live after P5-2 is MainPID 212268 — see the P5/P5-1 and
-    P5-2 bullets below.
+    healthy; at the P5-2 final time point MainPID 212268; current live after
+    P5-3A-2 is MainPID 239680 — see the P5/P5-1, P5-2 and P5-3A bullets below.
   - **Not all milestones M0–M6 are claimed fully passed**: M6-3/M6-4 waivers
     and M2/M3/M4 retained carry-over (except the closed cold-boot timing
     waiver) remain; M5 docs completed (no pending verifier), `sv-tray`
@@ -177,16 +177,19 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   at the P5-1 time point P5-2+ (controlled EC writes/faults/RTC/reboot/soak/
   rollback drill) was not executed; evidence `ec/evidence/p5/`.
 - **P5-2 (2026-12-23, controlled EC-write real-machine specialist; P5-2-C-1
-  doc sync + C-2 commit/push; independent L2 verifier reviewed P5-2:
-  **FAIL, documentation/evidence-summary factual accuracy only (low-medium,
-  doc-only); real-machine execution/stop-line/rollback/matrix+raw logs/
-  current live/commit/scope/old assets/authorization all PASS; no real-machine
-  re-run needed**; this doc/evidence fix awaits fast verifier re-review; do
-  not claim a P5-2 verifier pass)**: P5-2-A authorization/precheck/
-  rollback plan (zero writes); P5-2-B steps 0–4 passed (stop `sv` -> FIRMWARE
-  non-MANAGED reject -> MANAGED takeover -> curve quiet/cool/bad reject ->
-  manual `_FSL` 1/50/100, release, same-value PL 17/17 write does not
-  change pair and does not release manual `_FSL`)
+  doc sync + C-2 commit/push; P5-2 passed the fast independent verifier:
+  final commit `f488fb10ff1ec74c3de0264e38ff97ff91211205`, parent
+  `a74b4d76c7f7a4b8c29ac1d5472e668333f68fff`, history chain
+  `29df6b0`/`8bfd8e1`/`a74b4d7`/`f488fb1`; retained history: initial L2
+  verifier FAIL (documentation/evidence-summary factual accuracy only,
+  low-medium doc-only; real-machine execution/stop-line/rollback/matrix+raw
+  logs/current live/commit/scope/old assets/authorization all PASS; no
+  real-machine re-run needed) -> VFIX fix `p5-2-verifier-fix.txt` -> fast
+  verifier PASS; do not claim full P5 pass or old waivers closed)**:
+  P5-2-A authorization/precheck/rollback plan (zero writes); P5-2-B steps 0–4
+  passed (stop `sv` -> FIRMWARE non-MANAGED reject -> MANAGED takeover -> curve
+  quiet/cool/bad reject -> manual `_FSL` 1/50/100, release, same-value PL 17/17
+  write does not change pair and does not release manual `_FSL`)
   and then hit one **unplanned watchdog stop-line event** because two
   independent shell calls were >15 s apart (last HB 19:19:52 -> ~19:20:07
   auto firmware -> 19:20:10 HB EPERM; `watchdog_timeouts` 0->1,
@@ -211,25 +214,78 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   24.75/24.25 degC, full P5-2 incl B baseline skin temp2/3 25.25/24.75 degC,
   VR temp4 30.65 degC and die coretemp 41 degC throughout; all far below
   42/51/88 degC stop lines; no PL 0/0xFF/255 sent. Restore: firmware
-  `rmmod`/`modprobe` then `systemctl start sv` -> current live **MainPID
-  212268** `sv:sv` (UID/GID 974, no CAP, NoNewPrivs=1), active/enabled/
-  Result=success/NRestarts=0, managed/balanced/17/17/quiet/vendor off/
-  no_turbo=0/errors clean, doctor 18/18 healthy, read-only CLI exit 0,
-  config sha `c2b9c0b1...` unchanged, `/etc/sv.conf` absent, old evidence/
-  old repo/old debs unchanged; rollback not triggered; `sv --version` still
-  prints `0.1.0` (known constant). Unverified/not executed: P5-3 suspend/
-  resume/RTC/reboot/cold boot, P5-4 soak/rollback/reinstall drills, real
-  `off/on/autostart`/menu/follow, load/heating, real over-temp/critical/
-  ACPI failure injection, real-machine PL 0/0xFF/255 rejection (offline
-  only), `0x79` readback, `pl_active` direct readback, real config
-  migration, rollback drill, `systemd-analyze security` for 0.2.0, RPM/Arch
-  actual builds. **Independent L2 verifier reviewed P5-2: FAIL
-  (documentation/evidence-summary factual accuracy only, low-medium doc-only;
-  real-machine execution/stop-line/rollback/matrix+raw logs/current live/
-  commit/scope/old assets/authorization all PASS; no real-machine re-run
-  needed); this doc/evidence fix awaits fast verifier re-review; do not claim
-  a P5-2 verifier pass, full P5 pass, or old waivers closed**; evidence
-  `ec/evidence/p5/p5-2-*`.
+  `rmmod`/`modprobe` then `systemctl start sv` -> MainPID at the P5-2 final
+  time point **212268** `sv:sv` (UID/GID 974, no CAP, NoNewPrivs=1),
+  active/enabled/Result=success/NRestarts=0, managed/balanced/17/17/quiet/
+  vendor off/no_turbo=0/errors clean, doctor 18/18 healthy, read-only CLI
+  exit 0, config sha `c2b9c0b1...` unchanged, `/etc/sv.conf` absent, old
+  evidence/old repo/old debs unchanged; rollback not triggered; `sv --version`
+  still prints `0.1.0` (known constant). Unverified/not executed: P5-3A/P5-3B/
+  P5-4 (P5-3A results in the next bullet), real `off/on/autostart`/menu/follow,
+  load/heating, real over-temp/critical/ACPI failure injection, real-machine
+  PL 0/0xFF/255 rejection (offline only), `0x79` readback, `pl_active` direct
+  readback, real config migration, rollback drill, `systemd-analyze security`
+  for 0.2.0, RPM/Arch actual builds. Evidence `ec/evidence/p5/p5-2-*`.
+- **P5-3A (2026-12-23, new-stack suspend/resume (RTC self-wakeup) + MANAGED
+  `rmmod` handback; L2 real machine; P5-3A overall PARTIAL; no independent L2
+  verifier review of P5-3A yet)**: P5-3A-0 authorization/precheck/rollback plan
+  (zero writes; `mem_sleep=[s2idle]`, wakealarm empty,
+  `/proc/driver/rtc alarm_IRQ=no`, RTC wakeup path
+  `/sys/class/rtc/rtc0/device/power/wakeup=enabled`, AC online=1, baseline PID
+  212268 healthy, config sha `c2b9c0b1...`, old assets unchanged). P5-3A-1
+  single real s2idle suspend/resume: +60 s alarm set (target epoch
+  `1798030432`), journal `PM: suspend entry (s2idle)` 20:52:52 -> `PM: suspend
+  exit` 20:53:48 (**56 s**, boot_id unchanged, suspend_stats.success 0->1,
+  `last_hw_sleep=53248852 us`); post-wake FIRMWARE hold passed (same PID
+  212268 active/NRestarts=0, no auto-managed; hwmon all 3 samples
+  ownership=firmware/pwm1_enable=3/curve=cool/hb=0/pwm1=0/vendor off/pl1=pl2=17/
+  cap=17000000/errors clean/last_reason=resume; state.json sample 1 20:53:49 was
+  still the pre-suspend frozen snapshot timestamp=4745/phase=managed/
+  heartbeat_ok=true/last_reason=none/die_c=52 stale (not a measured stopline
+  value; status in-memory state already firmware), sample 2-3 20:53:51/52
+  updated to phase=firmware/last_error `safety hold ... last_reason=resume`
+  consistent with sysfs; 3 stopline checks stopline_ok=true die=41000/40000/
+  42000 m°C, skin<=31.55 °C, VR<=35.35 °C, telemetry die_c 41-42 °C/coretemp
+  38 °C, all far below 43/52/90 °C stop lines); explicit
+  `systemctl reload sv` (SIGHUP, not restart) restored managed/balanced/17/17/
+  quiet/vendor off/no_turbo=0/errors clean/`last_reason=resume`/doctor 18/18
+  with the same PID within <=10 s (5 stable samples ~10 s). **RTC self-wakeup
+  NOT confirmed / failed**: wake at 20:53:48.9 was ~3.1 s before the alarm
+  target, wakealarm still `1798030432` unconsumed, IRQ8 `rtc0` count=0, RTC
+  wakeup source entries PNP0B00:00 (x2) event_count=0/active_count=0/
+  last_change_ms=0 and rtc0 wakeup_count=0/wakeup_active_count=0/
+  wakeup_last_time_ms=0, `pm_wakeup_irq=1` (i8042), `serio0` event_count=535,
+  20:53:51 cinnamon-screensaver-pam-helper activity -> wake source points to
+  IRQ1 i8042/serio0 keyboard input, not RTC alarm; per hard stop line no
+  second suspend and P5-3A-1 step 6 not executed; safe recovery stop sv ->
+  rmmod 0.2.0 exit 0 no residue -> modprobe default firmware/errors clean ->
+  start sv new PID 236232 healthy/doctor 18/18; no rollback (no
+  `p5-3-rollback.txt`). **P5-3A-2 MANAGED `rmmod` handback PASS** (no second
+  suspend): stop sv -> single continuous shell `managed` write 72 ms ->
+  `heartbeat=1` 3 ms -> read back managed/mode2/cool/hb1/errors clean ->
+  `rmmod panasonic_ec` rc 0 101 ms (**201 ms from managed write start to
+  rmmod start, <15 s**); post-rmmod no `/sys/module/panasonic_ec`/
+  `/sys/devices/panasonic_ec`/hwmon6/`/dev/panasonic_ec`/`/proc/modules`
+  residue, dmesg 0 new lines/no errors, no `acpi_call` (handback/errors cannot
+  be read back after rmmod; evidence is exit 0/no residue/dmesg clean, no
+  readback claimed); `modprobe`+settle restored 0.2.0 56 module default
+  firmware/mode3/cool/hb0/pwm1=0/cap0/pl1=0/pl2=0/vendor off/errors clean/
+  srcversion `7B7E06B9BE1E882C9734FB3`/vermagic 56/`heartbeat_timeout=15`;
+  `systemctl start sv` -> **current live MainPID 239680** `sv:sv` (UID/GID
+  974 no CAP/NoNewPrivs=1), active+enabled/NRestarts=0, managed/balanced/17/17/
+  quiet/vendor off/no_turbo=0/errors clean, doctor 18/18, read-only CLI exit 0,
+  config sha `c2b9c0b1...` unchanged, `/etc/sv.conf` absent, no `manual-fan`,
+  no `acpi_call`, temps safe/AC=1, old evidence/P5-1/P5-2 evidence/old repo/old
+  debs unchanged, no rollback. **P5-3A overall PARTIAL; no independent L2
+  verifier review of P5-3A yet; M6-4 RTC self-wakeup waiver STILL NOT CLOSED**;
+  P5-3B reboot/cold boot, P5-4 soak/rollback/reinstall, real
+  `off/on/autostart/menu/follow`, load/heating, real over-temp/ACPI failure
+  injection, real PL 0/0xFF/255, `0x79` readback, `pl_active` direct readback,
+  real config migration, rollback drill, `systemd-analyze security` 0.2.0,
+  RPM/Arch actual builds remain unverified; historical PIDs 196762 (P5-1),
+  205150 (P5-2-B restore), 212268 (P5-2 final), 236232 (P5-3A-1 safe restore)
+  are time-point records; do not claim P5-3/P5 full pass or old waivers
+  closed. Evidence `ec/evidence/p5/p5-3-*`.
 M4 is closed as passed with the explicit waivers/carry-over listed above (the
 cold-boot timing waiver is now closed by M6D; the rest remain); do not claim
 the retained waivers passed, all M0–M6 fully passed, or M2/M3 complete. The old `sv` stack
