@@ -40,7 +40,7 @@
 **B. PL1/PL2 双值（planned）**：
 - 新属性名：**`panasonic_pl1_w`**、**`panasonic_pl2_w`**（0664，与现有属性同 hwmon 组）。读：十进制整数瓦 + `\n`；从未写入 PL 时为 `0`；否则为最后声明的 3..20 整数值。
 - 写：仅 `MANAGED` 允许（否则 `-EPERM` 零 EC 写）；仅接受十进制整数 `[3,20]`（可带单个尾随换行）；`0`、`0xFF`/`255`、非整数、越界、多余字节均 `-EINVAL` 且零 EC 写、状态不变。
-- 原子提交对 `(pl1_w, pl2_w)`：写其中一个时，若另一个从未设置（0）则同步设为本次值（避免向 EC 写 0）；否则保留另一个最后声明值；每次有效写执行完整序列（整段持锁）：`SEFM(0x00) → SEPL(0x01) → EC88(B5,0x79,current_curve,0) → EC88(B5,0xCA,pl1_w,0x0A) → EC88(B5,0xCB,pl2_w,0x00)`；**不调用 `Fsl(0)`**（保留手动 `_FSL` 覆盖）；绝不写 PL 0 或 0xFF；成功后 `pl_active=1`。若 `panasonic_vendor_perf=on`，该写自动执行离开 0xFF 序列（见 D）并将 `vendor_perf=off`。
+- 原子提交对 `(pl1_w, pl2_w)`：写其中一个时，若另一个从未设置（0）则同步设为本次值（避免向 EC 写 0）；否则保留另一个最后声明值；每次有效写执行完整序列（整段持锁）：`SEFM(0x00) → SEPL(0x01) → EC88(B5,0x79,current_curve,0) → EC88(B5,0xCA,pl1_w,0x0A) → EC88(B5,0xCB,pl2_w,0x00)`；**不调用 `Fsl(0)`**（保留手动 `_FSL` 覆盖）；绝不写 PL 0 或 0xFF；成功后 `pl_active=1`。若 `panasonic_vendor_perf=on`，该写自动执行离开 0xFF 序列（见 C）并将 `vendor_perf=off`。
 - 兼容旧 **`power1_cap`**：接口/权限/µW 语义不变；写 `W×1,000,000`（3..20 整数瓦）通过同一序列设置 `(W,W)` 并更新两者；读返回 `pl1_w×1,000,000` µW（0 表示尚未声明）；使当前 `sv 0.1.0-2` 可继续使用（旧行为 PL1=PL2=W）。`power1_cap_min/max` 不变。
 
 **C. 受控 vendor 0xFF（planned）**：
@@ -59,7 +59,7 @@
 - 旧行数硬检查改为计划目标报告（不得因行数拒绝验收/删功能）；安全/静态/行为断言全部保留并扩展。
 
 ### 5. 验收判据（本轮 L0）
-1. `git -C /root/sv-next log -1 --format='%H %P'` → 新 commit 父为 `bfe94d9505910984fb8b48f1f9cf61ed1046b9e5`；`git diff --check` → exit 0；`git status --porcelain` → 空；`git diff --name-only bfe94d95..HEAD` 仅包含 `docs/refactor-plan.md`、`docs/decisions/2026-12-23-sv-next-refactor.md`、`design.md`、`tests/behavior/decisions.md`、`docs/contract.md`、`tasks/TASKS.md`；`git diff --exit-code bfe94d95..HEAD -- docs/abi.md` → exit 0（未改）。
+1. `git -C /root/sv-next log --oneline bfe94d95..HEAD` → 仅 P0 文档提交链（首提交 `fd89a26`，可含后续 P0 文档修正提交，不 amend/不 force）；`git diff --check` → exit 0；`git status --porcelain` → 空；`git diff --name-only bfe94d95..HEAD` 仅包含 `docs/refactor-plan.md`、`docs/decisions/2026-12-23-sv-next-refactor.md`、`design.md`、`tests/behavior/decisions.md`、`docs/contract.md`、`tasks/TASKS.md`；`git diff --exit-code bfe94d95..HEAD -- docs/abi.md` → exit 0（未改）。
 2. `docs/refactor-plan.md` 已改为 sv-next 主体并含：目标/复用/新增/阶段（P0–P5）、功能对等矩阵、弱基线与无 live A/B 限制、869 测试分拣方法、冻结 ABI 摘要（planned）、行数目标非硬门禁、过渡回退 `sv 0.1.0-2`、新包 `sv 0.2.0-1`/`panasonic-ec/0.2.0`、后续授权边界；无“以旧仓库为主体改造/live A/B 必需/行数硬门禁/丢弃 PI/skin-trust/vendor/EPP”等未标注 superseded 的残留。
 3. `docs/decisions/2026-12-23-sv-next-refactor.md` 存在并记录用户决策 1–5 + 覆盖旧决定（PI/skin-trust/vendor 0xFF/EPP 丢弃、EPP 非目标、行数硬上限、旧仓库改造主体、live A/B 假设）及 supersede 指针；`design.md`（顶部/§1/§5/§7 相关处）、`tests/behavior/decisions.md` 顶部、`docs/contract.md §9.1` 有最小 superseded 指注且未改写 M0–M6 历史/证据。
 4. 只读核验系统/旧仓库/证据未变：`uname -r`=`7.0.0-56-generic`；`dpkg-query -W sv`=`0.1.0-2`；`dkms status` 仅 56 installed；`sv doctor --json` exit0；`lsmod` 无 `acpi_call`/`/proc/acpi/call` 不存在；`/root/sv1/sv` HEAD=`4b517f6f...` status 空；`ec/evidence/m6/` 递归文件数与基线一致（49，不新增/不改）；`git ls-remote origin refs/heads/master` 等于 HEAD（已非 force push）。

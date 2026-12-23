@@ -198,7 +198,7 @@
 
 | # | 行为组 | 旧来源（文件/常量/trace） | 当前 sv-next 现状 | 计划阶段 | 验收测试/证据类型 |
 |---|---|---|---|---|---|
-| 1 | 自动档 10/60/5/60、全核忙进（每核 >50%、`busy_cores==ncpu`）、任一核闲出、最小驻留、缺遥测保持、手动优先 | `crates/sv-core/src/policy_state.rs`（`AUTO_ENTRY_S=10`/`AUTO_EXIT_S=60`/`AUTO_MIN_UP_S=5`/`AUTO_MIN_DOWN_S=60`）；traces `auto-load`/`auto-manual`/`auto-telemetry-none` | 已有（核心规则；支持配置手动档；意图文件与旧 manual marker 见 #17） | P2/P3/P5 | 新栈单测/契约测试（旧向量重组）+ mock/真机授权证据 |
+| 1 | 自动档 10/60/5/60、全核忙进（每核 >50%、`busy_cores==ncpu`）、任一核闲出、最小驻留、缺遥测保持、手动优先 | `crates/sv-core/src/policy_state.rs`（`AUTO_ENTRY_S=10`/`AUTO_EXIT_S=60`/`AUTO_MIN_UP_S=5`/`AUTO_MIN_DOWN_S=60`）；traces `auto-load`/`auto-manual`/`auto-telemetry-none` | 已有（核心规则；支持配置手动档；意图文件与旧 manual marker 见 #16） | P2/P3/P5 | 新栈单测/契约测试（旧向量重组）+ mock/真机授权证据 |
 | 2 | 电池强制 power-saver、`BATTERY_PL_CAP_W=10`、AC unknown 按电池 fail-safe | `governor.rs effective_tier`/`battery_failsafe`/`BATTERY_PL_CAP_W`；trace `auto-battery`/`battery-clamp` | 已有 | P2/P5 | 单测/契约测试 + 授权真机 |
 | 3 | PL 档位包络 10/17/20、`PL_CONTINUOUS_CEILING_W=17`、单值包络/步进/回差/皮肤背板/地板 3 W | `governor.rs`（`pl_envelope_step`/`applied_pl_limits`/`pl_skin_backstop`/`VR/DIE` 常量）；`sv.conf.example`；traces `battery-clamp`/`load-step` | 部分（单值 `power1_cap` 包络与背板已有；双值语义见 #4） | P1/P2/P5 | host/static + 纯逻辑/契约测试 + 授权真机 RAPL 验证 |
 | 4 | PL1/PL2 双值（PL1=min(w,17)、PL2=w；10/10、17/17、17/20）与旧 `power1_cap` 兼容 | `governor.rs applied_pl_limits`；`crates/sv-hw/src/platform.rs` PL1/PL2 序列；旧 `power1_cap` ABI | **需 ABI 扩展**（planned `panasonic_pl1_w`/`panasonic_pl2_w`；`power1_cap` 兼容映射） | P1/P2/P5 | host 自检/静态 + mock + 授权真机（不写 0/0xFF、EPLT=0x0A、不释放 `_FSL`） |
