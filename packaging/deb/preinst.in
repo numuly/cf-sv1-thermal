@@ -1,0 +1,44 @@
+#!/bin/sh
+set -e
+fail() { echo "sv preinst: $*" >&2; exit 1; }
+
+# Runs before dpkg unpacks the new package, while the old DKMS source
+# /usr/src/panasonic-ec-0.1.0 (if any) is still present. Removes the old
+# panasonic-ec/0.1.0 registration so the new postinst can register 0.2.0.
+# Never unloads a loaded module or touches the running service.
+cleanup_old_dkms() {
+  old_src=/usr/src/panasonic-ec-0.1.0
+  old_tree=/var/lib/dkms/panasonic-ec/0.1.0
+  if ! command -v dkms >/dev/null 2>&1; then
+    # Fresh install without an old DKMS tree does not require dkms here.
+    if [ -e "$old_tree" ] || [ -L "$old_tree" ]; then
+      fail "dkms tool missing but old DKMS tree exists: $old_tree"
+    fi
+    return 0
+  fi
+  if ! dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+    return 0
+  fi
+  if [ -d "$old_src" ]; then
+    dkms remove -m panasonic-ec -v 0.1.0 --all || fail "dkms remove panasonic-ec/0.1.0 failed"
+  else
+    # Broken registration: old source is already gone. Remove only the exact
+    # old DKMS state directory; never touch 0.2.0, other versions or module files.
+    echo "sv preinst: note: old DKMS source $old_src missing; cleaning broken registration directory $old_tree" >&2
+    if [ -L "$old_tree" ] || [ ! -d "$old_tree" ]; then
+      fail "refusing to clean unexpected old DKMS path: $old_tree"
+    fi
+    rm -rf -- "$old_tree" || fail "cannot remove broken DKMS directory $old_tree"
+  fi
+  if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+    fail "old DKMS panasonic-ec/0.1.0 still registered after cleanup"
+  fi
+  return 0
+}
+
+case "$1" in
+  install|upgrade)
+    cleanup_old_dkms
+    ;;
+esac
+exit 0

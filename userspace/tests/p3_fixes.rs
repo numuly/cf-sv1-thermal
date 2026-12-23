@@ -82,6 +82,78 @@ fn fs_backend_atomic_write_intent_and_marker() {
 }
 
 #[test]
+fn fs_backend_atomic_write_unique_temp_and_retry() {
+    let (dir, paths) = tmp_paths("p3-atomic-unique");
+    let mut backend = FsBackend::new();
+    let target = &paths.tier_file;
+    let file_name = PathBuf::from(target)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .expect("name")
+        .to_string();
+    // Pre-create the old predictable temp name; atomic writes must not use
+    // or overwrite it (O_EXCL with a unique suffix instead).
+    let predictable = dir.join(format!(".{file_name}.tmp.{}", std::process::id()));
+    fs::write(&predictable, "sentinel\n").expect("predictable temp");
+
+    Backend::write_atomic(&mut backend, target, "auto\n").expect("write 1");
+    Backend::write_atomic(&mut backend, target, "performance\n").expect("write 2");
+    assert_eq!(
+        fs::read_to_string(target).expect("content"),
+        "performance\n"
+    );
+    let mode = fs::metadata(target).expect("meta").permissions().mode() & 0o7777;
+    assert_eq!(mode, 0o664, "mode {mode:o}");
+    assert_eq!(
+        fs::read_to_string(&predictable).expect("sentinel kept"),
+        "sentinel\n"
+    );
+    let names: Vec<String> = fs::read_dir(&dir)
+        .expect("read dir")
+        .filter_map(Result::ok)
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    assert!(names.iter().any(|n| n.contains(".tmp.")), "{names:?}");
+    let residue: Vec<&String> = names
+        .iter()
+        .filter(|n| {
+            n.contains(".tmp.") && *n != &predictable.file_name().unwrap().to_string_lossy()
+        })
+        .collect();
+    assert!(residue.is_empty(), "temp residue after writes: {residue:?}");
+    assert_eq!(names.len(), 2, "{names:?}");
+    cleanup(&dir);
+
+    // Failure cleanup keeps a pre-existing predictable file and target intact.
+    let (dir, paths) = tmp_paths("p3-atomic-fail-keep");
+    let file_name = PathBuf::from(&paths.mode_file)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .expect("name")
+        .to_string();
+    let predictable = dir.join(format!(".{file_name}.tmp.{}", std::process::id()));
+    fs::write(&predictable, "keep\n").expect("predictable temp");
+    fs::create_dir(&paths.mode_file).expect("dir target");
+    let mut backend = FsBackend::new();
+    assert!(Backend::write_atomic(&mut backend, &paths.mode_file, "sv\n").is_err());
+    assert_eq!(
+        fs::read_to_string(&predictable).expect("sentinel kept"),
+        "keep\n"
+    );
+    assert_eq!(
+        fs::read_dir(&dir)
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.contains(".tmp."))
+            .count(),
+        1,
+        "only the pre-existing predictable temp should remain"
+    );
+    cleanup(&dir);
+}
+
+#[test]
 fn command_scoped_flags_rejected_when_misplaced() {
     let (dir, paths, mut backend, _state) = fresh("p3-flags");
     let mut reload = || Ok::<(), String>(());

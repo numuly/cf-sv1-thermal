@@ -62,6 +62,9 @@ impl Backend for FsBackend {
         fs::write(path, value).map_err(|e| format!("{path}: {e}"))
     }
     fn write_atomic(&mut self, path: &str, value: &str) -> Result<(), String> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::{SystemTime, UNIX_EPOCH};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
         let target = Path::new(path);
         let name = target
             .file_name()
@@ -71,24 +74,46 @@ impl Backend for FsBackend {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        let tmp = parent.join(format!(".{name}.tmp.{}", std::process::id()));
-        let result = (|| -> std::io::Result<()> {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(&tmp)?;
-            file.set_permissions(fs::Permissions::from_mode(0o664))?;
-            file.write_all(value.as_bytes())?;
-            file.sync_all()?;
+        let pid = std::process::id();
+        let mut last_exists = false;
+        for _ in 0..16 {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
+            // O_EXCL on an unpredictable same-directory name: never follows a
+            // pre-existing path and refuses to clobber a temp file collision.
+            let tmp = parent.join(format!(".{name}.tmp.{pid}.{nanos}.{counter}"));
+            let mut file = match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+                Ok(file) => file,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    last_exists = true;
+                    continue;
+                }
+                Err(e) => return Err(format!("{path}: {e}")),
+            };
+            let result = (|| -> std::io::Result<()> {
+                file.set_permissions(fs::Permissions::from_mode(0o664))?;
+                file.write_all(value.as_bytes())?;
+                file.sync_all()
+            })();
             drop(file);
-            fs::rename(&tmp, target)
-        })();
-        if let Err(e) = result {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("{path}: {e}"));
+            let result = result.and_then(|_| fs::rename(&tmp, target));
+            if let Err(e) = result {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("{path}: {e}"));
+            }
+            return Ok(());
         }
-        Ok(())
+        Err(format!(
+            "{path}: could not create unique temp file{}",
+            if last_exists {
+                " (name collisions)"
+            } else {
+                ""
+            }
+        ))
     }
     fn exists(&self, path: &str) -> bool {
         Path::new(path).exists()

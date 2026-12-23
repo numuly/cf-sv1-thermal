@@ -27,6 +27,7 @@ install -D -m 0644 "$ROOT/packaging/README.md" "$STAGE/usr/share/doc/sv/README.m
 install -D -m 0644 "$ROOT/systemd/config.toml" "$STAGE/usr/share/doc/sv/config.toml.default"
 install -D -m 0644 "$ROOT/packaging/deb/control.in" "$STAGE/DEBIAN/control"
 install -D -m 0644 "$ROOT/packaging/deb/conffiles" "$STAGE/DEBIAN/conffiles"
+install -D -m 0755 "$ROOT/packaging/deb/preinst.in" "$STAGE/DEBIAN/preinst"
 install -D -m 0755 "$ROOT/packaging/deb/postinst.in" "$STAGE/DEBIAN/postinst"
 install -D -m 0755 "$ROOT/packaging/deb/prerm.in" "$STAGE/DEBIAN/prerm"
 install -D -m 0755 "$ROOT/packaging/deb/postrm.in" "$STAGE/DEBIAN/postrm"

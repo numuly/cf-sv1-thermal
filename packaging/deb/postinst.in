@@ -58,14 +58,11 @@ case "$1" in
     [ -f "/lib/modules/$kver/build/Makefile" ] || fail "kernel build Makefile missing: /lib/modules/$kver/build/Makefile"
     [ -f /usr/src/panasonic-ec-0.2.0/dkms.conf ] || fail "DKMS source missing: /usr/src/panasonic-ec-0.2.0/dkms.conf"
 
-    # Upgrade cleanup: remove old panasonic-ec/0.1.0 registration before
-    # registering/building 0.2.0. Never unload a loaded module or touch the
-    # running service; user data/config/intents are preserved.
+    # The old panasonic-ec/0.1.0 registration was cleaned by preinst while
+    # its source tree was still present. Only assert; never attempt to remove
+    # the (now possibly dangling) old registration from postinst.
     if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-      dkms remove -m panasonic-ec -v 0.1.0 --all || fail "dkms remove panasonic-ec/0.1.0 failed"
-    fi
-    if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-      fail "old DKMS panasonic-ec/0.1.0 still registered after removal"
+      fail "old DKMS panasonic-ec/0.1.0 still registered; preinst cleanup missing or failed (remove the old registration manually)"
     fi
 
     if ! dkms status -m panasonic-ec -v 0.2.0 2>/dev/null | grep -Fq 'panasonic-ec/0.2.0'; then

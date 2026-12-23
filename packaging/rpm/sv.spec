@@ -48,6 +48,36 @@ install -D -m 0644 %{_sourcedir}/config.toml %{buildroot}/usr/share/doc/sv/confi
 %attr(0644,root,root) /usr/share/doc/sv/README.md
 %attr(0644,root,root) /usr/share/doc/sv/config.toml.default
 
+%pre -p /bin/sh
+set -e
+old_src=/usr/src/panasonic-ec-0.1.0
+old_tree=/var/lib/dkms/panasonic-ec/0.1.0
+if ! command -v dkms >/dev/null 2>&1; then
+    if [ -e "$old_tree" ] || [ -L "$old_tree" ]; then
+        echo "sv pre: dkms tool missing but old DKMS tree exists: $old_tree" >&2
+        exit 1
+    fi
+    exit 0
+fi
+if ! dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+    exit 0
+fi
+if [ -d "$old_src" ]; then
+    dkms remove -m panasonic-ec -v 0.1.0 --all || { echo "sv pre: dkms remove panasonic-ec/0.1.0 failed" >&2; exit 1; }
+else
+    echo "sv pre: note: old DKMS source $old_src missing; cleaning broken registration directory $old_tree" >&2
+    if [ -L "$old_tree" ] || [ ! -d "$old_tree" ]; then
+        echo "sv pre: refusing to clean unexpected old DKMS path: $old_tree" >&2
+        exit 1
+    fi
+    rm -rf -- "$old_tree" || { echo "sv pre: cannot remove broken DKMS directory $old_tree" >&2; exit 1; }
+fi
+if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
+    echo "sv pre: old DKMS panasonic-ec/0.1.0 still registered after cleanup" >&2
+    exit 1
+fi
+exit 0
+
 %post -p /bin/sh
 set -e
 for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo chown chmod cmp mv rm getent; do
@@ -97,10 +127,7 @@ kver="$(uname -r)"
 [ -f "/lib/modules/$kver/build/Makefile" ] || { echo "sv post: kernel build Makefile missing: /lib/modules/$kver/build/Makefile" >&2; exit 1; }
 [ -f /usr/src/panasonic-ec-0.2.0/dkms.conf ] || { echo "sv post: DKMS source missing: /usr/src/panasonic-ec-0.2.0/dkms.conf" >&2; exit 1; }
 if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-    dkms remove -m panasonic-ec -v 0.1.0 --all || { echo "sv post: dkms remove panasonic-ec/0.1.0 failed" >&2; exit 1; }
-fi
-if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-    echo "sv post: old DKMS panasonic-ec/0.1.0 still registered after removal" >&2
+    echo "sv post: old DKMS panasonic-ec/0.1.0 still registered; %pre cleanup missing or failed (remove the old registration manually)" >&2
     exit 1
 fi
 if ! dkms status -m panasonic-ec -v 0.2.0 2>/dev/null | grep -Fq 'panasonic-ec/0.2.0'; then
