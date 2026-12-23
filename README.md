@@ -177,10 +177,16 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   at the P5-1 time point P5-2+ (controlled EC writes/faults/RTC/reboot/soak/
   rollback drill) was not executed; evidence `ec/evidence/p5/`.
 - **P5-2 (2026-12-23, controlled EC-write real-machine specialist; P5-2-C-1
-  doc sync; not yet independently L2-verified)**: P5-2-A authorization/precheck/
+  doc sync + C-2 commit/push; independent L2 verifier reviewed P5-2:
+  **FAIL, documentation/evidence-summary factual accuracy only (low-medium,
+  doc-only); real-machine execution/stop-line/rollback/matrix+raw logs/
+  current live/commit/scope/old assets/authorization all PASS; no real-machine
+  re-run needed**; this doc/evidence fix awaits fast verifier re-review; do
+  not claim a P5-2 verifier pass)**: P5-2-A authorization/precheck/
   rollback plan (zero writes); P5-2-B steps 0–4 passed (stop `sv` -> FIRMWARE
   non-MANAGED reject -> MANAGED takeover -> curve quiet/cool/bad reject ->
-  manual `_FSL` 1/50/100, release, PL write does not release manual `_FSL`)
+  manual `_FSL` 1/50/100, release, same-value PL 17/17 write does not
+  change pair and does not release manual `_FSL`)
   and then hit one **unplanned watchdog stop-line event** because two
   independent shell calls were >15 s apart (last HB 19:19:52 -> ~19:20:07
   auto firmware -> 19:20:10 HB EPERM; `watchdog_timeouts` 0->1,
@@ -190,7 +196,9 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   `rmmod`/`modprobe` and `systemctl start sv` restored health (then PID 205150);
   rollback not triggered (no `p5-2-rollback.txt`); B raw record kept unchanged.
   **P5-2-B2 corrective round** ran the remaining matrix in one single
-  continuous script (83 heartbeats all exit 0): steps 5–7 + planned step 8
+  continuous script (42 heartbeat writes all exit 0: 41 HB log lines + 1
+  explicit WRITE heartbeat=1; 40 HB gap records max 1284 ms, no >15 s gap;
+  B2 44 WRITE lines = 19 exit 0 + 25 expected rejects): steps 5–7 + planned step 8
   passed — PL pair 10/17 -> 10/10 -> 17/10 -> 17/17 -> 17/20 ->
   `power1_cap=12000000` -> 12/12; 18 safe invalid writes (`2`/`21`/`abc`/
   `3.5`/`12x`/multi-newline) all exit 1 EINVAL zero writes; vendor on/off
@@ -199,8 +207,10 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   timeout 15 unchanged) -> firmware/mode3/cool/hb0/pwm1=0/vendor off/pair
   17/20, `watchdog_timeouts` exact 0->1, `last_reason=watchdog`;
   `CEFM/EPLE/PEN1/PEN2` observed only as read-only attributes/AML state
-  (never claimed as `0x79` register readback); max skin/VR/die temps far
-  below 42/51/88 degC stop lines; no PL 0/0xFF/255 sent. Restore: firmware
+  (never claimed as `0x79` register readback); max temps: B2 skin temp2/3
+  24.75/24.25 degC, full P5-2 incl B baseline skin temp2/3 25.25/24.75 degC,
+  VR temp4 30.65 degC and die coretemp 41 degC throughout; all far below
+  42/51/88 degC stop lines; no PL 0/0xFF/255 sent. Restore: firmware
   `rmmod`/`modprobe` then `systemctl start sv` -> current live **MainPID
   212268** `sv:sv` (UID/GID 974, no CAP, NoNewPrivs=1), active/enabled/
   Result=success/NRestarts=0, managed/balanced/17/17/quiet/vendor off/
@@ -213,9 +223,13 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   ACPI failure injection, real-machine PL 0/0xFF/255 rejection (offline
   only), `0x79` readback, `pl_active` direct readback, real config
   migration, rollback drill, `systemd-analyze security` for 0.2.0, RPM/Arch
-  actual builds. **P5-2 has not yet been reviewed by an independent L2
-  verifier; do not claim a P5-2 verifier pass, full P5 pass, or old waivers
-  closed**; evidence `ec/evidence/p5/p5-2-*`.
+  actual builds. **Independent L2 verifier reviewed P5-2: FAIL
+  (documentation/evidence-summary factual accuracy only, low-medium doc-only;
+  real-machine execution/stop-line/rollback/matrix+raw logs/current live/
+  commit/scope/old assets/authorization all PASS; no real-machine re-run
+  needed); this doc/evidence fix awaits fast verifier re-review; do not claim
+  a P5-2 verifier pass, full P5 pass, or old waivers closed**; evidence
+  `ec/evidence/p5/p5-2-*`.
 M4 is closed as passed with the explicit waivers/carry-over listed above (the
 cold-boot timing waiver is now closed by M6D; the rest remain); do not claim
 the retained waivers passed, all M0–M6 fully passed, or M2/M3 complete. The old `sv` stack
