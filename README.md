@@ -297,9 +297,11 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   waivers closed. Evidence `ec/evidence/p5/p5-3-*`.
 - **P5-4A (2026-12-23, real-machine rollback `0.2.0-1` -> `0.1.0-2` ->
   reinstall `0.2.0-1` + installed-CLI config-migrate temp-file verification;
-  L2 real machine; P5-4A independent L2 verifier concluded FAIL (only item C
-  current live; post-commit external llama-server 269881 thermal trip/safety-
-  hold); IR-1/IR-2 recovery recorded below; P5-4A awaits re-verification)**:
+  L2 real machine; P5-4A independent L2 verifier initially concluded FAIL
+  (only item C current live; post-commit external llama-server 269881 thermal
+  trip/safety-hold); IR-1/IR-2 recovery recorded below; subsequent independent
+  L2 verifier re-review PASS (`86c8c92...`, parent `dcba7a1...`; A/B/C/D PASS;
+  only 2 low-severity non-blocking doc blemishes fixed; P5-4A+IR scope only))**:
   P5-4A-0 appended the authorization to `docs/authorization.md §5` before any
   system write and wrote read-only precheck / full rollback plan / auth note
   (`p5-4-precheck.txt`, `p5-4-rollback-plan.txt`, `p5-4-auth-note.txt`; zero
@@ -350,22 +352,27 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   `c2b9c0b1...` unchanged throughout, `/etc/sv.conf` always absent). No stop
   line triggered; no `p5-4-rollback-failure.txt`/`p5-4-reinstall-failure.txt`
   (normal rollback/reinstall succeeded; failure-recovery path not drilled).
-  P5-4A independent L2 verifier concluded **FAIL** (only item C current live,
-  high severity; A/B/D PASS); after the IR-2 recovery the live state is healthy
-  again (new MainPID 284949) and **P5-4A awaits re-verification** (do not
-  claim verifier/P5-4A PASS); rollback/reinstall
+  P5-4A independent L2 verifier initially concluded **FAIL** (only item C
+  current live, high severity; A/B/D PASS); after the IR-2 recovery the live
+  state is healthy again (new MainPID 284949); **subsequent independent L2
+  verifier re-review PASS** (`86c8c92...`, parent `dcba7a1...`; A/B/C/D PASS;
+  only 2 low-severity non-blocking doc blemishes fixed; P5-4A+IR scope only;
+  do not claim P5-4A full pass, P5 full pass, or old waivers closed);
+  rollback/reinstall
   failure-recovery drills, real `/etc/sv.conf` migration (file absent;
   postinst migrate no-op), P5-3B reboot/cold boot, P5-4 remaining soak/load,
   real `off/on/autostart/menu/follow`, heating/real over-temp/ACPI failure
   injection, real PL 0/0xFF/255, `0x79` readback, `pl_active` direct readback,
   `systemd-analyze security` for 0.2.0, RPM/Arch actual builds remain
   unverified; M6-4 RTC self-wakeup waiver still not closed; do not claim
-  P5-4 verifier / P5-4 full / P5 full pass or old waivers closed. Evidence
+  P5-4A full / P5 full pass or old waivers closed. Evidence
   `ec/evidence/p5/p5-4-*` (`p5-4-cli-migrate.txt` addendum,
   `p5-4-git-check.txt` pre-commit, `p5-4-sha256sum.txt`).
 - **P5-4A-IR (2026-12-23, incident handling + recovery; L2 real machine;
-  P5-4A independent L2 verifier FAIL item C current live only; awaits
-  re-verification)**:
+  P5-4A independent L2 verifier initially FAIL item C current live only;
+  subsequent independent L2 verifier re-review PASS `86c8c92...`, parent
+  `dcba7a1...`; A/B/C/D PASS; only 2 low-severity non-blocking doc blemishes
+  fixed; P5-4A+IR scope only)**:
   P5-4A execution/evidence passed at the 21:46–22:19 time point (normal
   rollback `0.2.0-1` -> `0.1.0-2` PID 259140, reinstall `0.2.0-1` PID 261676,
   CLI temp-file migration; no failure files), but after commit/push
@@ -408,8 +415,13 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   `ec/evidence/p5/p5-4-thermal-incident.txt` (IR-0/IR-1/IR-2 sections),
   `p5-4-final-state-ir2.txt`; old evidence/old repo/old deb/config unchanged;
   `p5-4-git-check.txt`/`p5-4-sha256sum.txt` not refreshed in IR-2a (deferred
-  to IR-2b). **P5-4A awaits re-verification by an independent L2 verifier;
-  do not claim P5-4A/verifier PASS, P5 full pass, or old waivers closed.**
+  to IR-2b). **Subsequent independent L2 verifier re-review PASS
+  (`86c8c928897883b2e5fab54d1599c24c5f3232f7`, parent
+  `dcba7a1d81b44a89f5f1c924603d62fc3fed8434`; A/B/C/D PASS; only 2
+  low-severity non-blocking doc blemishes fixed: `docs/gates.md:162`
+  duplicate PID and `README.md:482` old EPP/platform-profile sentence, fixed
+  in P5-4A-P; P5-4A+IR scope only); do not claim P5-4A full pass, P5 full
+  pass, or old waivers closed.**
 M4 is closed as passed with the explicit waivers/carry-over listed above (the
 cold-boot timing waiver is now closed by M6D; the rest remain); do not claim
 the retained waivers passed, all M0–M6 fully passed, or M2/M3 complete. The old `sv` stack
@@ -479,9 +491,11 @@ environment; RPM/Arch files are syntax/static checked only.
   fixed); `no_turbo` failure fails safe and exits 2 so systemd does not restart
   loop; package scripts fail loudly rather than swallowing errors and purge
   cleans `sv` user/group, `/run/sv` and only an empty `/etc/sv` (conffile-safe).
-- No direct EC/ACPI/AML access from userspace; no `/proc/acpi/call`; no EPP or
-  platform-profile management; PPD is detection/report only; PL never 0/0xFF;
-  no Python/Bash runtime dependency.
+- No direct EC/ACPI/AML access from userspace; no `/proc/acpi/call`; EPP and
+  `no_turbo` are written directly by the unprivileged daemon through
+  permission-only udev rules (`0664 root:sv`, per the 2026-12-23 decision and
+  EPP keep/restore); `platform_profile` is never written; PPD is
+  detection/report only; PL never 0/0xFF; no Python/Bash runtime dependency.
 - `no_turbo` permission-only udev rule was verified in M4 reload/module-reload
   deployment and on M6D real `7.0.0-56-generic` cold boot (`0664 root:sv`,
   sv-group write access passed); the M4 cold-boot timing waiver is closed.
