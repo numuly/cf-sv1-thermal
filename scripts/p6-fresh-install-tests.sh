@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Offline tests for the Debian fresh-install out-of-the-box bootstrap:
-# /etc/default/sv AUTO_ENABLE_CLOSED_LOOP parsing, DMI CFSV1* gate, ordinary
-# user sv-ctl membership, first-install /var/lib/sv/mode write, preset/enable,
-# fixed modprobe panasonic_ec, start + bounded active/managed verification,
-# module/DKMS failure handling (enable + skip + reboot required), upgrade
-# choice preservation (mode/disabled/force-confnew), and non-module hard
-# failures. Runs in a private mount namespace with tmpfs over system paths and
-# fake tools; no real system writes, no real modprobe/systemctl/daemon.
+# Offline tests for the Debian fresh-install bootstrap (reboot-only safety
+# rewrite): /etc/default/sv AUTO_ENABLE_CLOSED_LOOP parsing boundaries
+# (missing file/variable, leading whitespace, export, matching quotes,
+# empty/invalid/unknown values, comments/blank/CRLF, trailing spaces/garbage),
+# DMI CFSV1* gate, ordinary user sv-ctl membership, first-install
+# /var/lib/sv/mode write, preset/enable, and explicit reboot-required output
+# WITHOUT any module load, service start/stop, or active/managed polling.
+# Module/DKMS failure handling still enables + defers to reboot (rc0);
+# upgrade choice preservation (mode/disabled/force-confnew) and non-module
+# hard failures are unchanged. Runs in a private mount namespace with tmpfs
+# over system paths and fake tools; no real system writes, no real
+# modprobe/systemctl/daemon.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fail() {
@@ -228,6 +232,7 @@ exec "$REAL_CHMOD" "\$@"
 EOF
 cat > "$FAKE/sleep" <<'EOF'
 #!/bin/sh
+echo "sleep $*" >> "$CALL_LOG"
 exit 0
 EOF
 for t in systemd-sysusers systemd-tmpfiles depmod udevadm; do
@@ -264,17 +269,11 @@ for d in /sys /lib/modules /usr/src /var/lib /run /etc; do
 done
 fail() { echo "DRIVER FAIL: $*" >&2; exit 1; }
 count_log() { local c; c="$(grep -c -- "$2" "$1" || true)"; echo "${c:-0}"; }
-last_lines() { sed -n '1,120p' "$1"; }
-assert_no_trap() { # name log
+assert_no_trap() { # name log: no module load/unload/insert anywhere
   local name=$1 log=$2
-  if grep -E 'TRAP-|(^| |=)rmmod( |$)|insmod' "$log" >/dev/null; then cat "$log"; fail "$name executed rmmod/insmod/trap"; fi
-  local mods
-  mods="$(grep -E '(^| |=)modprobe( |$)' "$log" || true)"
-  if [ -n "$mods" ] && printf '%s\n' "$mods" | grep -v '^modprobe panasonic_ec$' | grep -q .; then
-    printf '%s\n' "$mods"; fail "$name executed a modprobe other than the fixed 'modprobe panasonic_ec'"
-  fi
+  if grep -E 'TRAP-|(^| |=)(rmmod|insmod|modprobe)( |$)' "$log" >/dev/null; then cat "$log"; fail "$name executed forbidden module command"; fi
 }
-reset_env() { # dmi auto_value mode_content(absent|text) [pre_active=0]
+reset_env() { # dmi auto(maybe nofile or raw:...) mode_content(absent|text) [pre_active=0]
   local dmi="$1" auto="$2" mode_content="$3" pre_active="${4:-0}"
   rm -rf /sys/module /sys/class /lib/modules/* /usr/src/* /var/lib/* /run/* /etc/* 2>/dev/null || true
   mkdir -p /etc/default /etc/sv /var/lib/dkms /var/lib/sv /run/sv /usr/src
@@ -282,10 +281,12 @@ reset_env() { # dmi auto_value mode_content(absent|text) [pre_active=0]
     mkdir -p /sys/class/dmi/id
     printf '%s\n' "$dmi" > /sys/class/dmi/id/product_name
   fi
-  {
-    echo "# test default"
-    if [ "$auto" != "nofile" ]; then echo "AUTO_ENABLE_CLOSED_LOOP=$auto"; fi
-  } > /etc/default/sv
+  if [ "$auto" != "nofile" ]; then
+    case "$auto" in
+      raw:*) printf '%b' "${auto#raw:}" > /etc/default/sv ;;
+      *) { echo "# test default"; echo "AUTO_ENABLE_CLOSED_LOOP=$auto"; } > /etc/default/sv ;;
+    esac
+  fi
   cp "$WORK/config.toml" /etc/sv/config.toml
   "$REAL_CHMOD" 0644 /etc/sv/config.toml
   "$REAL_CHMOD" 2775 /var/lib/sv
@@ -305,7 +306,7 @@ reset_env() { # dmi auto_value mode_content(absent|text) [pre_active=0]
   if [ "$pre_active" = 1 ]; then echo 1 > "$FAKE_STATE/active"; fi
   rm -rf /sys/module/panasonic_ec
 }
-run_postinst() { # name expected mode(fresh|upgrade) ENV...
+run_postinst() { # name expected rc mode(fresh|upgrade) ENV...
   local name=$1 expected=$2 mode=$3; shift 3
   local log="$WORK/calls-$name.log"
   : > "$log"
@@ -325,16 +326,28 @@ out_lacks() { if grep -Fq -- "$1" "$LAST_OUT"; then cat "$LAST_OUT"; fail "$LAST
 log_has() { grep -Fq -- "$1" "$LAST_LOG" || { cat "$LAST_LOG"; fail "$LAST_NAME missing call: $1"; }; }
 log_lacks() { if grep -Fq -- "$1" "$LAST_LOG"; then cat "$LAST_LOG"; fail "$LAST_NAME unexpected call: $1"; fi; }
 log_count() { count_log "$LAST_LOG" "$1"; }
-non_try_calls_forbidden() { # fresh install must never call try-restart or upgrade restart actions
+non_try_calls_forbidden() {
   if [ "$(log_count 'systemctl try-restart')" != 0 ]; then cat "$LAST_LOG"; fail "$LAST_NAME called try-restart on fresh install"; fi
+}
+fresh_no_start_or_poll() {
+  log_lacks 'modprobe'
+  log_lacks 'systemctl start'
+  log_lacks 'systemctl stop'
+  log_lacks 'systemctl is-active'
+  log_lacks 'sleep '
+  [ ! -f "$FAKE_STATE/active" ] || fail "$LAST_NAME must not mark service active"
+  [ ! -f /run/sv/state.json ] || fail "$LAST_NAME must not create/inspect managed state"
+  out_lacks 'started sv.service (closed loop managed'
+  out_lacks 'phase":"managed'
 }
 mode_content() { cat /var/lib/sv/mode; }
 mode_mode() { stat -c '%a' /var/lib/sv/mode; }
 
-# ============ fresh install: supported hardware + auto=yes full bootstrap ============
+# ============ fresh install: supported hardware + auto=yes ============
 reset_env "CFSV1-2" yes absent
 run_postinst fresh-success 0 fresh
-out_has 'fresh install enabled and started sv.service (closed loop managed'
+out_has 'fresh install complete: sv.service enabled; reboot required'
+out_has 'panasonic_ec will load via modules-load.d and sv.service will start after reboot (not started now)'
 out_has 'added user alice to group sv-ctl; log out/in'
 out_has 'added user bob to group sv-ctl; log out/in'
 log_has 'usermod -aG sv-ctl alice'
@@ -349,36 +362,32 @@ log_has 'chmod 0664 /var/lib/sv/mode'
 log_has 'systemctl daemon-reload'
 log_has 'systemctl preset sv.service'
 log_lacks 'systemctl enable sv.service'
-log_has 'systemctl start sv.service'
-[ "$(log_count '^modprobe panasonic_ec$')" = 1 ] || { cat "$LAST_LOG"; fail "fresh-success modprobe count"; }
-[ "$(log_count 'systemctl start sv.service')" = 1 ] || fail "fresh-success start count"
+fresh_no_start_or_poll
 non_try_calls_forbidden
 [ -f "$FAKE_STATE/enabled" ] || fail "fresh-success service not enabled"
-[ -f "$FAKE_STATE/active" ] || fail "fresh-success service not active"
-grep -Fq '"phase":"managed"' /run/sv/state.json || fail "fresh-success state not managed"
+[ ! -f "$FAKE_STATE/active" ] || fail "fresh-success service must not be started"
 echo "PASS fresh-success"
 
-# repeat call: idempotent, keeps mode, no duplicate user add, no second start
+# repeat first-install call: idempotent, keeps mode, no duplicate user add
 run_postinst fresh-repeat 0 fresh
-out_has 'already active; not starting a second instance'
 out_has 'keeping existing mode intent'
+out_has 'fresh install complete: sv.service enabled; reboot required'
 log_lacks 'usermod -aG sv-ctl'
 log_has 'systemctl preset sv.service'
-[ "$(log_count '^modprobe panasonic_ec$')" = 0 ] || fail "fresh-repeat must not modprobe again"
-[ "$(log_count 'systemctl start sv.service')" = 0 ] || fail "fresh-repeat must not start a second instance"
+fresh_no_start_or_poll
 [ "$(mode_content)" = "sv" ] || fail "fresh-repeat changed mode"
 non_try_calls_forbidden
 echo "PASS fresh-repeat"
 
-# ============ module/DKMS failures: enable + skip start + reboot required + rc0 ============
+# ============ module/DKMS failures: enable + defer to reboot + rc0 ============
 reset_env "CFSV1-2" yes absent
 rm -rf "/lib/modules/$KVER/build"
 run_postinst fresh-headers-missing 0 fresh
 out_has 'kernel headers/build tree missing'
+out_has 'kernel module not confirmed ready during install'
 out_has 'reboot required'
-out_has 'skipped modprobe/start'
-log_lacks 'modprobe panasonic_ec'
-log_lacks 'systemctl start sv.service'
+out_has 'fresh install complete: sv.service enabled; reboot required'
+fresh_no_start_or_poll
 log_has 'systemctl preset sv.service'
 [ "$(mode_content)" = "sv" ] || fail "headers-missing should still write mode"
 [ -f "$FAKE_STATE/enabled" ] || fail "headers-missing should still enable"
@@ -390,9 +399,7 @@ for failmode in add build install; do
   run_postinst "fresh-dkms-$failmode-fail" 0 fresh "DKMS_FAIL=$failmode"
   out_has 'DKMS add/build/install failed'
   out_has 'reboot required'
-  out_has 'skipped modprobe/start'
-  log_lacks 'modprobe panasonic_ec'
-  log_lacks 'systemctl start sv.service'
+  fresh_no_start_or_poll
   [ -f "$FAKE_STATE/enabled" ] || fail "dkms-$failmode-fail should still enable"
   non_try_calls_forbidden
   echo "PASS fresh-dkms-$failmode-fail"
@@ -402,42 +409,30 @@ reset_env "CFSV1-2" yes absent
 run_postinst fresh-modinfo-file-missing 0 fresh "MODINFO_FILE=$WORK/no-such-module.ko.zst"
 out_has 'on-disk module file not confirmed'
 out_has 'reboot required'
-out_has 'skipped modprobe/start'
-log_lacks 'modprobe panasonic_ec'
-log_lacks 'systemctl start sv.service'
+fresh_no_start_or_poll
 [ -f "$FAKE_STATE/enabled" ] || fail "modinfo-missing should still enable"
 non_try_calls_forbidden
 echo "PASS fresh-modinfo-file-missing"
 
+# preloaded module present: still never start/hot-operate; require reboot
 reset_env "CFSV1-2" yes absent
-run_postinst fresh-modprobe-fail 0 fresh "MODPROBE_FAIL=1"
-out_has 'modprobe panasonic_ec failed'
-out_has 'reboot required'
-out_has 'sv.service not started'
-log_has 'modprobe panasonic_ec'
-log_lacks 'systemctl start sv.service'
-log_lacks 'systemctl stop sv.service'
+mkdir -p /sys/module/panasonic_ec
+printf '7B7E06B9BE1E882C9734FB3\n' > /sys/module/panasonic_ec/srcversion
+run_postinst fresh-module-preloaded 0 fresh
+out_has 'fresh install complete: sv.service enabled; reboot required'
+fresh_no_start_or_poll
+[ -f "$FAKE_STATE/enabled" ] || fail "preloaded module case should enable"
 non_try_calls_forbidden
-echo "PASS fresh-modprobe-fail"
-
-reset_env "CFSV1-2" yes absent
-run_postinst fresh-modprobe-no-load 0 fresh "MODPROBE_NO_LOAD=1"
-out_has 'panasonic_ec not loaded after modprobe'
-out_has 'reboot required'
-out_has 'sv.service not started'
-log_has 'modprobe panasonic_ec'
-log_lacks 'systemctl start sv.service'
-non_try_calls_forbidden
-echo "PASS fresh-modprobe-no-load"
+echo "PASS fresh-module-preloaded"
 
 reset_env "CFSV1-2" yes absent
 run_postinst fresh-preset-enable-fail 0 fresh "PRESET_FAIL=1" "ENABLE_FAIL=1"
 out_has 'systemctl preset sv.service failed'
 out_has 'systemctl enable sv.service failed'
-out_has 'skipped modprobe/start'
+out_has 'enabled_ok=0'
 out_has 'reboot required'
-log_lacks 'modprobe panasonic_ec'
-log_lacks 'systemctl start sv.service'
+out_lacks 'fresh install complete: sv.service enabled'
+fresh_no_start_or_poll
 [ ! -f "$FAKE_STATE/enabled" ] || fail "enable failure must not claim enabled"
 non_try_calls_forbidden
 echo "PASS fresh-preset-enable-fail"
@@ -446,60 +441,38 @@ reset_env "CFSV1-2" yes absent
 run_postinst fresh-preset-noop-enable-fallback 0 fresh "PRESET_IGNORE=1"
 log_has 'systemctl preset sv.service'
 log_has 'systemctl enable sv.service'
-out_has 'fresh install enabled and started sv.service (closed loop managed'
+out_has 'fresh install complete: sv.service enabled; reboot required'
 [ -f "$FAKE_STATE/enabled" ] || fail "enable fallback not applied"
+fresh_no_start_or_poll
 non_try_calls_forbidden
 echo "PASS fresh-preset-noop-enable-fallback"
 
-reset_env "CFSV1-2" yes absent
-run_postinst fresh-start-fail 0 fresh "START_FAIL=1"
-out_has 'systemctl start sv.service failed'
-out_has 'journalctl -u sv.service'
-out_has 'service left safe (firmware)'
-out_lacks 'fresh install enabled and started sv.service'
-log_has 'systemctl start sv.service'
-log_lacks 'systemctl stop sv.service'
-non_try_calls_forbidden
-echo "PASS fresh-start-fail"
-
-reset_env "CFSV1-2" yes absent
-run_postinst fresh-start-not-active 0 fresh "START_NOT_ACTIVE=1"
-out_has 'did not reach active+managed state'
-out_has 'reboot required if module/state abnormal'
-out_lacks 'fresh install enabled and started sv.service'
-log_lacks 'systemctl stop sv.service'
-[ ! -f "$FAKE_STATE/active" ] || fail "start-not-active should not be active"
-non_try_calls_forbidden
-echo "PASS fresh-start-not-active"
-
-reset_env "CFSV1-2" yes absent
-run_postinst fresh-start-not-managed 0 fresh "START_NOT_MANAGED=1"
-out_has 'did not reach active+managed state'
-out_has 'stopping failed service to return firmware safe'
-out_lacks 'fresh install enabled and started sv.service'
-log_has 'systemctl stop sv.service'
-[ ! -f "$FAKE_STATE/active" ] || fail "not-managed service should be stopped"
-non_try_calls_forbidden
-echo "PASS fresh-start-not-managed"
-
-reset_env "CFSV1-2" yes absent
-run_postinst fresh-stop-fail 0 fresh "START_NOT_MANAGED=1" "STOP_FAIL=1"
-out_has 'cannot stop sv.service'
-out_has 'keep firmware safe'
-log_has 'systemctl stop sv.service'
-non_try_calls_forbidden
-echo "PASS fresh-stop-fail"
-
-# ============ hardware / config gates: dormant, no mode/preset/enable/start ============
+# ============ /etc/default/sv parsing boundaries ============
 assert_dormant() {
   [ ! -e /var/lib/sv/mode ] && [ ! -L /var/lib/sv/mode ] || fail "$LAST_NAME must not write /var/lib/sv/mode"
   log_lacks 'systemctl preset sv.service'
   log_lacks 'systemctl enable sv.service'
-  log_lacks 'systemctl start sv.service'
-  log_lacks 'systemctl stop sv.service'
-  log_lacks 'modprobe panasonic_ec'
+  log_lacks 'systemctl start'
+  log_lacks 'systemctl stop'
+  log_lacks 'systemctl is-active'
+  log_lacks 'modprobe'
+  log_lacks 'sleep '
   [ ! -f "$FAKE_STATE/enabled" ] || fail "$LAST_NAME must not enable service"
+  [ ! -f "$FAKE_STATE/active" ] || fail "$LAST_NAME must not activate service"
   non_try_calls_forbidden
+}
+assert_fresh_yes() {
+  [ "$(mode_content)" = "sv" ] || fail "$LAST_NAME should write mode for yes"
+  [ -f "$FAKE_STATE/enabled" ] || fail "$LAST_NAME should enable for yes"
+  [ -f "$FAKE_STATE/active" ] && fail "$LAST_NAME must not start service"
+  out_has 'fresh install complete: sv.service enabled; reboot required'
+  fresh_no_start_or_poll
+  non_try_calls_forbidden
+}
+assert_invalid_dormant() {
+  out_has 'invalid/empty AUTO_ENABLE_CLOSED_LOOP value'
+  out_has 'closed loop left dormant'
+  assert_dormant
 }
 reset_env "OtherModel-1" yes absent
 run_postinst fresh-dmi-unsupported 0 fresh
@@ -517,33 +490,96 @@ reset_env "CFSV1-2" no absent
 run_postinst fresh-auto-no 0 fresh
 out_has 'AUTO_ENABLE_CLOSED_LOOP=no in /etc/default/sv; closed loop left dormant'
 assert_dormant
-echo "PASS fresh-auto-no"
+echo "PASS defaults-no"
 
 reset_env "CFSV1-2" maybe absent
 run_postinst fresh-auto-maybe 0 fresh
-out_has "unsupported AUTO_ENABLE_CLOSED_LOOP value 'maybe'"
-out_has 'only exact'
-assert_dormant
-echo "PASS fresh-auto-maybe"
+assert_invalid_dormant
+echo "PASS defaults-invalid"
 
-reset_env "CFSV1-2" '"yes"' absent
-run_postinst fresh-auto-quoted 0 fresh
-out_has 'unsupported AUTO_ENABLE_CLOSED_LOOP value'
+reset_env "CFSV1-2" 'raw:AUTO_ENABLE_CLOSED_LOOP=""\r\n' absent
+run_postinst defaults-empty-double 0 fresh
+assert_invalid_dormant
+echo "PASS defaults-empty-double"
+
+reset_env "CFSV1-2" "raw:AUTO_ENABLE_CLOSED_LOOP=''\r\n" absent
+run_postinst defaults-empty-single 0 fresh
+assert_invalid_dormant
+echo "PASS defaults-empty-single"
+
+reset_env "CFSV1-2" 'raw:AUTO_ENABLE_CLOSED_LOOP=\r\n' absent
+run_postinst defaults-empty-bare 0 fresh
+assert_invalid_dormant
+echo "PASS defaults-empty-bare"
+
+reset_env "CFSV1-2" 'raw:AUTO_ENABLE_CLOSED_LOOP="yes"\r\n' absent
+run_postinst defaults-quoted-yes 0 fresh
+assert_fresh_yes
+echo "PASS defaults-quoted-yes"
+
+reset_env "CFSV1-2" "raw:AUTO_ENABLE_CLOSED_LOOP='yes'\n" absent
+run_postinst defaults-singlequoted-yes 0 fresh
+assert_fresh_yes
+echo "PASS defaults-singlequoted-yes"
+
+reset_env "CFSV1-2" 'raw:AUTO_ENABLE_CLOSED_LOOP="no"\n' absent
+run_postinst fresh-auto-quoted-no 0 fresh
+out_has 'AUTO_ENABLE_CLOSED_LOOP=no in /etc/default/sv; closed loop left dormant'
 assert_dormant
-echo "PASS fresh-auto-quoted"
+echo "PASS defaults-quoted-no"
+
+reset_env "CFSV1-2" 'raw:   AUTO_ENABLE_CLOSED_LOOP=yes\n' absent
+run_postinst defaults-leading-space 0 fresh
+assert_fresh_yes
+echo "PASS defaults-leading-space"
+
+reset_env "CFSV1-2" 'raw:export AUTO_ENABLE_CLOSED_LOOP=yes\n' absent
+run_postinst defaults-export-yes 0 fresh
+assert_fresh_yes
+echo "PASS defaults-export-yes"
+
+reset_env "CFSV1-2" 'raw:  export   AUTO_ENABLE_CLOSED_LOOP = yes  \r\n' absent
+run_postinst defaults-export-spaces-crlf 0 fresh
+assert_fresh_yes
+echo "PASS defaults-export-spaces-crlf"
+
+reset_env "CFSV1-2" 'raw:# comment line\n\n   # indented comment\nAUTO_ENABLE_CLOSED_LOOP=yes\n' absent
+run_postinst defaults-comments-blank 0 fresh
+assert_fresh_yes
+echo "PASS defaults-comments-blank"
 
 reset_env "CFSV1-2" nofile absent
 run_postinst fresh-auto-missing-file 0 fresh
-[ "$(mode_content)" = "sv" ] || fail "missing /etc/default/sv should default to yes"
-[ -f "$FAKE_STATE/enabled" ] && [ -f "$FAKE_STATE/active" ] || fail "default yes bootstrap failed"
-echo "PASS fresh-auto-missing-file"
+assert_fresh_yes
+echo "PASS defaults-missing-file"
 
-# existing mode marker is never overwritten; bootstrap continues
+reset_env "CFSV1-2" 'raw:# comment only; variable absent\nOTHER=1\n' absent
+run_postinst defaults-missing-variable 0 fresh
+assert_fresh_yes
+echo "PASS defaults-missing-variable"
+
+reset_env "CFSV1-2" 'raw:AUTO_ENABLE_CLOSED_LOOP=yes # trailing comment\n' absent
+run_postinst defaults-trailing-garbage 0 fresh
+assert_invalid_dormant
+echo "PASS defaults-trailing-garbage"
+
+reset_env "CFSV1-2" 'raw:AUTO_ENABLE_CLOSED_LOOP=yesfoo\n' absent
+run_postinst defaults-unknown-value 0 fresh
+assert_invalid_dormant
+echo "PASS defaults-unknown-value"
+
+reset_env "CFSV1-2" 'raw:AUTO_ENABLE_CLOSED_LOOP="yes\n' absent
+run_postinst defaults-unmatched-quote 0 fresh
+assert_invalid_dormant
+echo "PASS defaults-unmatched-quote"
+
+# existing mode marker is never overwritten; preset/enable still done
 reset_env "CFSV1-2" yes "auto"
 run_postinst fresh-mode-exists 0 fresh
 [ "$(mode_content)" = "auto" ] || fail "existing mode marker overwritten"
 out_has 'already exists; keeping existing mode intent'
-out_has 'fresh install enabled and started sv.service (closed loop managed'
+out_has 'fresh install complete: sv.service enabled; reboot required'
+fresh_no_start_or_poll
 echo "PASS fresh-mode-exists"
 
 # ============ ordinary user group add failures / fallbacks ============
@@ -553,7 +589,8 @@ out_has 'added user alice to group sv-ctl'
 out_has 'failed to add user bob to group sv-ctl (non-fatal)'
 out_has "run 'usermod -aG sv-ctl bob' manually"
 [ "$(cat "$FAKE_STATE/group_members")" = "alice" ] || fail "group members after usermod failure: $(cat "$FAKE_STATE/group_members")"
-out_has 'fresh install enabled and started sv.service'
+out_has 'fresh install complete: sv.service enabled; reboot required'
+fresh_no_start_or_poll
 echo "PASS fresh-usermod-fail"
 
 mv "$FAKE/usermod" "$WORK/usermod.saved"
@@ -563,6 +600,7 @@ out_has 'added user alice to group sv-ctl; log out/in'
 log_has 'adduser alice sv-ctl'
 log_has 'adduser bob sv-ctl'
 [ "$(cat "$FAKE_STATE/group_members")" = "alice,bob" ] || fail "adduser fallback membership"
+fresh_no_start_or_poll
 mv "$WORK/usermod.saved" "$FAKE/usermod"
 
 mv "$FAKE/usermod" "$WORK/usermod.saved2"
@@ -570,7 +608,8 @@ mv "$FAKE/adduser" "$WORK/adduser.saved"
 reset_env "CFSV1-2" yes absent
 run_postinst fresh-no-usermod-tools 0 fresh
 out_has 'neither usermod nor adduser available'
-out_has 'fresh install enabled and started sv.service'
+out_has 'fresh install complete: sv.service enabled; reboot required'
+fresh_no_start_or_poll
 mv "$WORK/adduser.saved" "$FAKE/adduser"
 mv "$WORK/usermod.saved2" "$FAKE/usermod"
 
@@ -579,20 +618,20 @@ reset_env "CFSV1-2" yes absent
 run_postinst fresh-tmpfiles-hard-fail 1 fresh "TMPFILES_FAIL=1"
 out_has 'systemd-tmpfiles failed'
 [ ! -e /var/lib/sv/mode ] || fail "tmpfiles hard failure must not write mode"
-out_lacks 'fresh install enabled and started sv.service'
+out_lacks 'fresh install complete'
 echo "PASS fresh-tmpfiles-hard-fail"
 
-# ============ mode write/chown/chmod failures: visible, skip modprobe/start, rc0 ============
+# ============ mode write/chown/chmod failures: visible, enable still done, no start ============
 reset_env "CFSV1-2" yes absent
 mkdir -p /var/lib/sv/mode
 run_postinst fresh-mode-nonregular 0 fresh
 [ -d /var/lib/sv/mode ] || fail "mode dir replaced"
 out_has '/var/lib/sv/mode exists but is not a regular file'
-out_has 'skipped modprobe/start'
+out_has 'mode_ok=0 enabled_ok=1'
 out_has 'reboot required'
-log_lacks 'modprobe panasonic_ec'
-log_lacks 'systemctl start sv.service'
+fresh_no_start_or_poll
 non_try_calls_forbidden
+[ -f "$FAKE_STATE/enabled" ] || fail "mode-nonregular should still enable"
 echo "PASS fresh-mode-nonregular"
 
 reset_env "CFSV1-2" yes absent
@@ -600,29 +639,28 @@ ln -s /etc/passwd /var/lib/sv/mode
 run_postinst fresh-mode-symlink 0 fresh
 [ -L /var/lib/sv/mode ] || fail "mode symlink replaced"
 out_has '/var/lib/sv/mode exists but is not a regular file'
-out_has 'skipped modprobe/start'
-log_lacks 'modprobe panasonic_ec'
-log_lacks 'systemctl start sv.service'
+out_has 'mode_ok=0 enabled_ok=1'
+out_has 'reboot required'
+fresh_no_start_or_poll
 non_try_calls_forbidden
+[ -f "$FAKE_STATE/enabled" ] || fail "mode-symlink should still enable"
 echo "PASS fresh-mode-symlink"
 
 reset_env "CFSV1-2" yes absent
 run_postinst fresh-mode-chown-fail 0 fresh "CHOWN_FAIL_MODE=1"
 out_has 'chown of /var/lib/sv/mode failed'
-out_has 'skipped modprobe/start'
+out_has 'mode_ok=0 enabled_ok=1'
 out_has 'reboot required'
-log_lacks 'modprobe panasonic_ec'
-log_lacks 'systemctl start sv.service'
+fresh_no_start_or_poll
 non_try_calls_forbidden
 echo "PASS fresh-mode-chown-fail"
 
 reset_env "CFSV1-2" yes absent
 run_postinst fresh-mode-chmod-fail 0 fresh "CHMOD_FAIL_MODE=1"
 out_has 'chmod 0664 /var/lib/sv/mode failed'
-out_has 'skipped modprobe/start'
+out_has 'mode_ok=0 enabled_ok=1'
 out_has 'reboot required'
-log_lacks 'modprobe panasonic_ec'
-log_lacks 'systemctl start sv.service'
+fresh_no_start_or_poll
 non_try_calls_forbidden
 echo "PASS fresh-mode-chmod-fail"
 
@@ -638,9 +676,9 @@ setup_upgrade_fixture() { # enabled(0|1) active(0|1) mode_content loaded_src
 assert_upgrade_no_enable_start() {
   log_lacks 'systemctl preset sv.service'
   log_lacks 'systemctl enable sv.service'
-  log_lacks 'systemctl start sv.service'
-  log_lacks 'systemctl stop sv.service'
-  log_lacks 'modprobe panasonic_ec'
+  log_lacks 'systemctl start'
+  log_lacks 'systemctl stop'
+  log_lacks 'modprobe'
 }
 
 # disabled service stays disabled even though /etc/default/sv says yes (as after --force-confnew)
@@ -670,7 +708,7 @@ run_postinst upgrade-mode-kept 0 upgrade MODINFO_SRC=DISKSRC
 assert_upgrade_no_enable_start
 [ "$(mode_content)" = "firmware" ] || fail "upgrade overwrote existing mode marker"
 [ "$(log_count 'systemctl try-restart sv.service')" = 1 ] || fail "active consistent upgrade must try-restart once"
-[ -f "$FAKE_STATE/enabled" ] || fail "upgrade-disabled-preserved: pre-enabled fixture should stay enabled"
+[ -f "$FAKE_STATE/enabled" ] || fail "upgrade-mode-kept: pre-enabled fixture should stay enabled"
 echo "PASS upgrade-mode-kept"
 
 # upgrade module mismatch: skip try-restart + reboot required + rc0, no enable/start/mode
@@ -700,7 +738,7 @@ assert_upgrade_no_enable_start
 out_has 'not active; skipping upgrade try-restart'
 echo "PASS upgrade-inactive"
 
-echo "DRIVER: all fresh-install scenarios passed"
+echo "DRIVER: all fresh-install/upgrade/defaults-parsing scenarios passed"
 EOF
 chmod 0755 "$WORK/driver.sh"
 unshare -m bash "$WORK/driver.sh" "$WORK/render" "$KVER" "$FAKE" "$WORK" "$FAKE_STATE" "$REAL_CHMOD"

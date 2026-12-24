@@ -5,7 +5,7 @@
 
 Name:           sv
 Version:        0.2.0
-Release:        6%{?dist}
+Release:        7%{?dist}
 Summary:        Panasonic CF-SV1 thermal and power governor
 License:        GPL-2.0-only
 BuildArch:      x86_64
@@ -174,7 +174,7 @@ exit 0
 set -e
 fail() {
     echo "sv post: $*" >&2
-    echo 'sv post: repair hints: install kernel headers (e.g. apt install linux-headers-$(uname -r)); dkms autoinstall -m panasonic-ec; modprobe panasonic_ec; Secure Boot/MOK: mokutil --sb-state, mokutil --import /var/lib/dkms/mok.pub then reboot to enroll' >&2
+    echo 'sv post: repair hints: install kernel headers (e.g. apt install linux-headers-$(uname -r)); dkms autoinstall -m panasonic-ec; then reboot (panasonic_ec loads via modules-load.d); Secure Boot/MOK: mokutil --sb-state, mokutil --import /var/lib/dkms/mok.pub then reboot to enroll' >&2
     exit 1
 }
 DKMS_PKG=panasonic-ec

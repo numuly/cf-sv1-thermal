@@ -2,7 +2,7 @@
 set -e
 fail() {
   echo "sv postinst: $*" >&2
-  echo 'sv postinst: repair hints: install kernel headers (e.g. apt install linux-headers-$(uname -r)); dkms autoinstall -m panasonic-ec; modprobe panasonic_ec; Secure Boot/MOK: mokutil --sb-state, mokutil --import /var/lib/dkms/mok.pub then reboot to enroll' >&2
+  echo 'sv postinst: repair hints: install kernel headers (e.g. apt install linux-headers-$(uname -r)); dkms autoinstall -m panasonic-ec; then reboot (panasonic_ec loads via modules-load.d); Secure Boot/MOK: mokutil --sb-state, mokutil --import /var/lib/dkms/mok.pub then reboot to enroll' >&2
   exit 1
 }
 
@@ -186,20 +186,7 @@ dkms_source_matches() {
   ( cd "$src_dir" && sha256sum -c --quiet source.sha256 ) >/dev/null 2>&1 || return 1
   return 0
 }
-module_identity_confirmed() {
-  mi_kver="$(uname -r)"
-  mi_path=""
-  if ! mi_path="$(modinfo -k "$mi_kver" -F filename panasonic_ec 2>/dev/null)"; then mi_path=""; fi
-  [ -n "$mi_path" ] && [ -f "$mi_path" ] || return 1
-  mi_name=""
-  if ! mi_name="$(modinfo -k "$mi_kver" -F name panasonic_ec 2>/dev/null)"; then mi_name=""; fi
-  [ "$mi_name" = "panasonic_ec" ] || return 1
-  mi_vermagic=""
-  if ! mi_vermagic="$(modinfo -k "$mi_kver" -F vermagic panasonic_ec 2>/dev/null)"; then mi_vermagic=""; fi
-  case "$mi_vermagic" in *"$mi_kver"*) ;; *) return 1 ;; esac
-  dkms_source_matches || return 1
-  return 0
-}
+
 upgrade_try_restart() {
   if ! systemctl is-active --quiet sv.service; then
     echo "sv postinst: note: sv.service is not active; skipping upgrade try-restart" >&2
@@ -251,22 +238,85 @@ upgrade_try_restart() {
   return 0
 }
 
-# Debian fresh-install bootstrap (configure with empty $2 only): enable and
-# start the closed loop on supported hardware when AUTO_ENABLE_CLOSED_LOOP=yes.
-# Upgrades never call this; existing enablement/mode choices are preserved.
+# Parse /etc/default/sv without sourcing/executing it. Missing file or missing
+# AUTO_ENABLE_CLOSED_LOOP variable defaults to yes; leading whitespace, optional
+# "export " prefix, optional matching quotes, full-line # comments, blank
+# lines and CRLF are tolerated. Only the exact value yes (after trim/export/
+# quote processing) enables; no leaves dormant with a note; any other or empty
+# value (and trailing garbage) is dormant with an explicit warning (never a
+# silent fallback to yes).
+read_auto_enable() {
+  auto_setting=default
+  auto_value_shown=""
+  [ -f /etc/default/sv ] || return 0
+  while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+    line="$(printf '%s' "$raw_line" | tr -d '\r')"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [ -n "$line" ] || continue
+    case "$line" in '#'*) continue ;; esac
+    case "$line" in
+      export[[:space:]]*)
+        line="${line#export}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        ;;
+    esac
+    case "$line" in
+      *=*) ;;
+      *) continue ;;
+    esac
+    name="${line%%=*}"
+    value="${line#*=}"
+    name="${name%"${name##*[![:space:]]}"}"
+    [ "$name" = "AUTO_ENABLE_CLOSED_LOOP" ] || continue
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    if [ -z "$value" ]; then
+      auto_setting=invalid
+      auto_value_shown=""
+      continue
+    fi
+    quote_ok=1
+    case "$value" in
+      \"*\")
+        inner="${value#\"}"
+        inner="${inner%\"}"
+        case "$inner" in *\"*) quote_ok=0 ;; esac
+        value="$inner"
+        ;;
+      \'*\')
+        inner="${value#\'}"
+        inner="${inner%\'}"
+        case "$inner" in *\'*) quote_ok=0 ;; esac
+        value="$inner"
+        ;;
+      \"*|\'*)
+        quote_ok=0
+        ;;
+    esac
+    if [ "$quote_ok" != 1 ]; then
+      auto_setting=invalid
+      auto_value_shown="$value"
+      continue
+    fi
+    case "$value" in
+      yes) auto_setting=yes; auto_value_shown="yes" ;;
+      no) auto_setting=no; auto_value_shown="no" ;;
+      *) auto_setting=invalid; auto_value_shown="$value" ;;
+    esac
+  done < /etc/default/sv
+  return 0
+}
+
+# Debian fresh-install bootstrap (configure with empty $2 only): on supported
+# hardware with AUTO_ENABLE_CLOSED_LOOP=yes, write the default mode intent and
+# enable sv.service for the next boot. The module is NOT loaded and the
+# service is NOT started here (the module's delayed thermal timer can write EC
+# fail-safe handback even from FIRMWARE; fresh install only configures files
+# and enablement, then requires a reboot). Upgrades never call this.
 fresh_install_bootstrap() {
   module_ready=$1
-  auto_val=yes
-  if [ -f /etc/default/sv ]; then
-    raw_val=""
-    while IFS= read -r line || [ -n "$line" ]; do
-      line="$(printf '%s' "$line" | tr -d '\r')"
-      case "$line" in
-        AUTO_ENABLE_CLOSED_LOOP=*) raw_val=${line#AUTO_ENABLE_CLOSED_LOOP=} ;;
-      esac
-    done < /etc/default/sv
-    if [ -n "$raw_val" ]; then auto_val=$raw_val; fi
-  fi
+  read_auto_enable
   product=""
   if [ -r /sys/class/dmi/id/product_name ]; then
     if ! product="$(tr -d '\r\n' < /sys/class/dmi/id/product_name 2>/dev/null)"; then product=""; fi
@@ -277,12 +327,12 @@ fresh_install_bootstrap() {
     echo "sv postinst: unsupported hardware (${product:-unknown}); closed loop left dormant (no mode/preset/enable/start)" >&2
     return 0
   fi
-  if [ "$auto_val" != "yes" ]; then
-    if [ "$auto_val" = "no" ]; then
-      echo "sv postinst: note: AUTO_ENABLE_CLOSED_LOOP=no in /etc/default/sv; closed loop left dormant (no mode/preset/enable/start)" >&2
-    else
-      echo "sv postinst: notice: unsupported AUTO_ENABLE_CLOSED_LOOP value '$auto_val' in /etc/default/sv (only exact 'yes' enables); closed loop left dormant" >&2
-    fi
+  if [ "$auto_setting" = no ]; then
+    echo "sv postinst: note: AUTO_ENABLE_CLOSED_LOOP=no in /etc/default/sv; closed loop left dormant (no mode/preset/enable/start)" >&2
+    return 0
+  fi
+  if [ "$auto_setting" = invalid ]; then
+    echo "sv postinst: warning: invalid/empty AUTO_ENABLE_CLOSED_LOOP value '${auto_value_shown}' in /etc/default/sv (only exact yes or no accepted); closed loop left dormant (no mode/preset/enable/start)" >&2
     return 0
   fi
   mode_ok=1
@@ -312,61 +362,18 @@ fresh_install_bootstrap() {
   fi
   if ! systemctl is-enabled --quiet sv.service; then
     if ! systemctl enable sv.service; then
-      echo "sv postinst: warning: systemctl enable sv.service failed; sv.service not enabled; repair: systemctl enable sv.service" >&2
+      echo "sv postinst: warning: systemctl enable sv.service failed; sv.service not enabled; repair: systemctl enable sv.service; reboot required" >&2
       enabled_ok=0
     fi
   fi
   if [ "$module_ready" != 1 ]; then
-    echo "sv postinst: notice: kernel module not confirmed ready on install; skipped modprobe/start; install headers (apt install linux-headers-$(uname -r)), run 'dkms autoinstall -m panasonic-ec', then reboot required and 'systemctl start sv.service'" >&2
-    return 0
+    echo "sv postinst: notice: kernel module not confirmed ready during install; module is not loaded and sv.service is not started during install; repair headers/DKMS (apt install linux-headers-$(uname -r); dkms autoinstall -m panasonic-ec) then reboot required" >&2
   fi
-  if ! module_identity_confirmed; then
-    echo "sv postinst: notice: on-disk module identity/source not confirmed; skipped modprobe/start; repair DKMS source/module (dkms autoinstall -m panasonic-ec), reboot required" >&2
-    return 0
+  if [ "$enabled_ok" = 1 ] && [ "$mode_ok" = 1 ]; then
+    echo "sv postinst: fresh install complete: sv.service enabled; reboot required — panasonic_ec will load via modules-load.d and sv.service will start after reboot (not started now)" >&2
+  else
+    echo "sv postinst: notice: fresh install configured with issues (mode_ok=${mode_ok} enabled_ok=${enabled_ok}); no module carried/loaded and no service started now; repair issues above then reboot required" >&2
   fi
-  if [ "$mode_ok" != 1 ] || [ "$enabled_ok" != 1 ]; then
-    echo "sv postinst: notice: mode/enable setup not confirmed; skipped modprobe/start; repair then 'systemctl start sv.service'; reboot required if abnormal" >&2
-    return 0
-  fi
-  if systemctl is-active --quiet sv.service; then
-    echo "sv postinst: note: sv.service already active; not starting a second instance" >&2
-    return 0
-  fi
-  if [ ! -d /sys/module/panasonic_ec ]; then
-    if ! modprobe panasonic_ec; then
-      echo "sv postinst: warning: modprobe panasonic_ec failed; sv.service not started; repair: install headers (apt install linux-headers-$(uname -r)), dkms autoinstall -m panasonic-ec, modprobe panasonic_ec, systemctl start sv.service; reboot required if module/ABI mismatch" >&2
-      return 0
-    fi
-    if [ ! -d /sys/module/panasonic_ec ]; then
-      echo "sv postinst: warning: panasonic_ec not loaded after modprobe; sv.service not started; reboot required / repair module and run systemctl start sv.service" >&2
-      return 0
-    fi
-  fi
-  if ! systemctl start sv.service; then
-    echo "sv postinst: warning: systemctl start sv.service failed; inspect 'journalctl -u sv.service' and 'sv doctor'; repair then 'systemctl start sv.service' or rollback package; service left safe (firmware)" >&2
-    return 0
-  fi
-  wait_i=0
-  ready=0
-  while [ "$wait_i" -lt 10 ]; do
-    if systemctl is-active --quiet sv.service && [ -f /run/sv/state.json ] && grep -Fq '"phase":"managed"' /run/sv/state.json; then
-      ready=1
-      break
-    fi
-    wait_i=$((wait_i + 1))
-    sleep 1
-  done
-  if [ "$ready" = 1 ]; then
-    echo "sv postinst: fresh install enabled and started sv.service (closed loop managed; verify with 'sv doctor')" >&2
-    return 0
-  fi
-  echo "sv postinst: warning: fresh install start did not reach active+managed state within ${wait_i}s; inspect 'journalctl -u sv.service' and 'sv doctor'; stopping failed service to return firmware safe" >&2
-  if systemctl is-active --quiet sv.service; then
-    if ! systemctl stop sv.service; then
-      echo "sv postinst: warning: cannot stop sv.service; keep firmware safe and inspect journal/rollback package" >&2
-    fi
-  fi
-  echo "sv postinst: warning: repair then 'systemctl start sv.service' or rollback package; reboot required if module/state abnormal" >&2
   return 0
 }
 
@@ -408,7 +415,8 @@ case "$1" in
     assert_no_stale 1
     # On-disk module identity checks are non-fatal: any failure/unknown value
     # is reported and recorded; upgrade_try_restart skips with "reboot
-    # required" and fresh install skips modprobe/start with repair hints.
+    # required" and fresh install only enables sv.service and defers module
+    # load/service start to reboot.
     modpath=""
     if ! modpath="$(modinfo -k "$kver" -F filename panasonic_ec 2>/dev/null)"; then modpath=""; fi
     if [ -z "$modpath" ] || [ ! -f "$modpath" ]; then

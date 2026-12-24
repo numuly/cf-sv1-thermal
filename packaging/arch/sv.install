@@ -13,7 +13,7 @@ valid_version() {
 }
 fail_install() {
   echo "sv: $*" >&2
-  echo 'sv: repair hints: install kernel headers (e.g. linux-headers / linux-headers-$(uname -r)); dkms autoinstall -m panasonic-ec; modprobe panasonic_ec; Secure Boot/MOK: mokutil --sb-state, mokutil --import /var/lib/dkms/mok.pub then reboot to enroll' >&2
+  echo 'sv: repair hints: install kernel headers (e.g. linux-headers / linux-headers-$(uname -r)); dkms autoinstall -m panasonic-ec; then reboot (panasonic_ec loads via modules-load.d); Secure Boot/MOK: mokutil --sb-state, mokutil --import /var/lib/dkms/mok.pub then reboot to enroll' >&2
   exit 1
 }
 remove_dkms_version() {

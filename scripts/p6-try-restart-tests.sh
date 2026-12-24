@@ -336,17 +336,15 @@ if grep -En '(>>?[[:space:]]*/(sys|proc|dev)/|(^|[^[:alnum:]_])(rmmod|insmod)[[:
   grep -En '(>>?[[:space:]]*/(sys|proc|dev)/|(^|[^[:alnum:]_])(rmmod|insmod)[[:space:]])' "$RPOST" | grep -v '/dev/null'
   fail "rendered postinst contains forbidden sysfs/EC write or rmmod/insmod"
 fi
-bad_mod="$(grep -En '(^|[;&|[:space:]])modprobe[[:space:]]' "$RPOST" | grep -v 'echo ' | grep -v 'if ! modprobe panasonic_ec; then' || true)"
-if [ -n "$bad_mod" ]; then printf '%s\n' "$bad_mod"; fail "rendered postinst has a modprobe call other than the fixed fresh-install 'modprobe panasonic_ec'"; fi
-bad_sys="$(grep -En 'systemctl[[:space:]]+' "$RPOST" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service|start sv\.service|stop sv\.service)' || true)"
+if grep -En 'modprobe' "$RPOST" >/dev/null; then fail "rendered postinst must not contain modprobe (fresh install only enables + reboot required)"; fi
+bad_sys="$(grep -En 'systemctl[[:space:]]+' "$RPOST" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
 if [ -n "$bad_sys" ]; then printf '%s\n' "$bad_sys"; fail "rendered postinst contains a disallowed systemctl action"; fi
 if grep -En '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$RPOST" >/dev/null; then fail "rendered postinst silently ignores failures"; fi
 for f in "$WORK/rpm-post.sh" "$WORK/sv.install"; do
   if grep -En '(>>?[[:space:]]*/(sys|proc|dev)/|(^|[^[:alnum:]_])(rmmod|insmod)[[:space:]])' "$f" | grep -v '/dev/null' >/dev/null; then
     fail "rendered $f contains forbidden sysfs/EC write or rmmod/insmod"
   fi
-  bad_mod="$(grep -En '(^|[;&|[:space:]])modprobe[[:space:]]' "$f" | grep -v 'echo ' || true)"
-  [ -z "$bad_mod" ] || { printf '%s\n' "$bad_mod"; fail "$f executes modprobe"; }
+  if grep -En 'modprobe' "$f" >/dev/null; then fail "$f must not contain modprobe"; fi
   bad_sys="$(grep -En 'systemctl[[:space:]]+' "$f" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service)' || true)"
   [ -z "$bad_sys" ] || { printf '%s\n' "$bad_sys"; fail "$f contains a disallowed systemctl action"; }
 done
