@@ -1,6 +1,62 @@
 #!/bin/sh
 set -e
-fail() { echo "sv postinst: $*" >&2; exit 1; }
+fail() {
+  echo "sv postinst: $*" >&2
+  echo 'sv postinst: repair hints: install kernel headers (e.g. apt install linux-headers-$(uname -r)); dkms autoinstall -m panasonic-ec; modprobe panasonic_ec; Secure Boot/MOK: mokutil --sb-state, mokutil --import /var/lib/dkms/mok.pub then reboot to enroll' >&2
+  exit 1
+}
+
+DKMS_PKG=panasonic-ec
+CURRENT="@VERSION@"
+SRC_ROOT=/usr/src
+DKMS_BASE="/var/lib/dkms/$DKMS_PKG"
+valid_version() {
+  printf '%s' "$1" | grep -Eq '^[0-9]+(\.[0-9]+)+$'
+}
+# Assert no stale panasonic-ec version/source/tree/registration remains except
+# the current package version (preinst owns cleanup; this is an assertion).
+assert_no_stale() {
+  keep=$1
+  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
+    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
+      fail "refusing unexpected DKMS base path: $DKMS_BASE"
+    fi
+    for entry in "$DKMS_BASE"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      name=${entry##*/}
+      case "$name" in kernel-*) continue ;; esac
+      if ! valid_version "$name"; then continue; fi
+      if [ "$keep" = 1 ] && [ "$name" = "$CURRENT" ]; then continue; fi
+      fail "stale DKMS tree remains: $entry"
+    done
+  fi
+  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=${entry##*/}
+    ver=${name#"$DKMS_PKG"-}
+    if ! valid_version "$ver"; then continue; fi
+    if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
+    fail "stale DKMS source remains: $entry"
+  done
+  if command -v dkms >/dev/null 2>&1; then
+    status_out=""
+    if status_out="$(dkms status -m "$DKMS_PKG" 2>/dev/null)"; then :; else status_out=""; fi
+    if [ -n "$status_out" ]; then
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        case "$line" in "$DKMS_PKG/"*) ;; *) continue ;; esac
+        ver=${line#"$DKMS_PKG"/}
+        ver=${ver%%,*}
+        if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
+        if valid_version "$ver"; then
+          fail "stale DKMS registration remains: $line"
+        fi
+      done <<EOF
+$status_out
+EOF
+    fi
+  fi
+}
 
 # Non-fatal legacy config migration /etc/sv.conf -> /etc/sv/config.toml.
 # Runs after sysusers/tmpfiles/chown/chmod so the group and directories exist.
@@ -48,43 +104,81 @@ migrate_legacy_config() {
   return 0
 }
 
+# Minimal package-upgrade restart: only when sv.service is active; never on
+# fresh install/inactive. Skips when loaded module identity cannot be
+# confirmed to match the on-disk module for the running kernel (reboot
+# required). Never unloads/reloads modules or writes EC/sysfs; no restart loop.
+upgrade_try_restart() {
+  if ! systemctl is-active --quiet sv.service; then
+    echo "sv postinst: note: sv.service is not active; skipping upgrade try-restart" >&2
+    return 0
+  fi
+  kver="$(uname -r)"
+  if [ ! -d /sys/module/panasonic_ec ]; then
+    echo "sv postinst: notice: panasonic_ec module not loaded while sv.service is active; skipping try-restart; reboot or install headers/DKMS module then restart sv.service" >&2
+    return 0
+  fi
+  loaded_src=""
+  if [ -f /sys/module/panasonic_ec/srcversion ]; then
+    loaded_src="$(cat /sys/module/panasonic_ec/srcversion 2>/dev/null)"
+  fi
+  loaded_src="$(printf '%s' "$loaded_src" | tr -d '[:space:]')"
+  disk_src="$(modinfo -k "$kver" -F srcversion panasonic_ec 2>/dev/null)"
+  disk_src="$(printf '%s' "$disk_src" | tr -d '[:space:]')"
+  modpath="$(modinfo -k "$kver" -F filename panasonic_ec 2>/dev/null)"
+  vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec 2>/dev/null)"
+  if [ -z "$loaded_src" ] || [ -z "$disk_src" ] || [ "$loaded_src" != "$disk_src" ] || [ -z "$modpath" ] || [ ! -f "$modpath" ] || [ -z "$vermagic" ]; then
+    echo "sv postinst: notice: loaded panasonic_ec module (srcversion=${loaded_src:-unknown}) does not match on-disk module for kernel $kver (srcversion=${disk_src:-unknown}); skipping try-restart to avoid new userspace with old module; reboot required" >&2
+    return 0
+  fi
+  case "$vermagic" in
+    *"$kver"*) ;;
+    *)
+      echo "sv postinst: notice: module vermagic mismatch for kernel $kver; skipping try-restart; reboot required" >&2
+      return 0
+      ;;
+  esac
+  if [ ! -f "/usr/src/panasonic-ec-$CURRENT/dkms.conf" ]; then
+    echo "sv postinst: notice: DKMS source for $CURRENT missing; skipping try-restart; reinstall package/reboot required" >&2
+    return 0
+  fi
+  if ! systemctl try-restart sv.service; then
+    echo "sv postinst: warning: try-restart of sv.service failed; service may be inactive/failed with firmware safe; no restart loop; inspect 'sv status' and 'sv doctor'; repair: start sv.service (or rollback package) after checking 'sv doctor'" >&2
+    return 0
+  fi
+  echo "sv postinst: upgrade try-restart of active sv.service completed (module srcversion $disk_src matches); verify with 'sv doctor'" >&2
+  return 0
+}
+
 case "$1" in
   configure)
-    for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo chown chmod cmp mv rm getent; do
+    valid_version "$CURRENT" || fail "invalid/unrendered DKMS version '$CURRENT' in postinst"
+    for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo chown chmod cmp mv rm getent grep tr; do
       command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
     done
     kver="$(uname -r)"
-    [ -d "/lib/modules/$kver/build" ] || fail "kernel headers/build tree missing: /lib/modules/$kver/build"
-    [ -f "/lib/modules/$kver/build/Makefile" ] || fail "kernel build Makefile missing: /lib/modules/$kver/build/Makefile"
-    [ -f /usr/src/panasonic-ec-0.2.0/dkms.conf ] || fail "DKMS source missing: /usr/src/panasonic-ec-0.2.0/dkms.conf"
+    [ -d "/lib/modules/$kver/build" ] || fail "kernel headers/build tree missing: /lib/modules/$kver/build (install linux-headers-$kver)"
+    [ -f "/lib/modules/$kver/build/Makefile" ] || fail "kernel build Makefile missing: /lib/modules/$kver/build/Makefile (install linux-headers-$kver)"
+    [ -f "/usr/src/panasonic-ec-$CURRENT/dkms.conf" ] || fail "DKMS source missing: /usr/src/panasonic-ec-$CURRENT/dkms.conf"
 
-    # The old panasonic-ec/0.1.0 registration was cleaned by preinst while
-    # its source tree was still present. Only assert; never attempt to remove
-    # the (now possibly dangling) old registration from postinst.
-    if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-      fail "old DKMS panasonic-ec/0.1.0 still registered; preinst cleanup missing or failed (remove the old registration manually)"
-    fi
-
-    if ! dkms status -m panasonic-ec -v 0.2.0 2>/dev/null | grep -Fq 'panasonic-ec/0.2.0'; then
-      dkms add -m panasonic-ec -v 0.2.0 || fail "dkms add panasonic-ec/0.2.0 failed"
+    if ! dkms status -m "$DKMS_PKG" -v "$CURRENT" 2>/dev/null | grep -Fq "$DKMS_PKG/$CURRENT"; then
+      dkms add -m "$DKMS_PKG" -v "$CURRENT" || fail "dkms add $DKMS_PKG/$CURRENT failed"
     fi
     st=""
-    if dkms status -m panasonic-ec -v 0.2.0 -k "$kver" >/dev/null 2>&1; then
-      st="$(dkms status -m panasonic-ec -v 0.2.0 -k "$kver")"
+    if dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" >/dev/null 2>&1; then
+      st="$(dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver")"
     fi
     if printf '%s\n' "$st" | grep -Fq ": installed"; then
       :
     elif printf '%s\n' "$st" | grep -Fq ": built"; then
-      dkms install -m panasonic-ec -v 0.2.0 -k "$kver" || fail "dkms install panasonic-ec/0.2.0 for $kver failed"
+      dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail "dkms install $DKMS_PKG/$CURRENT for $kver failed"
     else
-      dkms build -m panasonic-ec -v 0.2.0 -k "$kver" || fail "dkms build panasonic-ec/0.2.0 for $kver failed"
-      dkms install -m panasonic-ec -v 0.2.0 -k "$kver" || fail "dkms install panasonic-ec/0.2.0 for $kver failed"
+      dkms build -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail "dkms build $DKMS_PKG/$CURRENT for $kver failed"
+      dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail "dkms install $DKMS_PKG/$CURRENT for $kver failed"
     fi
-    dkms status -m panasonic-ec -v 0.2.0 -k "$kver" | grep -Fq ": installed" || fail "DKMS status does not show installed for panasonic-ec/0.2.0 on $kver"
-    if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-      fail "old DKMS panasonic-ec/0.1.0 registered after 0.2.0 install"
-    fi
-    modpath="$(modinfo -k "$kver" -F filename panasonic_ec)" || fail "modinfo failed for panasonic_ec on $kver"
+    dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" | grep -Fq ": installed" || fail "DKMS status does not show installed for $DKMS_PKG/$CURRENT on $kver"
+    assert_no_stale 1
+    modpath="$(modinfo -k "$kver" -F filename panasonic_ec)" || fail "modinfo failed for panasonic_ec on $kver; module not installed for $kver"
     if [ -z "$modpath" ] || [ ! -f "$modpath" ]; then fail "installed module file missing for $kver: $modpath"; fi
     modname="$(modinfo -k "$kver" -F name panasonic_ec)" || fail "modinfo name failed for $kver"
     [ "$modname" = "panasonic_ec" ] || fail "modinfo name mismatch for $kver: $modname"
@@ -102,6 +196,11 @@ case "$1" in
     depmod -a "$kver" || fail "depmod failed"
     systemctl daemon-reload || fail "systemctl daemon-reload failed"
     udevadm control --reload-rules || fail "udevadm reload-rules failed"
+    # Upgrade only (dpkg passes the previously configured version as $2 on
+    # upgrade; empty on first install). Minimal active-only try-restart.
+    if [ -n "${2:-}" ]; then
+      upgrade_try_restart
+    fi
     echo "sv postinst: note: add desktop user(s) to group sv-ctl to write intents/manual-fan, e.g. usermod -aG sv-ctl <user>" >&2
     ;;
 esac

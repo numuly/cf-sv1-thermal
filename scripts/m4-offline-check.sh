@@ -10,6 +10,7 @@ trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 EXPECTED_C_SHA="83a990d803aad3d3985d5aec5f421c605df5f9d1ded7eb8d493324ac81f27084"
 EXPECTED_H_SHA="835b55b3dd9fd82c282a04e20c38a27edd9fe90c9da414a47de41c9398cf432b"
 EXPECTED_INPLACE_KO_SHA="0ae1473cd145062a0766c30e27b6c2c71c18afbd3d760cc6fc217e92e8c11bb1"
+EXPECTED_DEB_VERSION="0.2.0-5"
 fail() {
   echo "M4 OFFLINE CHECK: FAILED: $*" >&2
   exit 1
@@ -141,7 +142,7 @@ echo "  unsafe: main.rs signal declaration/block allowlist only"
 # systemd unit/rule safety and sysusers/tmpfiles/modules-load config
 for needle in \
   'After=systemd-modules-load.service systemd-sysusers.service systemd-tmpfiles-setup.service' \
-  'ConditionPathExists=/sys/devices/panasonic_ec' 'User=sv' 'Group=sv' \
+  'ExecStartPre=/usr/bin/sv doctor --unit-precheck' 'User=sv' 'Group=sv' \
   'ExecStart=/usr/bin/sv daemon' 'ExecReload=/bin/kill -HUP $MAINPID' \
   'Restart=on-failure' 'RestartPreventExitStatus=2' 'ProtectSystem=strict' \
   'ReadWritePaths=/run/sv /var/lib/sv' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' \
@@ -151,7 +152,10 @@ done
 if grep -Eq '^[[:space:]]*ProtectKernelTunables=' "$ROOT/systemd/sv.service"; then
   fail "ProtectKernelTunables must not be enabled"
 fi
-echo "  sv.service directives: required set present; ProtectKernelTunables absent"
+if grep -Eq '^[[:space:]]*ConditionPathExists=' "$ROOT/systemd/sv.service"; then
+  fail "sv.service must not silently skip with ConditionPathExists"
+fi
+echo "  sv.service directives: required set present; ExecStartPre doctor precheck; no silence Condition; ProtectKernelTunables absent"
 active_rules="$(grep -v '^[[:space:]]*#' "$ROOT/systemd/70-panasonic-ec.rules" | grep -v '^[[:space:]]*$')"
 if printf '%s\n' "$active_rules" | grep -Eq 'ATTR\{[^}]+\}=([^=]|$)'; then
   fail "udev rule contains an ATTR value write"
@@ -212,64 +216,92 @@ mode = "auto"
 CFG
 cmp -s "$ROOT/systemd/config.toml" "$TMP/expected-config.toml" || fail "systemd/config.toml differs from Config::default() to_toml output"
 echo "  systemd/config.toml default-config roundtrip: OK"
-pack_forbidden='py''thon|acpi_''call|/proc/a''cpi|platform_''profile|ins''mod|mod''probe|rm''mod|su''do|dpkg[[:space:]]+-i|cu''rl|wg''et|https?://'
+pack_forbidden='py''thon|acpi_''call|/proc/a''cpi|platform_''profile|ins''mod|su''do|dpkg[[:space:]]+-i|cu''rl|wg''et|https?://'
 if grep -RniE "$pack_forbidden" "$ROOT/packaging"; then
   fail "forbidden token found in packaging tree"
+fi
+# Module reload/hot-swap is forbidden: rmmod nowhere; modprobe only as a
+# literal repair hint in echo strings (never executed).
+if grep -RniE 'rm''mod' "$ROOT/packaging"; then
+  fail "rmmod token found in packaging tree"
+fi
+pack_mod_hits="$(grep -RniE 'mod''probe' "$ROOT/packaging" || true)"
+if [ -n "$pack_mod_hits" ]; then
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    case "$line" in
+      *"echo '"*"modprobe panasonic_ec"*) ;;
+      *) printf '%s\n' "$line"; fail "modprobe token outside printed repair hint" ;;
+    esac
+  done <<< "$pack_mod_hits"
+fi
+if grep -REn '(^|[;&|[:space:]])mod''probe[[:space:]]' "$ROOT/packaging/deb" "$ROOT/packaging/rpm" "$ROOT/packaging/arch" | grep -v 'echo '; then
+  fail "modprobe command execution found in packaging"
 fi
 sysctl_re='sys''temctl|udev''adm'
 sys_udev_hits="$(grep -RniE "$sysctl_re" "$ROOT/packaging" --exclude=README.md || true)"
 if [ -n "$sys_udev_hits" ]; then
-  sys_udev_bad="$(printf '%s\n' "$sys_udev_hits" | grep -Ev 'command -v|for tool in|systemctl daemon-reload|udevadm control --reload-rules' || true)"
+  sys_udev_bad="$(printf '%s\n' "$sys_udev_hits" | grep -Ev \
+    'command -v|for tool in|systemctl daemon-reload|udevadm control --reload-rules|systemctl is-active --quiet sv\.service|systemctl try-restart sv\.service' || true)"
   if [ -n "$sys_udev_bad" ]; then
     printf '%s\n' "$sys_udev_bad"
     fail "packaging contains a disallowed service/udev command"
   fi
 fi
+# The only restart allowed is active-gated try-restart; direct stop/start/
+# restart/reload/enable/disable are forbidden in packaging scripts.
+if grep -RnE 'systemctl[[:space:]]+(start|stop|restart|reload|enable|disable|mask|unmask|isolate|kill)([[:space:]]|$)' \
+  "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in" \
+  "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; then
+  fail "packaging contains forbidden systemctl service action"
+fi
 if grep -REn '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; then
   fail "packaging maintainer/scriptlet silently ignores failures (|| true / || :)"
 fi
 for f in "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/PKGBUILD"; do
-  grep -Fq 'panasonic-ec-0.2.0' "$f" || fail "packaging file missing 0.2.0 DKMS path: $f"
   grep -Fq 'config.toml.default' "$f" || fail "packaging file missing default config: $f"
 done
-if grep -Fq 'panasonic-ec-0.1.0' "$ROOT/packaging/arch/PKGBUILD"; then
-  fail "PKGBUILD still references 0.1.0 DKMS path"
-fi
-if sed -n '/^%pre /q;p' "$ROOT/packaging/rpm/sv.spec" | grep -Fq 'panasonic-ec-0.1.0'; then
-  fail "rpm spec install/files section still references 0.1.0 DKMS path"
-fi
-grep -Fq 'Version:        0.2.0' "$ROOT/packaging/rpm/sv.spec" || fail "rpm spec Version not 0.2.0"
-grep -Fq 'pkgver=0.2.0' "$ROOT/packaging/arch/PKGBUILD" || fail "PKGBUILD pkgver not 0.2.0"
+grep -Fq 'panasonic-ec-%{version}' "$ROOT/packaging/rpm/sv.spec" || fail "rpm spec lacks %{version} DKMS path"
+grep -Fq 'panasonic-ec-$pkgver' "$ROOT/packaging/arch/PKGBUILD" || fail "PKGBUILD lacks \$pkgver DKMS path"
+grep -Fq 'optdepends=' "$ROOT/packaging/arch/PKGBUILD" || fail "PKGBUILD missing optdepends"
+grep -Fq 'Recommends:     kernel-devel' "$ROOT/packaging/rpm/sv.spec" || fail "rpm Recommends kernel-devel missing"
+grep -Fq 'Recommends:     mokutil' "$ROOT/packaging/rpm/sv.spec" || fail "rpm Recommends mokutil missing"
+grep -Fq 'Version: @VERSION@-@REVISION@' "$ROOT/packaging/deb/control.in" || fail "control.in not templated"
+grep -Fq 'Recommends: linux-headers-generic | linux-headers-amd64, mokutil' "$ROOT/packaging/deb/control.in" || fail "control.in Recommends missing"
 for f in "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; do
-  grep -Fq 'dkms remove -m panasonic-ec -v 0.1.0 --all' "$f" || fail "scriptlet missing old 0.1.0 cleanup: $f"
-  grep -Fq 'dkms remove -m panasonic-ec -v 0.2.0 --all' "$f" || fail "scriptlet missing 0.2.0 cleanup: $f"
+  for needle in 'valid_version()' 'assert_no_stale' 'command -v dkms' 'refusing to clean unexpected' 'kernel-*)' '-L "$tree"' 'rm -rf -- "$tree"' 'rm -rf -- "$src"'; do
+    grep -Fq -- "$needle" "$f" || fail "packaging cleanup logic missing in $f: $needle"
+  done
   grep -Fq 'chown sv:sv-ctl /var/lib/sv' "$f" || fail "scriptlet missing chown /var/lib/sv: $f"
   grep -Fq 'chmod 2775 /var/lib/sv' "$f" || fail "scriptlet missing chmod /var/lib/sv: $f"
   grep -Fq '/usr/bin/sv config migrate --from "$old" --to "$tmp"' "$f" || fail "scriptlet missing config migration: $f"
   grep -Fq 'groupdel sv-ctl' "$f" || fail "scriptlet missing sv-ctl groupdel: $f"
 done
-rpm_pre="$(awk '/^%pre -p \/bin\/sh/{f=1} /^%post /{f=0} f' "$ROOT/packaging/rpm/sv.spec")"
-[ -n "$rpm_pre" ] || fail "rpm spec missing %pre cleanup script"
-for needle in '/usr/src/panasonic-ec-0.1.0' '/var/lib/dkms/panasonic-ec/0.1.0' 'dkms remove -m panasonic-ec -v 0.1.0 --all' 'rm -rf -- "$old_tree"' '-L "$old_tree"' 'command -v dkms' 'panasonic-ec/0.1.0'; do
-  printf '%s\n' "$rpm_pre" | grep -Fq -- "$needle" || fail "rpm %pre missing old 0.1.0 cleanup logic: $needle"
+for f in "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in"; do
+  for needle in 'valid_version()' 'assert_no_stale' 'command -v dkms' 'refusing to clean unexpected' 'kernel-*)' '-L "$tree"' 'rm -rf -- "$tree"' 'rm -rf -- "$src"'; do
+    grep -Fq -- "$needle" "$f" || fail "deb cleanup logic missing in $f: $needle"
+  done
 done
-rpm_post="$(awk '/^%post -p \/bin\/sh/{f=1} /^%preun /{f=0} f' "$ROOT/packaging/rpm/sv.spec")"
-[ -n "$rpm_post" ] || fail "rpm spec missing %post script"
-if printf '%s\n' "$rpm_post" | grep -Fq 'dkms remove -m panasonic-ec -v 0.1.0'; then
-  fail "rpm %post must not attempt old 0.1.0 dkms remove (pre owns cleanup)"
+grep -Fq 'cleanup_old_dkms' "$ROOT/packaging/rpm/sv.spec" || fail "rpm %pre cleanup_old_dkms missing"
+grep -Fq 'cleanup_old_dkms' "$ROOT/packaging/arch/sv.install" || fail "arch cleanup_old_dkms missing"
+grep -Fq 'cleanup_dkms_all' "$ROOT/packaging/deb/prerm.in" || fail "deb prerm cleanup_dkms_all missing"
+grep -Fq 'cleanup_dkms_all' "$ROOT/packaging/deb/postrm.in" || fail "deb postrm cleanup_dkms_all missing"
+grep -Fq 'upgrade_try_restart' "$ROOT/packaging/deb/postinst.in" || fail "deb postinst upgrade_try_restart missing"
+grep -Fq 'upgrade_try_restart' "$ROOT/packaging/rpm/sv.spec" || fail "rpm %post upgrade_try_restart missing"
+grep -Fq 'upgrade_try_restart' "$ROOT/packaging/arch/sv.install" || fail "arch post_upgrade upgrade_try_restart missing"
+grep -Fq 'if [ -n "${2:-}" ]; then' "$ROOT/packaging/deb/postinst.in" || fail "deb postinst upgrade-only guard missing"
+grep -Fq 'if [ "${1:-1}" -ge 2 ]; then' "$ROOT/packaging/rpm/sv.spec" || fail "rpm %post upgrade-only guard missing"
+if awk '/^post_install\(\)/{f=1} /^post_upgrade\(\)/{f=0} f' "$ROOT/packaging/arch/sv.install" | grep -Fq 'upgrade_try_restart'; then
+  fail "arch post_install must not try-restart (upgrade-only)"
 fi
-printf '%s\n' "$rpm_post" | grep -Fq 'panasonic-ec/0.1.0' || fail "rpm %post missing old 0.1.0 guard assertion"
-arch_pre="$(awk '/^cleanup_old_dkms\(\)/{f=1} /^post_install\(\)/{f=0} f' "$ROOT/packaging/arch/sv.install")"
-[ -n "$arch_pre" ] || fail "arch install missing cleanup_old_dkms pre helper"
-for needle in '/usr/src/panasonic-ec-0.1.0' '/var/lib/dkms/panasonic-ec/0.1.0' 'dkms remove -m panasonic-ec -v 0.1.0 --all' 'rm -rf -- "$old_tree"' '-L "$old_tree"' 'command -v dkms' 'cleanup_old_dkms' 'pre_install' 'pre_upgrade'; do
-  printf '%s\n' "$arch_pre" | grep -Fq -- "$needle" || fail "arch pre hook missing old 0.1.0 cleanup logic: $needle"
-done
-arch_post="$(awk '/^post_install\(\)/{f=1} /^pre_remove\(\)/{f=0} f' "$ROOT/packaging/arch/sv.install")"
-if printf '%s\n' "$arch_post" | grep -Fq 'dkms remove -m panasonic-ec -v 0.1.0'; then
-  fail "arch post hooks must not attempt old 0.1.0 dkms remove (pre hooks own cleanup)"
+printf '%s\n' "$(awk '/^post_upgrade\(\)/{f=1} /^pre_remove\(\)/{f=0} f' "$ROOT/packaging/arch/sv.install")" | grep -Fq 'upgrade_try_restart' || fail "arch post_upgrade missing try-restart"
+if grep -RFn 'sv-upgrade-restart' "$ROOT/packaging"; then
+  fail "complex upgrade helper reference present in packaging"
 fi
-printf '%s\n' "$arch_post" | grep -Fq 'panasonic-ec/0.1.0' || fail "arch post hooks missing old 0.1.0 guard assertion"
-echo "  packaging static scan: no forbidden runtime/system-write tokens (maintenance reload/reload-rules text only); no silent || true/|| :; 0.2.0 paths/scripts consistent; RPM %pre / Arch pre_install/pre_upgrade old 0.1.0 cleanup present; post stages assert only"
+if grep -Rn '0\.1\.0' "$ROOT/packaging/deb" "$ROOT/packaging/rpm" "$ROOT/packaging/arch" "$ROOT/packaging/dkms"; then
+  fail "hardcoded old 0.1.0 remains in packaging scripts/templates"
+fi
+echo "  packaging static scan: no forbidden runtime/system-write tokens; modprobe only printed hint, no rmmod; no silent || true/|| :; generic DKMS cleanup/templates; try-restart only in active-checked upgrade path; no complex helper"
 
 echo "== 5. udev / systemd verify =="
 udevadm verify "$ROOT/systemd/70-panasonic-ec.rules"
@@ -331,6 +363,9 @@ echo "systemd-tmpfiles cat-config OK (temporary root)"
 echo "NOTE: systemd-analyze security not executed (requires running/system state; unverified in this offline gate)"
 
 echo "== 6. packaging syntax and offline .deb =="
+bash "$ROOT/scripts/check-versions.sh"
+UPSTREAM_VERSION="$(awk -F= '$1=="VERSION"{print $2}' "$ROOT/packaging/version.env")"
+[ -n "$UPSTREAM_VERSION" ] || fail "cannot read VERSION from packaging/version.env"
 bash -n "$ROOT/packaging/deb/build-deb.sh" "$ROOT/packaging/arch/PKGBUILD" "$ROOT/packaging/arch/sv.install"
 sh -n "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in"
 echo "packaging syntax checks OK (bash -n / sh -n)"
@@ -341,26 +376,31 @@ for tool in rpmbuild makepkg; do
     echo "  $tool missing: recorded, static checks only, no build claimed"
   fi
 done
-DEB="$TMP/m4-sv_0.2.0-4_amd64.deb"
+DEB="$TMP/m4-sv_${EXPECTED_DEB_VERSION}_amd64.deb"
 if grep -q 'panasonic-ec-0\.1\.0' "$ROOT/packaging/deb/build-deb.sh"; then
   fail "build-deb.sh still references 0.1.0 DKMS path"
 fi
-grep -Fq 'packaging/deb/preinst.in' "$ROOT/packaging/deb/build-deb.sh" || fail "build-deb.sh does not install preinst"
+grep -Fq 'packaging/version.env' "$ROOT/packaging/deb/build-deb.sh" || fail "build-deb.sh does not read packaging/version.env"
+grep -Fq 'render_template' "$ROOT/packaging/deb/build-deb.sh" || fail "build-deb.sh does not render templates"
+grep -Fq 'for f in preinst postinst prerm postrm' "$ROOT/packaging/deb/build-deb.sh" || fail "build-deb.sh does not install preinst/postinst/prerm/postrm"
 bash "$ROOT/packaging/deb/build-deb.sh" "$DEB"
 [ -f "$DEB" ] || fail ".deb output missing: $DEB"
 deb_version="$(dpkg-deb -f "$DEB" Version)"
-[ "$deb_version" = "0.2.0-4" ] || fail "unexpected .deb Version: $deb_version"
+[ "$deb_version" = "$EXPECTED_DEB_VERSION" ] || fail "unexpected .deb Version: $deb_version (expected $EXPECTED_DEB_VERSION)"
 echo "deb Version: $deb_version"
 deps="$(dpkg-deb -f "$DEB" Depends)"
 [ "$deps" = "systemd, dkms" ] || fail "unexpected .deb Depends: $deps"
 echo "deb Depends: $deps"
+recs="$(dpkg-deb -f "$DEB" Recommends)"
+[ "$recs" = "linux-headers-generic | linux-headers-amd64, mokutil" ] || fail "unexpected .deb Recommends: $recs"
+echo "deb Recommends: $recs"
 deb_list="$(dpkg-deb -c "$DEB")"
 for path in \
   "./usr/bin/sv" \
-  "./usr/src/panasonic-ec-0.2.0/Makefile" \
-  "./usr/src/panasonic-ec-0.2.0/panasonic-ec.c" \
-  "./usr/src/panasonic-ec-0.2.0/panasonic-ec-core.h" \
-  "./usr/src/panasonic-ec-0.2.0/dkms.conf" \
+  "./usr/src/panasonic-ec-$UPSTREAM_VERSION/Makefile" \
+  "./usr/src/panasonic-ec-$UPSTREAM_VERSION/panasonic-ec.c" \
+  "./usr/src/panasonic-ec-$UPSTREAM_VERSION/panasonic-ec-core.h" \
+  "./usr/src/panasonic-ec-$UPSTREAM_VERSION/dkms.conf" \
   "./usr/lib/systemd/system/sv.service" \
   "./usr/lib/sysusers.d/sv.conf" \
   "./usr/lib/tmpfiles.d/sv.conf" \
@@ -374,15 +414,15 @@ done
 if printf '%s\n' "$deb_list" | grep -Eq 'panasonic-ec-0\.1\.0|0\.1\.0'; then
   fail "deb payload still references 0.1.0"
 fi
-if printf '%s\n' "$deb_list" | grep -Eq '\./lib/modules|extra/panasonic-ec\.ko|\.ko($|\.zst)'; then
-  fail "deb contains a static kernel module payload (must ship DKMS source only)"
+if printf '%s\n' "$deb_list" | grep -Eq 'sv-upgrade-restart|/usr/lib/sv/|\./lib/modules|extra/panasonic-ec\.ko|\.ko($|\.zst)'; then
+  fail "deb contains static kernel module or complex upgrade helper payload"
 fi
 payload_count="$(printf '%s\n' "$deb_list" | grep -c '^-' || true)"
 [ "$payload_count" -eq 13 ] || fail "unexpected deb payload file count: $payload_count (expected 13)"
 if printf '%s\n' "$deb_list" | awk '{print $NF}' | grep -E '^\./(scripts|tests|evidence|target|\.git)(/|$)|\.(py|sh)$'; then
   fail "deb contains forbidden payload path"
 fi
-echo "deb payload manifest: 13 files, no static module, DKMS 0.2.0 source + default config present; no scripts/tests/evidence/target/.git"
+echo "deb payload manifest: 13 files, no static module, DKMS $UPSTREAM_VERSION source + default config present, no complex helper/scripts/tests/evidence/target/.git"
 DEB_ROOT="$TMP/deb-root"
 DEB_CTRL="$TMP/deb-ctrl"
 mkdir -p "$DEB_ROOT" "$DEB_CTRL"
@@ -392,25 +432,40 @@ dpkg-deb -e "$DEB" "$DEB_CTRL"
 [ "$(stat -c '%a' "$DEB_ROOT/usr/bin/sv")" = "755" ] || fail "deb /usr/bin/sv mode not 755"
 [ "$(stat -c '%a' "$DEB_ROOT/etc/sv/config.toml")" = "644" ] || fail "deb config mode not 644"
 [ "$(stat -c '%a' "$DEB_ROOT/usr/share/doc/sv/config.toml.default")" = "644" ] || fail "deb default config mode not 644"
+[ ! -e "$DEB_ROOT/usr/lib/sv" ] || fail "deb contains /usr/lib/sv complex helper directory"
 for f in Makefile panasonic-ec.c panasonic-ec-core.h; do
-  cmp -s "$DEB_ROOT/usr/src/panasonic-ec-0.2.0/$f" "$ROOT/kernel/panasonic-ec/$f" || fail "deb DKMS source differs from repo: $f"
+  cmp -s "$DEB_ROOT/usr/src/panasonic-ec-$UPSTREAM_VERSION/$f" "$ROOT/kernel/panasonic-ec/$f" || fail "deb DKMS source differs from repo: $f"
 done
-cmp -s "$DEB_ROOT/usr/src/panasonic-ec-0.2.0/dkms.conf" "$ROOT/packaging/dkms/dkms.conf" || fail "deb dkms.conf differs from repo"
-grep -Fq 'PACKAGE_VERSION="0.2.0"' "$DEB_ROOT/usr/src/panasonic-ec-0.2.0/dkms.conf" || fail "dkms.conf PACKAGE_VERSION is not 0.2.0"
-grep -Fq 'PACKAGE_NAME="panasonic-ec"' "$DEB_ROOT/usr/src/panasonic-ec-0.2.0/dkms.conf" || fail "dkms.conf PACKAGE_NAME mismatch"
+cmp -s "$DEB_ROOT/usr/src/panasonic-ec-$UPSTREAM_VERSION/dkms.conf" "$ROOT/packaging/dkms/dkms.conf" || fail "deb dkms.conf differs from repo"
+grep -Fq "PACKAGE_VERSION=\"$UPSTREAM_VERSION\"" "$DEB_ROOT/usr/src/panasonic-ec-$UPSTREAM_VERSION/dkms.conf" || fail "dkms.conf PACKAGE_VERSION mismatch"
+grep -Fq 'PACKAGE_NAME="panasonic-ec"' "$DEB_ROOT/usr/src/panasonic-ec-$UPSTREAM_VERSION/dkms.conf" || fail "dkms.conf PACKAGE_NAME mismatch"
+grep -Fq 'AUTOINSTALL="yes"' "$DEB_ROOT/usr/src/panasonic-ec-$UPSTREAM_VERSION/dkms.conf" || fail "dkms.conf AUTOINSTALL not yes"
 cmp -s "$DEB_ROOT/usr/share/doc/sv/config.toml.default" "$ROOT/systemd/config.toml" || fail "deb config.toml.default differs from systemd/config.toml"
 cmp -s "$DEB_ROOT/etc/sv/config.toml" "$ROOT/systemd/config.toml" || fail "deb config.toml differs from systemd/config.toml"
-echo "deb DKMS 0.2.0 source/dkms.conf/default config matches repo"
+echo "deb DKMS $UPSTREAM_VERSION source/dkms.conf/default config matches repo"
+grep -Fqx 'ExecStartPre=/usr/bin/sv doctor --unit-precheck' "$DEB_ROOT/usr/lib/systemd/system/sv.service" || fail "deb unit missing fixed ExecStartPre precheck"
+if grep -Eq '^[[:space:]]*ConditionPathExists=' "$DEB_ROOT/usr/lib/systemd/system/sv.service"; then
+  fail "deb unit still has silent ConditionPathExists"
+fi
+deb_version_out="$("$DEB_ROOT/usr/bin/sv" --version)"
+[ "$deb_version_out" = "sv $UPSTREAM_VERSION" ] || fail "unpacked sv --version mismatch: $deb_version_out"
+echo "unpacked sv --version: $deb_version_out"
 for script in preinst postinst prerm postrm; do
   [ -f "$DEB_CTRL/$script" ] || fail "deb control script missing: $script"
   [ -x "$DEB_CTRL/$script" ] || fail "deb control script not executable: $script"
   sh -n "$DEB_CTRL/$script" || fail "deb control script syntax error: $script"
 done
 for needle in \
-  'dkms add -m panasonic-ec -v 0.2.0' \
-  'dkms build -m panasonic-ec -v 0.2.0' \
-  'dkms install -m panasonic-ec -v 0.2.0' \
-  'panasonic-ec/0.1.0' \
+  'upgrade_try_restart' \
+  'if [ -n "${2:-}" ]; then' \
+  'systemctl is-active --quiet sv.service' \
+  'systemctl try-restart sv.service' \
+  'loaded panasonic_ec module (srcversion=' \
+  'reboot required' \
+  'dkms add -m "$DKMS_PKG" -v "$CURRENT"' \
+  'dkms build -m "$DKMS_PKG" -v "$CURRENT"' \
+  'dkms install -m "$DKMS_PKG" -v "$CURRENT"' \
+  'assert_no_stale 1' \
   'systemd-sysusers /usr/lib/sysusers.d/sv.conf' \
   'systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf' \
   'chown sv:sv-ctl /var/lib/sv' \
@@ -422,39 +477,57 @@ for needle in \
   'usermod -aG sv-ctl'; do
   grep -Fq "$needle" "$DEB_CTRL/postinst" || fail "postinst missing required logic: $needle"
 done
-if grep -Fq 'dkms remove -m panasonic-ec -v 0.1.0' "$DEB_CTRL/postinst"; then
-  fail "postinst must not attempt old 0.1.0 dkms remove (preinst owns cleanup)"
+if grep -Fq 'systemctl reset-failed' "$DEB_CTRL/postinst"; then
+  fail "postinst must not reset-failed loop"
 fi
 for needle in \
-  'install|upgrade' \
-  '/usr/src/panasonic-ec-0.1.0' \
-  '/var/lib/dkms/panasonic-ec/0.1.0' \
+  'valid_version()' \
+  'assert_no_stale' \
+  "CURRENT=\"$UPSTREAM_VERSION\"" \
+  'cleanup_dkms 1' \
   'command -v dkms' \
-  'dkms status -m panasonic-ec -v 0.1.0' \
-  'dkms remove -m panasonic-ec -v 0.1.0 --all' \
-  'panasonic-ec/0.1.0' \
-  '-L "$old_tree"' \
-  'rm -rf -- "$old_tree"'; do
-  grep -Fq -- "$needle" "$DEB_CTRL/preinst" || fail "preinst missing required logic: $needle"
+  'refusing to clean unexpected' \
+  '-L "$tree"' \
+  'rm -rf -- "$tree"' \
+  'rm -rf -- "$src"' \
+  'kernel-*)'; do
+  grep -Fq -- "$needle" "$DEB_CTRL/preinst" || fail "preinst missing generic cleanup logic: $needle"
 done
 if grep -Fq 'systemctl' "$DEB_CTRL/preinst"; then
   fail "preinst must not run systemctl"
 fi
-grep -Fq 'dkms remove -m panasonic-ec -v 0.2.0 --all' "$DEB_CTRL/prerm" || fail "prerm missing DKMS removal"
-grep -Fq 'dkms remove -m panasonic-ec -v 0.2.0 --all' "$DEB_CTRL/postrm" || fail "postrm missing DKMS fallback removal"
+grep -Fq 'cleanup_dkms_all' "$DEB_CTRL/prerm" || fail "prerm missing generic DKMS cleanup"
+grep -Fq 'cleanup_dkms_all' "$DEB_CTRL/postrm" || fail "postrm missing generic DKMS fallback cleanup"
 for needle in \
   'userdel sv' 'groupdel sv' 'groupdel sv-ctl' \
   'for f in tier mode turbo' '/var/lib/sv' \
   '/run/sv-sentinel/manual-fan'; do
   grep -Fq "$needle" "$DEB_CTRL/postrm" || fail "postrm missing required logic: $needle"
 done
-if grep -REn 'insmod|modprobe|rmmod|acpi_call|/proc/acpi/call' "$DEB_CTRL" "$DEB_ROOT/usr/src" "$DEB_ROOT/usr/lib" "$DEB_ROOT/usr/bin" "$DEB_ROOT/etc" 2>/dev/null; then
+if grep -REn 'insmod|rmmod|acpi_call|/proc/acpi/call' "$DEB_CTRL" "$DEB_ROOT/usr/src" "$DEB_ROOT/usr/lib" "$DEB_ROOT/usr/bin" "$DEB_ROOT/etc" 2>/dev/null; then
   fail "deb payload/control contains forbidden module-load/ACPI token"
 fi
-if grep -REn 'systemctl[[:space:]]+(start|stop|restart|enable|disable)|dkms[[:space:]]+(unload|load)|rm[[:space:]][^#]*/etc/sv\.conf' "$DEB_CTRL" 2>/dev/null; then
+mod_hits="$(grep -REn 'mod''probe' "$DEB_CTRL" "$DEB_ROOT/usr/src" "$DEB_ROOT/usr/lib" "$DEB_ROOT/usr/bin" "$DEB_ROOT/etc" 2>/dev/null || true)"
+if [ -n "$mod_hits" ]; then
+  remain="$(printf '%s\n' "$mod_hits" | grep -vE "^${DEB_CTRL}/postinst:[0-9]+:  echo 'sv postinst: repair hints: .*modprobe panasonic_ec" || true)"
+  if [ -n "$remain" ]; then
+    printf '%s\n' "$remain"
+    fail "deb contains modprobe outside printed repair hint"
+  fi
+fi
+if grep -REn 'systemctl[[:space:]]+(start|stop|restart|reload|enable|disable)|dkms[[:space:]]+(unload|load)|rm[[:space:]][^#]*/etc/sv\.conf' "$DEB_CTRL" 2>/dev/null; then
   fail "deb control scripts contain forbidden service/account/file-delete actions"
 fi
-echo "deb control scripts: preinst/postinst/prerm/postrm executable, sh -n OK; preinst old 0.1.0 cleanup (normal/broken/fail), postinst guard assertion + 0.2.0 DKMS registration/build/install, sysusers/tmpfiles/chown/chmod, config migration present"
+if grep -REn 'systemctl[[:space:]]+restart' "$DEB_CTRL" 2>/dev/null; then
+  fail "deb control scripts must use active-gated try-restart only"
+fi
+if grep -REn 'systemctl[[:space:]]+try-restart' "$DEB_CTRL/postinst" >/dev/null; then
+  grep -Fq 'if ! systemctl is-active --quiet sv.service; then' "$DEB_CTRL/postinst" || fail "try-restart not guarded by is-active check"
+fi
+if grep -RFn 'sv-upgrade-restart' "$DEB_CTRL" "$DEB_ROOT/usr/lib" "$DEB_ROOT/usr/bin" >/dev/null; then
+  fail "deb contains complex upgrade helper"
+fi
+echo "deb control scripts: preinst/postinst/prerm/postrm executable, sh -n OK; generic DKMS cleanup; active-gated upgrade_try_restart only; sysusers/tmpfiles/chown/chmod/config migration present; no rmmod/modprobe execute/helper"
 execs="$(find "$DEB_ROOT" -type f -perm /111)"
 [ "$execs" = "$DEB_ROOT/usr/bin/sv" ] || fail "deb contains unexpected executable files: $execs"
 if find "$DEB_ROOT" -type f \( -name '*.py' -o -name '*.sh' \) | grep -q .; then

@@ -141,6 +141,49 @@ pub fn base_sysfs(state: &Rc<RefCell<MockState>>) {
     s.files.insert(RAPL_ENERGY.into(), "123456789012\n".into());
     s.files.insert(RAPL_MAX.into(), "262143328850\n".into());
     s.files.insert(NO_TURBO.into(), "1\n".into());
+    // New doctor fixtures (module/headers/DKMS/hook/Secure Boot disabled).
+    let kver = "7.0.0-56-generic";
+    s.files
+        .insert("/proc/sys/kernel/osrelease".into(), format!("{kver}\n"));
+    s.dirs.insert("/sys/module/panasonic_ec".into(), Vec::new());
+    s.files.insert(
+        "/sys/module/panasonic_ec/srcversion".into(),
+        "7B7E06B9BE1E882C9734FB3\n".into(),
+    );
+    s.files.insert(
+        format!("/lib/modules/{kver}/updates/dkms/panasonic-ec.ko.zst"),
+        "mock-module\n".into(),
+    );
+    s.files.insert(
+        format!("/lib/modules/{kver}/build/Makefile"),
+        "# mock kernel build\n".into(),
+    );
+    s.files.insert(
+        "/usr/src/panasonic-ec-0.2.0/dkms.conf".into(),
+        "PACKAGE_NAME=\"panasonic-ec\"\nPACKAGE_VERSION=\"0.2.0\"\n".into(),
+    );
+    s.files.insert(
+        format!("/var/lib/dkms/panasonic-ec/0.2.0/{kver}/x86_64/module/panasonic-ec.ko.zst"),
+        "mock-module\n".into(),
+    );
+    s.dirs.insert(
+        "/var/lib/dkms/panasonic-ec".into(),
+        vec!["0.2.0".into(), format!("kernel-{kver}-x86_64")],
+    );
+    s.dirs
+        .insert("/usr/src".into(), vec!["panasonic-ec-0.2.0".into()]);
+    s.files.insert(
+        "/etc/kernel/postinst.d/dkms".into(),
+        "mock dkms hook\n".into(),
+    );
+    s.files.insert(
+        "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c".into(),
+        "\u{6}\0\0\0\0".into(),
+    );
+    s.files.insert(
+        "/sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c".into(),
+        "\u{6}\0\0\0\u{1}".into(),
+    );
 }
 pub fn mock_base() -> (MockBackend, Rc<RefCell<MockState>>) {
     let (backend, state) = MockBackend::new();

@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Offline version-consistency check: single source is packaging/version.env.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+fail() {
+  echo "check-versions: FAILED: $*" >&2
+  exit 1
+}
+[ -f "$ROOT/packaging/version.env" ] || fail "packaging/version.env missing"
+# shellcheck disable=SC1091
+. "$ROOT/packaging/version.env"
+[ -n "${VERSION:-}" ] || fail "VERSION missing in packaging/version.env"
+[ -n "${REVISION:-}" ] || fail "REVISION missing in packaging/version.env"
+[[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] || fail "VERSION is not numeric dotted: $VERSION"
+[[ "$REVISION" =~ ^[0-9]+$ ]] || fail "REVISION is not numeric: $REVISION"
+EXPECTED="$VERSION-$REVISION"
+
+grep -Fqx "version = \"$VERSION\"" "$ROOT/userspace/Cargo.toml" \
+  || fail "userspace/Cargo.toml version != $VERSION"
+lock_ver="$(awk '/^name = "sv"$/{f=1;next} f && /^version = /{gsub(/"/,"",$3); print $3; exit}' "$ROOT/userspace/Cargo.lock")"
+[ "$lock_ver" = "$VERSION" ] || fail "userspace/Cargo.lock sv version '$lock_ver' != $VERSION"
+grep -Fq "VERSION_LINE: &str = \"sv $VERSION\"" "$ROOT/userspace/src/cli.rs" \
+  || fail "cli VERSION_LINE != sv $VERSION"
+grep -Fq "sv $VERSION" "$ROOT/userspace/tests/p3_cli_read.rs" \
+  || fail "CLI version test does not expect sv $VERSION"
+
+grep -Fq "PACKAGE_VERSION=\"$VERSION\"" "$ROOT/packaging/dkms/dkms.conf" \
+  || fail "dkms.conf PACKAGE_VERSION != $VERSION"
+grep -Fq 'PACKAGE_NAME="panasonic-ec"' "$ROOT/packaging/dkms/dkms.conf" \
+  || fail "dkms.conf PACKAGE_NAME mismatch"
+grep -Fq 'AUTOINSTALL="yes"' "$ROOT/packaging/dkms/dkms.conf" \
+  || fail "dkms.conf AUTOINSTALL != yes"
+grep -Fq 'MAKE[0]="make -C /lib/modules/${kernelver}/build' "$ROOT/packaging/dkms/dkms.conf" \
+  || fail "dkms.conf MAKE does not use /lib/modules/\${kernelver}/build"
+grep -Fq 'CLEAN="make -C /lib/modules/${kernelver}/build' "$ROOT/packaging/dkms/dkms.conf" \
+  || fail "dkms.conf CLEAN does not use /lib/modules/\${kernelver}/build"
+
+grep -Fq 'Version: @VERSION@-@REVISION@' "$ROOT/packaging/deb/control.in" \
+  || fail "control.in is not templated with @VERSION@-@REVISION@"
+grep -Fq 'packaging/version.env' "$ROOT/packaging/deb/build-deb.sh" \
+  || fail "build-deb.sh does not read packaging/version.env"
+if grep -Eq '^(VERSION|REVISION)=[0-9]' "$ROOT/packaging/deb/build-deb.sh"; then
+  fail "build-deb.sh still hardcodes VERSION/REVISION"
+fi
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT HUP INT TERM
+bash "$ROOT/packaging/deb/build-deb.sh" --render-dir "$TMP"
+grep -Fqx "Version: $EXPECTED" "$TMP/control" || fail "rendered control Version != $EXPECTED"
+if grep -REn '@(VERSION|REVISION)@' "$TMP" >/dev/null; then
+  fail "rendered Debian templates contain unsubstituted placeholders"
+fi
+for f in preinst postinst prerm postrm; do
+  grep -Fq "CURRENT=\"$VERSION\"" "$TMP/$f" || fail "rendered $f CURRENT != $VERSION"
+done
+grep -Fqx 'Recommends: linux-headers-generic | linux-headers-amd64, mokutil' "$TMP/control" \
+  || fail "rendered control Recommends mismatch"
+grep -Fqx 'Depends: systemd, dkms' "$TMP/control" || fail "rendered control Depends mismatch"
+
+rpm_ver="$(awk '/^Version:/{print $2; exit}' "$ROOT/packaging/rpm/sv.spec")"
+[ "$rpm_ver" = "$VERSION" ] || fail "rpm spec Version '$rpm_ver' != $VERSION"
+rpm_rel="$(awk '/^Release:/{print $2; exit}' "$ROOT/packaging/rpm/sv.spec" | sed 's/%{?dist}//')"
+[ "$rpm_rel" = "$REVISION" ] || fail "rpm spec Release '$rpm_rel' != $REVISION"
+grep -Fq 'Recommends:     kernel-devel' "$ROOT/packaging/rpm/sv.spec" || fail "rpm Recommends kernel-devel missing"
+grep -Fq 'Recommends:     mokutil' "$ROOT/packaging/rpm/sv.spec" || fail "rpm Recommends mokutil missing"
+grep -Fq 'CURRENT="%{version}"' "$ROOT/packaging/rpm/sv.spec" || fail "rpm scriptlets do not derive version from %{version}"
+
+grep -Fqx "pkgver=$VERSION" "$ROOT/packaging/arch/PKGBUILD" || fail "PKGBUILD pkgver != $VERSION"
+grep -Fqx "pkgrel=$REVISION" "$ROOT/packaging/arch/PKGBUILD" || fail "PKGBUILD pkgrel != $REVISION"
+grep -Fq "CURRENT=$VERSION" "$ROOT/packaging/arch/sv.install" || fail "sv.install CURRENT != $VERSION"
+grep -Fq "linux-headers" "$ROOT/packaging/arch/PKGBUILD" || fail "PKGBUILD optdepends linux-headers missing"
+grep -Fq "mokutil" "$ROOT/packaging/arch/PKGBUILD" || fail "PKGBUILD optdepends mokutil missing"
+
+grep -Fq "EXPECTED_DEB_VERSION=\"$EXPECTED\"" "$ROOT/scripts/m4-offline-check.sh" \
+  || fail "m4 expected deb version != $EXPECTED"
+
+if grep -Rn '0\.1\.0' "$ROOT/packaging/deb" "$ROOT/packaging/rpm" "$ROOT/packaging/arch" "$ROOT/packaging/dkms" >/dev/null; then
+  fail "hardcoded old 0.1.0 remains in packaging scripts/templates"
+fi
+if grep -Rn 'sv-upgrade-restart' "$ROOT/packaging" "$ROOT/README.md" >/dev/null; then
+  fail "complex upgrade helper reference remains"
+fi
+echo "check-versions: OK ($EXPECTED)"

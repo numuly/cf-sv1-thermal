@@ -1,5 +1,148 @@
 #!/bin/bash
 # Arch .INSTALL scriptlets for sv (static/syntax checked only in offline gate).
+# Generic panasonic-ec DKMS cleanup helpers: strictly limited to panasonic-ec
+# numeric version names under /usr/src and /var/lib/dkms/panasonic-ec; refuses
+# symlinks/unexpected path types; safe when dkms is missing; idempotent.
+DKMS_PKG=panasonic-ec
+CURRENT=0.2.0
+SRC_ROOT=/usr/src
+DKMS_BASE="/var/lib/dkms/$DKMS_PKG"
+
+valid_version() {
+  [[ "$1" =~ ^[0-9]+(\.[0-9]+)+$ ]]
+}
+fail_install() {
+  echo "sv: $*" >&2
+  echo 'sv: repair hints: install kernel headers (e.g. linux-headers / linux-headers-$(uname -r)); dkms autoinstall -m panasonic-ec; modprobe panasonic_ec; Secure Boot/MOK: mokutil --sb-state, mokutil --import /var/lib/dkms/mok.pub then reboot to enroll' >&2
+  exit 1
+}
+remove_dkms_version() {
+  local ver=$1 src="$SRC_ROOT/$DKMS_PKG-$1" tree="$DKMS_BASE/$1"
+  if [ -e "$src" ] || [ -L "$src" ]; then
+    if [ -L "$src" ] || [ ! -d "$src" ]; then
+      fail_install "refusing to clean unexpected DKMS source path: $src"
+    fi
+  fi
+  if [ -e "$tree" ] || [ -L "$tree" ]; then
+    if [ -L "$tree" ] || [ ! -d "$tree" ]; then
+      fail_install "refusing to clean unexpected DKMS tree path: $tree"
+    fi
+  fi
+  if [ -d "$src" ] && command -v dkms >/dev/null 2>&1; then
+    if dkms status -m "$DKMS_PKG" -v "$ver" 2>/dev/null | grep -Fq "$DKMS_PKG/$ver"; then
+      dkms remove -m "$DKMS_PKG" -v "$ver" --all || fail_install "dkms remove $DKMS_PKG/$ver failed"
+    fi
+  fi
+  if [ -d "$tree" ]; then
+    rm -rf -- "$tree" || fail_install "cannot remove DKMS tree $tree"
+  fi
+  if [ -d "$src" ]; then
+    rm -rf -- "$src" || fail_install "cannot remove DKMS source $src"
+  fi
+}
+assert_no_stale() {
+  local keep=$1 entry name ver status_out line
+  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
+    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
+      fail_install "refusing unexpected DKMS base path: $DKMS_BASE"
+    fi
+    for entry in "$DKMS_BASE"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      name=${entry##*/}
+      case "$name" in kernel-*) continue ;; esac
+      valid_version "$name" || continue
+      if [ "$keep" = 1 ] && [ "$name" = "$CURRENT" ]; then continue; fi
+      fail_install "stale DKMS tree remains: $entry"
+    done
+  fi
+  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=${entry##*/}
+    ver=${name#"$DKMS_PKG"-}
+    valid_version "$ver" || continue
+    if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
+    fail_install "stale DKMS source remains: $entry"
+  done
+  if command -v dkms >/dev/null 2>&1; then
+    status_out=""
+    if status_out="$(dkms status -m "$DKMS_PKG" 2>/dev/null)"; then :; else status_out=""; fi
+    if [ -n "$status_out" ]; then
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        case "$line" in "$DKMS_PKG/"*) ;; *) continue ;; esac
+        ver=${line#"$DKMS_PKG"/}
+        ver=${ver%%,*}
+        if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
+        valid_version "$ver" || continue
+        fail_install "stale DKMS registration remains: $line"
+      done <<EOF
+$status_out
+EOF
+    fi
+  fi
+}
+cleanup_old_dkms() {
+  set -e
+  valid_version "$CURRENT" || fail_install "invalid DKMS version '$CURRENT' in sv.install"
+  if [ -L "$SRC_ROOT" ]; then fail_install "refusing symlinked source root: $SRC_ROOT"; fi
+  if [ -L /var/lib/dkms ]; then fail_install "refusing symlinked DKMS root: /var/lib/dkms"; fi
+  local entry name ver
+  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
+    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
+      fail_install "refusing unexpected DKMS base path: $DKMS_BASE"
+    fi
+    for entry in "$DKMS_BASE"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      name=${entry##*/}
+      case "$name" in kernel-*) continue ;; esac
+      valid_version "$name" || continue
+      if [ "$name" = "$CURRENT" ]; then continue; fi
+      remove_dkms_version "$name"
+    done
+  fi
+  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=${entry##*/}
+    ver=${name#"$DKMS_PKG"-}
+    valid_version "$ver" || continue
+    if [ "$ver" = "$CURRENT" ]; then continue; fi
+    remove_dkms_version "$ver"
+  done
+  assert_no_stale 1
+}
+cleanup_all_dkms() {
+  set -e
+  valid_version "$CURRENT" || fail_install "invalid DKMS version '$CURRENT' in sv.install"
+  if [ -L "$SRC_ROOT" ]; then fail_install "refusing symlinked source root: $SRC_ROOT"; fi
+  if [ -L /var/lib/dkms ]; then fail_install "refusing symlinked DKMS root: /var/lib/dkms"; fi
+  local entry name ver
+  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
+    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
+      fail_install "refusing unexpected DKMS base path: $DKMS_BASE"
+    fi
+    for entry in "$DKMS_BASE"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      name=${entry##*/}
+      case "$name" in kernel-*) continue ;; esac
+      valid_version "$name" || continue
+      remove_dkms_version "$name"
+    done
+  fi
+  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=${entry##*/}
+    ver=${name#"$DKMS_PKG"-}
+    valid_version "$ver" || continue
+    remove_dkms_version "$ver"
+  done
+  if [ -d "$DKMS_BASE" ]; then
+    for entry in "$DKMS_BASE"/kernel-*; do
+      [ -L "$entry" ] || continue
+      rm -f -- "$entry" || fail_install "cannot remove DKMS kernel link $entry"
+    done
+  fi
+  assert_no_stale 0
+}
 migrate_legacy_config() {
   set -e
   local new=/etc/sv/config.toml old=/etc/sv.conf default=/usr/share/doc/sv/config.toml.default tmp out
@@ -38,120 +181,127 @@ migrate_legacy_config() {
   echo "sv: migrated $old -> $new; old file kept (backup $old.bak); review and remove $old manually" >&2
   return 0
 }
-cleanup_old_dkms() {
-  set -e
-  local old_src=/usr/src/panasonic-ec-0.1.0 old_tree=/var/lib/dkms/panasonic-ec/0.1.0
-  if ! command -v dkms >/dev/null 2>&1; then
-    if [ -e "$old_tree" ] || [ -L "$old_tree" ]; then
-      echo "sv: dkms tool missing but old DKMS tree exists: $old_tree" >&2
-      exit 1
-    fi
-    return 0
-  fi
-  if ! dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-    return 0
-  fi
-  if [ -d "$old_src" ]; then
-    dkms remove -m panasonic-ec -v 0.1.0 --all || { echo "sv: dkms remove panasonic-ec/0.1.0 failed" >&2; exit 1; }
-  else
-    echo "sv: note: old DKMS source $old_src missing; cleaning broken registration directory $old_tree" >&2
-    if [ -L "$old_tree" ] || [ ! -d "$old_tree" ]; then
-      echo "sv: refusing to clean unexpected old DKMS path: $old_tree" >&2
-      exit 1
-    fi
-    rm -rf -- "$old_tree" || { echo "sv: cannot remove broken DKMS directory $old_tree" >&2; exit 1; }
-  fi
-  if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-    echo "sv: old DKMS panasonic-ec/0.1.0 still registered after cleanup" >&2
-    exit 1
-  fi
-}
 pre_install() {
   cleanup_old_dkms
 }
 pre_upgrade() {
   cleanup_old_dkms
 }
-post_install() {
+install_or_upgrade_dkms() {
   set -e
-  for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo chown chmod cmp mv rm getent; do
-    command -v "$tool" >/dev/null 2>&1 || { echo "sv post_install: required tool missing: $tool" >&2; exit 1; }
-  done
   local kver modpath modname vermagic st
+  for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo chown chmod cmp mv rm getent grep tr; do
+    command -v "$tool" >/dev/null 2>&1 || fail_install "required tool missing: $tool"
+  done
+  valid_version "$CURRENT" || fail_install "invalid DKMS version '$CURRENT' in sv.install"
   kver="$(uname -r)"
-  [ -d "/lib/modules/$kver/build" ] || { echo "sv post_install: kernel headers/build tree missing: /lib/modules/$kver/build" >&2; exit 1; }
-  [ -f "/lib/modules/$kver/build/Makefile" ] || { echo "sv post_install: kernel build Makefile missing: /lib/modules/$kver/build/Makefile" >&2; exit 1; }
-  [ -f /usr/src/panasonic-ec-0.2.0/dkms.conf ] || { echo "sv post_install: DKMS source missing: /usr/src/panasonic-ec-0.2.0/dkms.conf" >&2; exit 1; }
-  if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-    echo "sv post_install: old DKMS panasonic-ec/0.1.0 still registered; pre_install/pre_upgrade cleanup missing or failed (remove the old registration manually)" >&2
-    exit 1
-  fi
-  if ! dkms status -m panasonic-ec -v 0.2.0 2>/dev/null | grep -Fq 'panasonic-ec/0.2.0'; then
-    dkms add -m panasonic-ec -v 0.2.0 || { echo "sv post_install: dkms add failed" >&2; exit 1; }
+  [ -d "/lib/modules/$kver/build" ] || fail_install "kernel headers/build tree missing: /lib/modules/$kver/build"
+  [ -f "/lib/modules/$kver/build/Makefile" ] || fail_install "kernel build Makefile missing: /lib/modules/$kver/build/Makefile"
+  [ -f "/usr/src/panasonic-ec-$CURRENT/dkms.conf" ] || fail_install "DKMS source missing: /usr/src/panasonic-ec-$CURRENT/dkms.conf"
+  if ! dkms status -m "$DKMS_PKG" -v "$CURRENT" 2>/dev/null | grep -Fq "$DKMS_PKG/$CURRENT"; then
+    dkms add -m "$DKMS_PKG" -v "$CURRENT" || fail_install "dkms add failed"
   fi
   st=""
-  if dkms status -m panasonic-ec -v 0.2.0 -k "$kver" >/dev/null 2>&1; then
-    st="$(dkms status -m panasonic-ec -v 0.2.0 -k "$kver")"
+  if dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" >/dev/null 2>&1; then
+    st="$(dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver")"
   fi
-  if printf '%s\n' "$st" | grep -Fq ': installed'; then
+  if printf '%s\n' "$st" | grep -Fq ": installed"; then
     :
-  elif printf '%s\n' "$st" | grep -Fq ': built'; then
-    dkms install -m panasonic-ec -v 0.2.0 -k "$kver" || { echo "sv post_install: dkms install failed for $kver" >&2; exit 1; }
+  elif printf '%s\n' "$st" | grep -Fq ": built"; then
+    dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail_install "dkms install failed for $kver"
   else
-    dkms build -m panasonic-ec -v 0.2.0 -k "$kver" || { echo "sv post_install: dkms build failed for $kver" >&2; exit 1; }
-    dkms install -m panasonic-ec -v 0.2.0 -k "$kver" || { echo "sv post_install: dkms install failed for $kver" >&2; exit 1; }
+    dkms build -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail_install "dkms build failed for $kver"
+    dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail_install "dkms install failed for $kver"
   fi
-  dkms status -m panasonic-ec -v 0.2.0 -k "$kver" | grep -Fq ': installed' || { echo "sv post_install: DKMS status not installed for $kver" >&2; exit 1; }
-  if dkms status -m panasonic-ec -v 0.1.0 2>/dev/null | grep -Fq 'panasonic-ec/0.1.0'; then
-    echo "sv post_install: old DKMS panasonic-ec/0.1.0 registered after 0.2.0 install" >&2
-    exit 1
-  fi
-  modpath="$(modinfo -k "$kver" -F filename panasonic_ec)" || { echo "sv post_install: modinfo failed for $kver" >&2; exit 1; }
-  [ -n "$modpath" ] && [ -f "$modpath" ] || { echo "sv post_install: installed module file missing for $kver" >&2; exit 1; }
-  modname="$(modinfo -k "$kver" -F name panasonic_ec)" || { echo "sv post_install: modinfo name failed for $kver" >&2; exit 1; }
-  [ "$modname" = "panasonic_ec" ] || { echo "sv post_install: modinfo name mismatch for $kver" >&2; exit 1; }
-  vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec)" || { echo "sv post_install: modinfo vermagic failed for $kver" >&2; exit 1; }
-  case "$vermagic" in *"$kver"*) ;; *) echo "sv post_install: vermagic mismatch for $kver" >&2; exit 1 ;; esac
-  systemd-sysusers /usr/lib/sysusers.d/sv.conf || { echo "sv post_install: systemd-sysusers failed" >&2; exit 1; }
-  systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || { echo "sv post_install: systemd-tmpfiles failed" >&2; exit 1; }
-  getent group sv-ctl >/dev/null || { echo "sv post_install: group sv-ctl missing after systemd-sysusers" >&2; exit 1; }
-  chown sv:sv-ctl /var/lib/sv || { echo "sv post_install: chown sv:sv-ctl /var/lib/sv failed" >&2; exit 1; }
-  chmod 2775 /var/lib/sv || { echo "sv post_install: chmod 2775 /var/lib/sv failed" >&2; exit 1; }
+  dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" | grep -Fq ": installed" || fail_install "DKMS status not installed for $kver"
+  assert_no_stale 1
+  modpath="$(modinfo -k "$kver" -F filename panasonic_ec)" || fail_install "modinfo failed for $kver"
+  [ -n "$modpath" ] && [ -f "$modpath" ] || fail_install "installed module file missing for $kver"
+  modname="$(modinfo -k "$kver" -F name panasonic_ec)" || fail_install "modinfo name failed for $kver"
+  [ "$modname" = "panasonic_ec" ] || fail_install "modinfo name mismatch for $kver"
+  vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec)" || fail_install "modinfo vermagic failed for $kver"
+  case "$vermagic" in *"$kver"*) ;; *) fail_install "vermagic mismatch for $kver" ;; esac
+  systemd-sysusers /usr/lib/sysusers.d/sv.conf || fail_install "systemd-sysusers failed"
+  systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || fail_install "systemd-tmpfiles failed"
+  getent group sv-ctl >/dev/null || fail_install "group sv-ctl missing after systemd-sysusers"
+  chown sv:sv-ctl /var/lib/sv || fail_install "chown sv:sv-ctl /var/lib/sv failed"
+  chmod 2775 /var/lib/sv || fail_install "chmod 2775 /var/lib/sv failed"
   migrate_legacy_config
-  depmod -a "$kver" || { echo "sv post_install: depmod failed" >&2; exit 1; }
-  systemctl daemon-reload || { echo "sv post_install: systemctl daemon-reload failed" >&2; exit 1; }
-  udevadm control --reload-rules || { echo "sv post_install: udevadm reload-rules failed" >&2; exit 1; }
-  echo "sv post_install: note: add desktop user(s) to group sv-ctl to write intents/manual-fan, e.g. usermod -aG sv-ctl <user>" >&2
+  depmod -a "$kver" || fail_install "depmod failed"
+  systemctl daemon-reload || fail_install "systemctl daemon-reload failed"
+  udevadm control --reload-rules || fail_install "udevadm reload-rules failed"
+  echo "sv: note: add desktop user(s) to group sv-ctl to write intents/manual-fan, e.g. usermod -aG sv-ctl <user>" >&2
+}
+upgrade_try_restart() {
+  set -e
+  if ! systemctl is-active --quiet sv.service; then
+    echo "sv: note: sv.service is not active; skipping upgrade try-restart" >&2
+    return 0
+  fi
+  local kver loaded_src disk_src modpath vermagic
+  kver="$(uname -r)"
+  if [ ! -d /sys/module/panasonic_ec ]; then
+    echo "sv: notice: panasonic_ec module not loaded while sv.service is active; skipping try-restart; reboot or install headers/DKMS module then restart sv.service" >&2
+    return 0
+  fi
+  loaded_src=""
+  if [ -f /sys/module/panasonic_ec/srcversion ]; then
+    loaded_src="$(cat /sys/module/panasonic_ec/srcversion 2>/dev/null)"
+  fi
+  loaded_src="$(printf '%s' "$loaded_src" | tr -d '[:space:]')"
+  disk_src="$(modinfo -k "$kver" -F srcversion panasonic_ec 2>/dev/null)"
+  disk_src="$(printf '%s' "$disk_src" | tr -d '[:space:]')"
+  modpath="$(modinfo -k "$kver" -F filename panasonic_ec 2>/dev/null)"
+  vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec 2>/dev/null)"
+  if [ -z "$loaded_src" ] || [ -z "$disk_src" ] || [ "$loaded_src" != "$disk_src" ] || [ -z "$modpath" ] || [ ! -f "$modpath" ] || [ -z "$vermagic" ]; then
+    echo "sv: notice: loaded panasonic_ec module (srcversion=${loaded_src:-unknown}) does not match on-disk module for kernel $kver (srcversion=${disk_src:-unknown}); skipping try-restart to avoid new userspace with old module; reboot required" >&2
+    return 0
+  fi
+  case "$vermagic" in
+    *"$kver"*) ;;
+    *)
+      echo "sv: notice: module vermagic mismatch for kernel $kver; skipping try-restart; reboot required" >&2
+      return 0
+      ;;
+  esac
+  if [ ! -f "/usr/src/panasonic-ec-$CURRENT/dkms.conf" ]; then
+    echo "sv: notice: DKMS source for $CURRENT missing; skipping try-restart; reinstall package/reboot required" >&2
+    return 0
+  fi
+  if ! systemctl try-restart sv.service; then
+    echo "sv: warning: try-restart of sv.service failed; service may be inactive/failed with firmware safe; no restart loop; inspect 'sv status' and 'sv doctor'; repair: start sv.service (or rollback package) after checking 'sv doctor'" >&2
+    return 0
+  fi
+  echo "sv: upgrade try-restart of active sv.service completed (module srcversion $disk_src matches); verify with 'sv doctor'" >&2
+  return 0
+}
+post_install() {
+  install_or_upgrade_dkms
 }
 post_upgrade() {
-  post_install
+  install_or_upgrade_dkms
+  upgrade_try_restart
 }
 pre_remove() {
-  set -e
-  command -v dkms >/dev/null 2>&1 || { echo "sv pre_remove: required tool missing: dkms" >&2; exit 1; }
-  if dkms status -m panasonic-ec -v 0.2.0 2>/dev/null | grep -Fq 'panasonic-ec/0.2.0'; then
-    dkms remove -m panasonic-ec -v 0.2.0 --all || { echo "sv pre_remove: dkms remove panasonic-ec/0.2.0 failed" >&2; exit 1; }
-  fi
+  cleanup_all_dkms
 }
 post_remove() {
   set -e
-  for tool in depmod systemctl udevadm getent userdel groupdel dkms rm rmdir; do
-    command -v "$tool" >/dev/null 2>&1 || { echo "sv post_remove: required tool missing: $tool" >&2; exit 1; }
+  for tool in depmod systemctl udevadm getent userdel groupdel rm rmdir grep; do
+    command -v "$tool" >/dev/null 2>&1 || fail_install "required tool missing: $tool"
   done
-  if dkms status -m panasonic-ec -v 0.2.0 2>/dev/null | grep -Fq 'panasonic-ec/0.2.0'; then
-    dkms remove -m panasonic-ec -v 0.2.0 --all || { echo "sv post_remove: dkms remove panasonic-ec/0.2.0 failed" >&2; exit 1; }
-  fi
-  systemctl daemon-reload || { echo "sv post_remove: systemctl daemon-reload failed" >&2; exit 1; }
-  udevadm control --reload-rules || { echo "sv post_remove: udevadm reload-rules failed" >&2; exit 1; }
+  cleanup_all_dkms
+  systemctl daemon-reload || fail_install "systemctl daemon-reload failed"
+  udevadm control --reload-rules || fail_install "udevadm reload-rules failed"
   local kver
   kver="$(uname -r)"
-  [ -d "/lib/modules/$kver" ] || { echo "sv post_remove: missing module tree /lib/modules/$kver" >&2; exit 1; }
-  depmod -a "$kver" || { echo "sv post_remove: depmod failed" >&2; exit 1; }
+  [ -d "/lib/modules/$kver" ] || fail_install "missing module tree /lib/modules/$kver"
+  depmod -a "$kver" || fail_install "depmod failed"
   if [ -d /run/sv ]; then
-    rm -rf /run/sv || { echo "sv post_remove: cannot remove /run/sv" >&2; exit 1; }
+    rm -rf /run/sv || fail_install "cannot remove /run/sv"
   fi
   if [ -e /run/sv-sentinel/manual-fan ]; then
-    rm -f /run/sv-sentinel/manual-fan || { echo "sv post_remove: cannot remove /run/sv-sentinel/manual-fan" >&2; exit 1; }
+    rm -f /run/sv-sentinel/manual-fan || fail_install "cannot remove /run/sv-sentinel/manual-fan"
   fi
   if [ -d /run/sv-sentinel ]; then
     if ! rmdir /run/sv-sentinel 2>/dev/null; then
@@ -159,16 +309,16 @@ post_remove() {
     fi
   fi
   if [ -d /var/lib/sv ]; then
-    echo "sv post_remove: note: /var/lib/sv retained (user data/intent files)" >&2
+    echo "sv: note: /var/lib/sv retained (user data/intent files)" >&2
   fi
   if getent passwd sv >/dev/null 2>&1; then
-    userdel sv || { echo "sv post_remove: userdel sv failed" >&2; exit 1; }
+    userdel sv || fail_install "userdel sv failed"
   fi
   if getent group sv >/dev/null 2>&1; then
-    groupdel sv || { echo "sv post_remove: groupdel sv failed" >&2; exit 1; }
+    groupdel sv || fail_install "groupdel sv failed"
   fi
   if getent group sv-ctl >/dev/null 2>&1; then
-    groupdel sv-ctl || { echo "sv post_remove: groupdel sv-ctl failed" >&2; exit 1; }
+    groupdel sv-ctl || fail_install "groupdel sv-ctl failed"
   fi
   if [ -d /etc/sv ]; then
     if ! rmdir /etc/sv 2>/dev/null; then

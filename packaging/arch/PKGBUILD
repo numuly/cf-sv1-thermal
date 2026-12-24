@@ -3,11 +3,12 @@
 # real package build. post_install/post_upgrade/post_remove live in sv.install.
 pkgname=sv
 pkgver=0.2.0
-pkgrel=4
+pkgrel=5
 pkgdesc="Panasonic CF-SV1 thermal and power governor"
 arch=('x86_64')
 license=('GPL-2.0-only')
 depends=('systemd' 'dkms')
+optdepends=('linux-headers: build the panasonic-ec kernel module via DKMS' 'mokutil: inspect Secure Boot and enroll MOK')
 backup=('/etc/sv/config.toml')
 install='sv.install'
 source=()
@@ -15,10 +16,10 @@ sha256sums=()
 
 package() {
   install -Dm0755 "$srcdir/sv" "$pkgdir/usr/bin/sv"
-  install -Dm0644 "$srcdir/Makefile" "$pkgdir/usr/src/panasonic-ec-0.2.0/Makefile"
-  install -Dm0644 "$srcdir/panasonic-ec.c" "$pkgdir/usr/src/panasonic-ec-0.2.0/panasonic-ec.c"
-  install -Dm0644 "$srcdir/panasonic-ec-core.h" "$pkgdir/usr/src/panasonic-ec-0.2.0/panasonic-ec-core.h"
-  install -Dm0644 "$srcdir/dkms.conf" "$pkgdir/usr/src/panasonic-ec-0.2.0/dkms.conf"
+  install -Dm0644 "$srcdir/Makefile" "$pkgdir/usr/src/panasonic-ec-$pkgver/Makefile"
+  install -Dm0644 "$srcdir/panasonic-ec.c" "$pkgdir/usr/src/panasonic-ec-$pkgver/panasonic-ec.c"
+  install -Dm0644 "$srcdir/panasonic-ec-core.h" "$pkgdir/usr/src/panasonic-ec-$pkgver/panasonic-ec-core.h"
+  install -Dm0644 "$srcdir/dkms.conf" "$pkgdir/usr/src/panasonic-ec-$pkgver/dkms.conf"
   install -Dm0644 "$srcdir/sv.service" "$pkgdir/usr/lib/systemd/system/sv.service"
   install -Dm0644 "$srcdir/sv.sysusers.conf" "$pkgdir/usr/lib/sysusers.d/sv.conf"
   install -Dm0644 "$srcdir/sv.tmpfiles.conf" "$pkgdir/usr/lib/tmpfiles.d/sv.conf"

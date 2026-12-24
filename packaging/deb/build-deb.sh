@@ -2,9 +2,29 @@
 # Development-only offline .deb builder; not shipped in the package.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-VERSION=0.2.0
-REVISION=4
-OUT=${1:-"$ROOT/ec/evidence/p6/cli-sv_${VERSION}-${REVISION}_amd64.deb"}
+# shellcheck disable=SC1091
+. "$ROOT/packaging/version.env"
+VERSION=${VERSION:?missing VERSION in packaging/version.env}
+REVISION=${REVISION:?missing REVISION in packaging/version.env}
+OUT=${1:-"$ROOT/ec/evidence/p6/upgrade-sv_${VERSION}-${REVISION}_amd64.deb"}
+
+render_template() {
+  src=$1
+  dst=$2
+  sed -e "s/@VERSION@/$VERSION/g" -e "s/@REVISION@/$REVISION/g" "$src" > "$dst"
+}
+
+if [ "${1:-}" = "--render-dir" ]; then
+  dir=${2:?"usage: build-deb.sh --render-dir DIR"}
+  mkdir -p "$dir"
+  render_template "$ROOT/packaging/deb/control.in" "$dir/control"
+  for f in preinst postinst prerm postrm; do
+    render_template "$ROOT/packaging/deb/$f.in" "$dir/$f"
+    chmod 0755 "$dir/$f"
+  done
+  exit 0
+fi
+
 (
   cd "$ROOT/userspace"
   CARGO_NET_OFFLINE=true cargo build --offline --locked --release
@@ -12,6 +32,7 @@ OUT=${1:-"$ROOT/ec/evidence/p6/cli-sv_${VERSION}-${REVISION}_amd64.deb"}
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 STAGE="$WORK/pkg"
+mkdir -p "$STAGE/DEBIAN"
 install -D -m 0755 "$ROOT/userspace/target/release/sv" "$STAGE/usr/bin/sv"
 for f in Makefile panasonic-ec.c panasonic-ec-core.h; do
   install -D -m 0644 "$ROOT/kernel/panasonic-ec/$f" "$STAGE/usr/src/panasonic-ec-$VERSION/$f"
@@ -25,11 +46,12 @@ install -D -m 0644 "$ROOT/systemd/70-panasonic-ec.rules" "$STAGE/usr/lib/udev/ru
 install -D -m 0644 "$ROOT/systemd/config.toml" "$STAGE/etc/sv/config.toml"
 install -D -m 0644 "$ROOT/packaging/README.md" "$STAGE/usr/share/doc/sv/README.md"
 install -D -m 0644 "$ROOT/systemd/config.toml" "$STAGE/usr/share/doc/sv/config.toml.default"
-install -D -m 0644 "$ROOT/packaging/deb/control.in" "$STAGE/DEBIAN/control"
+render_template "$ROOT/packaging/deb/control.in" "$STAGE/DEBIAN/control"
+chmod 0644 "$STAGE/DEBIAN/control"
 install -D -m 0644 "$ROOT/packaging/deb/conffiles" "$STAGE/DEBIAN/conffiles"
-install -D -m 0755 "$ROOT/packaging/deb/preinst.in" "$STAGE/DEBIAN/preinst"
-install -D -m 0755 "$ROOT/packaging/deb/postinst.in" "$STAGE/DEBIAN/postinst"
-install -D -m 0755 "$ROOT/packaging/deb/prerm.in" "$STAGE/DEBIAN/prerm"
-install -D -m 0755 "$ROOT/packaging/deb/postrm.in" "$STAGE/DEBIAN/postrm"
+for f in preinst postinst prerm postrm; do
+  render_template "$ROOT/packaging/deb/$f.in" "$STAGE/DEBIAN/$f"
+  chmod 0755 "$STAGE/DEBIAN/$f"
+done
 mkdir -p "$(dirname "$OUT")"
 dpkg-deb --root-owner-group --build "$STAGE" "$OUT"

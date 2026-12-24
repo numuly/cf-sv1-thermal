@@ -37,7 +37,7 @@ fn healthy(out: &Json) -> bool {
 }
 
 #[test]
-fn doctor_has_18_checks_healthy_base_all_and_kv() {
+fn doctor_has_25_checks_healthy_base_all_and_kv() {
     let (dir, paths, mut backend, _state) = fresh("p3-doctor-base");
     let (exit, out, raw) = doctor(&mut backend, &paths);
     assert_eq!(exit, 0, "{raw}");
@@ -47,7 +47,7 @@ fn doctor_has_18_checks_healthy_base_all_and_kv() {
         Json::Obj(entries) => entries,
         other => panic!("checks not object: {other}"),
     };
-    assert_eq!(entries.len(), 18);
+    assert_eq!(entries.len(), 25);
     for name in [
         "config",
         "hwmon",
@@ -67,6 +67,13 @@ fn doctor_has_18_checks_healthy_base_all_and_kv() {
         "vendor_perf",
         "intent",
         LEVER_CHECK_NAME,
+        "module_loaded",
+        "module_file",
+        "kernel_headers",
+        "dkms",
+        "postinst_hook",
+        "dkms_stale",
+        "secure_boot",
     ] {
         assert!(
             entries

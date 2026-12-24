@@ -55,6 +55,14 @@ impl CliError {
 pub const VERSION_LINE: &str = "sv 0.2.0";
 const PROC_UPTIME: &str = "/proc/uptime";
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
+const PROC_OSRELEASE: &str = "/proc/sys/kernel/osrelease";
+const SYS_MODULE_PANASONIC: &str = "/sys/module/panasonic_ec";
+const EFI_SECURE_BOOT: &str =
+    "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+const EFI_SETUP_MODE: &str =
+    "/sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+const DKMS_POSTINST_HOOK: &str = "/etc/kernel/postinst.d/dkms";
+const DKMS_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct CommandSpec {
     pub name: &'static str,
@@ -84,7 +92,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "doctor",
         aliases: &[],
-        usage: "sv doctor [--all] [--json|--kv]",
+        usage: "sv doctor [--all] [--unit-precheck] [--json|--kv]",
         summary: "health checks (exit 1 when unhealthy)",
     },
     CommandSpec {
@@ -1017,10 +1025,117 @@ fn intent_files_healthy<B: Backend>(backend: &mut B, paths: &Paths) -> bool {
     }
     true
 }
-fn cmd_doctor<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cmd {
+fn efivar_bool<B: Backend>(backend: &mut B, path: &str) -> Option<bool> {
+    let raw = backend.read(path).ok()?;
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 5 {
+        Some(bytes[4] != 0)
+    } else if bytes.len() == 1 {
+        Some(bytes[0] != 0)
+    } else {
+        None
+    }
+}
+fn valid_dkms_version(ver: &str) -> bool {
+    let parts: Vec<&str> = ver.split('.').collect();
+    parts.len() >= 2
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+fn current_module_file_exists<B: Backend>(backend: &mut B, kver: &str) -> bool {
+    for p in [
+        format!("/lib/modules/{kver}/updates/dkms/panasonic-ec.ko.zst"),
+        format!("/lib/modules/{kver}/updates/dkms/panasonic-ec.ko"),
+        format!("/lib/modules/{kver}/extra/panasonic-ec.ko.zst"),
+        format!("/lib/modules/{kver}/extra/panasonic-ec.ko"),
+        format!("/lib/modules/{kver}/kernel/drivers/platform/x86/panasonic-ec.ko.zst"),
+        format!("/lib/modules/{kver}/kernel/drivers/platform/x86/panasonic-ec.ko"),
+    ] {
+        if backend.exists(&p) {
+            return true;
+        }
+    }
+    false
+}
+fn kernel_headers_present<B: Backend>(backend: &mut B, kver: &str) -> bool {
+    backend.exists(&format!("/lib/modules/{kver}/build/Makefile"))
+}
+fn dkms_current_registered<B: Backend>(backend: &mut B, kver: &str) -> bool {
+    if !backend.exists(&format!("/usr/src/panasonic-ec-{DKMS_VERSION}/dkms.conf")) {
+        return false;
+    }
+    for p in [
+        format!(
+            "/var/lib/dkms/panasonic-ec/{DKMS_VERSION}/{kver}/x86_64/module/panasonic-ec.ko.zst"
+        ),
+        format!("/var/lib/dkms/panasonic-ec/{DKMS_VERSION}/{kver}/x86_64/module/panasonic-ec.ko"),
+    ] {
+        if backend.exists(&p) {
+            return true;
+        }
+    }
+    false
+}
+fn dkms_stale_versions_absent<B: Backend>(backend: &mut B) -> bool {
+    let current = format!("panasonic-ec-{DKMS_VERSION}");
+    for name in backend.list("/usr/src") {
+        if let Some(ver) = name.strip_prefix("panasonic-ec-") {
+            if valid_dkms_version(ver) && name != current {
+                return false;
+            }
+        }
+    }
+    for name in backend.list("/var/lib/dkms/panasonic-ec") {
+        if name.starts_with("kernel-") {
+            continue;
+        }
+        if valid_dkms_version(&name) && name != DKMS_VERSION {
+            return false;
+        }
+    }
+    true
+}
+fn doctor_hint(name: &str) -> String {
+    let v = DKMS_VERSION;
+    match name {
+        "config" => "fix /etc/sv/config.toml (see 'sv config' / 'sv doctor --json')".to_string(),
+        "hwmon" | "module_loaded" => format!(
+            "sudo modprobe panasonic_ec; if it fails: install headers (sudo apt install linux-headers-$(uname -r)), sudo dkms autoinstall -m panasonic-ec -v {v}; Secure Boot/MOK: mokutil --sb-state, sudo mokutil --import /var/lib/dkms/mok.pub, reboot to enroll"
+        ),
+        "module_file" => format!(
+            "sudo apt install linux-headers-$(uname -r) (or distro equivalent); sudo dkms autoinstall -m panasonic-ec -v {v}"
+        ),
+        "kernel_headers" => "sudo apt install linux-headers-$(uname -r) (or distro equivalent)".to_string(),
+        "dkms" => format!(
+            "sudo dkms autoinstall -m panasonic-ec -v {v} (or dkms add/build/install -m panasonic-ec -v {v})"
+        ),
+        "postinst_hook" => "ensure distro DKMS postinst hook /etc/kernel/postinst.d/dkms exists (reinstall dkms package; do not duplicate hooks)".to_string(),
+        "dkms_stale" => format!(
+            "remove stale panasonic-ec DKMS versions/trees (keep current {v}; dkms remove -m panasonic-ec -v <old> --all; remove /usr/src/panasonic-ec-<old> and /var/lib/dkms/panasonic-ec/<old>)"
+        ),
+        "secure_boot" => "Secure Boot enabled with module not loaded/signed: mokutil --sb-state; check /var/lib/dkms/mok.pub; sudo mokutil --import /var/lib/dkms/mok.pub; reboot and enroll MOK".to_string(),
+        "errors" | "thermal_trips" | "last_reason" | "die_source" | "watchdog_timeouts" => {
+            "inspect kernel log/journal and 'sv status --json'; keep firmware safe mode; do not bypass thresholds".to_string()
+        }
+        "state" => "inspect /run/sv/state.json and journal; ensure sv daemon is running".to_string(),
+        "intent" => "fix or remove invalid intent files in /var/lib/sv (tier/mode/turbo)".to_string(),
+        "no_turbo" | "rapl" | "temps" | "ownership" | "heartbeat" | "curve" | "pl"
+        | "vendor_perf" | LEVER_CHECK_NAME => {
+            "run 'sv status --json' / 'sv doctor --json'; keep firmware safe; do not bypass safety thresholds".to_string()
+        }
+        _ => "inspect 'sv doctor --json' and journal".to_string(),
+    }
+}
+fn cmd_doctor<B: Backend>(
+    backend: &mut B,
+    paths: &Paths,
+    args: &[String],
+    unit_precheck: bool,
+) -> Cmd {
     if !args.is_empty() {
         return Err(CliError::invalid(
-            "doctor takes no arguments (accepts --all)",
+            "doctor takes no arguments (accepts --all, --unit-precheck)",
         ));
     }
     let cfg = read_config_required(backend, paths);
@@ -1044,6 +1159,34 @@ fn cmd_doctor<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
     let vendor_ok = raw_vendor_healthy(backend, hwmon.as_deref());
     let intent_ok = intent_files_healthy(backend, paths);
     let lever_ok = lever_nodes_consistent(backend);
+    let kver = backend
+        .read(PROC_OSRELEASE)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let module_loaded = backend.exists(SYS_MODULE_PANASONIC);
+    let module_file_ok = kver
+        .as_deref()
+        .is_some_and(|k| current_module_file_exists(backend, k));
+    let headers_ok = kver
+        .as_deref()
+        .is_some_and(|k| kernel_headers_present(backend, k));
+    let dkms_ok = kver
+        .as_deref()
+        .is_some_and(|k| dkms_current_registered(backend, k));
+    let hook_ok = backend.exists(DKMS_POSTINST_HOOK);
+    let stale_ok = dkms_stale_versions_absent(backend);
+    let secure_boot = efivar_bool(backend, EFI_SECURE_BOOT);
+    let setup_mode = efivar_bool(backend, EFI_SETUP_MODE);
+    let secure_boot_ok = match secure_boot {
+        None | Some(false) => true,
+        Some(true) => module_loaded,
+    };
+    let secure_boot_label = match secure_boot {
+        Some(false) => "disabled",
+        Some(true) => "enabled",
+        None => "unknown",
+    };
     let checks: Vec<(&str, bool)> = vec![
         ("config", cfg.is_ok()),
         ("hwmon", hwmon.is_some()),
@@ -1075,14 +1218,59 @@ fn cmd_doctor<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
         ("vendor_perf", vendor_ok),
         ("intent", intent_ok),
         (LEVER_CHECK_NAME, lever_ok),
+        ("module_loaded", module_loaded),
+        ("module_file", module_file_ok),
+        ("kernel_headers", headers_ok),
+        ("dkms", dkms_ok),
+        ("postinst_hook", hook_ok),
+        ("dkms_stale", stale_ok),
+        ("secure_boot", secure_boot_ok),
     ];
     let healthy = checks.iter().all(|(_, ok)| *ok);
+    let failed_hints: Vec<(&str, String)> = checks
+        .iter()
+        .filter(|(_, ok)| !*ok)
+        .map(|(name, _)| (*name, doctor_hint(name)))
+        .collect();
+    if unit_precheck {
+        if module_loaded && hwmon.is_some() {
+            let msg = format!(
+                "sv doctor --unit-precheck: ok (kernel={}, secure_boot={})",
+                kver.as_deref().unwrap_or("unknown"),
+                secure_boot_label
+            );
+            let data = Json::obj([("ok", Json::Bool(true))]);
+            return Ok((data, msg, 0));
+        }
+        let mut msg = format!(
+            "module precheck failed (kernel={}, module_loaded={}, hwmon={}, secure_boot={})",
+            kver.as_deref().unwrap_or("unknown"),
+            module_loaded,
+            hwmon.is_some(),
+            secure_boot_label
+        );
+        for (name, hint) in &failed_hints {
+            msg.push_str(&format!("; hint {name}: {hint}"));
+        }
+        return Err(CliError::new("module_unavailable", 2, msg));
+    }
     let data = Json::obj([
         ("healthy", Json::Bool(healthy)),
         (
             "checks",
             Json::obj(checks.iter().map(|(name, ok)| (*name, Json::Bool(*ok)))),
         ),
+        (
+            "hints",
+            Json::obj(
+                failed_hints
+                    .iter()
+                    .map(|(k, v)| (*k, Json::from(v.as_str()))),
+            ),
+        ),
+        ("kernel", kver.as_deref().map_or(Json::Null, Json::from)),
+        ("secure_boot", Json::from(secure_boot_label)),
+        ("setup_mode", setup_mode.map_or(Json::Null, Json::Bool)),
         ("ppd_maybe", Json::Bool(tel.ppd_maybe)),
         ("config", cfg.as_ref().map_or(Json::Null, config_json)),
         ("state", state.ok().flatten().unwrap_or(Json::Null)),
@@ -1094,7 +1282,21 @@ fn cmd_doctor<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
             if *ok { "ok" } else { "FAIL" }
         ));
     }
-    text.push_str(&format!("ppd_maybe: {}", tel.ppd_maybe));
+    for (name, hint) in &failed_hints {
+        text.push_str(&format!("hint {name}: {hint}\n"));
+    }
+    let setup_label = match setup_mode {
+        Some(true) => "true",
+        Some(false) => "false",
+        None => "unknown",
+    };
+    text.push_str(&format!(
+        "kernel: {}\nsecure_boot: {}\nsetup_mode: {}\nppd_maybe: {}",
+        kver.as_deref().unwrap_or("unknown"),
+        secure_boot_label,
+        setup_label,
+        tel.ppd_maybe
+    ));
     Ok((data, text, if healthy { 0 } else { 1 }))
 }
 
@@ -2261,6 +2463,7 @@ struct Flags {
     help: bool,
     version: bool,
     all: bool,
+    unit_precheck: bool,
     follow: bool,
     watch: bool,
     reset: bool,
@@ -2292,6 +2495,7 @@ fn parse_args(args: &[String]) -> Result<(Flags, Vec<String>), CliError> {
             "-h" | "--help" => flags.help = true,
             "-V" | "--version" => flags.version = true,
             "--all" => flags.all = true,
+            "--unit-precheck" => flags.unit_precheck = true,
             "--follow" => flags.follow = true,
             "--watch" => flags.watch = true,
             "--reset" => flags.reset = true,
@@ -2403,8 +2607,9 @@ pub fn execute_with_runner<B: Backend, F: FnMut() -> Result<(), String>, R: Serv
     let rest = &words[1..];
     let dry_run = flags.dry_run;
     let migrate_cmd = command == "config" && rest.first().map(String::as_str) == Some("migrate");
-    let flag_checks: [(&str, bool, bool); 5] = [
+    let flag_checks: [(&str, bool, bool); 6] = [
         ("--all", flags.all, command != "doctor"),
+        ("--unit-precheck", flags.unit_precheck, command != "doctor"),
         (
             "--follow/--watch/--interval",
             flags.follow || flags.watch || flags.interval.is_some(),
@@ -2442,7 +2647,7 @@ pub fn execute_with_runner<B: Backend, F: FnMut() -> Result<(), String>, R: Serv
         )),
         "menu" => cmd_menu(backend, paths, rest, dry_run, reload, runner),
         "status" => cmd_status(backend, paths, rest),
-        "doctor" => cmd_doctor(backend, paths, rest),
+        "doctor" => cmd_doctor(backend, paths, rest, flags.unit_precheck),
         "sensors" => cmd_sensors(backend, rest),
         "policy" => cmd_policy(backend, paths, rest),
         "pl" => cmd_pl(
