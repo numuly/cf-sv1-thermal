@@ -195,7 +195,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "menu",
         aliases: &[],
         usage: "sv menu [--dry-run]",
-        summary: "interactive line-mode menu",
+        summary: "interactive menu (rich TTY UI; linear on pipes/TERM=dumb)",
     },
     CommandSpec {
         name: "help",
@@ -2365,8 +2365,33 @@ fn cmd_menu<B: Backend, F: FnMut() -> Result<(), String>, R: ServiceRunner>(
     if !args.is_empty() {
         return Err(CliError::invalid("menu takes no arguments"));
     }
+    use std::io::IsTerminal;
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
+    if stdin.is_terminal() && stdout.is_terminal() && !crate::menu::term_is_dumb() {
+        let events = crate::menu::spawn_stdin();
+        let opts = crate::menu::production_options();
+        let tick = opts.tick;
+        let mut next = || crate::menu::wait_event(&events, tick);
+        let mut output = stdout.lock();
+        let mut cols_now = || crate::tty::terminal_columns();
+        crate::menu::run_ui(
+            backend,
+            paths,
+            reload,
+            runner,
+            dry_run,
+            &mut output,
+            &opts,
+            &mut cols_now,
+            &mut next,
+        )?;
+        return Ok((
+            Json::obj([("action", Json::from("menu"))]),
+            String::new(),
+            0,
+        ));
+    }
     let input = stdin.lock();
     let mut output = stdout.lock();
     crate::menu::run_menu_with(backend, paths, reload, runner, dry_run, input, &mut output)?;

@@ -1,10 +1,13 @@
 # Defaults for the sv closed-loop thermal/power daemon (sv.service).
 # AUTO_ENABLE_CLOSED_LOOP=yes enables the closed loop automatically on the
 # first Debian package install on supported hardware (DMI product name CFSV1*):
-# the installer writes the default "sv" mode intent, enables sv.service via
-# the 50-sv.preset systemd preset and starts it. Set to "no" to leave the
+# the installer writes the default "sv" mode intent and enables sv.service via
+# the 50-sv.preset systemd preset, then asks for a reboot; the module loads via
+# modules-load.d and sv.service starts after reboot (the installer itself does
+# not load modules and does not start the service). Set to "no" to leave the
 # closed loop dormant (package files are installed but nothing is enabled,
-# no mode intent is written and sv.service is not started). Upgrades never
-# change this choice; edit it and run "systemctl preset sv.service" manually
-# if you want to change an existing installation.
+# no mode intent is written, sv.service is not enabled and not started).
+# Upgrades never change this choice; edit it and run
+# "systemctl preset sv.service" manually if you want to change an existing
+# installation.
 AUTO_ENABLE_CLOSED_LOOP=yes

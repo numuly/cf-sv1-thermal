@@ -1,10 +1,9 @@
-# sv-next packaging (current: `sv 0.2.0-7` Debian offline package)
-
+# sv-next packaging (current: `sv 0.2.0-9` Debian offline package)
 This directory builds/installs the offline Debian package for the
 unprivileged `/usr/bin/sv` daemon + CLI plus the out-of-tree `panasonic-ec`
 DKMS module, systemd unit/preset, udev rules, sysusers/tmpfiles and
 modules-load configuration. `packaging/version.env` is the single version
-source (`VERSION=0.2.0`, `REVISION=7`); `scripts/check-versions.sh` verifies
+source (`VERSION=0.2.0`, `REVISION=9`); `scripts/check-versions.sh` verifies
 Cargo/Cargo.lock/`VERSION_LINE`, `dkms.conf`, Debian templates/build output,
 RPM Version/Release, Arch pkgver/pkgrel and `scripts/m4-offline-check.sh`
 expectations. RPM/Arch are static skeletons only (no `rpmbuild`/`makepkg`
@@ -20,7 +19,7 @@ the same blocker fixes and static checks.
 - `deb/build-deb.sh` — offline builder; renders `control`/maintainer scripts
   from `@VERSION@`/`@REVISION@`, stages **16** payload files (no static `.ko`,
   no upgrade helper, no scripts/tests/evidence), default output is
-  `ec/evidence/p6/upgrade-sv_0.2.0-7_amd64.deb`:
+  `ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`:
   `usr/bin/sv`, DKMS source `Makefile`/`panasonic-ec.c`/`panasonic-ec-core.h`/
   `dkms.conf`/`source.sha256`, `sv.service`, `50-sv.preset`, sysusers,
   tmpfiles, modules-load, udev rules, `/etc/default/sv`, `/etc/sv/config.toml`,
@@ -29,10 +28,10 @@ the same blocker fixes and static checks.
 - `deb/conffiles` — `/etc/sv/config.toml`, `/etc/default/sv`.
 - `deb/sv.default` — installed as `/etc/default/sv` conffile with
   `AUTO_ENABLE_CLOSED_LOOP=yes` and explanatory comments.
-- `rpm/sv.spec` — RPM skeleton (`Version 0.2.0`, `Release 7`;
+- `rpm/sv.spec` — RPM skeleton (`Version 0.2.0`, `Release 9`;
   `Recommends: kernel-devel`, `Recommends: mokutil`; no rpmbuild here).
 - `arch/PKGBUILD`, `arch/sv.install` — Arch skeleton (`pkgver=0.2.0`,
-  `pkgrel=7`, `optdepends` headers+mokutil; static/`bash -n` only).
+  `pkgrel=9`, `optdepends` headers+mokutil; static/`bash -n` only).
 - `dkms/dkms.conf` — `PACKAGE_NAME="panasonic-ec"`,
   `PACKAGE_VERSION="0.2.0"`, `AUTOINSTALL="yes"`,
   `MAKE/CLEAN` against `/lib/modules/${kernelver}/build`.
@@ -44,11 +43,17 @@ the same blocker fixes and static checks.
 
 Historical timepoint note: earlier phases built previous package revisions
 (preserved in `ec/evidence/p4`, `p5`, `p6/upgrade-*`); the FAILed `0.2.0-5`
-package (sha `71879373...`) and the `0.2.0-6` package (sha `e81b95a5...`) are
-kept unchanged and are not overwritten. The earlier
-`ec/evidence/p6/upgrade-fix-module-probe.txt` (0.2.0-6) raw file is preserved
-unchanged but its module-probe safety conclusion is WRONG and SUPERSEDED by
-`ec/evidence/p6/upgrade-fix2-module-probe.txt`.
+package (sha `71879373...`), the `0.2.0-6` package (sha `e81b95a5...`), the
+`0.2.0-7` package (sha `56a448de...`) and the isolated-branch `0.2.0-8`
+package (built on pre-FIX2 `a4f8ea0`, contains the old unsafe fresh
+auto-modprobe/start packaging) are kept unchanged and are not overwritten.
+The `0.2.0-8` package is **SUPERSEDED / not integrated / not deployable**; it
+is not copied into the main repository. The integrated package is
+`0.2.0-9` (`ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`), which combines the
+FIX2 enable+reboot fresh-install semantics with the P6-MENU rich TTY menu.
+The earlier `ec/evidence/p6/upgrade-fix-module-probe.txt` (0.2.0-6) raw file
+is preserved unchanged but its module-probe safety conclusion is WRONG and
+SUPERSEDED by `ec/evidence/p6/upgrade-fix2-module-probe.txt`.
 
 ## Kernel auto-adaptation (headers / DKMS / MOK)
 
@@ -258,6 +263,68 @@ Upgrades (`$2` non-empty) never run this bootstrap.
   namespace + `setpriv` UID 1000 with supplementary `sv-ctl` group) verifies
   these; evidence `ec/evidence/p6/upgrade-fix-permissions.txt`.
 
+## P6-MENU integration packaging note (`0.2.0-9`; isolated `0.2.0-8` superseded)
+
+- `packaging/version.env` is `VERSION=0.2.0`, `REVISION=9`; RPM
+  `Release: 9%{?dist}`; Arch `pkgrel=9`; `scripts/check-versions.sh` and
+  `scripts/m4-offline-check.sh` expect `0.2.0-9`. Cargo and CLI
+  `VERSION_LINE` remain `0.2.0` / `sv 0.2.0`.
+- `deb/build-deb.sh` default output is
+  `ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb` (16 payload files; the package
+  README now includes the integrated P6-MENU rich TTY menu and FIX2 fresh
+  install status). Earlier revisions (`0.2.0-7`, `0.2.0-6`, `0.2.0-5`,
+  `0.2.0-4`, p5/p4) and the isolated-branch `0.2.0-8` package remain
+  historical references and are not overwritten. The isolated `0.2.0-8`
+  package was built on pre-FIX2 `a4f8ea0` with the old unsafe fresh
+  auto-modprobe/start logic and is **SUPERSEDED / not integrated / not
+  deployable**; it is not copied into the main repository.
+- Integration state: FIX2 verifier PASS (`e422e05`), isolated menu branch
+  verifier PASS (`5bbc0f4`, valid only for that isolated branch), integrated
+  main repo `0.2.0-9`; **final integrated HEAD has no independent L2
+  verifier yet**. FIX2 safety semantics are preserved: fresh install only
+  enables and prints `reboot required` (no auto-modprobe/start/stop/active
+  polling), defaults parsing boundaries, upgrade active-only consistent
+  try-restart and preservation choices, `source.sha256`, generic cleanup,
+  main-process precheck, unit without `ExecStartPre`.
+- The rich TTY menu is std-only and keeps the single crate dependency-free:
+  `userspace/src/tty.rs` contains only a read-only
+  `ioctl(TIOCGWINSZ)` declaration/call for terminal width (no raw mode, no
+  termios, no new crate, no `Command::new`); `scripts/m4-offline-check.sh`
+  restricts the `unsafe` allowlist to the existing `main.rs` signal lines
+  and that `tty.rs` ioctl line only.
+- `scripts/p6-menu-pty-tests.sh` is the offline PTY smoke script (stdlib
+  pty/select/fcntl + private mount namespace + fake `systemctl` + temporary paths;
+  read-only/`--dry-run` only, never real EC/systemctl/off/on/autostart). It
+  requires root for the private mount namespace and is documented as a
+  root-environment test script (not a Cargo test).
+- Menu behavior: rich TTY menu (`1–4`/`f`/`r`/`d` details/`t` no tray/`q`/`?`),
+  linear compatibility (`sv> `, `d`=doctor, `t`=tier) on pipes/`TERM=dumb`,
+  root-only write commands print an explicit needs-root hint without writing;
+  test-only env `SV_MENU_TEST_TICK_MS`/`SV_MENU_TEST_IDLE_TICKS` accelerate
+  menu refresh/idle only (production defaults 5 s / 60 ticks unchanged;
+  no security impact).
+- Offline gates for this integrated revision: `cargo fmt --check`; `cargo
+  test --offline --locked` (220 passed = 205 FIX2 + 14 menu + 1 low-fix linear
+  non-root root-gate test); clippy `-D warnings`; release build;
+  `check-versions.sh` (`0.2.0-9`); `m3-offline-check.sh` (`M3 OFFLINE CHECK:
+  OK`); `m4-offline-check.sh` (`M4 OFFLINE CHECK: OK`); existing p6 scripts
+  and `p6-menu-pty-tests.sh` (`P6 MENU PTY TESTS: OK`).
+- New deb `ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb` (520364 B, sha256
+  `5f95c865c1eea09c2c0c89a646a4bb4aa53f3ca683f4f908421e09a1e1e53872`).
+- Evidence: `ec/evidence/p6/menu-int-*` (`precheck`, `merge-notes`,
+  `unit-tests`, `pty-smoke`, `build`, `test-summary`, `deb-inspect`,
+  `final-state`, `git-check`, `sha256sum`); `menu-int-sha256sum.txt` covers
+  the new `menu-sv_0.2.0-9` deb, old debs/config backup/current config/module
+  zst/old sha manifests and all `menu-int-*` evidence (not itself). The
+  isolated branch's `menu-sha256sum.txt` wording for module coverage was
+  corrected here: it referred to the clone's `.ko`; authoritative coverage is
+  the integrated `menu-int-sha256sum.txt`.
+- Not verified in this round: final integrated HEAD independent L2 verifier
+  (pending), real-machine TTY/terminal interaction, deployment/rollback/real
+  systemctl/EC/sysfs writes, real fresh-install reboot/modules-load, RPM/Arch
+  actual builds (rpmbuild/makepkg absent), real `/etc/sv.conf` migration; no
+  verifier PASS/P6/P5 full/old waivers closed claim; Phase 2 is not executed.
+
 ## Maintainer / release checklist
 
 1. Bump `packaging/version.env` (`VERSION` for upstream/Cargo/CLI/DKMS,
@@ -272,7 +339,7 @@ Upgrades (`$2` non-empty) never run this bootstrap.
    `bash scripts/m4-offline-check.sh`, and the p6 offline scripts
    (`p6-try-restart-tests.sh`, `p6-version-cleanup-tests.sh`,
    `p6-fresh-install-tests.sh`, `p6-permission-tests.sh`,
-   `p6-header-dkms-sim.sh`).
+   `p6-header-dkms-sim.sh`, `p6-menu-pty-tests.sh`).
 3. Build `packaging/deb/build-deb.sh` and inspect with `dpkg-deb -f/-c/-x/-e`
    (Version, Depends, Recommends, 16 payload files, conffiles `/etc/sv/config.toml`
    and `/etc/default/sv`, no static `.ko`, no helper, unpacked

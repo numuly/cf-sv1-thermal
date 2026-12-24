@@ -8,7 +8,7 @@ use sv::backend::Paths;
 use sv::cli::execute;
 use sv::config::Config;
 use sv::json::Json;
-use sv::menu::run_menu_with;
+use sv::menu::run_menu_with_as;
 use sv::model::{FanMode, PlMode, Tier, TierIntent, TurboMode};
 use sv::policy::{effective_pl_w, manual_mode_limits};
 use sv::service::ServiceRunner;
@@ -952,12 +952,13 @@ autostart status
 quit
 ";
     let mut output: Vec<u8> = Vec::new();
-    run_menu_with(
+    run_menu_with_as(
         &mut backend,
         &paths,
         &mut reload,
         &mut runner,
         false,
+        true,
         script.as_bytes(),
         &mut output,
     )
@@ -1051,12 +1052,13 @@ autostart off confirm
 quit
 ";
     let mut output: Vec<u8> = Vec::new();
-    run_menu_with(
+    run_menu_with_as(
         &mut backend,
         &paths,
         &mut reload,
         &mut runner,
         false,
+        true,
         script.as_bytes(),
         &mut output,
     )
@@ -1108,11 +1110,12 @@ fan-speed 40
 quit
 ";
     let mut output: Vec<u8> = Vec::new();
-    run_menu_with(
+    run_menu_with_as(
         &mut backend,
         &paths,
         &mut reload,
         &mut runner,
+        true,
         true,
         script.as_bytes(),
         &mut output,
@@ -1135,12 +1138,13 @@ quit
     // EOF/blank/unknown lines perform no writes and no service calls.
     for script in ["", "\n   \nunknown command\n\n"] {
         let mut output: Vec<u8> = Vec::new();
-        run_menu_with(
+        run_menu_with_as(
             &mut backend,
             &paths,
             &mut reload,
             &mut runner,
             false,
+            true,
             script.as_bytes(),
             &mut output,
         )

@@ -8,7 +8,7 @@ use sv::backend::Paths;
 use sv::cli::execute;
 use sv::config::Config;
 use sv::json::Json;
-use sv::menu::run_menu_with;
+use sv::menu::run_menu_with_as;
 use sv::model::PlMode;
 use sv::service::ServiceRunner;
 
@@ -86,12 +86,13 @@ restore
 quit
 ";
     let mut output: Vec<u8> = Vec::new();
-    let result = run_menu_with(
+    let result = run_menu_with_as(
         &mut backend,
         &paths,
         &mut reload,
         &mut runner,
         false,
+        true,
         script.as_bytes(),
         &mut output,
     );
@@ -156,12 +157,13 @@ fn menu_fan_speed_marker_and_release() {
     let mut runner = NoCallRunner::new();
     let mut output = Vec::new();
     let script = "fan-speed 55\nfan-profile list\nquit\n";
-    run_menu_with(
+    run_menu_with_as(
         &mut backend,
         &paths,
         &mut reload,
         &mut runner,
         false,
+        true,
         script.as_bytes(),
         &mut output,
     )
@@ -183,12 +185,13 @@ fn menu_fan_speed_marker_and_release() {
     assert!(runner.calls.is_empty());
 
     let mut output = Vec::new();
-    run_menu_with(
+    run_menu_with_as(
         &mut backend,
         &paths,
         &mut reload,
         &mut runner,
         false,
+        true,
         "fan-speed 0\nquit\n".as_bytes(),
         &mut output,
     )
@@ -222,11 +225,12 @@ restore
 quit
 ";
     let mut output = Vec::new();
-    run_menu_with(
+    run_menu_with_as(
         &mut backend,
         &paths,
         &mut reload,
         &mut runner,
+        true,
         true,
         script.as_bytes(),
         &mut output,
@@ -243,12 +247,13 @@ quit
 
     // Empty input (EOF/non-TTY) exits 0 without writing anything.
     let mut output = Vec::new();
-    run_menu_with(
+    run_menu_with_as(
         &mut backend,
         &paths,
         &mut reload,
         &mut runner,
         false,
+        true,
         &b""[..],
         &mut output,
     )
@@ -260,12 +265,13 @@ quit
     assert!(runner.calls.is_empty());
     // EOF after one valid operation exits 0 and keeps that single write.
     let mut output = Vec::new();
-    run_menu_with(
+    run_menu_with_as(
         &mut backend,
         &paths,
         &mut reload,
         &mut runner,
         false,
+        true,
         &b"tier balanced\n"[..],
         &mut output,
     )
@@ -307,12 +313,12 @@ fn menu_listed_in_help_completions_and_unknown_does_not_panic() {
     let (reloads, mut reload) = counting_reload(state.clone(), paths.clone());
     let mut runner = NoCallRunner::new();
     let mut output = Vec::new();
-    let res = run_menu_with(
+    let res = run_menu_with_as(
         &mut backend,
         &paths,
         &mut reload,
         &mut runner,
-        false,
+        false, true,
         &b"?\ntier\npl\nbogus input here\npl 2 2\nmode maybe\nturbo on extra\nfan-speed nope\nquit\n"[..],
         &mut output,
     );

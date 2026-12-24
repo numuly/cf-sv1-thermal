@@ -18,4 +18,5 @@ pub mod service;
 pub mod skin_trust;
 pub mod state;
 pub mod sysfs;
+pub mod tty;
 pub mod vendor;
