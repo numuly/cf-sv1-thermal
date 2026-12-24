@@ -27,8 +27,11 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
 
 - **P5-8 (2026-12-24; real-machine deploy `sv 0.2.0-3` + new defaults
   live + AC-only mild short controlled check with safety stopline early stop/
-  cleanup; zero code/kernel/packaging changes; no independent L2 verifier
-  yet)**: P5-7 verifier PASS recorded at `796cb5c32206a8abea4f402e220d8e23a2e566c7`
+  cleanup; zero code/kernel/packaging changes; **P5-8 independent L2
+  verifier PASS (HEAD `6a6bd82...`, parent `1ea9e2c...`, grandfather
+  `2623c87...`, great-grandparent `796cb5c...`; A/B/C/D PASS; no blockers;
+  low-severity explanatory observations do not affect acceptance; P5-8-P
+  record commit awaits later historical handling)**)**: P5-7 verifier PASS recorded at `796cb5c32206a8abea4f402e220d8e23a2e566c7`
   (parent `e5dc7e4...`; A/B/C/D/E PASS; P5-7-P record commit awaits later
   historical handling). Authorization appended first to
   `docs/authorization.md §5` (append-only, 0 deletions vs `3dba230`).
@@ -62,9 +65,11 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   18/18 healthy; AC=1/on_battery=false; 15 s stable sampling (6 samples
   12:29:54–12:30:10) no errors/jumps/EBUSY; evidence `p5-8-deploy.txt`,
   `p5-8-post-deploy.txt`. **AC-only mild short controlled check**: 3-core
-  `yes` (cpu0/1/2) planned 18 s with 1 s sampling; safety stopline triggered
-  at sample i=9 (`rise10_die=+8000 mC` >= +5000 mC threshold, `rise10_vr=+2400
-  mC`) -> script auto-stopped and cleaned only its own 3 `yes` children (no
+  `yes` (cpu0/1/2) planned 18 s with 1 s sampling; 3-core load stopped early
+  at ~10 s when `rise10_die` safety stopline triggered (sample0->9 +11000 mC
+  and sample1->9 +8000 mC both >= +5000 mC threshold; `rise10_vr=+2400 mC`;
+  stopline not relaxed) -> script auto-stopped and cleaned only its own 3
+  `yes` children (no
   residue/unit/tmp); no errors/thermal_trips/EBUSY/phase/hb/pwm/vendor/
   no_turbo/active anomaly; effective_tier stayed balanced, vendor off, config
   fan mode=pi, actual pwm1/fan duty 0 (recorded; duty>0 not required); did
@@ -77,18 +82,23 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   `702e5fdc...`/MainPID 78701/AC=1/no acpi_call/no EBUSY; old config backup
   `p5-8-config-0.2.0-1.toml` sha `c2b9c0b1...`; old debs (p4 `9982aa0a...`/
   p5-5 `064f1d46...`/p5-7 `47fa7174...`) and old evidence/repo clean
-  `4b517f6f...` unchanged. P5-8 has no independent L2 verifier yet (pending
-  review); no claim of P5-8 verifier PASS, P5 full pass, all M0-M6 fully
-  passed, or old waivers closed; retain all history/waivers/unverified items
+  `4b517f6f...` unchanged. **P5-8 independent L2 verifier PASS** (HEAD
+  `6a6bd82...`, parent `1ea9e2c...`, grandfather `2623c87...`,
+  great-grandparent `796cb5c...`; A/B/C/D PASS; no blockers; low-severity
+  explanatory observations do not affect acceptance; P5-8-P record commit
+  awaits later historical handling); no claim of P5 full pass, all M0-M6
+  fully passed, or old waivers closed; retain all history/waivers/unverified items
   (RTC/suspend/battery/edges, M6-3/M6-4, real `/etc/sv.conf` migration
   fixture-only, RPM/Arch builds, real vendor 0xFF/staging unverified/deferred,
   failure/rollback drills, real interactive/thermal/ACPI/PL-boundary, live A/B/
   old stack/acpi-call/extra kernel/MOK/cli-daemon split, etc.).**
 
-- **P5-7 (2026-12-24; offline source/packaging/docs/evidence + read-only
+- **P5-7 (2026-12-24; historical time-point: P5-7 verifier PASS `796cb5c...`;
+  online old `0.2.0-1`/old config `c2b9c0b1...` was later updated by P5-8 to
+  `0.2.0-3`/`8648d4a9...`; offline source/packaging/docs/evidence + read-only
   incident evidence + conditional recovery EXECUTED after external load ended;
   zero deploy/install/kill; online restored old-default healthy state;
-  no independent L2 verifier yet)**: new default configuration now matches the
+  no independent L2 verifier yet [historical wording])**: new default configuration now matches the
   old machine backup (`ec/evidence/m2/old-sv-backup/root/etc/sv.conf`, sha
   `cffe2437c121f63519f8d6e248b8500cdfaead7e3cbabdc2b504fb06f00c3247`,
   12494 B): `fan.mode="pi"`, `pl.mode="auto"`, `vendor_perf=true`,
@@ -158,13 +168,15 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   `sv 0.1.0`/DKMS `panasonic-ec/0.2.0` 56/module zst `a738f1a0...`/config sha
   `c2b9c0b1...` (old config fan auto/vendor false) unchanged and healthy; new
   defaults (`fan=pi`, `vendor_perf=true`) and `0.2.0-3` package exist only in
-  offline source/package and are NOT deployed; old repo clean `4b517f6f...`;
+  offline source/package and are NOT deployed [historical time-point; later P5-8 deployed `0.2.0-3`/`8648d4a9...` and new defaults are live]; old repo clean `4b517f6f...`;
   old evidence/old sha/old debs unchanged.
   Evidence `ec/evidence/p5/p5-7-{live-incident,live-recovery,precheck,build,
   fixture-migrate,deb-inspect,final-state,git-check,sha256sum}.txt`.
-  **P5-7 has no independent L2 verifier yet (pending review); P5-7-P record
-  commit awaits later historical handling; no claim of P5-7 verifier PASS,
-  P5 full pass, all M0-M6 fully passed, or old waivers closed; all history/
+  **P5-7 has independent L2 verifier PASS (`796cb5c...`; P5-7-P record
+  commit awaits later historical handling); historical time-point notes:
+  online old `0.2.0-1`/old config `c2b9c0b1...` was later updated by P5-8 to
+  `0.2.0-3`/`8648d4a9...`; no claim of P5 full pass, all M0-M6 fully passed,
+  or old waivers closed; all history/
   waivers/unverified items remain retained (RTC/suspend/battery/edges,
   M6-3/M6-4, no long soak, real `/etc/sv.conf` migration fixture-only, RPM/
   Arch builds, failure/rollback drills, real interactive/thermal/ACPI
