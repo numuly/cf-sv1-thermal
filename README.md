@@ -23,7 +23,67 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
 - `tests/behavior/` — M0 behavior corpus/decisions; `design.md` is the baseline
   design document.
 
-## Current status (2026-12-24; P5-7 defaults aligned to old machine [fan PI + vendor_perf AC/performance + skin_trust] + incident read-only evidence/conditional recovery EXECUTED after external llama.cpp load ended (online restored old-default healthy state, new defaults/packages offline only) + offline source/packaging `0.2.0-3`/docs/evidence [no deploy]; P5-6 AC-only closeout + P5-6/P5-5+DOCFIX verifier PASS; P5-5 offline version alignment `sv 0.2.0` / Debian `0.2.0-2`; P5-FINAL verifier PASS recorded for `e22a35d` in P5-FINAL-P — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
+## Current status (2026-12-24; P5-8 deployed `sv 0.2.0-3` + new defaults live [fan PI/vendor_perf/skin_trust] + AC-only short controlled check stopline early-stop/cleanup + P5-7 verifier PASS; P5-7 defaults aligned to old machine [fan PI + vendor_perf AC/performance + skin_trust] + incident read-only evidence/conditional recovery EXECUTED after external llama.cpp load ended; offline/earlier history retained; P5-6 AC-only closeout + P5-6/P5-5+DOCFIX verifier PASS; P5-5 offline version alignment `sv 0.2.0` / Debian `0.2.0-2`; P5-FINAL verifier PASS recorded for `e22a35d` in P5-FINAL-P — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
+
+- **P5-8 (2026-12-24; real-machine deploy `sv 0.2.0-3` + new defaults
+  live + AC-only mild short controlled check with safety stopline early stop/
+  cleanup; zero code/kernel/packaging changes; no independent L2 verifier
+  yet)**: P5-7 verifier PASS recorded at `796cb5c32206a8abea4f402e220d8e23a2e566c7`
+  (parent `e5dc7e4...`; A/B/C/D/E PASS; P5-7-P record commit awaits later
+  historical handling). Authorization appended first to
+  `docs/authorization.md §5` (append-only, 0 deletions vs `3dba230`).
+  Read-only precheck passed (no external llama/bench/cli/strings/opencode
+  model or high-CPU load, no 8080/18080 listener, load 0.30, safe temps,
+  AC=1, old PID 68981 healthy doctor 18/18/errors clean, old config sha
+  `c2b9c0b1...`, old assets unchanged, no `/tmp/p5-8*`). Old config backed up
+  to `ec/evidence/p5/p5-8-config-0.2.0-1.toml` (sha `c2b9c0b1...`/133 B/0644
+  root:root). Deployment (single EC writer): `systemctl stop sv` (inactive/
+  dead/MainPID=0/firmware) -> `rmmod panasonic_ec` (no residue) ->
+  `dpkg --force-confnew --install ec/evidence/p5/p5-7-sv_0.2.0-3_amd64.deb`
+  rc0 (dpkg installed new conffile `/etc/sv/config.toml`) -> verified
+  `sv 0.2.0-3`, `/usr/bin/sv --version` = `sv 0.2.0`, DKMS only
+  `panasonic-ec/0.2.0` 56 (zst `a738f1a0...`/decompressed `8e23f064...`/
+  srcversion `7B7E06B9...` unchanged), `/usr/src/panasonic-ec-0.2.0` matches
+  repo, no 0.1.0 residue, installed unit/sysusers/tmpfiles/udev/modules-load
+  match repo, `udevadm` reload/trigger/settle rc0, EPP/no_turbo `0664 root:sv`,
+  `/var/lib/sv` + `/run/sv-sentinel` 2775 `sv:sv-ctl` empty, `/etc/sv.conf`
+  absent -> `modprobe panasonic_ec`+settle (default firmware/errors clean) ->
+  `systemctl start sv` rc0 (ready 1 s). New live healthy defaults: MainPID
+  **78701** `sv:sv` UID/GID 974 no CAP/NoNewPrivs=1, active+enabled/running/
+  Result=success/NRestarts=0; `/etc/sv/config.toml` sha
+  `8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126`
+  (150 B/0644 root:root) byte-identical to `systemd/config.toml`
+  (`fan=pi`/`pl=auto`+`vendor_perf=true`/`skin_trust=true`/`tier=auto`/
+  `turbo=auto`); state `managed/balanced/17/17/fan=auto:quiet/curve=quiet/
+  vendor off/no_turbo=0/errors clean/thermal_trips=0/last_reason=none/
+  heartbeat_ok=true` (config fan mode=pi; state fan field actual
+  `auto:quiet`); hwmon managed/hb1/mode2/quiet/pl1=pl2=17/cap=17000000/vendor
+  off/errors clean; EPP cpu0..7 `balance_performance`; `sv doctor --json`
+  18/18 healthy; AC=1/on_battery=false; 15 s stable sampling (6 samples
+  12:29:54–12:30:10) no errors/jumps/EBUSY; evidence `p5-8-deploy.txt`,
+  `p5-8-post-deploy.txt`. **AC-only mild short controlled check**: 3-core
+  `yes` (cpu0/1/2) planned 18 s with 1 s sampling; safety stopline triggered
+  at sample i=9 (`rise10_die=+8000 mC` >= +5000 mC threshold, `rise10_vr=+2400
+  mC`) -> script auto-stopped and cleaned only its own 3 `yes` children (no
+  residue/unit/tmp); no errors/thermal_trips/EBUSY/phase/hb/pwm/vendor/
+  no_turbo/active anomaly; effective_tier stayed balanced, vendor off, config
+  fan mode=pi, actual pwm1/fan duty 0 (recorded; duty>0 not required); did
+  not extend load or relax thresholds; post-stop 15 s/6-sample recheck still
+  healthy/doctor 18/18; deployment healthy and no failure -> no rollback
+  (`p5-8-failure.txt`/`p5-8-rollback.txt` absent); **real-machine vendor
+  0xFF/staging 8-core trigger NOT executed per contract/lead safety decision,
+  remains unverified/deferred**; evidence `p5-8-short-check.txt`. Online now
+  `sv 0.2.0-3`/`sv --version` `sv 0.2.0`/new config sha `8648d4a9...`/boot
+  `702e5fdc...`/MainPID 78701/AC=1/no acpi_call/no EBUSY; old config backup
+  `p5-8-config-0.2.0-1.toml` sha `c2b9c0b1...`; old debs (p4 `9982aa0a...`/
+  p5-5 `064f1d46...`/p5-7 `47fa7174...`) and old evidence/repo clean
+  `4b517f6f...` unchanged. P5-8 has no independent L2 verifier yet (pending
+  review); no claim of P5-8 verifier PASS, P5 full pass, all M0-M6 fully
+  passed, or old waivers closed; retain all history/waivers/unverified items
+  (RTC/suspend/battery/edges, M6-3/M6-4, real `/etc/sv.conf` migration
+  fixture-only, RPM/Arch builds, real vendor 0xFF/staging unverified/deferred,
+  failure/rollback drills, real interactive/thermal/ACPI/PL-boundary, live A/B/
+  old stack/acpi-call/extra kernel/MOK/cli-daemon split, etc.).**
 
 - **P5-7 (2026-12-24; offline source/packaging/docs/evidence + read-only
   incident evidence + conditional recovery EXECUTED after external load ended;
