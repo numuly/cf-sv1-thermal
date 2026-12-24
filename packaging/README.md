@@ -1,12 +1,15 @@
-# sv-next packaging (current: `sv 0.2.0-5`)
+# sv-next packaging (current: `sv 0.2.0-6` Debian offline package)
 
-This directory builds/installs the offline package for the unprivileged
-`/usr/bin/sv` daemon + CLI plus the out-of-tree `panasonic-ec` DKMS module,
-systemd unit, udev rules, sysusers/tmpfiles and modules-load configuration.
-`packaging/version.env` is the single version source (`VERSION=0.2.0`,
-`REVISION=5`); `scripts/check-versions.sh` verifies Cargo/Cargo.lock/
-`VERSION_LINE`, `dkms.conf`, Debian templates/build output, RPM Version/
-Release, Arch pkgver/pkgrel and `scripts/m4-offline-check.sh` expectations.
+This directory builds/installs the offline Debian package for the
+unprivileged `/usr/bin/sv` daemon + CLI plus the out-of-tree `panasonic-ec`
+DKMS module, systemd unit/preset, udev rules, sysusers/tmpfiles and
+modules-load configuration. `packaging/version.env` is the single version
+source (`VERSION=0.2.0`, `REVISION=6`); `scripts/check-versions.sh` verifies
+Cargo/Cargo.lock/`VERSION_LINE`, `dkms.conf`, Debian templates/build output,
+RPM Version/Release, Arch pkgver/pkgrel and `scripts/m4-offline-check.sh`
+expectations. RPM/Arch are static skeletons only (no `rpmbuild`/`makepkg`
+here) and are **not** acceptance gates for this round; their scriptlets carry
+the same blocker fixes and static checks.
 
 ## Files
 
@@ -15,22 +18,33 @@ Release, Arch pkgver/pkgrel and `scripts/m4-offline-check.sh` expectations.
   `Depends: systemd, dkms`,
   `Recommends: linux-headers-generic | linux-headers-amd64, mokutil`.
 - `deb/build-deb.sh` — offline builder; renders `control`/maintainer scripts
-  from `@VERSION@`/`@REVISION@`, stages 13 payload files (no static `.ko`, no
-  upgrade helper, no scripts/tests/evidence), default output is
-  `ec/evidence/p6/upgrade-sv_0.2.0-5_amd64.deb`.
+  from `@VERSION@`/`@REVISION@`, stages **16** payload files (no static `.ko`,
+  no upgrade helper, no scripts/tests/evidence), default output is
+  `ec/evidence/p6/upgrade-sv_0.2.0-6_amd64.deb`:
+  `usr/bin/sv`, DKMS source `Makefile`/`panasonic-ec.c`/`panasonic-ec-core.h`/
+  `dkms.conf`/`source.sha256`, `sv.service`, `50-sv.preset`, sysusers,
+  tmpfiles, modules-load, udev rules, `/etc/default/sv`, `/etc/sv/config.toml`,
+  `README.md`, `config.toml.default`.
 - `deb/{preinst,postinst,prerm,postrm}.in` — POSIX sh maintainer scripts.
-- `rpm/sv.spec` — RPM skeleton (`Version 0.2.0`, `Release 5`;
+- `deb/conffiles` — `/etc/sv/config.toml`, `/etc/default/sv`.
+- `deb/sv.default` — installed as `/etc/default/sv` conffile with
+  `AUTO_ENABLE_CLOSED_LOOP=yes` and explanatory comments.
+- `rpm/sv.spec` — RPM skeleton (`Version 0.2.0`, `Release 6`;
   `Recommends: kernel-devel`, `Recommends: mokutil`; no rpmbuild here).
 - `arch/PKGBUILD`, `arch/sv.install` — Arch skeleton (`pkgver=0.2.0`,
-  `pkgrel=5`, `optdepends` headers+mokutil; static/`bash -n` only).
+  `pkgrel=6`, `optdepends` headers+mokutil; static/`bash -n` only).
 - `dkms/dkms.conf` — `PACKAGE_NAME="panasonic-ec"`,
   `PACKAGE_VERSION="0.2.0"`, `AUTOINSTALL="yes"`,
   `MAKE/CLEAN` against `/lib/modules/${kernelver}/build`.
+- `dkms/source.sha256` — SHA-256 manifest of `Makefile`, `panasonic-ec.c`,
+  `panasonic-ec-core.h`, `dkms.conf` (identical to the repo kernel source);
+  installed next to the DKMS source and verified by all three packaging
+  formats during upgrade try-restart checks.
 - `README.md` — this file.
 
-Historical timepoint note: earlier P4/P5 phases built previous package
-revisions (preserved in `ec/evidence/p4` and `ec/evidence/p5`); this tree now
-targets only the 0.2.0-5 layout above.
+Historical timepoint note: earlier phases built previous package revisions
+(preserved in `ec/evidence/p4`, `p5`, `p6/upgrade-*`); the FAILed `0.2.0-5`
+package (sha `71879373...`) is kept unchanged and is not overwritten.
 
 ## Kernel auto-adaptation (headers / DKMS / MOK)
 
@@ -44,8 +58,9 @@ targets only the 0.2.0-5 layout above.
   `linux-headers-$(uname -r)`), distro kernel postinst hook runs
   `dkms autoinstall`, module is built/installed into
   `/lib/modules/<kver>/updates/dkms/`, then reboot; `modules-load.d` loads
-  `panasonic_ec` and `sv.service` starts. Phase 1 verifies this call path
-  offline only; real new-kernel install/boot is not verified.
+  `panasonic_ec` and `sv.service` starts. Offline checks verify this call path
+  with a fake hook in a private mount namespace; real new-kernel install/boot
+  is not verified.
 - Debian `Recommends` headers + `mokutil`; RPM weak `Recommends`
   `kernel-devel`/`mokutil`; Arch `optdepends` `linux-headers`/`mokutil`.
 - Secure Boot/MOK: if Secure Boot is enabled and the module is not loaded,
@@ -53,11 +68,68 @@ targets only the 0.2.0-5 layout above.
   `/var/lib/dkms/mok.pub`, `mokutil --import <pub>`, reboot to enroll.
   Packaging/daemon never auto-sign, never auto-run key operations and never
   install packages. Current machine is read-only recorded as Secure Boot
-  disabled + Setup Mode; Secure Boot/MOK is **not** verified in Phase 1.
-- DKMS source tree path is `/usr/src/panasonic-ec-0.2.0`; module file is
-  installed by DKMS under `/lib/modules/<kver>/updates/dkms/` (`.ko.zst` on
-  this machine). Phase 1 tests use a private temp dir with local headers and
-  never write `/lib/modules`, `/var/lib/dkms` or `/usr/src`.
+  disabled + Setup Mode; Secure Boot/MOK is **not** verified.
+
+## Debian fresh-install out-of-the-box (`postinst configure` with empty `$2`)
+
+Upgrades (`$2` non-empty) never run this bootstrap.
+
+- **Ordinary users**: after `systemd-sysusers` creates `sv-ctl`, users with
+  UID `1000..65533`, shell not `nologin`/`false` (excluding `sv`/`sv-hw` and
+  system accounts) are idempotently added to `sv-ctl` via `usermod -aG sv-ctl`
+  (fallback `adduser <user> sv-ctl`). A single-user failure prints a clear
+  warning and does not abort configuration; only actually added users get the
+  re-login/`newgrp` hint. Also runs idempotently on upgrade (never changes
+  existing config/mode/disabled choices).
+- **`/etc/default/sv`** is parsed safely (no `source`): missing → default
+  `yes`; only exact `AUTO_ENABLE_CLOSED_LOOP=yes` enables; `no` or any other
+  value leaves the closed loop dormant with an explicit notice and no mode/
+  preset/enable/start.
+- **DMI**: read `/sys/class/dmi/id/product_name` (newline stripped); only
+  `CFSV1*` is supported. Unsupported/absent hardware prints
+  `unsupported hardware (<product>); closed loop left dormant` and writes
+  nothing, does not enable/start.
+- **Supported hardware + `AUTO_ENABLE_CLOSED_LOOP=yes`**:
+  1. first install only: if `/var/lib/sv/mode` is absent (regular file check;
+     symlink/non-regular paths are refused with a warning), write `sv\n`,
+     `chown sv:sv-ctl`, `chmod 0664`. Existing mode marker is never
+     overwritten.
+  2. `systemctl preset sv.service` (50-sv.preset enables it) and, if
+     `is-enabled` is still false, `systemctl enable sv.service`; failures are
+     visible and skip start.
+  3. only when the module was built/verified (`modinfo` filename/name/vermagic
+     and DKMS source+`source.sha256` manifest confirmed) and mode/enable are
+     confirmed: run the single fixed `modprobe panasonic_ec` when the module is
+     not loaded yet, then `systemctl start sv.service` when the service is not
+     already active (never a second instance/single-writer violation).
+  4. bounded wait (10 × 1 s) for `systemctl is-active --quiet sv.service` and
+     `/run/sv/state.json` containing `"phase":"managed"`. Success prints
+     `fresh install enabled and started sv.service (closed loop managed ...)`.
+     Failure prints journal/`sv doctor`/repair/rollback guidance, stops the
+     failed service if still active so firmware stays safe, and never claims
+     success. No root shell helper/sentinel/auto-repair daemon is installed.
+- **Module/DKMS failures on fresh install** (headers/build tree missing, DKMS
+  source missing, `dkms add/build/install` failure, module file/name/vermagic
+  unconfirmed): explicit warning + repair commands, package configure still
+  completes (rc0), sysusers/tmpfiles/migration/daemon-reload/udev continue,
+  preset/enable is still done (at least enable), modprobe/start are skipped and
+  the output says `reboot required`. Other non-module hard errors
+  (sysusers/tmpfiles/chown/chmod/depmod/daemon-reload/udevadm) still fail the
+  configure as before.
+- **Upgrade path** (`$2` non-empty): never writes `/var/lib/sv/mode`, never
+  calls preset/enable/start/stop, even if `--force-confnew` replaced
+  `/etc/default/sv` with `AUTO_ENABLE_CLOSED_LOOP=yes`; preserves an existing
+  disabled service, existing mode marker and existing conffile choice. Only
+  the active-only consistent try-restart below runs.
+- **Module probe safety**: `kernel/panasonic-ec` init has no EC writes: it
+  validates DMI CFSV1*, resolves two ACPI handles, registers root/hwmon
+  devices with 0664/0444 attributes, registers PM/reboot notifiers and
+  schedules delayed watchdog/thermal works; state starts
+  `ownership=FIRMWARE`/`pwm_mode=FIRMWARE`, EC writes require explicit sysfs
+  stores and managed allow-writes, and delayed thermal work only reads EC
+  temperatures. The only module parameter is read-only `heartbeat_timeout`.
+  See `ec/evidence/p6/upgrade-fix-module-probe.txt`. Packaging never unloads or loads modules and never
+  hot-swaps modules; the daemon stays the single EC writer.
 
 ## Package upgrade restart (minimal, no module hot-swap)
 
@@ -65,26 +137,38 @@ targets only the 0.2.0-5 layout above.
   migration/`depmod`/`systemctl daemon-reload`/udev rules reload:
   1. only when `systemctl is-active --quiet sv.service` (active): otherwise
      prints a note and does nothing (inactive/fresh install never starts);
-  2. compares loaded module identity (`/sys/module/panasonic_ec/srcversion`)
-     with on-disk `modinfo -k <kver> -F srcversion panasonic_ec`, plus
-     `filename` exists and `vermagic` contains `<kver>`, and current DKMS
-     source `dkms.conf` exists; any mismatch/unknown value → skips restart and
-     prints an explicit reboot-required notice;
-  3. if consistent: one controlled `systemctl try-restart sv.service`
+  2. compares loaded module identity
+     (`/sys/module/panasonic_ec/srcversion`) with on-disk
+     `modinfo -k <kver> -F srcversion panasonic_ec`, `filename` exists, `name`
+     is `panasonic_ec`, `vermagic` contains `<kver>`, and validates the DKMS
+     source (`/usr/src/panasonic-ec-0.2.0/dkms.conf`
+     `PACKAGE_NAME`/`PACKAGE_VERSION`, plus `sha256sum -c source.sha256`);
+  3. any mismatch/unknown/missing value or failed `modinfo`/`sha256sum`
+     command → skips try-restart, prints an explicit notice ending in
+     `reboot required`, and package configure still succeeds (rc0); commands
+     whose substitution fails are captured explicitly (no `set -e` abort, no
+     silent ignore);
+  4. if everything matches: one controlled `systemctl try-restart sv.service`
      (old daemon shuts down with firmware handback, systemd starts the new
-     daemon). There is no loop, no `systemctl restart`, no module unload/load
-     call and no EC/sysfs write. Failure prints a clear warning and leaves the
-     firmware safe; the package step still completes.
+     daemon). There is no loop, no `systemctl restart`, no module
+     unload/load call and no EC/sysfs write. Failure prints a clear warning and
+     leaves the firmware safe; configure still succeeds.
+- Debian configure's on-disk module checks (`modinfo` filename/name/vermagic)
+  are non-fatal notices (they never abort package configuration); the
+  recorded state is judged in the try-restart step above. Genuine hard
+  failures stay strict on upgrade: missing kernel headers/build tree and
+  `dkms add/build/install` command failures fail configure.
 - RPM `%post` (`$1 >= 2`) and Arch `post_upgrade` implement the same fixed
-  minimal shell logic (active-only, identity-checked, one try-restart).
-  `post_install` never try-restarts.
+  minimal shell logic (active-only, identity+source checked, one try-restart,
+  skip + `reboot required` + rc0; genuine headers/DKMS failures remain
+  strict). `post_install`/`%post` on first install never try-restarts.
 - Kernel/module version changes are **not** hot-swapped by package scripts:
   they require DKMS rebuild via the distro kernel hook and a reboot so
   `modules-load.d` loads the new module before the new userspace starts.
 - The previously drafted complex restart helper and module hot-swap scheme
-  are removed; no such file/action exists in the final packaging.
+  remain removed; no such file/action exists in packaging.
 
-## Generic old DKMS cleanup (upgrade/uninstall)
+## Generic old DKMS cleanup (upgrade/uninstall) and RPM %postun fix
 
 - Strictly limited to package `panasonic-ec` and numeric dotted version names
   under `/usr/src/panasonic-ec-<version>` and
@@ -96,48 +180,89 @@ targets only the 0.2.0-5 layout above.
   `pre_install`/`pre_upgrade`): removes all old numeric versions/trees and
   registrations, preserves current `0.2.0` source/tree and DKMS `kernel-*`
   links; asserts no stale old registration/source/tree remains.
-- Uninstall (`deb prerm`/`postrm`, RPM `%preun`/`%postun`, Arch
+- Uninstall (`deb prerm`/`postrm`, RPM `%preun`/`%postun` with `$1=0`, Arch
   `pre_remove`/`post_remove`): removes all panasonic-ec numeric versions/trees
   including current `0.2.0` and DKMS `kernel-*` links; preserves other packages
   and non-version user assets.
-- `postinst` performs DKMS add/build/install for the running kernel (existing
-  semantics) and asserts no stale old version remains; historical old-version
-  cleanup is superseded by the generic numeric-version logic above and old
-  evidence is preserved unchanged.
+- **RPM `%postun` upgrade protection**: `%postun` treats `$1=0` as true
+  uninstall (full DKMS/runtime/account/config cleanup) while `$1>=1` (upgrade,
+  including `$1=1`) only runs `systemctl daemon-reload`,
+  `udevadm control --reload-rules` and `depmod -a`; it never removes the
+  current package's DKMS source/tree/kernel links, `/run/sv`,
+  `/run/sv-sentinel/`, accounts or `/etc/sv`. Debian `prerm`/`postrm`
+  (`remove`/`purge`) and Arch `pre_remove`/`post_remove` are uninstall-only,
+  matching this behavior.
+- `postinst` performs DKMS add/build/install for the running kernel and
+  asserts no stale old version remains.
 
 ## Module-missing visibility / recovery
 
-- `sv.service` no longer uses silent `ConditionPathExists`; it runs fixed
-  `/usr/bin/sv doctor --unit-precheck` as `ExecStartPre` (read-only). Missing
-  module/hwmon exits 2, paired with `RestartPreventExitStatus=2`, so systemd
-  fails visibly in journal with repair hints and does not restart-loop; no
-  root shell/sentinel is introduced.
+- `sv.service` has **no** `ExecStartPre` and no silent
+  `ConditionPathExists`. systemd `RestartPreventExitStatus` only applies to
+  the main process (`ExecStart`), so the fixed read-only module/hwmon
+  precheck runs inside `/usr/bin/sv daemon` (main process) before any EC or
+  state write: missing module/hwmon prints headers/DKMS/module/MOK repair
+  hints to stderr and exits 2, paired with `RestartPreventExitStatus=2` and
+  `Restart=on-failure` so systemd fails visibly in the journal without a
+  restart loop; no root shell/sentinel is introduced.
+- `sv doctor --unit-precheck` remains as a read-only CLI check with the same
+  exit 2 + hints semantics (for manual/test use).
 - `sv doctor` (text/`--json`/`--kv`) reports 25 read-only checks including
   module loaded, current-kernel module file (`.ko.zst`/`.ko`), headers/build
   tree, current DKMS registration for the running kernel, distro postinst
   hook, stale DKMS versions/old source trees, and Secure Boot state; failed
   checks include repair hints. Current live healthy state passes the new
-  checks (verified offline/new binary read-only; old installed binary remains
-  unchanged in Phase 1).
+  checks (verified offline/new binary read-only; installed live binary/doctor
+  remains the old 18-check `0.2.0-4` build, not deployed).
+
+## Ordinary user permissions vs root-only commands
+
+- `sv-ctl` group, `/var/lib/sv` and `/run/sv-sentinel` are 2775 `sv:sv-ctl`
+  (sysusers/tmpfiles); `/etc/sv/config.toml` is 0644 root (`/etc/sv` root
+  0755). After re-login/newgrp an ordinary user in `sv-ctl` can:
+  - `sv tier ...`, `sv firmware ...`, `sv turbo ...` → write intent files
+    `/var/lib/sv/{tier,mode,turbo}`; config stays unchanged and the JSON
+    shows `intent_written=true`, `config_updated=false` with rc0 (no
+    privilege escalation; the daemon reads the intent and remains the single
+    EC writer);
+  - `sv fan-speed N` / `sv fan-speed 0` → write/remove the group-writable
+    `/run/sv-sentinel/manual-fan` marker.
+- Root-only management commands (`pl`, `fan-profile`, `fan`, `preset`,
+  `restore`, and `config migrate` writes to `/etc/sv/config.toml`) require
+  write access to the root-owned config: as an ordinary user they fail
+  clearly (`config write failed`, exit 3) and leave config/intents unchanged.
+  Note: `fan-profile quiet|cool` removes the group-writable manual-fan marker
+  before attempting the config write (existing semantics; any `sv-ctl` member
+  can already write/remove that marker via `sv fan-speed`); it never writes
+  config as non-root. No privilege-elevation wrapper (no setuid-root binary) is introduced.
+- Offline simulation (`scripts/p6-permission-tests.sh`, private mount
+  namespace + `setpriv` UID 1000 with supplementary `sv-ctl` group) verifies
+  these; evidence `ec/evidence/p6/upgrade-fix-permissions.txt`.
 
 ## Maintainer / release checklist
 
 1. Bump `packaging/version.env` (`VERSION` for upstream/Cargo/CLI/DKMS,
-   `REVISION` for Debian revision/RPM Release/Arch pkgrel); update RPM/Arch
-   fields and `scripts/m4-offline-check.sh` expected version; run
+   `REVISION` for Debian revision/RPM Release/Arch pkgrel); update RPM
+   `Release`, `pkgrel` in `packaging/arch/PKGBUILD` **and** `CURRENT` in
+   `packaging/arch/sv.install` (it is not templated: keep `CURRENT=$VERSION`
+   in sync), and `scripts/m4-offline-check.sh` expected version; run
    `bash scripts/check-versions.sh`.
 2. Run `cargo fmt --check`, `cargo test --offline --locked`,
    `cargo clippy --offline --locked --all-targets -- -D warnings`,
    `cargo build --offline --locked --release`, `bash scripts/m3-offline-check.sh`,
    `bash scripts/m4-offline-check.sh`, and the p6 offline scripts
    (`p6-try-restart-tests.sh`, `p6-version-cleanup-tests.sh`,
+   `p6-fresh-install-tests.sh`, `p6-permission-tests.sh`,
    `p6-header-dkms-sim.sh`).
 3. Build `packaging/deb/build-deb.sh` and inspect with `dpkg-deb -f/-c/-x/-e`
-   (Version, Depends, Recommends, 13 payload files, no static `.ko`, no
-   helper, unpacked `sv --version` = `sv 0.2.0`, config matches repo).
+   (Version, Depends, Recommends, 16 payload files, conffiles `/etc/sv/config.toml`
+   and `/etc/default/sv`, no static `.ko`, no helper, unpacked
+   `sv --version` = `sv 0.2.0`, config matches repo, DKMS source+manifest
+   verify, unit has no `ExecStartPre` and has `ExecStart`/`RestartPreventExitStatus=2`).
 4. For a real upgrade, follow the Phase 2 contract: backup current config,
-   keep rollback package/config, single EC writer, deploy, verify new PID/
-   health/doctor, test rollback, never hot-swap modules; Secure Boot/MOK and
-   new-kernel boot remain separate unverified items.
+   keep rollback package/config, single EC writer, deploy, verify new
+   PID/health/doctor, test rollback, never hot-swap modules; Secure Boot/MOK,
+   real fresh-install modprobe/start and new-kernel boot remain separate
+   unverified items.
 5. Keep all historical evidence and waivers; do not claim full P6/P5 or
    hardware/Secure Boot verification from offline checks.

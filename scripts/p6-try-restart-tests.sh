@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Offline behavior tests for minimal package-upgrade try-restart:
-# Debian postinst (upgrade $2 non-empty), RPM %post ($1 >= 2), Arch post_upgrade.
-# Runs in a private mount namespace with tmpfs over system paths and fake
-# systemctl/modinfo/dkms/sv tools. No real system writes, no rmmod/modprobe,
-# no real service/module/config changes.
+# Offline behavior tests for package-upgrade try-restart skip/error semantics:
+# Debian postinst (configure with $2 = upgrade), RPM %post ($1 >= 2),
+# Arch post_upgrade. Private mount namespace with tmpfs over system paths and
+# fake systemctl/modinfo/dkms/getent tools. No real system writes, no real
+# module load/unload, no real service/systemctl/config changes.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fail() {
@@ -18,7 +18,12 @@ bash "$ROOT/packaging/deb/build-deb.sh" --render-dir "$WORK/render" >/dev/null
 awk '/^%post -p \/bin\/sh/{f=1;next} /^%preun /{f=0} f' "$ROOT/packaging/rpm/sv.spec" \
   | sed 's/%{version}/0.2.0/g' > "$WORK/rpm-post.sh"
 cp "$ROOT/packaging/arch/sv.install" "$WORK/sv.install"
-cp "$ROOT/packaging/dkms/dkms.conf" "$WORK/dkms.conf"
+mkdir -p "$WORK/src"
+for f in Makefile panasonic-ec.c panasonic-ec-core.h; do
+  cp "$ROOT/kernel/panasonic-ec/$f" "$WORK/src/$f"
+done
+cp "$ROOT/packaging/dkms/dkms.conf" "$WORK/src/dkms.conf"
+cp "$ROOT/packaging/dkms/source.sha256" "$WORK/src/source.sha256"
 printf 'fixture-module\n' > "$WORK/fixture-module.ko.zst"
 KVER="$(uname -r)"
 export WORK KVER
@@ -32,25 +37,29 @@ case "$1" in
   is-active) [ "${SYST_ACTIVE:-1}" = 1 ] && exit 0 || exit 3 ;;
   try-restart) [ "${SYST_TRY_FAIL:-0}" = 1 ] && exit 1 || exit 0 ;;
   daemon-reload) exit 0 ;;
-  *) exit 0 ;;
+  *) exit 99 ;;
 esac
 EOF
 cat > "$FAKE/modinfo" <<'EOF'
 #!/bin/sh
 echo "modinfo $*" >> "$CALL_LOG"
-field=""; kver=""
+field=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -F) shift; field=$1 ;;
-    -k) shift; kver=$1 ;;
   esac
   shift
 done
+if [ -n "${MODINFO_FAIL:-}" ]; then
+  case ",${MODINFO_FAIL}," in
+    *",all,"*|*",$field,"*) exit 1 ;;
+  esac
+fi
 case "$field" in
   filename) printf '%s\n' "${MODINFO_FILE:-$WORK/fixture-module.ko.zst}" ;;
-  srcversion) printf '%s\n' "${MODINFO_SRC:-DISKSRC}" ;;
-  name) echo panasonic_ec ;;
-  vermagic) printf '%s\n' "${MODINFO_VERMAGIC:-$KVER SMP mod_unload}" ;;
+  srcversion) printf '%s\n' "${MODINFO_SRC-DISKSRC}" ;;
+  name) printf '%s\n' "${MODINFO_NAME-panasonic_ec}" ;;
+  vermagic) printf '%s\n' "${MODINFO_VERMAGIC-${KVER} SMP mod_unload}" ;;
   *) echo "" ;;
 esac
 exit 0
@@ -98,7 +107,23 @@ case "$1" in
 esac
 exit 0
 EOF
-for t in systemd-sysusers systemd-tmpfiles depmod udevadm getent chown chmod; do
+cat > "$FAKE/getent" <<'EOF'
+#!/bin/sh
+echo "getent $*" >> "$CALL_LOG"
+if [ "$1" = "group" ] && [ "$2" = "sv-ctl" ]; then
+  echo "sv-ctl:x:999:"
+  exit 0
+fi
+if [ "$1" = "passwd" ]; then
+  exit 0
+fi
+exit 2
+EOF
+cat > "$FAKE/sleep" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+for t in systemd-sysusers systemd-tmpfiles depmod udevadm chown chmod; do
   cat > "$FAKE/$t" <<EOF
 #!/bin/sh
 echo "$t \$*" >> "\$CALL_LOG"
@@ -120,13 +145,13 @@ set -euo pipefail
 RENDER="$1"; KVER="$2"; FAKE="$3"; WORK="$4"
 export WORK KVER FAKE
 mount --make-rprivate /
-for d in /sys /lib/modules /usr/src /var/lib/dkms /var/lib/sv /etc/sv; do
+for d in /sys /lib/modules /usr/src /var/lib/dkms /var/lib/sv /etc/sv /etc/default /run; do
   mount -t tmpfs -o mode=0755 tmpfs "$d"
 done
 fail() { echo "DRIVER FAIL: $*" >&2; exit 1; }
 reset_fixtures() {
-  local loaded_src="$1" loaded_dir="$2" disk_src="$3" modfile="$4" vermagic="$5"
-  rm -rf /sys/module /sys/devices /lib/modules/* /usr/src/* /var/lib/dkms/* /var/lib/sv/* /etc/sv/*
+  local loaded_src="$1" loaded_dir="$2"
+  rm -rf /sys/module /sys/devices /sys/class /lib/modules/* /usr/src/* /var/lib/dkms/* /var/lib/sv/* /etc/sv/* /etc/default/* /run/* 2>/dev/null || true
   mkdir -p /sys/module/panasonic_ec
   if [ "$loaded_src" != "-" ]; then
     printf '%s\n' "$loaded_src" > /sys/module/panasonic_ec/srcversion
@@ -139,152 +164,190 @@ reset_fixtures() {
   mkdir -p "/lib/modules/$KVER/updates/dkms"
   cp "$WORK/fixture-module.ko.zst" "/lib/modules/$KVER/updates/dkms/panasonic-ec.ko.zst"
   mkdir -p /usr/src/panasonic-ec-0.2.0
-  cp "$WORK/dkms.conf" /usr/src/panasonic-ec-0.2.0/dkms.conf
+  cp "$WORK/src/Makefile" "$WORK/src/panasonic-ec.c" "$WORK/src/panasonic-ec-core.h" \
+     "$WORK/src/dkms.conf" "$WORK/src/source.sha256" /usr/src/panasonic-ec-0.2.0/
   mkdir -p "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module"
   cp "$WORK/fixture-module.ko.zst" "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
-  rm -f "$WORK/no-such-module.ko.zst"
 }
-run_cmd() { # run_cmd NAME EXPECTED_RC ENV... -- COMMAND...
-  local name=$1 expected=$2; shift 2
-  local -a envs=()
-  while [ "${1:-}" != "--" ]; do envs+=("$1"); shift; done
-  shift
-  local log="$WORK/calls-$name.log"
-  : > "$log"
-  local rc=0 out
-  if out="$(env CALL_LOG="$log" PATH="$FAKE:/usr/bin:/bin" "${envs[@]}" "$@" 2>&1)"; then
-    rc=0
-  else
-    rc=$?
+try_count() { local c; c="$(grep -c '^systemctl try-restart sv.service$' "$1" || true)"; echo "${c:-0}"; }
+assert_no_trap() { # name log
+  local name=$1 log=$2
+  if grep -E 'TRAP-|(^| |=)rmmod( |$)|(^| |=)modprobe( |$)|insmod' "$log" >/dev/null; then
+    cat "$log"; fail "$name executed forbidden module/trap call"
   fi
-  printf '%s\n' "$out" > "$WORK/out-$name.log"
-  [ "$rc" = "$expected" ] || { echo "$out"; fail "$name rc=$rc expected $expected"; }
-  echo "PASS $name (rc=$rc)"
-  LAST_LOG="$log"; LAST_OUT="$WORK/out-$name.log"
-}
-count() { local c; c="$(grep -c "$1" "$LAST_LOG" || true)"; echo "${c:-0}"; }
-expect_calls() { # NAME EXPECTED_TRY
-  local name=$1 expected_try=$2
-  local tries; tries="$(grep -c 'systemctl try-restart sv.service' "$WORK/calls-$name.log" || true)"
-  tries=${tries:-0}
-  [ "$tries" = "$expected_try" ] || { cat "$WORK/calls-$name.log"; fail "$name try-restart count $tries expected $expected_try"; }
-  if grep -E 'TRAP-|insmod|modprobe|rmmod' "$WORK/calls-$name.log" >/dev/null; then
-    cat "$WORK/calls-$name.log"; fail "$name executed module load/unload trap"
-  fi
-  local bad="${WORK}/bad-${name}"
-  grep '^systemctl ' "$WORK/calls-$name.log" | grep -Ev '^systemctl (is-active --quiet sv\.service|try-restart sv\.service|daemon-reload)$' > "$bad" || true
-  [ ! -s "$bad" ] || { cat "$bad"; fail "$name unexpected systemctl call"; }
-  if grep -Fq 'sv-upgrade-restart' "$WORK/out-$name.log" "$WORK/calls-$name.log" >/dev/null; then
+  if grep -Fq 'sv-upgrade-restart' "$WORK/out-$name.log" "$log" >/dev/null; then
     fail "$name references complex helper"
   fi
 }
+assert_only_allowed_systemctl() { # name log
+  local name=$1 log=$2
+  local bad="$WORK/bad-$name"
+  grep '^systemctl ' "$log" | grep -Ev '^systemctl (is-active --quiet sv\.service|daemon-reload|try-restart sv\.service)$' > "$bad" || true
+  if [ -s "$bad" ]; then cat "$bad"; fail "$name unexpected systemctl call"; fi
+}
+run_upgrade() { # impl name expected_rc ENV... (env pairs only)
+  local impl=$1 name=$2 expected=$3; shift 3
+  local log="$WORK/calls-$impl-$name.log"
+  : > "$log"
+  local rc=0 out
+  case "$impl" in
+    deb) if out="$(env CALL_LOG="$log" PATH="$FAKE:/usr/bin:/bin" "$@" sh "$RENDER/postinst" configure 0.2.0-4 2>&1)"; then rc=0; else rc=$?; fi ;;
+    rpm) if out="$(env CALL_LOG="$log" PATH="$FAKE:/usr/bin:/bin" "$@" sh "$WORK/rpm-post.sh" 2 2>&1)"; then rc=0; else rc=$?; fi ;;
+    arch) if out="$(env CALL_LOG="$log" PATH="$FAKE:/usr/bin:/bin" "$@" bash -c ". \"$WORK/sv.install\"; post_upgrade" 2>&1)"; then rc=0; else rc=$?; fi ;;
+    *) fail "bad impl $impl" ;;
+  esac
+  printf '%s\n' "$out" > "$WORK/out-$impl-$name.log"
+  [ "$rc" = "$expected" ] || { echo "$out"; fail "$impl-$name rc=$rc expected $expected"; }
+  LAST_NAME="$impl-$name"; LAST_LOG="$log"; LAST_OUT="$WORK/out-$impl-$name.log"
+}
+assert_skip_case() { # description
+  local desc=$1
+  local n
+  n="$(try_count "$LAST_LOG")"
+  if [ "$n" != 0 ]; then cat "$LAST_LOG"; fail "$LAST_NAME ($desc): try-restart count $n expected 0"; fi
+  if ! grep -Fq 'reboot required' "$LAST_OUT"; then cat "$LAST_OUT"; fail "$LAST_NAME ($desc): missing 'reboot required'"; fi
+  assert_no_trap "$LAST_NAME" "$LAST_LOG"
+  assert_only_allowed_systemctl "$LAST_NAME" "$LAST_LOG"
+  echo "PASS $LAST_NAME ($desc) rc=0, try-restart=0, reboot required"
+}
+assert_try_success() { # description
+  local desc=$1 n
+  n="$(try_count "$LAST_LOG")"
+  [ "$n" = 1 ] || { cat "$LAST_LOG"; fail "$LAST_NAME ($desc): try-restart count $n expected 1"; }
+  grep -Fq 'upgrade try-restart of active sv.service completed' "$LAST_OUT" || { cat "$LAST_OUT"; fail "$LAST_NAME ($desc): missing success notice"; }
+  assert_no_trap "$LAST_NAME" "$LAST_LOG"
+  assert_only_allowed_systemctl "$LAST_NAME" "$LAST_LOG"
+  echo "PASS $LAST_NAME ($desc) rc=0, try-restart=1"
+}
+run_skip_all() { # description env_groups...: runs deb/rpm/arch as upgrades, all must skip rc0
+  local desc=$1; shift
+  run_upgrade deb "$desc-deb" 0 "$@"; assert_skip_case "$desc deb"
+  run_upgrade rpm "$desc-rpm" 0 "$@"; assert_skip_case "$desc rpm"
+  run_upgrade arch "$desc-arch" 0 "$@"; assert_skip_case "$desc arch"
+}
 
-# Debian postinst scenarios
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd deb-fresh 0 SYST_ACTIVE=1 LOADED_SRC=DISKSRC -- sh "$RENDER/postinst" configure
-expect_calls deb-fresh 0
+# 1. active + consistent => exactly one try-restart for each packaging format
+reset_fixtures DISKSRC 1
+run_upgrade deb active-match 0 SYST_ACTIVE=1; assert_try_success "active+consistent deb"
+run_upgrade rpm active-match 0 SYST_ACTIVE=1; assert_try_success "active+consistent rpm"
+run_upgrade arch active-match 0 SYST_ACTIVE=1; assert_try_success "active+consistent arch"
 
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd deb-active-match 0 SYST_ACTIVE=1 -- sh "$RENDER/postinst" configure 0.2.0-4
-expect_calls deb-active-match 1
-grep -Fq 'upgrade try-restart of active sv.service completed' "$WORK/out-deb-active-match.log" || fail "missing success notice"
+# 2. inactive => no try-restart, explicit note
+reset_fixtures DISKSRC 1
+for impl in deb rpm arch; do
+  run_upgrade "$impl" inactive 0 SYST_ACTIVE=0
+  [ "$(try_count "$LAST_LOG")" = 0 ] || { cat "$LAST_LOG"; fail "$impl-inactive must not try-restart"; }
+  grep -Fq 'not active; skipping upgrade try-restart' "$LAST_OUT" || { cat "$LAST_OUT"; fail "missing $impl inactive notice"; }
+  assert_no_trap "$impl-inactive" "$LAST_LOG"
+  assert_only_allowed_systemctl "$impl-inactive" "$LAST_LOG"
+  echo "PASS $impl-inactive"
+done
 
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd deb-inactive 0 SYST_ACTIVE=0 -- sh "$RENDER/postinst" configure 0.2.0-4
-expect_calls deb-inactive 0
-grep -Fq 'not active; skipping upgrade try-restart' "$WORK/out-deb-inactive.log" || fail "missing inactive notice"
+# 3. fresh install / first installation never try-restarts
+reset_fixtures DISKSRC 1
+for impl in deb rpm arch; do
+  log="$WORK/calls-$impl-fresh.log"; : > "$log"
+  rc=0
+  case "$impl" in
+    deb) out="$(env CALL_LOG="$log" PATH="$FAKE:/usr/bin:/bin" sh "$RENDER/postinst" configure 2>&1)" || rc=$? ;;
+    rpm) out="$(env CALL_LOG="$log" PATH="$FAKE:/usr/bin:/bin" sh "$WORK/rpm-post.sh" 1 2>&1)" || rc=$? ;;
+    arch) out="$(env CALL_LOG="$log" PATH="$FAKE:/usr/bin:/bin" bash -c ". \"$WORK/sv.install\"; post_install" 2>&1)" || rc=$? ;;
+  esac
+  printf '%s\n' "$out" > "$WORK/out-$impl-fresh.log"
+  [ "$rc" = 0 ] || { echo "$out"; fail "$impl-fresh rc=$rc"; }
+  [ "$(try_count "$log")" = 0 ] || { cat "$log"; fail "$impl-fresh must not try-restart"; }
+  assert_no_trap "$impl-fresh" "$log"
+  echo "PASS $impl-fresh (no try-restart)"
+done
 
-reset_fixtures OLDSRC 1 NEWSRC - "$KVER SMP mod_unload"
-run_cmd deb-src-mismatch 0 SYST_ACTIVE=1 MODINFO_SRC=NEWSRC -- sh "$RENDER/postinst" configure 0.2.0-4
-expect_calls deb-src-mismatch 0
-grep -Fq 'does not match on-disk module' "$WORK/out-deb-src-mismatch.log" || fail "missing mismatch notice"
-grep -Fq 'reboot required' "$WORK/out-deb-src-mismatch.log" || fail "missing reboot prompt"
+# 4. srcversion mismatch / unknown
+reset_fixtures OLDSRC 1
+run_skip_all "srcversion-mismatch" SYST_ACTIVE=1 MODINFO_SRC=DISKSRC
+reset_fixtures - 1
+run_skip_all "loaded-src-unknown" SYST_ACTIVE=1 MODINFO_SRC=DISKSRC
+reset_fixtures DISKSRC 1
+run_skip_all "disk-src-unknown" SYST_ACTIVE=1 MODINFO_SRC=
 
-reset_fixtures - 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd deb-src-unknown 0 SYST_ACTIVE=1 -- sh "$RENDER/postinst" configure 0.2.0-4
-expect_calls deb-src-unknown 0
-grep -Fq 'reboot required' "$WORK/out-deb-src-unknown.log" || fail "unknown src must prompt reboot"
+# 5. vermagic mismatch
+reset_fixtures DISKSRC 1
+run_skip_all "vermagic-mismatch" SYST_ACTIVE=1 MODINFO_VERMAGIC="other-kernel SMP"
 
-reset_fixtures DISKSRC 0 DISKSRC - "$KVER SMP mod_unload"
-run_cmd deb-module-dir-missing 0 SYST_ACTIVE=1 -- sh "$RENDER/postinst" configure 0.2.0-4
-expect_calls deb-module-dir-missing 0
-grep -Fq 'module not loaded while sv.service is active' "$WORK/out-deb-module-dir-missing.log" || fail "missing module-not-loaded notice"
+# 6. module file missing / module name mismatch
+reset_fixtures DISKSRC 1
+run_skip_all "module-file-missing" SYST_ACTIVE=1 MODINFO_FILE="$WORK/no-such-module.ko.zst"
+reset_fixtures DISKSRC 1
+run_skip_all "module-name-mismatch" SYST_ACTIVE=1 MODINFO_NAME=other_ec
 
-reset_fixtures DISKSRC 1 DISKSRC - "other-kernel"
-run_cmd deb-vermagic-mismatch 1 SYST_ACTIVE=1 MODINFO_VERMAGIC=other-kernel -- sh "$RENDER/postinst" configure 0.2.0-4
-expect_calls deb-vermagic-mismatch 0
-grep -Fq 'vermagic mismatch' "$WORK/out-deb-vermagic-mismatch.log" || fail "missing vermagic notice"
-grep -Fq 'repair hints' "$WORK/out-deb-vermagic-mismatch.log" || fail "missing repair hints"
+# 7. modinfo failures (exit non-zero / unknown field values)
+for field in srcversion filename vermagic name; do
+  reset_fixtures DISKSRC 1
+  run_skip_all "modinfo-fail-$field" SYST_ACTIVE=1 MODINFO_FAIL="$field"
+done
 
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd deb-module-file-missing 1 SYST_ACTIVE=1 MODINFO_FILE="$WORK/no-such-module.ko.zst" -- sh "$RENDER/postinst" configure 0.2.0-4
-expect_calls deb-module-file-missing 0
-grep -Fq 'installed module file missing' "$WORK/out-deb-module-file-missing.log" || fail "missing module file notice"
+# 8. loaded module not present
+reset_fixtures - 0
+run_skip_all "loaded-module-missing" SYST_ACTIVE=1
 
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd deb-try-fail 0 SYST_ACTIVE=1 SYST_TRY_FAIL=1 -- sh "$RENDER/postinst" configure 0.2.0-4
-expect_calls deb-try-fail 1
-grep -Fq 'try-restart of sv.service failed' "$WORK/out-deb-try-fail.log" || fail "missing try-restart failure warning"
-grep -Fq 'no restart loop' "$WORK/out-deb-try-fail.log" || fail "missing no-loop notice"
+# 9. DKMS source missing / manifest missing / content mismatch / version mismatch
+reset_fixtures DISKSRC 1
+rm -f /usr/src/panasonic-ec-0.2.0/dkms.conf
+run_skip_all "dkms-source-missing" SYST_ACTIVE=1
 
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd deb-repeat-1 0 SYST_ACTIVE=1 -- sh "$RENDER/postinst" configure 0.2.0-4
-expect_calls deb-repeat-1 1
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd deb-repeat-2 0 SYST_ACTIVE=1 -- sh "$RENDER/postinst" configure 0.2.0-4
-expect_calls deb-repeat-2 1
+reset_fixtures DISKSRC 1
+rm -rf /usr/src/panasonic-ec-0.2.0
+run_skip_all "dkms-source-dir-missing" SYST_ACTIVE=1
 
-# RPM %post scenarios
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd rpm-fresh 0 SYST_ACTIVE=1 -- sh "$WORK/rpm-post.sh" 1
-expect_calls rpm-fresh 0
+reset_fixtures DISKSRC 1
+rm -f /usr/src/panasonic-ec-0.2.0/source.sha256
+run_skip_all "dkms-manifest-missing" SYST_ACTIVE=1
 
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd rpm-upgrade-active 0 SYST_ACTIVE=1 -- sh "$WORK/rpm-post.sh" 2
-expect_calls rpm-upgrade-active 1
-grep -Fq 'upgrade try-restart of active sv.service completed' "$WORK/out-rpm-upgrade-active.log" || fail "rpm missing success notice"
+reset_fixtures DISKSRC 1
+printf 'changed\n' >> /usr/src/panasonic-ec-0.2.0/panasonic-ec.c
+run_skip_all "dkms-source-content-mismatch" SYST_ACTIVE=1
 
-reset_fixtures OLDSRC 1 NEWSRC - "$KVER SMP mod_unload"
-run_cmd rpm-upgrade-mismatch 0 SYST_ACTIVE=1 MODINFO_SRC=NEWSRC -- sh "$WORK/rpm-post.sh" 2
-expect_calls rpm-upgrade-mismatch 0
-grep -Fq 'reboot required' "$WORK/out-rpm-upgrade-mismatch.log" || fail "rpm mismatch must prompt reboot"
+reset_fixtures DISKSRC 1
+sed -i 's/PACKAGE_VERSION="0.2.0"/PACKAGE_VERSION="0.1.0"/' /usr/src/panasonic-ec-0.2.0/dkms.conf
+run_skip_all "dkms-source-version-mismatch" SYST_ACTIVE=1
 
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd rpm-upgrade-inactive 0 SYST_ACTIVE=0 -- sh "$WORK/rpm-post.sh" 2
-expect_calls rpm-upgrade-inactive 0
+# 10. try-restart failure: one call, clear warning, no loop, rc0
+reset_fixtures DISKSRC 1
+for impl in deb rpm arch; do
+  run_upgrade "$impl" try-fail 0 SYST_ACTIVE=1 SYST_TRY_FAIL=1
+  [ "$(try_count "$LAST_LOG")" = 1 ] || { cat "$LAST_LOG"; fail "$impl-try-fail try count"; }
+  grep -Fq 'try-restart of sv.service failed' "$LAST_OUT" || { cat "$LAST_OUT"; fail "$impl-try-fail warning"; }
+  grep -Fq 'no restart loop' "$LAST_OUT" || { cat "$LAST_OUT"; fail "$impl-try-fail no-loop"; }
+  assert_no_trap "$impl-try-fail" "$LAST_LOG"
+  echo "PASS $impl-try-fail"
+done
 
-# Arch post_install/post_upgrade scenarios
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd arch-install 0 SYST_ACTIVE=1 -- bash -c '. "$WORK/sv.install"; post_install'
-expect_calls arch-install 0
-
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd arch-upgrade-active 0 SYST_ACTIVE=1 -- bash -c '. "$WORK/sv.install"; post_upgrade'
-expect_calls arch-upgrade-active 1
-grep -Fq 'upgrade try-restart of active sv.service completed' "$WORK/out-arch-upgrade-active.log" || fail "arch missing success notice"
-
-reset_fixtures OLDSRC 1 NEWSRC - "$KVER SMP mod_unload"
-run_cmd arch-upgrade-mismatch 0 SYST_ACTIVE=1 MODINFO_SRC=NEWSRC -- bash -c '. "$WORK/sv.install"; post_upgrade'
-expect_calls arch-upgrade-mismatch 0
-grep -Fq 'reboot required' "$WORK/out-arch-upgrade-mismatch.log" || fail "arch mismatch must prompt reboot"
-
-reset_fixtures DISKSRC 1 DISKSRC - "$KVER SMP mod_unload"
-run_cmd arch-upgrade-inactive 0 SYST_ACTIVE=0 -- bash -c '. "$WORK/sv.install"; post_upgrade'
-expect_calls arch-upgrade-inactive 0
+# 11. repeated invocation: each active+consistent run does exactly one try-restart
+reset_fixtures DISKSRC 1
+run_upgrade deb repeat-1 0 SYST_ACTIVE=1; assert_try_success "repeat 1"
+run_upgrade deb repeat-2 0 SYST_ACTIVE=1; assert_try_success "repeat 2"
 
 echo "DRIVER: all try-restart scenarios passed"
 EOF
 chmod 0755 "$WORK/driver.sh"
 FAKE="$FAKE" WORK="$WORK" unshare -m bash "$WORK/driver.sh" "$WORK/render" "$KVER" "$FAKE" "$WORK"
-# Static assertion: rendered postinst contains no direct sysfs/EC writes or module commands execution.
-bad_static="$(grep -En '(>>?[[:space:]]*/(sys|proc|dev)/|(^|[^[:alnum:]_])(rmmod|insmod)[[:space:]]|systemctl[[:space:]]+(start|stop|restart|reload)([[:space:]]|$))' "$WORK/render/postinst" | grep -v '/dev/null' || true)"
-if [ -n "$bad_static" ]; then
-  printf '%s\n' "$bad_static"
-  fail "rendered postinst contains forbidden write/module/service action"
+
+# Static assertions on rendered scripts.
+RPOST="$WORK/render/postinst"
+if grep -En '(>>?[[:space:]]*/(sys|proc|dev)/|(^|[^[:alnum:]_])(rmmod|insmod)[[:space:]])' "$RPOST" | grep -v '/dev/null' >/dev/null; then
+  grep -En '(>>?[[:space:]]*/(sys|proc|dev)/|(^|[^[:alnum:]_])(rmmod|insmod)[[:space:]])' "$RPOST" | grep -v '/dev/null'
+  fail "rendered postinst contains forbidden sysfs/EC write or rmmod/insmod"
 fi
-bad_mod="$(grep -En '(^|[;&|[:space:]])modprobe[[:space:]]' "$WORK/render/postinst" | grep -v 'echo ' || true)"
-if [ -n "$bad_mod" ]; then
-  printf '%s\n' "$bad_mod"
-  fail "rendered postinst executes modprobe"
-fi
+bad_mod="$(grep -En '(^|[;&|[:space:]])modprobe[[:space:]]' "$RPOST" | grep -v 'echo ' | grep -v 'if ! modprobe panasonic_ec; then' || true)"
+if [ -n "$bad_mod" ]; then printf '%s\n' "$bad_mod"; fail "rendered postinst has a modprobe call other than the fixed fresh-install 'modprobe panasonic_ec'"; fi
+bad_sys="$(grep -En 'systemctl[[:space:]]+' "$RPOST" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service|start sv\.service|stop sv\.service)' || true)"
+if [ -n "$bad_sys" ]; then printf '%s\n' "$bad_sys"; fail "rendered postinst contains a disallowed systemctl action"; fi
+if grep -En '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$RPOST" >/dev/null; then fail "rendered postinst silently ignores failures"; fi
+for f in "$WORK/rpm-post.sh" "$WORK/sv.install"; do
+  if grep -En '(>>?[[:space:]]*/(sys|proc|dev)/|(^|[^[:alnum:]_])(rmmod|insmod)[[:space:]])' "$f" | grep -v '/dev/null' >/dev/null; then
+    fail "rendered $f contains forbidden sysfs/EC write or rmmod/insmod"
+  fi
+  bad_mod="$(grep -En '(^|[;&|[:space:]])modprobe[[:space:]]' "$f" | grep -v 'echo ' || true)"
+  [ -z "$bad_mod" ] || { printf '%s\n' "$bad_mod"; fail "$f executes modprobe"; }
+  bad_sys="$(grep -En 'systemctl[[:space:]]+' "$f" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service)' || true)"
+  [ -z "$bad_sys" ] || { printf '%s\n' "$bad_sys"; fail "$f contains a disallowed systemctl action"; }
+done
 echo "P6 TRY-RESTART TESTS: OK"

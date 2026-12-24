@@ -189,38 +189,59 @@ pre_upgrade() {
 }
 install_or_upgrade_dkms() {
   set -e
-  local kver modpath modname vermagic st
-  for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms modinfo chown chmod cmp mv rm getent grep tr; do
+  local is_upgrade=$1 kver modpath modname vermagic st
+  local dkms_source_ready=1
+  for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms chown chmod cmp mv rm getent grep tr; do
     command -v "$tool" >/dev/null 2>&1 || fail_install "required tool missing: $tool"
   done
   valid_version "$CURRENT" || fail_install "invalid DKMS version '$CURRENT' in sv.install"
   kver="$(uname -r)"
   [ -d "/lib/modules/$kver/build" ] || fail_install "kernel headers/build tree missing: /lib/modules/$kver/build"
   [ -f "/lib/modules/$kver/build/Makefile" ] || fail_install "kernel build Makefile missing: /lib/modules/$kver/build/Makefile"
-  [ -f "/usr/src/panasonic-ec-$CURRENT/dkms.conf" ] || fail_install "DKMS source missing: /usr/src/panasonic-ec-$CURRENT/dkms.conf"
-  if ! dkms status -m "$DKMS_PKG" -v "$CURRENT" 2>/dev/null | grep -Fq "$DKMS_PKG/$CURRENT"; then
-    dkms add -m "$DKMS_PKG" -v "$CURRENT" || fail_install "dkms add failed"
+  if [ ! -f "/usr/src/panasonic-ec-$CURRENT/dkms.conf" ]; then
+    if [ "$is_upgrade" = 1 ]; then
+      echo "sv: notice: DKMS source missing: /usr/src/panasonic-ec-$CURRENT/dkms.conf; skipping DKMS add/build/install on upgrade; reboot required" >&2
+      dkms_source_ready=0
+    else
+      fail_install "DKMS source missing: /usr/src/panasonic-ec-$CURRENT/dkms.conf"
+    fi
   fi
-  st=""
-  if dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" >/dev/null 2>&1; then
-    st="$(dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver")"
+  if [ "$dkms_source_ready" = 1 ]; then
+    if ! dkms status -m "$DKMS_PKG" -v "$CURRENT" 2>/dev/null | grep -Fq "$DKMS_PKG/$CURRENT"; then
+      dkms add -m "$DKMS_PKG" -v "$CURRENT" || fail_install "dkms add failed"
+    fi
+    st=""
+    if dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" >/dev/null 2>&1; then
+      st="$(dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver")"
+    fi
+    if printf '%s\n' "$st" | grep -Fq ": installed"; then
+      :
+    elif printf '%s\n' "$st" | grep -Fq ": built"; then
+      dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail_install "dkms install failed for $kver"
+    else
+      dkms build -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail_install "dkms build failed for $kver"
+      dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail_install "dkms install failed for $kver"
+    fi
+    dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" | grep -Fq ": installed" || fail_install "DKMS status not installed for $kver"
   fi
-  if printf '%s\n' "$st" | grep -Fq ": installed"; then
-    :
-  elif printf '%s\n' "$st" | grep -Fq ": built"; then
-    dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail_install "dkms install failed for $kver"
-  else
-    dkms build -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail_install "dkms build failed for $kver"
-    dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail_install "dkms install failed for $kver"
-  fi
-  dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" | grep -Fq ": installed" || fail_install "DKMS status not installed for $kver"
   assert_no_stale 1
-  modpath="$(modinfo -k "$kver" -F filename panasonic_ec)" || fail_install "modinfo failed for $kver"
-  [ -n "$modpath" ] && [ -f "$modpath" ] || fail_install "installed module file missing for $kver"
-  modname="$(modinfo -k "$kver" -F name panasonic_ec)" || fail_install "modinfo name failed for $kver"
-  [ "$modname" = "panasonic_ec" ] || fail_install "modinfo name mismatch for $kver"
-  vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec)" || fail_install "modinfo vermagic failed for $kver"
-  case "$vermagic" in *"$kver"*) ;; *) fail_install "vermagic mismatch for $kver" ;; esac
+  modpath=""
+  if ! modpath="$(modinfo -k "$kver" -F filename panasonic_ec 2>/dev/null)"; then modpath=""; fi
+  if [ -z "$modpath" ] || [ ! -f "$modpath" ]; then
+    echo "sv: notice: on-disk module file not confirmed for $kver (filename=${modpath:-unknown}); continuing package configuration; reboot required" >&2
+  else
+    modname=""
+    if ! modname="$(modinfo -k "$kver" -F name panasonic_ec 2>/dev/null)"; then modname=""; fi
+    if [ "$modname" != "panasonic_ec" ]; then
+      echo "sv: notice: modinfo name not confirmed for $kver (name=${modname:-unknown}); continuing package configuration; reboot required" >&2
+    fi
+    vermagic=""
+    if ! vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec 2>/dev/null)"; then vermagic=""; fi
+    case "$vermagic" in
+      *"$kver"*) ;;
+      *) echo "sv: notice: modinfo vermagic mismatch or unknown for $kver (vermagic=${vermagic:-unknown}); continuing package configuration; reboot required" >&2 ;;
+    esac
+  fi
   systemd-sysusers /usr/lib/sysusers.d/sv.conf || fail_install "systemd-sysusers failed"
   systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || fail_install "systemd-tmpfiles failed"
   getent group sv-ctl >/dev/null || fail_install "group sv-ctl missing after systemd-sysusers"
@@ -232,54 +253,75 @@ install_or_upgrade_dkms() {
   udevadm control --reload-rules || fail_install "udevadm reload-rules failed"
   echo "sv: note: add desktop user(s) to group sv-ctl to write intents/manual-fan, e.g. usermod -aG sv-ctl <user>" >&2
 }
+skip_try_restart() {
+  echo "sv: notice: $1; skipping try-restart; reboot required" >&2
+}
+dkms_source_matches() {
+  local src_dir="/usr/src/panasonic-ec-$CURRENT"
+  [ -f "$src_dir/dkms.conf" ] || return 1
+  [ -f "$src_dir/source.sha256" ] || return 1
+  grep -Fq 'PACKAGE_NAME="panasonic-ec"' "$src_dir/dkms.conf" || return 1
+  grep -Fq "PACKAGE_VERSION=\"$CURRENT\"" "$src_dir/dkms.conf" || return 1
+  ( cd "$src_dir" && sha256sum -c --quiet source.sha256 ) >/dev/null 2>&1 || return 1
+  return 0
+}
 upgrade_try_restart() {
   set -e
   if ! systemctl is-active --quiet sv.service; then
     echo "sv: note: sv.service is not active; skipping upgrade try-restart" >&2
     return 0
   fi
-  local kver loaded_src disk_src modpath vermagic
+  local kver loaded_src disk_src modpath vermagic modname
   kver="$(uname -r)"
   if [ ! -d /sys/module/panasonic_ec ]; then
-    echo "sv: notice: panasonic_ec module not loaded while sv.service is active; skipping try-restart; reboot or install headers/DKMS module then restart sv.service" >&2
+    skip_try_restart "panasonic_ec module not loaded while sv.service is active; install headers/DKMS module (dkms autoinstall -m panasonic-ec) then restart sv.service"
     return 0
   fi
   loaded_src=""
   if [ -f /sys/module/panasonic_ec/srcversion ]; then
-    loaded_src="$(cat /sys/module/panasonic_ec/srcversion 2>/dev/null)"
+    if ! loaded_src="$(cat /sys/module/panasonic_ec/srcversion 2>/dev/null)"; then loaded_src=""; fi
   fi
   loaded_src="$(printf '%s' "$loaded_src" | tr -d '[:space:]')"
-  disk_src="$(modinfo -k "$kver" -F srcversion panasonic_ec 2>/dev/null)"
+  disk_src=""
+  modpath=""
+  vermagic=""
+  modname=""
+  if ! disk_src="$(modinfo -k "$kver" -F srcversion panasonic_ec 2>/dev/null)"; then disk_src=""; fi
+  if ! modpath="$(modinfo -k "$kver" -F filename panasonic_ec 2>/dev/null)"; then modpath=""; fi
+  if ! vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec 2>/dev/null)"; then vermagic=""; fi
+  if ! modname="$(modinfo -k "$kver" -F name panasonic_ec 2>/dev/null)"; then modname=""; fi
   disk_src="$(printf '%s' "$disk_src" | tr -d '[:space:]')"
-  modpath="$(modinfo -k "$kver" -F filename panasonic_ec 2>/dev/null)"
-  vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec 2>/dev/null)"
-  if [ -z "$loaded_src" ] || [ -z "$disk_src" ] || [ "$loaded_src" != "$disk_src" ] || [ -z "$modpath" ] || [ ! -f "$modpath" ] || [ -z "$vermagic" ]; then
-    echo "sv: notice: loaded panasonic_ec module (srcversion=${loaded_src:-unknown}) does not match on-disk module for kernel $kver (srcversion=${disk_src:-unknown}); skipping try-restart to avoid new userspace with old module; reboot required" >&2
+  if [ -z "$loaded_src" ] || [ -z "$disk_src" ] || [ "$loaded_src" != "$disk_src" ]; then
+    skip_try_restart "loaded panasonic_ec module (srcversion=${loaded_src:-unknown}) does not match on-disk module for kernel $kver (srcversion=${disk_src:-unknown})"
     return 0
   fi
   case "$vermagic" in
     *"$kver"*) ;;
     *)
-      echo "sv: notice: module vermagic mismatch for kernel $kver; skipping try-restart; reboot required" >&2
+      skip_try_restart "module vermagic mismatch or unknown for kernel $kver (${vermagic:-unknown})"
       return 0
       ;;
   esac
-  if [ ! -f "/usr/src/panasonic-ec-$CURRENT/dkms.conf" ]; then
-    echo "sv: notice: DKMS source for $CURRENT missing; skipping try-restart; reinstall package/reboot required" >&2
+  if [ "$modname" != "panasonic_ec" ] || [ -z "$modpath" ] || [ ! -f "$modpath" ]; then
+    skip_try_restart "on-disk module file/name not confirmed for kernel $kver (path=${modpath:-unknown} name=${modname:-unknown})"
+    return 0
+  fi
+  if ! dkms_source_matches; then
+    skip_try_restart "DKMS source for $CURRENT missing or inconsistent with dkms.conf/source.sha256 under /usr/src/panasonic-ec-$CURRENT; reinstall package or repair source"
     return 0
   fi
   if ! systemctl try-restart sv.service; then
-    echo "sv: warning: try-restart of sv.service failed; service may be inactive/failed with firmware safe; no restart loop; inspect 'sv status' and 'sv doctor'; repair: start sv.service (or rollback package) after checking 'sv doctor'" >&2
+    echo "sv: warning: try-restart of sv.service failed; service may be inactive/failed with firmware safe; no restart loop; inspect 'sv status' and 'sv doctor'; repair: start sv.service (or rollback package) after checking 'sv doctor'; reboot required if service stays failed" >&2
     return 0
   fi
   echo "sv: upgrade try-restart of active sv.service completed (module srcversion $disk_src matches); verify with 'sv doctor'" >&2
   return 0
 }
 post_install() {
-  install_or_upgrade_dkms
+  install_or_upgrade_dkms 0
 }
 post_upgrade() {
-  install_or_upgrade_dkms
+  install_or_upgrade_dkms 1
   upgrade_try_restart
 }
 pre_remove() {

@@ -1,0 +1,707 @@
+#!/usr/bin/env bash
+# Offline tests for the Debian fresh-install out-of-the-box bootstrap:
+# /etc/default/sv AUTO_ENABLE_CLOSED_LOOP parsing, DMI CFSV1* gate, ordinary
+# user sv-ctl membership, first-install /var/lib/sv/mode write, preset/enable,
+# fixed modprobe panasonic_ec, start + bounded active/managed verification,
+# module/DKMS failure handling (enable + skip + reboot required), upgrade
+# choice preservation (mode/disabled/force-confnew), and non-module hard
+# failures. Runs in a private mount namespace with tmpfs over system paths and
+# fake tools; no real system writes, no real modprobe/systemctl/daemon.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+fail() {
+  echo "P6 FRESH-INSTALL TESTS: FAIL: $*" >&2
+  exit 1
+}
+[ "$(id -u)" -eq 0 ] || fail "requires root for private mount namespace isolation"
+WORK="$(mktemp -d /tmp/p6-fresh.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+bash "$ROOT/packaging/deb/build-deb.sh" --render-dir "$WORK/render" >/dev/null
+mkdir -p "$WORK/src"
+for f in Makefile panasonic-ec.c panasonic-ec-core.h; do
+  cp "$ROOT/kernel/panasonic-ec/$f" "$WORK/src/$f"
+done
+cp "$ROOT/packaging/dkms/dkms.conf" "$WORK/src/dkms.conf"
+cp "$ROOT/packaging/dkms/source.sha256" "$WORK/src/source.sha256"
+cp "$ROOT/systemd/config.toml" "$WORK/config.toml"
+printf 'fixture-module\n' > "$WORK/fixture-module.ko.zst"
+KVER="$(uname -r)"
+REAL_CHMOD="$(command -v chmod)"
+export WORK KVER REAL_CHMOD
+
+FAKE="$WORK/bin"
+FAKE_STATE="$WORK/state"
+mkdir -p "$FAKE" "$FAKE_STATE"
+export FAKE_STATE
+cat > "$WORK/passwd.default" <<'EOF'
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+sv:x:974:974::/run/sv:/usr/sbin/nologin
+sv-hw:x:975:975::/var/lib/sv-hw:/usr/sbin/nologin
+syshigh:x:999:999::/home/z:/bin/sh
+alice:x:1000:1000:Alice:/home/alice:/bin/bash
+bob:x:1001:1001:Bob:/home/bob:/usr/bin/zsh
+nologinuser:x:1002:1002::/home/x:/usr/sbin/nologin
+falseuser:x:1003:1003::/home/y:/bin/false
+highuid:x:70000:70000::/home/w:/bin/bash
+EOF
+
+cat > "$FAKE/systemctl" <<'EOF'
+#!/bin/sh
+echo "systemctl $*" >> "$CALL_LOG"
+st="$FAKE_STATE"
+case "$1" in
+  daemon-reload) exit 0 ;;
+  preset)
+    [ "${PRESET_FAIL:-0}" = 1 ] && exit 1
+    [ "${PRESET_IGNORE:-0}" = 1 ] || echo 1 > "$st/enabled"
+    exit 0 ;;
+  is-enabled)
+    [ -f "$st/enabled" ] && exit 0 || exit 1 ;;
+  enable)
+    [ "${ENABLE_FAIL:-0}" = 1 ] && exit 1
+    echo 1 > "$st/enabled"
+    exit 0 ;;
+  is-active)
+    [ -f "$st/active" ] && exit 0 || exit 3 ;;
+  start)
+    [ "${START_FAIL:-0}" = 1 ] && exit 1
+    echo 1 > "$st/active"
+    [ "${START_NOT_ACTIVE:-0}" = 1 ] && rm -f "$st/active"
+    mkdir -p /run/sv
+    if [ "${START_NOT_MANAGED:-0}" = 1 ]; then
+      printf '{"schema_version":1,"phase":"firmware"}\n' > /run/sv/state.json
+    else
+      printf '{"schema_version":1,"phase":"managed","ownership":"managed"}\n' > /run/sv/state.json
+    fi
+    exit 0 ;;
+  stop)
+    [ "${STOP_FAIL:-0}" = 1 ] && exit 1
+    rm -f "$st/active"
+    exit 0 ;;
+  try-restart)
+    [ "${TRY_RESTART_FAIL:-0}" = 1 ] && exit 1
+    exit 0 ;;
+  *) exit 99 ;;
+esac
+EOF
+cat > "$FAKE/dkms" <<'EOF'
+#!/bin/sh
+echo "dkms $*" >> "$CALL_LOG"
+st="$FAKE_STATE"
+case "$1" in
+  status)
+    pkg=""; ver=""; kver=""
+    shift
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        -m) shift; pkg=$1 ;;
+        -v) shift; ver=$1 ;;
+        -k) shift; kver=$1 ;;
+      esac
+      shift
+    done
+    [ -n "$pkg" ] || exit 0
+    if [ -n "$kver" ]; then
+      if [ -f "$st/installed" ]; then echo "$pkg/$ver, $kver, x86_64: installed"
+      elif [ -f "$st/built" ]; then echo "$pkg/$ver, $kver, x86_64: built"
+      fi
+    elif [ -n "$ver" ] && [ -d "/var/lib/dkms/$pkg/$ver" ]; then
+      echo "$pkg/$ver, $kver, x86_64: installed"
+    elif [ -z "$ver" ]; then
+      for d in "/var/lib/dkms/$pkg"/*; do
+        [ -d "$d" ] || continue
+        n=${d##*/}
+        case "$n" in kernel-*) continue ;; esac
+        echo "$pkg/$n, $kver, x86_64: installed"
+      done
+    fi
+    exit 0 ;;
+  add)
+    [ "${DKMS_FAIL:-}" = "add" ] && exit 1
+    shift; pkg=""; ver=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in -m) shift; pkg=$1 ;; -v) shift; ver=$1 ;; esac
+      shift
+    done
+    mkdir -p "/var/lib/dkms/$pkg/$ver"
+    exit 0 ;;
+  build)
+    [ "${DKMS_FAIL:-}" = "build" ] && exit 1
+    : > "$st/built"
+    exit 0 ;;
+  install)
+    [ "${DKMS_FAIL:-}" = "install" ] && exit 1
+    : > "$st/installed"
+    exit 0 ;;
+  remove) exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
+cat > "$FAKE/modinfo" <<'EOF'
+#!/bin/sh
+echo "modinfo $*" >> "$CALL_LOG"
+field=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in -F) shift; field=$1 ;; esac
+  shift
+done
+if [ -n "${MODINFO_FAIL:-}" ]; then
+  case ",${MODINFO_FAIL}," in *",all,"*|*",$field,"*) exit 1 ;; esac
+fi
+case "$field" in
+  filename) printf '%s\n' "${MODINFO_FILE:-/lib/modules/$KVER/updates/dkms/panasonic-ec.ko.zst}" ;;
+  srcversion) printf '%s\n' "${MODINFO_SRC-DISKSRC}" ;;
+  name) printf '%s\n' "${MODINFO_NAME-panasonic_ec}" ;;
+  vermagic) printf '%s\n' "${MODINFO_VERMAGIC-${KVER} SMP mod_unload}" ;;
+  *) echo "" ;;
+esac
+exit 0
+EOF
+cat > "$FAKE/modprobe" <<'EOF'
+#!/bin/sh
+echo "modprobe $*" >> "$CALL_LOG"
+[ "${MODPROBE_FAIL:-0}" = 1 ] && exit 1
+[ "${MODPROBE_NO_LOAD:-0}" = 1 ] && exit 0
+mkdir -p /sys/module/panasonic_ec
+printf '7B7E06B9BE1E882C9734FB3\n' > /sys/module/panasonic_ec/srcversion
+exit 0
+EOF
+cat > "$FAKE/getent" <<'EOF'
+#!/bin/sh
+echo "getent $*" >> "$CALL_LOG"
+st="$FAKE_STATE"
+if [ "$1" = "group" ] && [ -n "${2:-}" ]; then
+  case "$2" in
+    sv-ctl)
+      printf 'sv-ctl:x:973:%s\n' "$(cat "$st/group_members" 2>/dev/null)"
+      exit 0 ;;
+    sv) echo "sv:x:974:"; exit 0 ;;
+  esac
+  exit 2
+fi
+if [ "$1" = "passwd" ] && [ -z "${2:-}" ]; then
+  cat "$st/passwd"
+  exit 0
+fi
+exit 2
+EOF
+cat > "$FAKE/usermod" <<'EOF'
+#!/bin/sh
+echo "usermod $*" >> "$CALL_LOG"
+user=""
+for a in "$@"; do user=$a; done
+if [ "${USERMOD_FAIL:-}" = "$user" ]; then exit 1; fi
+members="$(cat "$FAKE_STATE/group_members" 2>/dev/null || true)"
+case ",$members," in
+  *",$user,"*) ;;
+  *) if [ -z "$members" ]; then printf '%s' "$user" > "$FAKE_STATE/group_members"; else printf '%s,%s' "$members" "$user" > "$FAKE_STATE/group_members"; fi ;;
+esac
+exit 0
+EOF
+cat > "$FAKE/adduser" <<'EOF'
+#!/bin/sh
+echo "adduser $*" >> "$CALL_LOG"
+user=$1
+members="$(cat "$FAKE_STATE/group_members" 2>/dev/null || true)"
+case ",$members," in
+  *",$user,"*) ;;
+  *) if [ -z "$members" ]; then printf '%s' "$user" > "$FAKE_STATE/group_members"; else printf '%s,%s' "$members" "$user" > "$FAKE_STATE/group_members"; fi ;;
+esac
+exit 0
+EOF
+cat > "$FAKE/chown" <<'EOF'
+#!/bin/sh
+echo "chown $*" >> "$CALL_LOG"
+if [ "${CHOWN_FAIL_MODE:-0}" = 1 ]; then
+  case "$*" in *"/var/lib/sv/mode") exit 1 ;; esac
+fi
+exit 0
+EOF
+cat > "$FAKE/chmod" <<EOF
+#!/bin/sh
+echo "chmod \$*" >> "\$CALL_LOG"
+if [ "\${CHMOD_FAIL_MODE:-0}" = 1 ]; then
+  case "\$*" in *"/var/lib/sv/mode") exit 1 ;; esac
+fi
+exec "$REAL_CHMOD" "\$@"
+EOF
+cat > "$FAKE/sleep" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+for t in systemd-sysusers systemd-tmpfiles depmod udevadm; do
+  cat > "$FAKE/$t" <<EOF
+#!/bin/sh
+echo "$t \$*" >> "\$CALL_LOG"
+exit 0
+EOF
+done
+cat > "$FAKE/systemd-tmpfiles" <<'EOF'
+#!/bin/sh
+echo "systemd-tmpfiles $*" >> "$CALL_LOG"
+[ "${TMPFILES_FAIL:-0}" = 1 ] && exit 1
+exit 0
+EOF
+for t in rmmod insmod; do
+  cat > "$FAKE/$t" <<EOF
+#!/bin/sh
+echo "TRAP-$t \$*" >> "\$CALL_LOG"
+exit 99
+EOF
+done
+chmod 0755 "$FAKE"/*
+
+cat > "$WORK/driver.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+RENDER="$1"; KVER="$2"; FAKE="$3"; WORK="$4"; FAKE_STATE="$5"; REAL_CHMOD="$6"
+export WORK KVER FAKE FAKE_STATE REAL_CHMOD
+export PATH="$FAKE:/usr/bin:/bin"
+mount --make-rprivate /
+for d in /sys /lib/modules /usr/src /var/lib /run /etc; do
+  mount -t tmpfs -o mode=0755 tmpfs "$d"
+done
+fail() { echo "DRIVER FAIL: $*" >&2; exit 1; }
+count_log() { local c; c="$(grep -c -- "$2" "$1" || true)"; echo "${c:-0}"; }
+last_lines() { sed -n '1,120p' "$1"; }
+assert_no_trap() { # name log
+  local name=$1 log=$2
+  if grep -E 'TRAP-|(^| |=)rmmod( |$)|insmod' "$log" >/dev/null; then cat "$log"; fail "$name executed rmmod/insmod/trap"; fi
+  local mods
+  mods="$(grep -E '(^| |=)modprobe( |$)' "$log" || true)"
+  if [ -n "$mods" ] && printf '%s\n' "$mods" | grep -v '^modprobe panasonic_ec$' | grep -q .; then
+    printf '%s\n' "$mods"; fail "$name executed a modprobe other than the fixed 'modprobe panasonic_ec'"
+  fi
+}
+reset_env() { # dmi auto_value mode_content(absent|text) [pre_active=0]
+  local dmi="$1" auto="$2" mode_content="$3" pre_active="${4:-0}"
+  rm -rf /sys/module /sys/class /lib/modules/* /usr/src/* /var/lib/* /run/* /etc/* 2>/dev/null || true
+  mkdir -p /etc/default /etc/sv /var/lib/dkms /var/lib/sv /run/sv /usr/src
+  if [ "$dmi" != "-" ]; then
+    mkdir -p /sys/class/dmi/id
+    printf '%s\n' "$dmi" > /sys/class/dmi/id/product_name
+  fi
+  {
+    echo "# test default"
+    if [ "$auto" != "nofile" ]; then echo "AUTO_ENABLE_CLOSED_LOOP=$auto"; fi
+  } > /etc/default/sv
+  cp "$WORK/config.toml" /etc/sv/config.toml
+  "$REAL_CHMOD" 0644 /etc/sv/config.toml
+  "$REAL_CHMOD" 2775 /var/lib/sv
+  mkdir -p "/lib/modules/$KVER/build" "/lib/modules/$KVER/updates/dkms"
+  printf '# mock\n' > "/lib/modules/$KVER/build/Makefile"
+  cp "$WORK/fixture-module.ko.zst" "/lib/modules/$KVER/updates/dkms/panasonic-ec.ko.zst"
+  mkdir -p /usr/src/panasonic-ec-0.2.0
+  cp "$WORK/src/Makefile" "$WORK/src/panasonic-ec.c" "$WORK/src/panasonic-ec-core.h" \
+     "$WORK/src/dkms.conf" "$WORK/src/source.sha256" /usr/src/panasonic-ec-0.2.0/
+  if [ "$mode_content" != "absent" ]; then
+    printf '%s\n' "$mode_content" > /var/lib/sv/mode
+    "$REAL_CHMOD" 0664 /var/lib/sv/mode
+  fi
+  rm -f "$FAKE_STATE"/* 2>/dev/null || true
+  cp "$WORK/passwd.default" "$FAKE_STATE/passwd"
+  : > "$FAKE_STATE/group_members"
+  if [ "$pre_active" = 1 ]; then echo 1 > "$FAKE_STATE/active"; fi
+  rm -rf /sys/module/panasonic_ec
+}
+run_postinst() { # name expected mode(fresh|upgrade) ENV...
+  local name=$1 expected=$2 mode=$3; shift 3
+  local log="$WORK/calls-$name.log"
+  : > "$log"
+  local rc=0 out
+  if [ "$mode" = upgrade ]; then
+    if out="$(env CALL_LOG="$log" "$@" sh "$RENDER/postinst" configure 0.2.0-4 2>&1)"; then rc=0; else rc=$?; fi
+  else
+    if out="$(env CALL_LOG="$log" "$@" sh "$RENDER/postinst" configure 2>&1)"; then rc=0; else rc=$?; fi
+  fi
+  printf '%s\n' "$out" > "$WORK/out-$name.log"
+  if [ "$rc" != "$expected" ]; then echo "$out"; fail "$name rc=$rc expected $expected"; fi
+  LAST_NAME=$name; LAST_LOG=$log; LAST_OUT="$WORK/out-$name.log"
+  assert_no_trap "$name" "$log"
+}
+out_has() { grep -Fq -- "$1" "$LAST_OUT" || { cat "$LAST_OUT"; fail "$LAST_NAME missing output: $1"; }; }
+out_lacks() { if grep -Fq -- "$1" "$LAST_OUT"; then cat "$LAST_OUT"; fail "$LAST_NAME unexpected output: $1"; fi; }
+log_has() { grep -Fq -- "$1" "$LAST_LOG" || { cat "$LAST_LOG"; fail "$LAST_NAME missing call: $1"; }; }
+log_lacks() { if grep -Fq -- "$1" "$LAST_LOG"; then cat "$LAST_LOG"; fail "$LAST_NAME unexpected call: $1"; fi; }
+log_count() { count_log "$LAST_LOG" "$1"; }
+non_try_calls_forbidden() { # fresh install must never call try-restart or upgrade restart actions
+  if [ "$(log_count 'systemctl try-restart')" != 0 ]; then cat "$LAST_LOG"; fail "$LAST_NAME called try-restart on fresh install"; fi
+}
+mode_content() { cat /var/lib/sv/mode; }
+mode_mode() { stat -c '%a' /var/lib/sv/mode; }
+
+# ============ fresh install: supported hardware + auto=yes full bootstrap ============
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-success 0 fresh
+out_has 'fresh install enabled and started sv.service (closed loop managed'
+out_has 'added user alice to group sv-ctl; log out/in'
+out_has 'added user bob to group sv-ctl; log out/in'
+log_has 'usermod -aG sv-ctl alice'
+log_has 'usermod -aG sv-ctl bob'
+bad_users="$(grep -E '^usermod -aG sv-ctl (root|daemon|sv|sv-hw|nologinuser|falseuser|syshigh|highuid)$' "$LAST_LOG" || true)"
+[ -z "$bad_users" ] || { cat "$LAST_LOG"; fail "fresh-success added filtered users: $bad_users"; }
+[ "$(cat "$FAKE_STATE/group_members")" = "alice,bob" ] || fail "group members unexpected: $(cat "$FAKE_STATE/group_members")"
+[ "$(mode_content)" = "sv" ] || fail "mode file content: $(mode_content)"
+[ "$(mode_mode)" = "664" ] || fail "mode file mode: $(mode_mode)"
+log_has 'chown sv:sv-ctl /var/lib/sv/mode'
+log_has 'chmod 0664 /var/lib/sv/mode'
+log_has 'systemctl daemon-reload'
+log_has 'systemctl preset sv.service'
+log_lacks 'systemctl enable sv.service'
+log_has 'systemctl start sv.service'
+[ "$(log_count '^modprobe panasonic_ec$')" = 1 ] || { cat "$LAST_LOG"; fail "fresh-success modprobe count"; }
+[ "$(log_count 'systemctl start sv.service')" = 1 ] || fail "fresh-success start count"
+non_try_calls_forbidden
+[ -f "$FAKE_STATE/enabled" ] || fail "fresh-success service not enabled"
+[ -f "$FAKE_STATE/active" ] || fail "fresh-success service not active"
+grep -Fq '"phase":"managed"' /run/sv/state.json || fail "fresh-success state not managed"
+echo "PASS fresh-success"
+
+# repeat call: idempotent, keeps mode, no duplicate user add, no second start
+run_postinst fresh-repeat 0 fresh
+out_has 'already active; not starting a second instance'
+out_has 'keeping existing mode intent'
+log_lacks 'usermod -aG sv-ctl'
+log_has 'systemctl preset sv.service'
+[ "$(log_count '^modprobe panasonic_ec$')" = 0 ] || fail "fresh-repeat must not modprobe again"
+[ "$(log_count 'systemctl start sv.service')" = 0 ] || fail "fresh-repeat must not start a second instance"
+[ "$(mode_content)" = "sv" ] || fail "fresh-repeat changed mode"
+non_try_calls_forbidden
+echo "PASS fresh-repeat"
+
+# ============ module/DKMS failures: enable + skip start + reboot required + rc0 ============
+reset_env "CFSV1-2" yes absent
+rm -rf "/lib/modules/$KVER/build"
+run_postinst fresh-headers-missing 0 fresh
+out_has 'kernel headers/build tree missing'
+out_has 'reboot required'
+out_has 'skipped modprobe/start'
+log_lacks 'modprobe panasonic_ec'
+log_lacks 'systemctl start sv.service'
+log_has 'systemctl preset sv.service'
+[ "$(mode_content)" = "sv" ] || fail "headers-missing should still write mode"
+[ -f "$FAKE_STATE/enabled" ] || fail "headers-missing should still enable"
+non_try_calls_forbidden
+echo "PASS fresh-headers-missing"
+
+for failmode in add build install; do
+  reset_env "CFSV1-2" yes absent
+  run_postinst "fresh-dkms-$failmode-fail" 0 fresh "DKMS_FAIL=$failmode"
+  out_has 'DKMS add/build/install failed'
+  out_has 'reboot required'
+  out_has 'skipped modprobe/start'
+  log_lacks 'modprobe panasonic_ec'
+  log_lacks 'systemctl start sv.service'
+  [ -f "$FAKE_STATE/enabled" ] || fail "dkms-$failmode-fail should still enable"
+  non_try_calls_forbidden
+  echo "PASS fresh-dkms-$failmode-fail"
+done
+
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-modinfo-file-missing 0 fresh "MODINFO_FILE=$WORK/no-such-module.ko.zst"
+out_has 'on-disk module file not confirmed'
+out_has 'reboot required'
+out_has 'skipped modprobe/start'
+log_lacks 'modprobe panasonic_ec'
+log_lacks 'systemctl start sv.service'
+[ -f "$FAKE_STATE/enabled" ] || fail "modinfo-missing should still enable"
+non_try_calls_forbidden
+echo "PASS fresh-modinfo-file-missing"
+
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-modprobe-fail 0 fresh "MODPROBE_FAIL=1"
+out_has 'modprobe panasonic_ec failed'
+out_has 'reboot required'
+out_has 'sv.service not started'
+log_has 'modprobe panasonic_ec'
+log_lacks 'systemctl start sv.service'
+log_lacks 'systemctl stop sv.service'
+non_try_calls_forbidden
+echo "PASS fresh-modprobe-fail"
+
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-modprobe-no-load 0 fresh "MODPROBE_NO_LOAD=1"
+out_has 'panasonic_ec not loaded after modprobe'
+out_has 'reboot required'
+out_has 'sv.service not started'
+log_has 'modprobe panasonic_ec'
+log_lacks 'systemctl start sv.service'
+non_try_calls_forbidden
+echo "PASS fresh-modprobe-no-load"
+
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-preset-enable-fail 0 fresh "PRESET_FAIL=1" "ENABLE_FAIL=1"
+out_has 'systemctl preset sv.service failed'
+out_has 'systemctl enable sv.service failed'
+out_has 'skipped modprobe/start'
+out_has 'reboot required'
+log_lacks 'modprobe panasonic_ec'
+log_lacks 'systemctl start sv.service'
+[ ! -f "$FAKE_STATE/enabled" ] || fail "enable failure must not claim enabled"
+non_try_calls_forbidden
+echo "PASS fresh-preset-enable-fail"
+
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-preset-noop-enable-fallback 0 fresh "PRESET_IGNORE=1"
+log_has 'systemctl preset sv.service'
+log_has 'systemctl enable sv.service'
+out_has 'fresh install enabled and started sv.service (closed loop managed'
+[ -f "$FAKE_STATE/enabled" ] || fail "enable fallback not applied"
+non_try_calls_forbidden
+echo "PASS fresh-preset-noop-enable-fallback"
+
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-start-fail 0 fresh "START_FAIL=1"
+out_has 'systemctl start sv.service failed'
+out_has 'journalctl -u sv.service'
+out_has 'service left safe (firmware)'
+out_lacks 'fresh install enabled and started sv.service'
+log_has 'systemctl start sv.service'
+log_lacks 'systemctl stop sv.service'
+non_try_calls_forbidden
+echo "PASS fresh-start-fail"
+
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-start-not-active 0 fresh "START_NOT_ACTIVE=1"
+out_has 'did not reach active+managed state'
+out_has 'reboot required if module/state abnormal'
+out_lacks 'fresh install enabled and started sv.service'
+log_lacks 'systemctl stop sv.service'
+[ ! -f "$FAKE_STATE/active" ] || fail "start-not-active should not be active"
+non_try_calls_forbidden
+echo "PASS fresh-start-not-active"
+
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-start-not-managed 0 fresh "START_NOT_MANAGED=1"
+out_has 'did not reach active+managed state'
+out_has 'stopping failed service to return firmware safe'
+out_lacks 'fresh install enabled and started sv.service'
+log_has 'systemctl stop sv.service'
+[ ! -f "$FAKE_STATE/active" ] || fail "not-managed service should be stopped"
+non_try_calls_forbidden
+echo "PASS fresh-start-not-managed"
+
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-stop-fail 0 fresh "START_NOT_MANAGED=1" "STOP_FAIL=1"
+out_has 'cannot stop sv.service'
+out_has 'keep firmware safe'
+log_has 'systemctl stop sv.service'
+non_try_calls_forbidden
+echo "PASS fresh-stop-fail"
+
+# ============ hardware / config gates: dormant, no mode/preset/enable/start ============
+assert_dormant() {
+  [ ! -e /var/lib/sv/mode ] && [ ! -L /var/lib/sv/mode ] || fail "$LAST_NAME must not write /var/lib/sv/mode"
+  log_lacks 'systemctl preset sv.service'
+  log_lacks 'systemctl enable sv.service'
+  log_lacks 'systemctl start sv.service'
+  log_lacks 'systemctl stop sv.service'
+  log_lacks 'modprobe panasonic_ec'
+  [ ! -f "$FAKE_STATE/enabled" ] || fail "$LAST_NAME must not enable service"
+  non_try_calls_forbidden
+}
+reset_env "OtherModel-1" yes absent
+run_postinst fresh-dmi-unsupported 0 fresh
+out_has 'unsupported hardware (OtherModel-1); closed loop left dormant'
+assert_dormant
+echo "PASS fresh-dmi-unsupported"
+
+reset_env "-" yes absent
+run_postinst fresh-dmi-absent 0 fresh
+out_has 'unsupported hardware (unknown); closed loop left dormant'
+assert_dormant
+echo "PASS fresh-dmi-absent"
+
+reset_env "CFSV1-2" no absent
+run_postinst fresh-auto-no 0 fresh
+out_has 'AUTO_ENABLE_CLOSED_LOOP=no in /etc/default/sv; closed loop left dormant'
+assert_dormant
+echo "PASS fresh-auto-no"
+
+reset_env "CFSV1-2" maybe absent
+run_postinst fresh-auto-maybe 0 fresh
+out_has "unsupported AUTO_ENABLE_CLOSED_LOOP value 'maybe'"
+out_has 'only exact'
+assert_dormant
+echo "PASS fresh-auto-maybe"
+
+reset_env "CFSV1-2" '"yes"' absent
+run_postinst fresh-auto-quoted 0 fresh
+out_has 'unsupported AUTO_ENABLE_CLOSED_LOOP value'
+assert_dormant
+echo "PASS fresh-auto-quoted"
+
+reset_env "CFSV1-2" nofile absent
+run_postinst fresh-auto-missing-file 0 fresh
+[ "$(mode_content)" = "sv" ] || fail "missing /etc/default/sv should default to yes"
+[ -f "$FAKE_STATE/enabled" ] && [ -f "$FAKE_STATE/active" ] || fail "default yes bootstrap failed"
+echo "PASS fresh-auto-missing-file"
+
+# existing mode marker is never overwritten; bootstrap continues
+reset_env "CFSV1-2" yes "auto"
+run_postinst fresh-mode-exists 0 fresh
+[ "$(mode_content)" = "auto" ] || fail "existing mode marker overwritten"
+out_has 'already exists; keeping existing mode intent'
+out_has 'fresh install enabled and started sv.service (closed loop managed'
+echo "PASS fresh-mode-exists"
+
+# ============ ordinary user group add failures / fallbacks ============
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-usermod-fail 0 fresh "USERMOD_FAIL=bob"
+out_has 'added user alice to group sv-ctl'
+out_has 'failed to add user bob to group sv-ctl (non-fatal)'
+out_has "run 'usermod -aG sv-ctl bob' manually"
+[ "$(cat "$FAKE_STATE/group_members")" = "alice" ] || fail "group members after usermod failure: $(cat "$FAKE_STATE/group_members")"
+out_has 'fresh install enabled and started sv.service'
+echo "PASS fresh-usermod-fail"
+
+mv "$FAKE/usermod" "$WORK/usermod.saved"
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-adduser-fallback 0 fresh
+out_has 'added user alice to group sv-ctl; log out/in'
+log_has 'adduser alice sv-ctl'
+log_has 'adduser bob sv-ctl'
+[ "$(cat "$FAKE_STATE/group_members")" = "alice,bob" ] || fail "adduser fallback membership"
+mv "$WORK/usermod.saved" "$FAKE/usermod"
+
+mv "$FAKE/usermod" "$WORK/usermod.saved2"
+mv "$FAKE/adduser" "$WORK/adduser.saved"
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-no-usermod-tools 0 fresh
+out_has 'neither usermod nor adduser available'
+out_has 'fresh install enabled and started sv.service'
+mv "$WORK/adduser.saved" "$FAKE/adduser"
+mv "$WORK/usermod.saved2" "$FAKE/usermod"
+
+# ============ non-module hard failure still fails the package configure ============
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-tmpfiles-hard-fail 1 fresh "TMPFILES_FAIL=1"
+out_has 'systemd-tmpfiles failed'
+[ ! -e /var/lib/sv/mode ] || fail "tmpfiles hard failure must not write mode"
+out_lacks 'fresh install enabled and started sv.service'
+echo "PASS fresh-tmpfiles-hard-fail"
+
+# ============ mode write/chown/chmod failures: visible, skip modprobe/start, rc0 ============
+reset_env "CFSV1-2" yes absent
+mkdir -p /var/lib/sv/mode
+run_postinst fresh-mode-nonregular 0 fresh
+[ -d /var/lib/sv/mode ] || fail "mode dir replaced"
+out_has '/var/lib/sv/mode exists but is not a regular file'
+out_has 'skipped modprobe/start'
+out_has 'reboot required'
+log_lacks 'modprobe panasonic_ec'
+log_lacks 'systemctl start sv.service'
+non_try_calls_forbidden
+echo "PASS fresh-mode-nonregular"
+
+reset_env "CFSV1-2" yes absent
+ln -s /etc/passwd /var/lib/sv/mode
+run_postinst fresh-mode-symlink 0 fresh
+[ -L /var/lib/sv/mode ] || fail "mode symlink replaced"
+out_has '/var/lib/sv/mode exists but is not a regular file'
+out_has 'skipped modprobe/start'
+log_lacks 'modprobe panasonic_ec'
+log_lacks 'systemctl start sv.service'
+non_try_calls_forbidden
+echo "PASS fresh-mode-symlink"
+
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-mode-chown-fail 0 fresh "CHOWN_FAIL_MODE=1"
+out_has 'chown of /var/lib/sv/mode failed'
+out_has 'skipped modprobe/start'
+out_has 'reboot required'
+log_lacks 'modprobe panasonic_ec'
+log_lacks 'systemctl start sv.service'
+non_try_calls_forbidden
+echo "PASS fresh-mode-chown-fail"
+
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-mode-chmod-fail 0 fresh "CHMOD_FAIL_MODE=1"
+out_has 'chmod 0664 /var/lib/sv/mode failed'
+out_has 'skipped modprobe/start'
+out_has 'reboot required'
+log_lacks 'modprobe panasonic_ec'
+log_lacks 'systemctl start sv.service'
+non_try_calls_forbidden
+echo "PASS fresh-mode-chmod-fail"
+
+# ============ upgrade path: never writes mode / never preset-enable-start ============
+setup_upgrade_fixture() { # enabled(0|1) active(0|1) mode_content loaded_src
+  reset_env "CFSV1-2" yes "$3" "$2"
+  if [ "$1" = 1 ]; then echo 1 > "$FAKE_STATE/enabled"; else rm -f "$FAKE_STATE/enabled"; fi
+  mkdir -p /sys/module/panasonic_ec
+  printf '%s\n' "$4" > /sys/module/panasonic_ec/srcversion
+  mkdir -p "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module"
+  cp "$WORK/fixture-module.ko.zst" "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
+}
+assert_upgrade_no_enable_start() {
+  log_lacks 'systemctl preset sv.service'
+  log_lacks 'systemctl enable sv.service'
+  log_lacks 'systemctl start sv.service'
+  log_lacks 'systemctl stop sv.service'
+  log_lacks 'modprobe panasonic_ec'
+}
+
+# disabled service stays disabled even though /etc/default/sv says yes (as after --force-confnew)
+setup_upgrade_fixture 0 0 "sv" "DISKSRC"
+run_postinst upgrade-disabled-forceconfnew 0 upgrade MODINFO_SRC=DISKSRC
+assert_upgrade_no_enable_start
+[ "$(mode_content)" = "sv" ] || fail "upgrade-disabled changed mode"
+[ ! -f "$FAKE_STATE/enabled" ] || fail "upgrade-disabled force-confnew auto-enabled service"
+[ ! -f "$FAKE_STATE/active" ] || fail "upgrade-disabled started service"
+out_has 'not active; skipping upgrade try-restart'
+[ "$(log_count 'systemctl try-restart sv.service')" = 0 ] || fail "inactive upgrade must not try-restart"
+echo "PASS upgrade-disabled-forceconfnew"
+
+# upgrade with existing mode marker absent: still never writes the marker
+setup_upgrade_fixture 1 1 "absent" "DISKSRC"
+run_postinst upgrade-mode-absent 0 upgrade MODINFO_SRC=DISKSRC
+assert_upgrade_no_enable_start
+[ ! -e /var/lib/sv/mode ] || fail "upgrade must not write /var/lib/sv/mode"
+[ "$(log_count 'systemctl try-restart sv.service')" = 1 ] || fail "active consistent upgrade must try-restart once"
+out_has 'upgrade try-restart of active sv.service completed'
+if ! ( cd /usr/src/panasonic-ec-0.2.0 && sha256sum -c --quiet source.sha256 ); then fail "source manifest does not match fixture kernel source"; fi
+echo "PASS upgrade-mode-absent"
+
+# upgrade with existing mode marker: kept unchanged, active consistent try-restart
+setup_upgrade_fixture 1 1 "firmware" "DISKSRC"
+run_postinst upgrade-mode-kept 0 upgrade MODINFO_SRC=DISKSRC
+assert_upgrade_no_enable_start
+[ "$(mode_content)" = "firmware" ] || fail "upgrade overwrote existing mode marker"
+[ "$(log_count 'systemctl try-restart sv.service')" = 1 ] || fail "active consistent upgrade must try-restart once"
+[ -f "$FAKE_STATE/enabled" ] || fail "upgrade-disabled-preserved: pre-enabled fixture should stay enabled"
+echo "PASS upgrade-mode-kept"
+
+# upgrade module mismatch: skip try-restart + reboot required + rc0, no enable/start/mode
+setup_upgrade_fixture 0 1 "sv" "OLDSRC"
+run_postinst upgrade-src-mismatch 0 upgrade MODINFO_SRC=NEWSRC
+assert_upgrade_no_enable_start
+[ "$(log_count 'systemctl try-restart sv.service')" = 0 ] || fail "mismatch upgrade must not try-restart"
+out_has 'reboot required'
+[ "$(mode_content)" = "sv" ] || fail "mismatch upgrade changed mode"
+[ ! -f "$FAKE_STATE/enabled" ] || fail "mismatch upgrade enabled service"
+echo "PASS upgrade-src-mismatch"
+
+# upgrade DKMS source missing: skip try-restart + reboot required + rc0
+setup_upgrade_fixture 0 1 "sv" "DISKSRC"
+rm -rf /usr/src/panasonic-ec-0.2.0
+run_postinst upgrade-dkms-source-missing 0 upgrade MODINFO_SRC=DISKSRC
+assert_upgrade_no_enable_start
+[ "$(log_count 'systemctl try-restart sv.service')" = 0 ] || fail "source-missing upgrade must not try-restart"
+out_has 'reboot required'
+echo "PASS upgrade-dkms-source-missing"
+
+# upgrade inactive consistent: no try-restart, no enable
+setup_upgrade_fixture 0 0 "sv" "DISKSRC"
+run_postinst upgrade-inactive 0 upgrade MODINFO_SRC=DISKSRC
+assert_upgrade_no_enable_start
+[ "$(log_count 'systemctl try-restart sv.service')" = 0 ] || fail "inactive upgrade must not try-restart"
+out_has 'not active; skipping upgrade try-restart'
+echo "PASS upgrade-inactive"
+
+echo "DRIVER: all fresh-install scenarios passed"
+EOF
+chmod 0755 "$WORK/driver.sh"
+unshare -m bash "$WORK/driver.sh" "$WORK/render" "$KVER" "$FAKE" "$WORK" "$FAKE_STATE" "$REAL_CHMOD"
+echo "P6 FRESH-INSTALL TESTS: OK"

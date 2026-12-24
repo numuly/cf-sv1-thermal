@@ -1300,6 +1300,22 @@ fn cmd_doctor<B: Backend>(
     Ok((data, text, if healthy { 0 } else { 1 }))
 }
 
+/// Read-only module/hwmon precheck for the daemon main process (and the
+/// `sv doctor --unit-precheck` CLI). Returns Err((exit_code, message)) with
+/// repair hints (headers/DKMS/module/MOK) when the module/hwmon is missing;
+/// exit code 2 is covered by systemd RestartPreventExitStatus=2 because the
+/// check runs in the main process before any EC/state write.
+pub fn daemon_precheck<B: Backend>(
+    backend: &mut B,
+    paths: &Paths,
+) -> Result<String, (i32, String)> {
+    match cmd_doctor(backend, paths, &[], true) {
+        Ok((_, msg, 0)) => Ok(msg),
+        Ok((_, msg, exit)) => Err((exit, msg)),
+        Err(e) => Err((e.exit, e.msg)),
+    }
+}
+
 fn cmd_sensors<B: Backend>(backend: &mut B, args: &[String]) -> Cmd {
     if !args.is_empty() {
         return Err(CliError::invalid("sensors takes no arguments"));

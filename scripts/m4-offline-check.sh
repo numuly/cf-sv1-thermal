@@ -10,7 +10,7 @@ trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 EXPECTED_C_SHA="83a990d803aad3d3985d5aec5f421c605df5f9d1ded7eb8d493324ac81f27084"
 EXPECTED_H_SHA="835b55b3dd9fd82c282a04e20c38a27edd9fe90c9da414a47de41c9398cf432b"
 EXPECTED_INPLACE_KO_SHA="0ae1473cd145062a0766c30e27b6c2c71c18afbd3d760cc6fc217e92e8c11bb1"
-EXPECTED_DEB_VERSION="0.2.0-5"
+EXPECTED_DEB_VERSION="0.2.0-6"
 fail() {
   echo "M4 OFFLINE CHECK: FAILED: $*" >&2
   exit 1
@@ -142,20 +142,24 @@ echo "  unsafe: main.rs signal declaration/block allowlist only"
 # systemd unit/rule safety and sysusers/tmpfiles/modules-load config
 for needle in \
   'After=systemd-modules-load.service systemd-sysusers.service systemd-tmpfiles-setup.service' \
-  'ExecStartPre=/usr/bin/sv doctor --unit-precheck' 'User=sv' 'Group=sv' \
+  'User=sv' 'Group=sv' \
   'ExecStart=/usr/bin/sv daemon' 'ExecReload=/bin/kill -HUP $MAINPID' \
   'Restart=on-failure' 'RestartPreventExitStatus=2' 'ProtectSystem=strict' \
   'ReadWritePaths=/run/sv /var/lib/sv' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' \
   'ProtectKernelModules=yes' 'SystemCallArchitectures=native'; do
   grep -Fqx "$needle" "$ROOT/systemd/sv.service" || fail "missing unit directive: $needle"
 done
+if grep -Eq '^[[:space:]]*ExecStartPre=' "$ROOT/systemd/sv.service"; then
+  fail "sv.service must not use ExecStartPre (RestartPreventExitStatus applies to the main process only)"
+fi
 if grep -Eq '^[[:space:]]*ProtectKernelTunables=' "$ROOT/systemd/sv.service"; then
   fail "ProtectKernelTunables must not be enabled"
 fi
 if grep -Eq '^[[:space:]]*ConditionPathExists=' "$ROOT/systemd/sv.service"; then
   fail "sv.service must not silently skip with ConditionPathExists"
 fi
-echo "  sv.service directives: required set present; ExecStartPre doctor precheck; no silence Condition; ProtectKernelTunables absent"
+grep -Fq 'precheck runs inside the main process' "$ROOT/systemd/sv.service" || fail "unit comment does not document main-process precheck semantics"
+echo "  sv.service directives: required set present; no ExecStartPre (main-process daemon precheck + RestartPreventExitStatus=2); no silence Condition; ProtectKernelTunables absent"
 active_rules="$(grep -v '^[[:space:]]*#' "$ROOT/systemd/70-panasonic-ec.rules" | grep -v '^[[:space:]]*$')"
 if printf '%s\n' "$active_rules" | grep -Eq 'ATTR\{[^}]+\}=([^=]|$)'; then
   fail "udev rule contains an ATTR value write"
@@ -225,35 +229,63 @@ fi
 if grep -RniE 'rm''mod' "$ROOT/packaging"; then
   fail "rmmod token found in packaging tree"
 fi
-pack_mod_hits="$(grep -RniE 'mod''probe' "$ROOT/packaging" || true)"
+pack_mod_hits="$(grep -RniE 'mod''probe' "$ROOT/packaging" --exclude=README.md || true)"
 if [ -n "$pack_mod_hits" ]; then
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     case "$line" in
-      *"echo '"*"modprobe panasonic_ec"*) ;;
-      *) printf '%s\n' "$line"; fail "modprobe token outside printed repair hint" ;;
+      *"echo '"*"modprobe"*) ;;
+      *"echo \""*"modprobe"*) ;;
+      *"if ! modprobe panasonic_ec; then") ;;
+      *"# "*) ;;
+      *) printf '%s\n' "$line"; fail "modprobe token outside printed hint or fixed fresh-install modprobe" ;;
     esac
   done <<< "$pack_mod_hits"
 fi
-if grep -REn '(^|[;&|[:space:]])mod''probe[[:space:]]' "$ROOT/packaging/deb" "$ROOT/packaging/rpm" "$ROOT/packaging/arch" | grep -v 'echo '; then
+if grep -REn '(^|[;&|[:space:]])mod''probe[[:space:]]' "$ROOT/packaging/deb" "$ROOT/packaging/rpm" "$ROOT/packaging/arch" | grep -v 'echo ' | grep -vE 'if ! modprobe panasonic_ec; then$'; then
   fail "modprobe command execution found in packaging"
+fi
+grep -Fq 'if ! modprobe panasonic_ec; then' "$ROOT/packaging/deb/postinst.in" || fail "postinst missing fixed fresh-install 'if ! modprobe panasonic_ec; then'"
+grep -Fq 'if [ "$is_upgrade" = 1 ]; then' "$ROOT/packaging/deb/postinst.in" || fail "postinst missing upgrade/fresh split around fresh bootstrap"
+awk '/^fresh_install_bootstrap\(\)/{f=1} /^case "\$1" in/{f=0} f' "$ROOT/packaging/deb/postinst.in" | grep -Fq 'if ! modprobe panasonic_ec; then' || fail "fixed modprobe must live inside fresh_install_bootstrap"
+outside_mod="$(awk '/^fresh_install_bootstrap\(\)/{f=1} /^case "\$1" in/{f=0} !f' "$ROOT/packaging/deb/postinst.in" | grep -En '(^|[;&|[:space:]])mod''probe[[:space:]]' | grep -v 'echo ' | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
+[ -z "$outside_mod" ] || { printf '%s\n' "$outside_mod"; fail "postinst executes modprobe outside fresh_install_bootstrap"; }
+if grep -RnE 'systemctl[[:space:]]+(preset|is-enabled|enable|start|stop)([[:space:]]|$)' \
+  "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in"; then
+  fail "fresh-install systemctl actions (preset/is-enabled/enable/start/stop) are only allowed in Debian postinst"
+fi
+if grep -RFn 'mod''probe' "$ROOT/packaging/rpm" "$ROOT/packaging/arch" | grep -v 'echo ' | grep -q .; then
+  fail "RPM/Arch scriptlets must not execute modprobe"
 fi
 sysctl_re='sys''temctl|udev''adm'
 sys_udev_hits="$(grep -RniE "$sysctl_re" "$ROOT/packaging" --exclude=README.md || true)"
 if [ -n "$sys_udev_hits" ]; then
   sys_udev_bad="$(printf '%s\n' "$sys_udev_hits" | grep -Ev \
-    'command -v|for tool in|systemctl daemon-reload|udevadm control --reload-rules|systemctl is-active --quiet sv\.service|systemctl try-restart sv\.service' || true)"
+    'command -v|for tool in|systemctl daemon-reload|udevadm control --reload-rules|systemctl is-active --quiet sv\.service|systemctl try-restart sv\.service|systemctl preset sv\.service|systemctl is-enabled --quiet sv\.service|systemctl enable sv\.service|systemctl start sv\.service|systemctl stop sv\.service' || true)"
   if [ -n "$sys_udev_bad" ]; then
     printf '%s\n' "$sys_udev_bad"
     fail "packaging contains a disallowed service/udev command"
   fi
 fi
-# The only restart allowed is active-gated try-restart; direct stop/start/
-# restart/reload/enable/disable are forbidden in packaging scripts.
-if grep -RnE 'systemctl[[:space:]]+(start|stop|restart|reload|enable|disable|mask|unmask|isolate|kill)([[:space:]]|$)' \
+# Allowed systemctl actions: active-gated try-restart (upgrade), and the
+# fixed Debian fresh-install enable/start/stop actions (preset/service
+# enabled/started only on first install for supported hardware + auto=yes).
+# Any other action (restart/reload/reset-failed/disable/mask/...) is forbidden.
+sys_actions="$(grep -RhnE 'systemctl[[:space:]]+' \
+  "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in" \
+  "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" | grep -v 'for tool in' || true)"
+bad_sys_actions="$(printf '%s\n' "$sys_actions" | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service|start sv\.service|stop sv\.service)' || true)"
+if [ -n "$bad_sys_actions" ]; then
+  printf '%s\n' "$bad_sys_actions"
+  fail "packaging contains a disallowed systemctl service action"
+fi
+if grep -RnE 'systemctl[[:space:]]+(restart|reload|reset-failed|disable|mask|unmask|isolate|kill|status|show)([[:space:]]|$)' \
   "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in" \
   "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; then
-  fail "packaging contains forbidden systemctl service action"
+  fail "packaging contains forbidden systemctl verb"
+fi
+if grep -RFn 'sv-upgrade-restart' "$ROOT/packaging/deb" "$ROOT/packaging/rpm" "$ROOT/packaging/arch" >/dev/null; then
+  fail "packaging contains complex upgrade helper reference"
 fi
 if grep -REn '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; then
   fail "packaging maintainer/scriptlet silently ignores failures (|| true / || :)"
@@ -401,11 +433,14 @@ for path in \
   "./usr/src/panasonic-ec-$UPSTREAM_VERSION/panasonic-ec.c" \
   "./usr/src/panasonic-ec-$UPSTREAM_VERSION/panasonic-ec-core.h" \
   "./usr/src/panasonic-ec-$UPSTREAM_VERSION/dkms.conf" \
+  "./usr/src/panasonic-ec-$UPSTREAM_VERSION/source.sha256" \
   "./usr/lib/systemd/system/sv.service" \
+  "./usr/lib/systemd/system-preset/50-sv.preset" \
   "./usr/lib/sysusers.d/sv.conf" \
   "./usr/lib/tmpfiles.d/sv.conf" \
   "./usr/lib/modules-load.d/panasonic-ec.conf" \
   "./usr/lib/udev/rules.d/70-panasonic-ec.rules" \
+  "./etc/default/sv" \
   "./etc/sv/config.toml" \
   "./usr/share/doc/sv/README.md" \
   "./usr/share/doc/sv/config.toml.default"; do
@@ -418,11 +453,11 @@ if printf '%s\n' "$deb_list" | grep -Eq 'sv-upgrade-restart|/usr/lib/sv/|\./lib/
   fail "deb contains static kernel module or complex upgrade helper payload"
 fi
 payload_count="$(printf '%s\n' "$deb_list" | grep -c '^-' || true)"
-[ "$payload_count" -eq 13 ] || fail "unexpected deb payload file count: $payload_count (expected 13)"
+[ "$payload_count" -eq 16 ] || fail "unexpected deb payload file count: $payload_count (expected 16)"
 if printf '%s\n' "$deb_list" | awk '{print $NF}' | grep -E '^\./(scripts|tests|evidence|target|\.git)(/|$)|\.(py|sh)$'; then
   fail "deb contains forbidden payload path"
 fi
-echo "deb payload manifest: 13 files, no static module, DKMS $UPSTREAM_VERSION source + default config present, no complex helper/scripts/tests/evidence/target/.git"
+echo "deb payload manifest: 16 files (incl. source.sha256, /etc/default/sv, 50-sv.preset), no static module, DKMS $UPSTREAM_VERSION source + default config present, no complex helper/scripts/tests/evidence/target/.git"
 DEB_ROOT="$TMP/deb-root"
 DEB_CTRL="$TMP/deb-ctrl"
 mkdir -p "$DEB_ROOT" "$DEB_CTRL"
@@ -442,8 +477,24 @@ grep -Fq 'PACKAGE_NAME="panasonic-ec"' "$DEB_ROOT/usr/src/panasonic-ec-$UPSTREAM
 grep -Fq 'AUTOINSTALL="yes"' "$DEB_ROOT/usr/src/panasonic-ec-$UPSTREAM_VERSION/dkms.conf" || fail "dkms.conf AUTOINSTALL not yes"
 cmp -s "$DEB_ROOT/usr/share/doc/sv/config.toml.default" "$ROOT/systemd/config.toml" || fail "deb config.toml.default differs from systemd/config.toml"
 cmp -s "$DEB_ROOT/etc/sv/config.toml" "$ROOT/systemd/config.toml" || fail "deb config.toml differs from systemd/config.toml"
-echo "deb DKMS $UPSTREAM_VERSION source/dkms.conf/default config matches repo"
-grep -Fqx 'ExecStartPre=/usr/bin/sv doctor --unit-precheck' "$DEB_ROOT/usr/lib/systemd/system/sv.service" || fail "deb unit missing fixed ExecStartPre precheck"
+cmp -s "$DEB_ROOT/usr/src/panasonic-ec-$UPSTREAM_VERSION/source.sha256" "$ROOT/packaging/dkms/source.sha256" || fail "deb source.sha256 differs from repo packaging/dkms/source.sha256"
+( cd "$DEB_ROOT/usr/src/panasonic-ec-$UPSTREAM_VERSION" && sha256sum -c --quiet source.sha256 ) || fail "deb DKMS source does not match packaged source.sha256"
+cmp -s "$DEB_ROOT/usr/src/panasonic-ec-$UPSTREAM_VERSION/source.sha256" "$ROOT/packaging/dkms/source.sha256" || fail "source.sha256 repo mismatch"
+grep -Fqx 'AUTO_ENABLE_CLOSED_LOOP=yes' "$DEB_ROOT/etc/default/sv" || fail "deb /etc/default/sv default AUTO_ENABLE_CLOSED_LOOP=yes missing"
+grep -Fq 'AUTO_ENABLE_CLOSED_LOOP' "$DEB_ROOT/etc/default/sv" || fail "/etc/default/sv missing AUTO_ENABLE_CLOSED_LOOP"
+grep -Fqx 'enable sv.service' "$DEB_ROOT/usr/lib/systemd/system-preset/50-sv.preset" || fail "deb preset must enable sv.service"
+grep -Fqx '/etc/sv/config.toml' "$DEB_CTRL/conffiles" || fail "conffiles missing /etc/sv/config.toml"
+grep -Fqx '/etc/default/sv' "$DEB_CTRL/conffiles" || fail "conffiles missing /etc/default/sv"
+[ "$(stat -c '%a' "$DEB_ROOT/etc/default/sv")" = "644" ] || fail "deb /etc/default/sv mode not 644"
+[ "$(stat -c '%a' "$DEB_ROOT/usr/lib/systemd/system-preset/50-sv.preset")" = "644" ] || fail "deb preset mode not 644"
+[ "$(stat -c '%a' "$DEB_ROOT/usr/src/panasonic-ec-$UPSTREAM_VERSION/source.sha256")" = "644" ] || fail "deb source.sha256 mode not 644"
+echo "deb DKMS $UPSTREAM_VERSION source/dkms.conf/default config/source.sha256/preset//etc/default/sv match repo"
+grep -Fqx 'ExecStart=/usr/bin/sv daemon' "$DEB_ROOT/usr/lib/systemd/system/sv.service" || fail "deb unit missing ExecStart"
+grep -Fqx 'Restart=on-failure' "$DEB_ROOT/usr/lib/systemd/system/sv.service" || fail "deb unit missing Restart=on-failure"
+grep -Fqx 'RestartPreventExitStatus=2' "$DEB_ROOT/usr/lib/systemd/system/sv.service" || fail "deb unit missing RestartPreventExitStatus=2"
+if grep -Eq '^[[:space:]]*ExecStartPre=' "$DEB_ROOT/usr/lib/systemd/system/sv.service"; then
+  fail "deb unit must not use ExecStartPre (main process precheck only)"
+fi
 if grep -Eq '^[[:space:]]*ConditionPathExists=' "$DEB_ROOT/usr/lib/systemd/system/sv.service"; then
   fail "deb unit still has silent ConditionPathExists"
 fi
@@ -457,11 +508,16 @@ for script in preinst postinst prerm postrm; do
 done
 for needle in \
   'upgrade_try_restart' \
+  'fresh_install_bootstrap' \
   'if [ -n "${2:-}" ]; then' \
+  'if [ "$is_upgrade" = 1 ]; then' \
   'systemctl is-active --quiet sv.service' \
   'systemctl try-restart sv.service' \
   'loaded panasonic_ec module (srcversion=' \
   'reboot required' \
+  'dkms_source_matches' \
+  'sha256sum -c --quiet source.sha256' \
+  'PACKAGE_VERSION=\"$CURRENT\"' \
   'dkms add -m "$DKMS_PKG" -v "$CURRENT"' \
   'dkms build -m "$DKMS_PKG" -v "$CURRENT"' \
   'dkms install -m "$DKMS_PKG" -v "$CURRENT"' \
@@ -474,9 +530,28 @@ for needle in \
   'cmp -s "$new" "$default"' \
   '/usr/share/doc/sv/config.toml.default' \
   'mv -f "$tmp" "$new"' \
-  'usermod -aG sv-ctl'; do
+  'usermod -aG sv-ctl' \
+  'AUTO_ENABLE_CLOSED_LOOP=*' \
+  '/sys/class/dmi/id/product_name' \
+  'CFSV1*' \
+  '/var/lib/sv/mode' \
+  'systemctl preset sv.service' \
+  'systemctl is-enabled --quiet sv.service' \
+  'systemctl enable sv.service' \
+  'if ! modprobe panasonic_ec; then' \
+  'systemctl start sv.service' \
+  'systemctl stop sv.service' \
+  '"phase":"managed"' \
+  'ensure_sv_ctl_members' \
+  'adduser "$uname" sv-ctl'; do
   grep -Fq "$needle" "$DEB_CTRL/postinst" || fail "postinst missing required logic: $needle"
 done
+if grep -Eq '^[[:space:]]*if systemctl is-active --quiet sv.service; then$' "$DEB_CTRL/postinst"; then
+  :
+fi
+if grep -Fq 'systemctl reset-failed' "$DEB_CTRL/postinst"; then
+  fail "postinst must not reset-failed loop"
+fi
 if grep -Fq 'systemctl reset-failed' "$DEB_CTRL/postinst"; then
   fail "postinst must not reset-failed loop"
 fi
@@ -509,25 +584,31 @@ if grep -REn 'insmod|rmmod|acpi_call|/proc/acpi/call' "$DEB_CTRL" "$DEB_ROOT/usr
 fi
 mod_hits="$(grep -REn 'mod''probe' "$DEB_CTRL" "$DEB_ROOT/usr/src" "$DEB_ROOT/usr/lib" "$DEB_ROOT/usr/bin" "$DEB_ROOT/etc" 2>/dev/null || true)"
 if [ -n "$mod_hits" ]; then
-  remain="$(printf '%s\n' "$mod_hits" | grep -vE "^${DEB_CTRL}/postinst:[0-9]+:  echo 'sv postinst: repair hints: .*modprobe panasonic_ec" || true)"
+  remain="$(printf '%s\n' "$mod_hits" | grep -vE "^${DEB_CTRL}/postinst:[0-9]+: *echo ['\"].*modprobe" | grep -vE "^${DEB_CTRL}/postinst:[0-9]+: *if ! modprobe panasonic_ec; then$" | grep -vE "^${DEB_CTRL}/postinst:[0-9]+: *#.*modprobe" || true)"
   if [ -n "$remain" ]; then
     printf '%s\n' "$remain"
-    fail "deb contains modprobe outside printed repair hint"
+    fail "deb contains modprobe outside printed hints or the fixed fresh-install command"
   fi
 fi
-if grep -REn 'systemctl[[:space:]]+(start|stop|restart|reload|enable|disable)|dkms[[:space:]]+(unload|load)|rm[[:space:]][^#]*/etc/sv\.conf' "$DEB_CTRL" 2>/dev/null; then
+if grep -REn 'systemctl[[:space:]]+(restart|reload|reset-failed|disable|mask|unmask|isolate|kill)|dkms[[:space:]]+(unload|load)|rm[[:space:]][^#]*/etc/sv\.conf' "$DEB_CTRL" 2>/dev/null; then
   fail "deb control scripts contain forbidden service/account/file-delete actions"
 fi
 if grep -REn 'systemctl[[:space:]]+restart' "$DEB_CTRL" 2>/dev/null; then
-  fail "deb control scripts must use active-gated try-restart only"
+  fail "deb control scripts must use active-gated try-restart / fresh-install fixed actions only"
 fi
-if grep -REn 'systemctl[[:space:]]+try-restart' "$DEB_CTRL/postinst" >/dev/null; then
-  grep -Fq 'if ! systemctl is-active --quiet sv.service; then' "$DEB_CTRL/postinst" || fail "try-restart not guarded by is-active check"
+deb_actions="$(grep -RhnE 'systemctl[[:space:]]+' "$DEB_CTRL" | grep -v 'for tool in' || true)"
+deb_bad_actions="$(printf '%s\n' "$deb_actions" | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service|start sv\.service|stop sv\.service)' || true)"
+if [ -n "$deb_bad_actions" ]; then
+  printf '%s\n' "$deb_bad_actions"
+  fail "deb control scripts contain a disallowed systemctl action"
 fi
 if grep -RFn 'sv-upgrade-restart' "$DEB_CTRL" "$DEB_ROOT/usr/lib" "$DEB_ROOT/usr/bin" >/dev/null; then
   fail "deb contains complex upgrade helper"
 fi
-echo "deb control scripts: preinst/postinst/prerm/postrm executable, sh -n OK; generic DKMS cleanup; active-gated upgrade_try_restart only; sysusers/tmpfiles/chown/chmod/config migration present; no rmmod/modprobe execute/helper"
+if grep -REn 'systemctl[[:space:]]+try-restart' "$DEB_CTRL/postinst" >/dev/null; then
+  grep -Fq 'if ! systemctl is-active --quiet sv.service; then' "$DEB_CTRL/postinst" || fail "try-restart not guarded by is-active check"
+fi
+echo "deb control scripts: preinst/postinst/prerm/postrm executable, sh -n OK; generic DKMS cleanup; active-gated upgrade try-restart + fixed fresh-install actions only; sysusers/tmpfiles/chown/chmod/config migration present; no rmmod/arbitrary modprobe/complex helper"
 execs="$(find "$DEB_ROOT" -type f -perm /111)"
 [ "$execs" = "$DEB_ROOT/usr/bin/sv" ] || fail "deb contains unexpected executable files: $execs"
 if find "$DEB_ROOT" -type f \( -name '*.py' -o -name '*.sh' \) | grep -q .; then

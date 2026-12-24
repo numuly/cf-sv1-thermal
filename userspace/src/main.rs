@@ -27,6 +27,14 @@ fn install_signals() {
     }
 }
 fn run_daemon(paths: Paths) -> i32 {
+    // Read-only module/hwmon precheck in the main process before any EC or
+    // state write; missing module/hwmon exits 2 (stderr repair hints) which
+    // RestartPreventExitStatus=2 stops from restart-looping.
+    let mut backend = FsBackend::new();
+    if let Err((code, msg)) = cli::daemon_precheck(&mut backend, &paths) {
+        eprintln!("{msg}");
+        return code;
+    }
     install_signals();
     let mut daemon = match Daemon::start(FsBackend::new(), paths, 0) {
         Ok(d) => d,

@@ -1,0 +1,2 @@
+# systemd preset for sv: enable the closed-loop service on package install.
+enable sv.service

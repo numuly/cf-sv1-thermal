@@ -398,3 +398,82 @@ fn unit_precheck_flag_is_doctor_only() {
     assert_eq!(r.exit_code, 2);
     fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn daemon_precheck_healthy_and_missing_module_or_hwmon_exit2_with_hints() {
+    let (dir, paths, mut backend, state) = fresh("p6-dr-daemon-precheck");
+    let ok = sv::cli::daemon_precheck(&mut backend, &paths).expect("healthy daemon precheck");
+    assert!(ok.contains("ok"), "{ok}");
+    assert_writes_empty(&state);
+
+    // Missing module: Err((2, msg)) with headers/DKMS/module/MOK repair hints.
+    state.borrow_mut().dirs.remove("/sys/module/panasonic_ec");
+    state
+        .borrow_mut()
+        .files
+        .remove("/sys/module/panasonic_ec/srcversion");
+    let (code, msg) =
+        sv::cli::daemon_precheck(&mut backend, &paths).expect_err("missing module must fail");
+    assert_eq!(code, 2);
+    assert!(msg.contains("module precheck failed"), "{msg}");
+    assert!(msg.contains("module_loaded=false"), "{msg}");
+    assert!(msg.contains("modprobe panasonic_ec"), "{msg}");
+    assert!(msg.contains("linux-headers"), "{msg}");
+    assert!(msg.contains("dkms autoinstall"), "{msg}");
+    assert!(msg.contains("mokutil"), "{msg}");
+    assert_writes_empty(&state);
+
+    // Missing hwmon: Err((2, msg)) with hwmon hint.
+    let (dir2, paths2, mut backend2, state2) = fresh("p6-dr-daemon-precheck-hwmon");
+    state2.borrow_mut().dirs.remove(HWMON_ROOT);
+    let (code, msg) =
+        sv::cli::daemon_precheck(&mut backend2, &paths2).expect_err("missing hwmon must fail");
+    assert_eq!(code, 2);
+    assert!(msg.contains("hwmon=false"), "{msg}");
+    assert!(msg.contains("hint hwmon:"), "{msg}");
+    assert_writes_empty(&state2);
+    fs::remove_dir_all(&dir).ok();
+    fs::remove_dir_all(&dir2).ok();
+}
+
+#[test]
+fn unit_has_no_execstartpre_and_daemon_precheck_runs_before_daemon_start() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let unit = fs::read_to_string(repo.join("systemd/sv.service")).expect("read unit");
+    assert!(
+        !unit
+            .lines()
+            .any(|l| l.trim_start().starts_with("ExecStartPre=")),
+        "sv.service must not use ExecStartPre: RestartPreventExitStatus only applies to the main process"
+    );
+    let lines: Vec<&str> = unit.lines().map(str::trim).collect();
+    for want in [
+        "ExecStart=/usr/bin/sv daemon",
+        "Restart=on-failure",
+        "RestartPreventExitStatus=2",
+        "ExecReload=/bin/kill -HUP $MAINPID",
+    ] {
+        assert!(lines.contains(&want), "unit missing directive: {want}");
+    }
+    assert!(
+        !unit
+            .lines()
+            .any(|l| l.trim_start().starts_with("ConditionPathExists=")),
+        "unit must not silently skip with ConditionPathExists"
+    );
+    assert!(
+        unit.contains("precheck runs inside the main process"),
+        "unit comment must document main-process precheck semantics"
+    );
+    let main_src = fs::read_to_string(repo.join("userspace/src/main.rs")).expect("read main.rs");
+    let precheck = main_src
+        .find("cli::daemon_precheck")
+        .expect("main.rs must call cli::daemon_precheck in the daemon path");
+    let start = main_src
+        .find("Daemon::start(")
+        .expect("main.rs must start the daemon");
+    assert!(
+        precheck < start,
+        "daemon precheck must run before Daemon::start (no EC/state write before precheck)"
+    );
+}
