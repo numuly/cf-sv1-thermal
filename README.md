@@ -23,7 +23,93 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
 - `tests/behavior/` — M0 behavior corpus/decisions; `design.md` is the baseline
   design document.
 
-## Current status (2026-12-24; P5-3B/P5-3B-2 AC-online cold-boot record + P5-3B-ERRATA/verifier-FAIL status updated; earlier P5-4B/P5-4A history retained)
+## Current status (2026-12-24; P5-FINAL documentation closeout — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
+
+- **P5-FINAL (2026-12-24, docs/evidence/commit only; zero system writes;
+  final independent overall P5 verifier review still pending — review result to
+  be recorded by the final verifier)**: P5 authorized real-machine staged
+  verification and documentation closeout completed for the verified subsets
+  listed below; retained waivers/unverified items are NOT claimed passed.
+  Stage final status/verifier records (historical FAIL->fix->PASS chains
+  retained): P5-0 offline final check completed (zero system writes; 183
+  tests); P5-1 real upgrade/switch + read-only verification, independent L2
+  verifier PASS `29df6b05ee9f6aa85313955f0368c62422ea948f` (parent `8fd345c...`,
+  no blockers). P5-2 controlled EC-write specialist: initial L2 verifier FAIL
+  (documentation/evidence-summary factual accuracy only) -> VFIX -> fast
+  independent verifier PASS, final commit
+  `f488fb10ff1ec74c3de0264e38ff97ff91211205` (parent `a74b4d76...`).
+  P5-3A suspend/resume + MANAGED rmmod handback: overall PARTIAL (s2idle
+  suspend/resume 56 s/FIRMWARE hold/SIGHUP recovery/rmmod handback PASS; RTC
+  self-wakeup not confirmed/failed, M6-4 RTC waiver remains open); independent
+  L2 verifier PASS `3dba230086b323c2de3bdedce95f437bc8de5aad` (parent
+  `f488fb1...`, functional PARTIAL). P5-3B cold-boot: initial independent L2
+  verifier FAIL (only B raw-evidence factual labeling + D docs/authorization
+  accuracy; A/C/P5-3B-2 AC-online cold-boot part PASS; no system/security
+  anomaly) -> ERRATA `26ae3b6ce5aac74791abe3ac0cbed0d6ebc7f5b8` (parent
+  `81f81eaf...`) -> re-review PASS at `26ae3b6...` (ERRATA-corrected P5-3B
+  record only: AC-online cold boot boot `702e5fdc-7eb1-4d33-b4b0-a342c5dbef9a`
+  PID 875 passed read-only acceptance; boot `5592f300-...` PID 853 was
+  AC-online cold boot + ~07:20 battery runtime after unplug, NOT battery cold
+  boot; boot `63e43057-...` PID 815 was true battery-powered boot but the
+  07:37:36-07:39:05 battery-window policy values were not sampled;
+  battery-profile cold-boot policy values not directly measured/pending,
+  AC<->battery real-time edges unobserved; history FAIL retained); do not
+  claim the whole P5-3B branch/P5 full pass/old waivers closed. P5-4A (+IR)
+  rollback `0.2.0-1`->`0.1.0-2`->reinstall `0.2.0-1` + CLI temp-file migrate:
+  initial independent L2 verifier FAIL (only C current live at that time:
+  post-commit external llama-server 269881 -> thermal trip/safety-hold; IR-1
+  first recovery PID 279256 then external concurrent CPU sysfs writes caused
+  EBUSY safe FIRMWARE; IR-2 recovery healthy MainPID 284949 at that time) ->
+  re-review PASS `86c8c928897883b2e5fab54d1599c24c5f3232f7` (parent `dcba7a1...`;
+  A/B/C/D PASS; 2 low-severity doc nits fixed); recorded in P5-4A-P
+  `113ca86...`; history FAIL/IR retained. P5-4A-P docs/verifier record PASS.
+  P5-4B controlled CPU-load soak: STOPLINE early stop (condition at sample
+  n=11 elapsed 10.969 s `rise10_die>=5000(49000-41000)`; STOPLINE log 11.418 s;
+  soak duration 12.195 s [unit wall 12.214 s]; 10 s window trigger valid;
+  did not reach 1800 s; no thermal trip/no recovery); subsequent independent
+  L2 verifier PASS (HEAD `d43dbbf0e76ccb887928920a05b65514017a7ed9`, parent
+  `113ca86...`; 3 low-severity doc blemishes fixed in P5-4B-P; soak <1800 s,
+  M6-3 long-soak waiver retained); recorded in P5-4B-P `853774ac...`. Commit
+  chain: `... -> 853774a -> ad95c2b -> f939bfa -> dc36d81 -> 81f81ea ->
+  26ae3b6 -> P5-FINAL commit (this round)`. Current live (read-only):
+  boot `702e5fdc-7eb1-4d33-b4b0-a342c5dbef9a` (uptime -s 2026-12-24 07:58:11),
+  MainPID 875 `/usr/bin/sv daemon` `sv:sv` 974 no CAP,
+  enabled/active/running/Result=success/NRestarts=0, AC=1/BAT1 Full/100/
+  on_battery=false, state managed/ownership managed/effective_tier balanced/
+  pl_w=17/pl1_w=17/pl2_w=17/curve quiet/vendor_perf off/no_turbo=0/
+  heartbeat_ok=true/errors acpi=0 invalid=0 watchdog=0 thermal_trips=0/
+  die_source=ok/last_reason=none/drift_count=0, EPP cpu0..7
+  `balance_performance` 0664 root:sv, `intel_pstate/no_turbo=0` 0664 root:sv,
+  governor powersave, `sv doctor --json` ok=true healthy=true 18/18, read-only
+  CLI status/status --json/--version exit0 (`sv 0.1.0` known constant);
+  `sv 0.2.0-1`, DKMS only `panasonic-ec/0.2.0, 7.0.0-56-generic` installed,
+  module zst sha `a738f1a0...`/decompressed `8e23f064...`/srcversion
+  `7B7E06B9BE1E882C9734FB3`, config sha `c2b9c0b1...` 0644 root:root,
+  `/etc/sv.conf` absent, no `acpi_call`//proc/acpi/call, old stack not
+  restored; old repo clean `4b517f6f...`, old evidence counts unchanged
+  (m0=8/m1=39/m2=115/m3=22/m4=68/m5=1/m6=49/p1=11/p2=13/p3=16/p4=21), old
+  debs unchanged, six old sha groups verify exit0. Retained waivers/unverified
+  (all retained, none claimed passed): M6-3 long soak not reaching 30-60 min/
+  1800 s (P5-4B 12.195 s early stop-line); M6-4 RTC self-wakeup not confirmed/
+  waiver open (P5-3A no second suspend); battery-profile cold-boot policy
+  values not directly measured/pending + AC<->battery real-time edges
+  unobserved; real `/etc/sv.conf` migration unverified (file absent, only
+  installed-CLI temp-file migration verified); failure-recovery/rollback drill
+  not drilled; real `off/on/autostart/menu/follow`, heating/real over-temp/
+  critical/ACPI failure injection, real PL `0`/`0xFF`/`255` (offline only),
+  `0x79` readback (no sysfs attribute), `pl_active` direct readback,
+  `systemd-analyze security` 0.2.0, RPM/Arch actual builds unverified; M3 G
+  skipped items, M2 carry-over/old-stack restore, M5 upstream not submitted/
+  `sv-tray` deferred, security exposure items (`ProtectKernelTunables`
+  disabled by design etc.), PPD/real power state, MOK/Secure Boot, weak
+  `tests/m3/check_static.py` check retained; `/usr/bin/sv --version` still
+  prints `sv 0.1.0` (known constant; package is `0.2.0-1`). Conclusion: P5
+  authorized real-machine staged verification and documentation closeout
+  completed for the verified subsets listed (waivers/unverified retained);
+  final independent overall P5 verifier review pending/to be recorded by the
+  final verifier; do NOT claim P5 full pass / all M0-M6 fully passed / old
+  waivers closed / final overall P5 verifier PASS (that review has not yet
+  happened).
 
 - **M0/M1**: completed (contract/corpus; M1 read-only module built and
   real-machine read-only acceptance passed earlier).
@@ -369,7 +455,7 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   do not claim P5-4A full pass, P5 full pass, or old waivers closed);
   rollback/reinstall
   failure-recovery drills, real `/etc/sv.conf` migration (file absent;
-  postinst migrate no-op), P5-3B reboot/cold boot was not done at that time (later read-only acceptance on 2026-12-24, then independent L2 verifier initially FAIL on evidence labeling/docs, errata pending re-review; see P5-3B/P5-3B-2 bullet), P5-4 remaining soak/load,
+  postinst migrate no-op), P5-3B reboot/cold boot was not done at that time (later read-only acceptance on 2026-12-24, then independent L2 verifier initially FAIL on evidence labeling/docs, after ERRATA `26ae3b6` subsequently passed independent L2 verifier re-review at `26ae3b6` [ERRATA-corrected record only: AC-online cold boot 702e verified; battery-profile cold-boot policy values pending; AC<->battery real-time edge unobserved]; see P5-3B/P5-3B-2 bullet), P5-4 remaining soak/load,
   real `off/on/autostart/menu/follow`, heating/real over-temp/ACPI failure
   injection, real PL 0/0xFF/255, `0x79` readback, `pl_active` direct readback,
   `systemd-analyze security` for 0.2.0, RPM/Arch actual builds remain
@@ -416,21 +502,27 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   unless a later contract/authorization says otherwise); do not enter P5-3B or
   the rest of P5-4; do not claim P5 full pass or old waivers closed; M6-4 RTC
   self-wakeup waiver remains open.** Still unverified: real `/etc/sv.conf`
-  migration, failure-recovery/rollback drill, P5-3B reboot/cold boot was not done at that time (later read-only acceptance on 2026-12-24, then independent L2 verifier initially FAIL on evidence labeling/docs, errata pending re-review; see P5-3B/P5-3B-2 bullet), real
+  migration, failure-recovery/rollback drill, P5-3B reboot/cold boot was not done at that time (later read-only acceptance on 2026-12-24, then independent L2 verifier initially FAIL on evidence labeling/docs, after ERRATA `26ae3b6` subsequently passed independent L2 verifier re-review at `26ae3b6` [ERRATA-corrected record only: AC-online cold boot 702e verified; battery-profile cold-boot policy values pending; AC<->battery real-time edge unobserved]; see P5-3B/P5-3B-2 bullet), real
   `off/on/autostart/menu/follow`, real over-temperature/ACPI failure injection,
   real PL 0/0xFF/255, `0x79` readback, `pl_active` direct readback,
   `systemd-analyze security` 0.2.0, RPM/Arch actual builds. Evidence
   `ec/evidence/p5/p5-4b-{precheck,soak,stopline,final-state}.txt` (P5-4B-2
   doc sync does not refresh git-check/sha).
 - **P5-3B / P5-3B-2 (2026-12-24, new-stack real-machine reboot/cold-boot
-  acceptance; L2 real machine; read-only after reboot; independent L2
-  verifier initially FAIL (only B raw-evidence factual labeling + D
-  docs/authorization accuracy; A commit/scope chain, C current live and the
-  P5-3B-2 AC-online cold-boot part PASS; no system/security anomaly, no
-  rollback/real-machine action needed); after this ERRATA round awaiting
-  independent L2 verifier re-review (do not claim PASS); AC<->battery
-  real-time edge NOT directly observed/not claimed passed; do not claim
-  P5-3B PASS/P5 full pass/old waivers closed)**:
+  acceptance; L2 real machine; read-only after reboot; initial independent L2
+  verifier FAIL (only B raw-evidence factual labeling + D docs/authorization
+  accuracy; A commit/scope chain, C current live and the P5-3B-2 AC-online
+  cold-boot part PASS; no system/security anomaly, no rollback/real-machine
+  action needed) -> ERRATA `26ae3b6ce5aac74791abe3ac0cbed0d6ebc7f5b8` (parent
+  `81f81eaf...`) -> re-review PASS at `26ae3b6...`, ERRATA-corrected P5-3B
+  record only: AC-online cold boot boot `702e5fdc-...` PID 875 passed
+  read-only acceptance; boot `5592f300-...` PID 853 was AC-online cold boot +
+  ~07:20 battery runtime after unplug (NOT battery cold boot); boot
+  `63e43057-...` PID 815 was true battery-powered boot but 07:37:36-07:39:05
+  battery-window policy values were not sampled; battery-profile cold-boot
+  policy values not directly measured/pending, AC<->battery real-time edges
+  NOT observed/not claimed passed; history FAIL retained; do not claim the
+  whole P5-3B branch/P5 full pass/old waivers closed)**:
   Boot `5592f300-a84e-4d1a-90d6-901d0d585683` (PID 853) was NOT a
   battery-profile cold boot: boot 00:43:43; kernel 00:43:47 `ACPI: AC: AC
   Adapter [AC] (on-line)`; anacron normal; systemd-modules-load 00:43:46.956
