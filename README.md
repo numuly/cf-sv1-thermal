@@ -23,11 +23,15 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
 - `tests/behavior/` — M0 behavior corpus/decisions; `design.md` is the baseline
   design document.
 
-## Current status (2026-12-24; P5-FINAL documentation closeout — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
+## Current status (2026-12-24; P5-FINAL verifier PASS recorded for `e22a35d` in P5-FINAL-P — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
 
-- **P5-FINAL (2026-12-24, docs/evidence/commit only; zero system writes;
-  final independent overall P5 verifier review still pending — review result to
-  be recorded by the final verifier)**: P5 authorized real-machine staged
+- **P5-FINAL-P (2026-12-24, docs/evidence/commit only; zero system writes;
+  records the final independent L2 verifier re-review PASS for P5-FINAL
+  `e22a35d8229e305c7e4b91a1ca9566acfd580863` [parent `26ae3b6...`; A/B/C/D PASS;
+  no must-fix items; only 3 low-severity non-blocking text observations]; this
+  P5-FINAL-P record commit itself [parent `e22a35d...`] awaits later historical
+  handling; do NOT claim the P5-FINAL-P commit was reviewed or P5 full pass /
+  all M0-M6 fully passed / old waivers closed)**: P5 authorized real-machine staged
   verification and documentation closeout completed for the verified subsets
   listed below; retained waivers/unverified items are NOT claimed passed.
   Stage final status/verifier records (historical FAIL->fix->PASS chains
@@ -71,7 +75,8 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   `113ca86...`; 3 low-severity doc blemishes fixed in P5-4B-P; soak <1800 s,
   M6-3 long-soak waiver retained); recorded in P5-4B-P `853774ac...`. Commit
   chain: `... -> 853774a -> ad95c2b -> f939bfa -> dc36d81 -> 81f81ea ->
-  26ae3b6 -> P5-FINAL commit (this round)`. Current live (read-only):
+  26ae3b6 -> e22a35d (P5-FINAL) -> P5-FINAL-P record commit (this round;
+  parent e22a35d...)`. Current live (read-only):
   boot `702e5fdc-7eb1-4d33-b4b0-a342c5dbef9a` (uptime -s 2026-12-24 07:58:11),
   MainPID 875 `/usr/bin/sv daemon` `sv:sv` 974 no CAP,
   enabled/active/running/Result=success/NRestarts=0, AC=1/BAT1 Full/100/
@@ -106,10 +111,12 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   prints `sv 0.1.0` (known constant; package is `0.2.0-1`). Conclusion: P5
   authorized real-machine staged verification and documentation closeout
   completed for the verified subsets listed (waivers/unverified retained);
-  final independent overall P5 verifier review pending/to be recorded by the
-  final verifier; do NOT claim P5 full pass / all M0-M6 fully passed / old
-  waivers closed / final overall P5 verifier PASS (that review has not yet
-  happened).
+  final independent L2 verifier re-review PASS for P5-FINAL
+  `e22a35d8229e305c7e4b91a1ca9566acfd580863` recorded in P5-FINAL-P (A/B/C/D
+  PASS; no must-fix items; only 3 low-severity non-blocking text observations;
+  P5-FINAL scope only; P5-FINAL-P record commit itself awaits later historical
+  handling); do NOT claim P5 full pass / all M0-M6 fully passed / old waivers
+  closed / P5-FINAL-P commit reviewed.
 
 - **M0/M1**: completed (contract/corpus; M1 read-only module built and
   real-machine read-only acceptance passed earlier).
