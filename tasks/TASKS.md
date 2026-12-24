@@ -2,6 +2,32 @@
 
 > 持久化时间：2026-12-23（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
 
+## 本轮（P6-ONSITE 步骤 3 预备：AC↔电池实时边沿验证——**本轮仅只读预检 + 契约/授权追加 + 采样方案/只读采样脚本准备 + 证据/独立提交推送；严禁修改 live 状态、严禁写 sysfs/CLI/服务/配置、严禁拔/插 AC 或通知用户拔插，必须等待 lead 明确通知用户并在另行指令后执行**；保留旧证据 raw/旧包/旧仓库/隔离 clone；单 EC 写者；不放宽停止线）
+
+> **授权来源/前置**：用户 2026-12-24 现场“验证吧”授权 + 步骤 3 顺序推进授权 + `docs/authorization.md §1–4/§5` 长期授权；步骤 2 独立 L2 verifier **PASS**（复核 HEAD `9ac307084d84632b4ffe28739a29d704d8ccf32f`，父 `23750e3639635d06d10eff82ca801f83a621588b`，基线 `6438508ad1834a581e77b344c283cc7bb85f1b88`；无阻断，仅低严重度证据/文档观察；步骤 3–7 未执行）。**执行前先 append-only 追加授权记录**（Phase A/步骤1/步骤2 verifier 状态沿用已记录；追加步骤 3 授权/协议/停止线/回退/结果段稍后补）。
+> **基线（lead 只读核实）**：主仓库 HEAD `9ac307084d84632b4ffe28739a29d704d8ccf32f`（origin=remote 同；工作树 clean；`docs/authorization.md` 相对 `3dba230` 440/0）；live：boot `0ec4ec1c-36be-4618-8e13-1722e87645d3`、PID 821 单 `/usr/bin/sv daemon`、`sv 0.2.0-9`、`/usr/bin/sv --version`=`sv 0.2.0`、config `8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126`/150 B/0644 root:root、`/etc/sv.conf` 不存在、`/var/lib/sv`+`/run/sv-sentinel` 空、state managed/balanced/17/17/auto:quiet/quiet/vendor off/no_turbo=0/errors clean/trips=0/on_battery=false、doctor 25/25 healthy hints={}、AC=1、BAT1 status=Not charging capacity=100% energy_now=40610000/energy_full=40660000、temps skin ~33.95/VR ~38.65/die ~44 °C、EPP `balance_performance`、模块 zst `a738f1a0...`/srcversion `7B7E06B9...`、无 acpi_call/EBUSY/8080/18080/外部高 CPU、旧仓库 clean `4b517f6f...`/隔离 clone clean `5bbc0f4...`、回退包 `0.2.0-7` `56a448de...`/`0.2.0-4` `bc751e16...`、旧 config 备份 `8648d4a9...`。
+> **步骤 3 执行协议（用户在场、仅 AC 可用；本轮不执行，待 lead 通知用户拔/插 AC 并另行下发执行指令）**：
+> 1. 基线采样（AC=1/on_battery=false/state baseline/温度/PID/doctor）→ **等待 lead 通知用户拔掉 AC**；**不得由 executor 或脚本触发/模拟拔插，不得自动通知用户**。
+> 2. 用户拔 AC 后立即 1 s 级只读采样（最多约 15–30 s，至状态稳定或超时）：验证 `on_battery=true`、期望 `effective_tier=power-saver`/PL `10W/10W`（pl1/pl2=10）/`no_turbo=1`/EPP `power`/vendor off/curve quiet/errors clean/trips=0/doctor 25/25/state managed；记录切换延迟（首次检测到 on_battery → 策略收敛）。
+> 3. 随后 **由 lead 通知用户插回 AC**（或按现场确认的明确时机）；采样直到恢复 `on_battery=false`/balanced/17/17/17（PL 17/17）/`no_turbo=0`/EPP `balance_performance`/curve quiet/vendor off/errors clean/trips=0/doctor 25/25/state baseline；记录恢复延迟。
+> 4. **不得在电池上长时停留**（尽可能快插回；目标拔电总时长 <60 s，尽量 10–20 s）；若状态未触发/异常立即让用户插回并记录阻塞/失败；异常/停止线触发立即要求插回/必要时回退/保持安全态。
+> 5. **不做任何 CLI/配置写**（仅只读 CLI 查询 `--json`：`sv status`/`sv doctor`/`sv sensors`/`sv policy` 等）；不写 sysfs/EC；不 suspend/RTC/重启/负载/soak；单 EC 写者；用户在场；不 kill 外部进程；不改 `/root/sv1/sv`；不联网/装包/内核；不写 `platform_profile`；不碰 0xFF/255/0x79/PL 边界。
+> 6. **停止线/回退**：保守 skin≥40 / VR≥49 / die≥84 °C（严格 42/51/88、硬件 43/52/90 不放宽）；接近停止线（VR≥45 或 skin≥37 或 die≥75）先暂停/等待回落并报告；errors/trips/EBUSY/doctor unhealthy/服务异常/非 managed/温度异常/PID 异常/切换未达预期 → 立即停止观察并要求用户插回 AC，必要时恢复备份 config `8648d4a9...`（仅异常回退时按既有安全方式），无法恢复写 `onsite-step3-failure.txt`/`onsite-step3-rollback.txt` 并保持安全态/报告；保留回退包 `0.2.0-7`/`0.2.0-4` + config 备份。
+> 7. **证据**：前缀 `ec/evidence/p6/onsite-step3-*`：`onsite-step3-precheck.txt`、`onsite-step3-sampler.sh`（只读采样脚本，`bash -n` rc0；仅采样/输出到标准输出或指定证据文件；无系统写/服务/拔插动作；可在脚本内使用只读 sysfs、`sv status --json`、`sv doctor --json`、`sv policy --json`、sha256sum、cat /proc 等）、`onsite-step3-plan.txt`（逐步协议/预期/停止线/回退/证据命名）、步骤 3 执行后 `onsite-step3-{unplug,replug,final-state,git-check,sha256sum}.txt`（及失败/回退文件如触发）；可读文本落盘；不覆盖旧证据 raw；`onsite-step3-sha256sum.txt` 覆盖本轮证据/备份/关键资产（不含自身）verify rc0；旧 sha（`onsite-step2-sha256sum`、`onsite-sha256sum`、`menu-int-*`、`upgrade-*`、`cli`、`p5-8`）仍 rc0；旧十组按既有方式验证 rc0（实际 `/etc` 保持 `8648d4a9...`）；旧证据/旧包/旧仓库/隔离 clone 未变；清理本任务 `/tmp` 自有脚本。
+> 8. **本轮（预备）范围**：只读预检并落盘 `onsite-step3-precheck.txt`（AC=1/on_battery=false、BAT 容量/status、state、温度、doctor、PID/boot、外部负载/8080/18080/llama/bench、config、`/var/lib/sv`+sentinel 空、无 pending dpkg/apt 等）；准备只读采样脚本 `onsite-step3-sampler.sh`（`bash -n` rc0，确认无写操作，不得创建系统服务/定时器/系统路径脚本）；写 `onsite-step3-plan.txt`；`docs/authorization.md §5` 文末 append-only 追加步骤 3 授权（0 deletions；保留历史/旧 `ESC[1J` 行；含用户现场授权/AC 拔插协议/停止线/回退/不做项/结果段稍后补）；独立 commit（不 amend；父 `9ac307084d84632b4ffe28739a29d704d8ccf32f`）+ 非 force push；**严禁修改 live 状态/写 sysfs/CLI 写/服务/配置/不得触发拔 AC/不得让用户拔**；若预检发现外部高负载或温度接近停止线，暂停并报告，不硬进。
+>
+> **允许修改**：`docs/authorization.md`（仅文末 append）、`tasks/TASKS.md`（lead 维护、executor 不编辑仅原样纳入）、`ec/evidence/p6/onsite-step3-*`（新证据/备份/采样脚本；不改旧证据）。**不改**：`README.md`/其他 docs、`userspace/**`、`packaging/**`、`kernel/**`、`scripts/**`、`systemd/**`、旧 `ec/evidence/p6/**` 旧证据 raw/旧包/旧仓库/隔离 clone/`/root/sv1/sv`；不改 live 服务/模块/config；不创建系统服务/定时器/系统路径脚本。
+> **验收判据**：
+> 1. `git status -sb` clean；HEAD=origin=remote=新 commit（父 `9ac3070...`）；`git diff --check` rc0；仅 `docs/authorization.md` + `tasks/TASKS.md` tracked 变更；`docs/authorization.md` 相对 `3dba230` deletions=0 且 insertions>440
+> 2. 证据存在：`onsite-step3-precheck.txt`、`onsite-step3-sampler.sh`（`bash -n` rc0、只读无系统写/服务安装）、`onsite-step3-plan.txt`、`onsite-step3-sha256sum.txt` verify rc0
+> 3. live 未变：boot `0ec4ec1c...`、PID 821、`sv 0.2.0-9`、doctor 25/25 healthy hints={}、config `8648d4a9...`/150B/0644、AC=1、on_battery=false、BAT 状态正常、state baseline、`/var/lib/sv`+sentinel 空、温度安全、无 acpi_call/EBUSY/外部高负载/8080/18080
+> 4. 旧仓库 clean `4b517f6f...`、隔离 clone clean `5bbc0f4...`、旧包/旧证据未变、旧 sha 全 rc0、无 `/tmp` 本任务残留
+> **证据路径**：`/root/sv-next/ec/evidence/p6/onsite-step3-{precheck.txt,sampler.sh,plan.txt,sha256sum.txt}`
+> **红线**：本轮不拔/插 AC、不通知/引导用户拔插、不改 live/服务/模块/config/不写 sysfs/EC/CLI 写/不 suspend/RTC/重启/负载；不改代码/旧证据 raw/旧包/旧仓库/隔离 clone/`/root/sv1/sv`；不联网/装包/内核；不 kill 外部进程；不改历史 `ESC[1J` 行；不宣称步骤 3 verifier PASS/P6/P5 全量/M0–M6/旧 waivers 关闭。
+> **状态（lead 预写）**：P6-ONSITE 步骤 3 预备执行中；步骤 3 实际 AC 拔插采样未执行；待 lead 向用户汇报预检并通知拔 AC 后另行下发执行指令。
+
+---
+
 ## 本轮（P6-ONSITE 步骤 2：真机 CLI 安全写+读回+恢复 + 真实 TTY 菜单交互/危险确认/root gating；**禁止步骤 3–7（不 suspend/RTC/拔插 AC/电池/负载/soak/重启）；不改 `/root/sv1/sv`；不联网/装包/内核；单 EC 写者；严格停止线不放宽；不改代码/旧证据 raw/旧包/旧仓库/隔离 clone**）
 
 > **授权来源/前置**：用户 2026-12-24 现场授权“验证吧”+ 步骤 2 顺序推进授权 + `docs/authorization.md §1–4/§5` 长期授权；Phase A + 步骤 1 独立 L2 verifier **PASS**（复核 HEAD `6438508ad1834a581e77b344c283cc7bb85f1b88`；boot `0ec4ec1c...`、PID 821、`sv 0.2.0-9`、doctor 25/25、config `8648d4a9...`、模块自动加载/服务自动启动均通过；低项仅文档数字/快照措辞、无阻断；提醒现场温度虽安全但曾观测 VR 47.95 °C，步骤 2 前必须重新只读停止线，保守停止线 skin<40/VR<49/die<84 不放宽）。**执行前先 append-only 追加授权记录（Phase A/步骤 1 verifier PASS + 步骤 2 授权/范围/停止线/回退/结果段稍后补）**。
