@@ -2,6 +2,42 @@
 
 > 持久化时间：2026-12-23（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
 
+## 本轮（P6-ONSITE 步骤 2：真机 CLI 安全写+读回+恢复 + 真实 TTY 菜单交互/危险确认/root gating；**禁止步骤 3–7（不 suspend/RTC/拔插 AC/电池/负载/soak/重启）；不改 `/root/sv1/sv`；不联网/装包/内核；单 EC 写者；严格停止线不放宽；不改代码/旧证据 raw/旧包/旧仓库/隔离 clone**）
+
+> **授权来源/前置**：用户 2026-12-24 现场授权“验证吧”+ 步骤 2 顺序推进授权 + `docs/authorization.md §1–4/§5` 长期授权；Phase A + 步骤 1 独立 L2 verifier **PASS**（复核 HEAD `6438508ad1834a581e77b344c283cc7bb85f1b88`；boot `0ec4ec1c...`、PID 821、`sv 0.2.0-9`、doctor 25/25、config `8648d4a9...`、模块自动加载/服务自动启动均通过；低项仅文档数字/快照措辞、无阻断；提醒现场温度虽安全但曾观测 VR 47.95 °C，步骤 2 前必须重新只读停止线，保守停止线 skin<40/VR<49/die<84 不放宽）。**执行前先 append-only 追加授权记录（Phase A/步骤 1 verifier PASS + 步骤 2 授权/范围/停止线/回退/结果段稍后补）**。
+> **基线（lead 只读核实）**：主仓库 HEAD `6438508...`（origin=remote 同；工作树 clean；`docs/authorization.md` 相对 `3dba230` 412/0）；live：boot `0ec4ec1c-36be-4618-8e13-1722e87645d3`、PID 821 单 `/usr/bin/sv daemon`、`sv 0.2.0-9`、`/usr/bin/sv --version`=`sv 0.2.0`、config `8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126`/150 B/0644 root:root、`/etc/sv.conf` 不存在、`/var/lib/sv`+`/run/sv-sentinel` 空、state managed/balanced/17/17/auto:quiet/quiet/vendor off/no_turbo=0/errors clean/trips=0、doctor 25/25 healthy hints={}、AC=1、temps skin 33.95/VR 38.65/die 42 °C、模块 zst `a738f1a0...`/srcversion `7B7E06B9...`、无 acpi_call/EBUSY/8080/18080、旧仓库 clean `4b517f6f...`、隔离 clone clean `5bbc0f4...`。
+> **步骤 2 范围与要求（逐项严格短时；每项前后读回/记录；任何异常立即停手恢复）**：
+> 1. **执行前只读预检**：写 `ec/evidence/p6/onsite-step2-precheck.txt`：AC=1、无外部高 CPU/8080/18080/llama/bench/strings、温度满足保守停止线 skin<40 / VR<49 / die<84（严格 42/51/88、硬件 43/52/90 不放宽；**接近停止线（如 VR≥45 或 skin≥37 或 die≥75）先暂停/等待温度回落并报告，不硬做**；曾观测 VR 47.95 必须当场重测）、boot `0ec4ec1c...`、PID 821、`sv 0.2.0-9`、doctor 25/25、config `8648d4a9...`/150 B、`/etc/sv.conf` 不存在、`/var/lib/sv`+`/run/sv-sentinel` 空、state managed/balanced/17/17/errors clean/trips=0、无 acpi_call/EBUSY、无 pending dpkg/apt 并发；备份当前 config/state 到 `ec/evidence/p6/onsite-step2-config-backup.toml`（sha `8648d4a9...`）。
+> 2. **真机 CLI 安全写+读回+恢复**（按 `docs/cli.md` 与 `sv --help`/子命令 `--help` 实际语法，不臆测；每项先 dry-run（如支持），写前记录 state/config/hwmon，写后读回并立即恢复原 150B config 备份+reload/清意图，验证 sha 回到 `8648d4a9...`；禁止长时间失去散热保护/不碰阈值/PL 范围/EC 规则）：
+>    - `tier`：选安全值（如 power-saver）写→CLI/state 读回→恢复原状（auto/清 intent/恢复 config），确认最终 config/意图空。
+>    - `pl`：安全不对称低值（如 `14 16`，在 [3,20] 且低于当前 17）写→CLI 读回 + hwmon `pl1/pl2`/`power1_cap`/vendor off 核对→恢复原 auto（或备份 config+reload）→确认 hwmon 17/17、vendor off、errors clean。
+>    - `fan-profile`：按 CLI 有效安全值写→读回（config 变化）→恢复原 config；若该命令语义不适合 live 安全测试，先 dry-run 并如实记录阻塞/原因，不得强来。
+>    - `fan-speed`：安全中速（如 50）或等价安全值写 marker→读回/pwm 变化观察（短时）→恢复 `0/off` 清 marker；监测温度/errors，不长时间高风扇或高负载。
+>    - `firmware`（mode/firmware handback）：先核对当前 CLI 语义；在无负载、温度安全、立即恢复前提下做一次安全切换+读回（观察 state/ownership/phase）→立即切回并恢复 config `8648d4a9...`/managed；若切换导致失控风险/状态不符停止线，立即恢复原状/回退并记录；不长时间停留 firmware/off。
+>    - `turbo`：`turbo off`（或禁用 turbo）→读回 `no_turbo=1`→恢复 auto/原 config→确认 `no_turbo=0`。
+>    - `restore`/`preset`：先查语义并运行 `--dry-run`；仅当可安全恢复且不破坏当前 config/状态时各做一次实际写+读回+恢复原 config `8648d4a9...`；若可能重置/不可逆或语义不明确，记录 dry-run 结果与阻塞/跳过理由，不硬做。
+>    - **全部结束后**：config 逐字节 `8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126`/150 B/0644 root:root、与备份一致；`/var/lib/sv` 与 `/run/sv-sentinel` 空（无 intent/mode/marker 残留）；state managed/balanced/17/17/auto:quiet/quiet/vendor off/no_turbo=0/errors clean/trips=0/last_reason=none；EPP `balance_performance`；doctor 25/25 hints={}；PID 821（记录实际；写命令不应重启服务；如变化说明原因）；hwmon 17/17、vendor off、errors clean；AC=1；无 acpi_call/EBUSY/新 journal 错误；≥15 s 稳定采样正常；未回退或记录回退结果。
+> 3. **真实 TTY 菜单冒烟（Python3 stdlib pty；不装依赖；仅安全交互）**：
+>    - root 会话 `/usr/bin/sv menu` 80x24 `TERM=xterm-256color`：验证首屏/`d` Details/`d` 返回/`?` help/`q` 退出；**危险确认测试只发送裸 `off`、`on`、`autostart`（不带 `confirm`）**，核实仅显示 confirmation required/prompt、不调用 service/不写、不改变 PID/state/config；**不发送任何 `confirm`、不执行真实服务停启/autostart 写**；结束后清理自有 PTY/临时脚本。
+>    - 非 root gating：以普通登录用户 `mint`（UID 1000；需要正确补充组含 `sv-ctl` gid 973，如 `setpriv --reuid=1000 --regid=1000 --groups=$(id -G mint ...)` 或 `su - mint` 等效，记录实际方法）启动 `sv menu` 或直接 CLI：尝试一个 root-only 写命令（如 `pl 14 16`/`fan-profile`/`preset` 经菜单或 CLI），确认返回 `needs root`/权限拒绝 rc3 且 config/`/var/lib/sv`/服务无变化；如安全可顺带验证普通用户 `fan-speed` marker 或 tier 意图写入+清理（需 re-login/组上下文正确；写后核目录组权限并清理回空），若不能可靠模拟非 root 组上下文则记录限制，不强行 chmod/chown 系统。
+>    - 每个 TTY 场景前后核对 config sha、`/var/lib/sv`+sentinel 空、PID 821、无新 journal 错误/残留进程；保存可读转义证据/原始日志（避免大量控制字符，记录关键 ESC 序列/输出片段）。
+>    - 可选真实 `sv overview --follow` timeout 短冒烟或已覆盖则不必。
+>    - 不发送任何真实写/危险确认/服务操作；菜单仅只读 + 裸危险键确认门控；若发现菜单/CLI 行为/文档 bug 不自行改码上线，记录发现并停手报告。
+> 4. **回退/停止线**：保守 skin≥40 / VR≥49 / die≥84 °C（严格 42/51/88、硬件 43/52/90 不放宽）；任何 errors/trips/EBUSY/新 journal 错误/服务异常/非 managed/doctor unhealthy/温度接近或异常/PID 异常→立即停手，恢复备份 config `8648d4a9...`（必要时 reload/重启服务按既有安全方式，记录）、确保 managed/errors clean；无法恢复写 `failure`/`rollback` 证据并保持安全态。不 kill 外部进程；不 suspend/RTC/拔插 AC/电池/负载/soak/重启；不写 `platform_profile`；不改 `/root/sv1/sv`；不联网/装包/内核；不碰 0xFF/255/0x79/PL 边界/vendor 8 核触发；不执行步骤 3–7。
+> 5. **证据/文档/提交**：新证据前缀 `ec/evidence/p6/onsite-step2-*`：`onsite-step2-{precheck,safe-write,tty-menu,root-gating,final-state,git-check,sha256sum}.txt`（可含原始日志/失败/回退）；不改旧证据 raw；新建 `onsite-step2-sha256sum.txt` 覆盖本轮证据+config 备份+关键资产（不含自身），verify rc0；旧 sha（onsite/menu-int-live/menu-int/upgrade-*/cli/p5-8）仍 rc0；旧十组既有验证保持（必要时按既有方式）；旧证据计数/旧包/旧仓库/隔离 clone 未变；清理本任务临时文件。更新 `docs/authorization.md §5`（仅文末 append-only 结果，0 deletions；保留历史/旧 `ESC[1J` 行）与 `tasks/TASKS.md`（lead 维护，executor 不编辑仅原样纳入；状态由 lead 后续 DOCFIX）；如无必要不改其他 docs。独立 commit（不 amend；父必须 `6438508ad1834a581e77b344c283cc7bb85f1b88`）+ 非 force push；HEAD=origin=remote、clean、`git diff --check` rc0；仅允许路径（`docs/authorization.md` + `tasks/TASKS.md` lead 预写原样；如需必须的文档修正限 README/docs；零代码/打包/kernel/旧证据/旧包/系统）；最终 live 只读健康；不宣称步骤 2 verifier PASS/P6/P5 全量/旧 waivers 关闭。
+>
+> **允许修改**：`docs/authorization.md`（仅文末 append）、`tasks/TASKS.md`（lead 维护、executor 不编辑仅原样纳入）、`ec/evidence/p6/onsite-step2-*`（新证据/备份/日志；不改旧证据）。**不改**：`userspace/**`、`packaging/**`、`kernel/**`、`scripts/**`、`systemd/**`、旧 `ec/evidence/p6/menu-int-*`/`upgrade-*`/`cli-*`/`p5-*`/`onsite-*` 旧证据 raw/旧包/旧仓库/隔离 clone/`/root/sv1/sv`；不改 live 服务/config（除本契约授权的短时 CLI 安全写+恢复/必要时紧急恢复）。
+> **验收判据**：
+> 1. 步骤 2 每项写/读回/恢复结果可核；最终 config `8648d4a9...`/150 B/0644、`/var/lib/sv`+`/run/sv-sentinel` 空、state managed/balanced/17/17/auto:quiet/quiet/vendor off/no_turbo=0/errors clean/trips=0/last_reason=none、doctor 25/25、EPP `balance_performance`、hwmon 17/17/vendor off/errors clean、PID 821（或记录合理变化）、AC=1、无 acpi_call/EBUSY/新 journal 错误
+> 2. TTY 菜单宽 80x24 首屏/`d` Details/返回/`?`/`q` rc0、危险键 `off`/`on`/`autostart` 仅确认门控无写无服务调用、PID/state/config 不变；非 root `mint`（含组 973/记录方法）root-only 写被拒（needs root/rc3）且系统无变化；场景前后不变式全 PASS；无残留进程/临时
+> 3. `onsite-step2-sha256sum.txt` verify rc0；旧 sha 全 rc0；旧仓库 clean `4b517f6f...`/隔离 clone clean `5bbc0f4...`；旧证据/旧包未变
+> 4. HEAD=origin=remote 为新 commit（父 `6438508...`）、clean、`git diff --check` rc0、`docs/authorization.md` 相对 `3dba230` 0 deletions 且 insertions>412；仅允许路径
+> **证据路径**：`/root/sv-next/ec/evidence/p6/onsite-step2-{precheck,config-backup.toml,safe-write,tty-menu,root-gating,final-state,git-check,sha256sum}.txt`
+> **红线**：禁止步骤 3–7；不 suspend/RTC/拔插 AC/电池/负载/soak/重启；不改 `/root/sv1/sv`；不联网/装包/内核；不 kill 外部进程；不改代码/旧证据 raw/旧包/旧仓库/隔离 clone；不改历史 `ESC[1J` 行；不放宽停止线/PL 范围/EC 规则；不写 `platform_profile`；不宣称步骤 2 verifier PASS/P6/P5 全量/M0–M6/旧 waivers 关闭。
+> **状态（lead 预写）**：P6-ONSITE 步骤 2 执行中；Phase A/步骤 1 verifier PASS 待记录；步骤 3–7 未执行；不写步骤 2 verifier PASS。
+
+---
+
 ## 本轮（P6-ONSITE Phase A 预备：写契约/授权 + 只读基线预检 + 重启前备份/采样 + 重启后只读采集方案；**零系统写/零重启/零 suspend/零部署/不改 live/不装内核/不联网/不改旧证据 raw/旧包/旧仓库/隔离 clone**；**本轮不执行步骤 1–7，等 lead 向用户确认并通知后再执行**）
 
 > **授权来源**：用户 2026-12-24 明确“验证吧”现场授权 + `docs/authorization.md §1–4/§5` 长期授权；**仅 Phase A 预备**；当前 live 基线（lead 只读确认）：boot `702e5fdc-7eb1-4d33-b4b0-a342c5dbef9a`、PID 411131 单 `/usr/bin/sv daemon`、`sv 0.2.0-9` installed、`/usr/bin/sv --version`=`sv 0.2.0`、config `8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126`/150 B/0644 root:root、doctor 25/25 healthy hints={}、state managed/balanced/17/17/auto:quiet/quiet/vendor off/no_turbo=0/errors clean/trips=0、模块 zst `a738f1a0...`/srcversion `7B7E06B9...`、AC=1、无 acpi_call/EBUSY/8080/18080/外部高 CPU、旧仓库 clean `4b517f6f...`、隔离 clone clean `5bbc0f4...`。
