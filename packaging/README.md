@@ -1,39 +1,40 @@
-# sv packaging and deployment notes (P5-7 offline build: `sv 0.2.0-3`, binary `sv 0.2.0`; DKMS `panasonic-ec/0.2.0`; historical P5-5 `sv 0.2.0-2` and P4 `sv 0.2.0-1`)
+# sv packaging and deployment notes (P6-CLI-1 Phase 1 offline build: `sv 0.2.0-4`, binary `sv 0.2.0`; DKMS `panasonic-ec/0.2.0`; historical P5-7 `sv 0.2.0-3`, P5-5 `sv 0.2.0-2` and P4 `sv 0.2.0-1`)
 
 This directory holds the systemd/udev/sysusers/tmpfiles/modules-load files and
 the Debian/RPM/Arch/DKMS packaging skeletons. The current source tree/build
-binary reports `sv 0.2.0` (unchanged upstream version); the P5-7 offline
-Debian package is `sv 0.2.0-3`
-(`ec/evidence/p5/p5-7-sv_0.2.0-3_amd64.deb`; RPM `Version: 0.2.0` / `Release:
-3`, Arch `pkgver=0.2.0` / `pkgrel=3` synced and statically checked only), with
-DKMS module version `0.2.0` unchanged. P5-7 also aligns the shipped default
-config to the old machine: `[fan] mode = "pi"`, `[pl] mode = "auto"` +
+binary reports `sv 0.2.0` (unchanged upstream version). The P6-CLI-1 offline
+Debian package is `sv 0.2.0-4`
+(`ec/evidence/p6/cli-sv_0.2.0-4_amd64.deb`; RPM `Version: 0.2.0` / `Release:
+4`, Arch `pkgver=0.2.0` / `pkgrel=4` synced and statically checked only), with
+DKMS module version `0.2.0` unchanged. P5-7 aligned the shipped default config
+to the old machine: `[fan] mode = "pi"`, `[pl] mode = "auto"` +
 `vendor_perf = true` (only AC + performance/staging; safety gates retained;
-`to_toml` always emits `vendor_perf = true|false`). The historical P5-5
-offline Debian package remains `sv 0.2.0-2`
-(`ec/evidence/p5/p5-5-sv_0.2.0-2_amd64.deb`, sha256
-`064f1d4625bc248ce7a17078f2ea44dfca0843c97936c0778e612001b3e5b664`), retained
-untouched. **P5-7 is offline source/packaging/docs/evidence only and does
-NOT deploy**: the current test machine still runs the already-installed
-`sv 0.2.0-1` / `panasonic-ec/0.2.0` (P5-1 upgrade; P5-4A rollback/reinstall
-drill executed), its online `/usr/bin/sv --version` still prints `sv 0.1.0`
-(known constant in that installed package), its `/etc/sv/config.toml` is
-still the old default (`fan auto`, `vendor_perf false`, sha `c2b9c0b1...`) and
-the P5-7 `0.2.0-3` package/binary has not been installed, replaced or
-restarted. The old `sv` stack remains uninstalled/not restored. Historical P4
-notes below stay as time-point records: P4 was **offline implementation/
-build/static verification only** (no package was installed/upgraded/rolled
-back/purged, no service/module changed, no account/udev/system path
-changed); its former live statement described `sv 0.1.0-2` /
-`panasonic-ec/0.1.0` before P5-1. The
-P4 verifier-FAIL fix round was offline-only: Debian `preinst` cleans the old
+`to_toml` always emits `vendor_perf = true|false`); P6-CLI-1 keeps that default
+unchanged. Historical offline packages remain: P5-7 `sv 0.2.0-3`
+(`ec/evidence/p5/p5-7-sv_0.2.0-3_amd64.deb`, sha256
+`47fa7174a0106509c441afa960e32dcad0733ed65e4c52642f448d595d30a320`), P5-5
+`sv 0.2.0-2` (`ec/evidence/p5/p5-5-sv_0.2.0-2_amd64.deb`, sha256
+`064f1d4625bc248ce7a17078f2ea44dfca0843c97936c0778e612001b3e5b664`), and P4
+`sv 0.2.0-1`; all are retained untouched. **P6-CLI-1 Phase 1 is offline
+source/packaging/docs/evidence only and does NOT deploy/install**: the current
+test machine still runs the already-deployed `sv 0.2.0-3` from P5-8, its
+online `/usr/bin/sv --version` prints `sv 0.2.0`, and its
+`/etc/sv/config.toml` is the P5-7/P5-8 new default (`fan pi`, `pl auto` +
+`vendor_perf true`, sha `8648d4a9...`, 150 B). Text below that describes online
+`sv 0.2.0-1` / old config `c2b9c0b1...` is a historical time-point only. The
+old `sv` stack remains uninstalled/not restored. Historical P4/P5 notes below
+stay as time-point records: P4 was offline implementation/build/static
+verification only (no package installed/upgraded/rolled back/purged, no
+service/module changed, no account/udev/system path changed), and P5-7/P5-5
+were offline-only rounds before P5-8 deployed `0.2.0-3`. The P4 verifier-FAIL
+fix round was offline-only: Debian `preinst` cleans the old
 `panasonic-ec/0.1.0` registration before dpkg removes the old source, RPM
 `%pre` and Arch `pre_install`/`pre_upgrade` mirror it, tmpfiles no longer
 pre-creates an empty manual-fan marker, and `FsBackend::write_atomic` uses an
 exclusive unique temp name. M0–M6 historical records and waivers in
 `docs/gates.md`, `docs/authorization.md` and `docs/contract.md` stay in
-force; P5-5 does not claim deployment or real-machine acceptance of the
-`0.2.0-2` package.
+force; P6-CLI-1 does not claim deployment, verifier PASS or real-machine
+acceptance of the `0.2.0-4` package.
 
 ## Package contents and install paths
 
@@ -265,3 +266,22 @@ safe FIRMWARE thermal hold (external `llama-server` still active, recovery
 gate blocked; no kill). Historical P5-5 `0.2.0-2` deb and all earlier
 evidence are unchanged. P5-7 has no independent L2 verifier yet; no P5 full
 pass or old waiver closure is claimed.
+
+## Offline verification record (P6-CLI-1 Phase 1)
+
+P6-CLI-1 Phase 1 kept Cargo/`VERSION_LINE` at `sv 0.2.0` and moved the Debian
+revision from `0.2.0-3` to `0.2.0-4` (`control.in`, `build-deb.sh`
+`REVISION=4`, default output `ec/evidence/p6/cli-sv_0.2.0-4_amd64.deb`), RPM
+`Release: 4`, Arch `pkgrel=4`; `m4-offline-check.sh` expects temporary deb
+Version `0.2.0-4`. DKMS 0.2.0 sources/`dkms.conf` and kernel C/header are
+unchanged. The offline deb `ec/evidence/p6/cli-sv_0.2.0-4_amd64.deb` has its
+size/sha256 recorded in the ignored evidence (`p6/cli-build.txt` /
+`p6/cli-deb-inspect.txt`, not embedded here to avoid a self-referential hash);
+`dpkg-deb -f` -> `sv 0.2.0-4`, Depends `systemd, dkms`, Architecture `amd64`;
+13 payload files, no static `.ko`, no `0.1.0`; unpacked `usr/bin/sv --version`
+-> `sv 0.2.0`; DKMS 0.2.0 source/`dkms.conf` and default config match repo.
+**Not deployed**: nothing was installed/replaced/restarted; online remains
+`sv 0.2.0-3` (P5-8) with the new default config sha `8648d4a9...`, binary
+`sv 0.2.0`. Historical P5-7 `0.2.0-3`, P5-5 `0.2.0-2`, P4 `0.2.0-1` debs and
+all earlier evidence are unchanged. P6-CLI-1 has no independent L2 verifier
+yet; no P6 full pass, P5 full pass or old waiver closure is claimed.

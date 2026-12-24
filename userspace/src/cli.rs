@@ -2,13 +2,14 @@
 use crate::backend::{Backend, FsBackend, Paths};
 use crate::config::Config;
 use crate::intent::{
-    classify_manual_fan, lever_desired, lever_nodes_consistent, merge_policy, ControlMode,
-    ManualFan, PolicyRead, LEVER_CHECK_NAME,
+    classify_manual_fan, classify_mode, classify_tier, classify_turbo, lever_desired,
+    lever_nodes_consistent, merge_policy, ControlMode, ControlRead, ManualFan, PolicyRead,
+    PolicySource, TierRead, TurboRead, LEVER_CHECK_NAME,
 };
 use crate::json::Json;
 use crate::migrate::{self, MigrationError};
-use crate::model::{Curve, FanMode, PlMode, Tier, TierIntent, TurboMode};
-use crate::policy::{applied_pl_limits, effective_pl_w, effective_tier, manual_pl_limits};
+use crate::model::{Curve, FanMode, Limits1P2, PlMode, Tier, TierIntent, TurboMode};
+use crate::policy::{applied_pl_limits, effective_pl_w, effective_tier, manual_mode_limits};
 use crate::service::{ServiceRunner, UnavailableRunner};
 use crate::state::read_state;
 use crate::sysfs::{discover_hwmon, read_telemetry, ErrorInfo, Telemetry};
@@ -119,20 +120,20 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "tier",
         aliases: &["intent"],
-        usage: "sv tier auto|power-saver|balanced|performance [--dry-run]",
-        summary: "set tier intent (config + intent file)",
+        usage: "sv tier [auto|power-saver|balanced|performance] [--dry-run]",
+        summary: "read or set tier intent (config + intent file)",
     },
     CommandSpec {
         name: "firmware",
         aliases: &["mode"],
-        usage: "sv firmware on|off [--dry-run]",
-        summary: "set firmware handback mode (config + intent file)",
+        usage: "sv firmware [on|off|system|sv|status] [--dry-run]",
+        summary: "read or set firmware handback (config + intent file)",
     },
     CommandSpec {
         name: "turbo",
         aliases: &[],
-        usage: "sv turbo auto|on|off [--dry-run]",
-        summary: "set turbo intent (config + intent file)",
+        usage: "sv turbo [auto|on|off] [--dry-run]",
+        summary: "read or set turbo intent (config + intent file)",
     },
     CommandSpec {
         name: "preset",
@@ -256,6 +257,7 @@ pub fn help_text() -> String {
         out.push_str(&format!("  {:<12} {}{}\n", spec.name, spec.summary, alias));
     }
     out.push_str("\nglobal flags: --json --kv --dry-run -h/--help -V/--version\n");
+    out.push_str("legacy prefix alias: sv ctl <command> = sv <command>\n");
     out.push_str(
         "exit codes: 0 ok / 1 unhealthy / 2 usage or invalid config / 3 I/O or service failure",
     );
@@ -282,6 +284,14 @@ fn config_json(cfg: &Config) -> Json {
         PlMode::Manual(w) => Json::obj([
             ("mode", Json::from("manual")),
             ("watts", Json::Num(i64::from(w))),
+            ("pl1", Json::Num(i64::from(w))),
+            ("pl2", Json::Num(i64::from(w))),
+            ("vendor_perf", Json::Bool(cfg.vendor_perf)),
+        ]),
+        PlMode::ManualPair { pl1, pl2 } => Json::obj([
+            ("mode", Json::from("manual")),
+            ("pl1", Json::Num(i64::from(pl1))),
+            ("pl2", Json::Num(i64::from(pl2))),
             ("vendor_perf", Json::Bool(cfg.vendor_perf)),
         ]),
         PlMode::Auto => Json::obj([
@@ -571,21 +581,25 @@ fn parse_percent_arg(args: &[String]) -> Result<FanMode, CliError> {
         _ => Err(CliError::invalid("usage: fan auto|quiet|cool|percent N")),
     }
 }
+fn parse_pl_watt(raw: &str) -> Result<u8, CliError> {
+    let watts = raw
+        .parse::<u8>()
+        .map_err(|_| CliError::invalid(format!("invalid pl watts '{raw}' (integer 3..=20)")))?;
+    if !(3..=20).contains(&watts) {
+        return Err(CliError::invalid(format!(
+            "pl watts {watts} out of range 3..=20"
+        )));
+    }
+    Ok(watts)
+}
 fn parse_pl_arg(args: &[String]) -> Result<PlMode, CliError> {
     match args {
         [one] if one == "auto" => Ok(PlMode::Auto),
-        [one] => {
-            let watts = one.parse::<u8>().map_err(|_| {
-                CliError::invalid(format!("invalid pl watts '{one}' (integer 3..=20)"))
-            })?;
-            if !(3..=20).contains(&watts) {
-                return Err(CliError::invalid(format!(
-                    "pl watts {watts} out of range 3..=20"
-                )));
-            }
-            Ok(PlMode::Manual(watts))
-        }
-        _ => Err(CliError::invalid("usage: pl auto|N (3..=20)")),
+        [one] => Ok(PlMode::Manual(parse_pl_watt(one)?)),
+        [a, b] => Ok(PlMode::from_pair(parse_pl_watt(a)?, parse_pl_watt(b)?)),
+        _ => Err(CliError::invalid(
+            "usage: pl auto|N|N M (each 3..=20)|--reset|--clear",
+        )),
     }
 }
 fn parse_tier_arg(args: &[String]) -> Result<TierIntent, CliError> {
@@ -605,17 +619,18 @@ fn parse_turbo_arg(args: &[String]) -> Result<TurboMode, CliError> {
         _ => Err(CliError::invalid("usage: turbo auto|on|off")),
     }
 }
-fn parse_firmware_arg(args: &[String]) -> Result<bool, CliError> {
-    match args {
-        [one] if one == "on" => Ok(true),
-        [one] if one == "off" => Ok(false),
-        _ => Err(CliError::invalid("usage: firmware on|off")),
+fn parse_firmware_value(raw: &str) -> Result<bool, CliError> {
+    match raw {
+        "on" | "system" => Ok(true),
+        "off" | "sv" => Ok(false),
+        other => Err(CliError::invalid(format!(
+            "invalid firmware/mode value '{other}' (on|off|system|sv|status)"
+        ))),
     }
 }
 enum WriteAction {
     Tier(TierIntent),
     Fan(FanMode),
-    Pl(PlMode),
     Turbo(TurboMode),
     Firmware(bool),
 }
@@ -624,7 +639,6 @@ impl WriteAction {
         match self {
             WriteAction::Tier(_) => "tier",
             WriteAction::Fan(_) => "fan",
-            WriteAction::Pl(_) => "pl",
             WriteAction::Turbo(_) => "turbo",
             WriteAction::Firmware(_) => "firmware",
         }
@@ -633,7 +647,6 @@ impl WriteAction {
         let result = match *self {
             WriteAction::Tier(v) => cfg.set_tier(v),
             WriteAction::Fan(v) => cfg.set_fan(v),
-            WriteAction::Pl(v) => cfg.set_pl(v),
             WriteAction::Turbo(v) => cfg.set_turbo(v),
             WriteAction::Firmware(v) => cfg.set_firmware_handback(v),
         };
@@ -721,6 +734,162 @@ fn write_intent_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
         ("config_updated", Json::Bool(config_updated)),
     ]);
     Ok((data, text, 0))
+}
+
+fn read_tier_effective<B: Backend>(
+    backend: &mut B,
+    paths: &Paths,
+) -> Result<(Config, TierRead), CliError> {
+    let cfg = read_config_required(backend, paths)?;
+    let read = read_policy_file(backend, &paths.tier_file);
+    let tr = match read {
+        PolicyRead::Missing => TierRead {
+            value: cfg.tier,
+            source: PolicySource::Missing,
+            error: None,
+        },
+        other => classify_tier(other),
+    };
+    if let Some(error) = &tr.error {
+        return Err(CliError::config(format!("invalid tier intent: {error}")));
+    }
+    Ok((cfg, tr))
+}
+fn read_mode_effective<B: Backend>(
+    backend: &mut B,
+    paths: &Paths,
+) -> Result<(Config, ControlRead), CliError> {
+    let cfg = read_config_required(backend, paths)?;
+    let default = if cfg.firmware_handback {
+        ControlMode::System
+    } else {
+        ControlMode::Sv
+    };
+    let read = read_policy_file(backend, &paths.mode_file);
+    let cr = match read {
+        PolicyRead::Missing => ControlRead {
+            value: default,
+            source: PolicySource::Missing,
+            error: None,
+        },
+        other => classify_mode(other, cfg.firmware_handback),
+    };
+    if let Some(error) = &cr.error {
+        return Err(CliError::config(format!("invalid mode intent: {error}")));
+    }
+    Ok((cfg, cr))
+}
+fn read_turbo_effective<B: Backend>(
+    backend: &mut B,
+    paths: &Paths,
+) -> Result<(Config, TurboRead), CliError> {
+    let cfg = read_config_required(backend, paths)?;
+    let read = read_policy_file(backend, &paths.turbo_file);
+    let tr = match read {
+        PolicyRead::Missing => TurboRead {
+            value: cfg.turbo,
+            source: PolicySource::Missing,
+            error: None,
+        },
+        other => classify_turbo(other, cfg.turbo),
+    };
+    if let Some(error) = &tr.error {
+        return Err(CliError::config(format!("invalid turbo intent: {error}")));
+    }
+    Ok((cfg, tr))
+}
+fn cmd_tier_read<B: Backend>(backend: &mut B, paths: &Paths) -> Cmd {
+    let (_cfg, tr) = read_tier_effective(backend, paths)?;
+    let value = tr.value.as_str();
+    let data = Json::obj([
+        ("action", Json::from("tier")),
+        ("tier", Json::from(value)),
+        ("intent", Json::from(value)),
+        ("source", Json::from(tr.source.as_str())),
+    ]);
+    Ok((data, value.to_string(), 0))
+}
+fn cmd_turbo_read<B: Backend>(backend: &mut B, paths: &Paths) -> Cmd {
+    let (cfg, tr) = read_turbo_effective(backend, paths)?;
+    let mode = match read_policy_file(backend, &paths.mode_file) {
+        PolicyRead::Missing => {
+            if cfg.firmware_handback {
+                ControlMode::System
+            } else {
+                ControlMode::Sv
+            }
+        }
+        other => classify_mode(other, cfg.firmware_handback).value,
+    };
+    let tier = match read_policy_file(backend, &paths.tier_file) {
+        PolicyRead::Missing => cfg.tier,
+        other => classify_tier(other).value,
+    };
+    let value = tr.value.as_str();
+    let effective = if mode == ControlMode::Sv && tier == TierIntent::Auto {
+        "auto"
+    } else {
+        value
+    };
+    let data = Json::obj([
+        ("action", Json::from("turbo")),
+        ("turbo", Json::from(value)),
+        ("effective", Json::from(effective)),
+        ("source", Json::from(tr.source.as_str())),
+        ("error", Json::Null),
+    ]);
+    Ok((data, value.to_string(), 0))
+}
+fn cmd_firmware_read<B: Backend>(backend: &mut B, paths: &Paths, mode_style: bool) -> Cmd {
+    let (_cfg, cr) = read_mode_effective(backend, paths)?;
+    let on = cr.value == ControlMode::System;
+    let firmware = if on { "on" } else { "off" };
+    let mode = cr.value.as_str();
+    let data = Json::obj([
+        ("action", Json::from("firmware")),
+        ("firmware", Json::from(firmware)),
+        ("mode", Json::from(mode)),
+        ("source", Json::from(cr.source.as_str())),
+    ]);
+    let text = if mode_style { mode } else { firmware };
+    Ok((data, text.to_string(), 0))
+}
+fn cmd_firmware<B: Backend, F: FnMut() -> Result<(), String>>(
+    backend: &mut B,
+    paths: &Paths,
+    args: &[String],
+    dry_run: bool,
+    mode_style: bool,
+    reload: &mut F,
+) -> Cmd {
+    match args {
+        [] => cmd_firmware_read(backend, paths, mode_style),
+        [one] if one == "status" => cmd_firmware_read(backend, paths, mode_style),
+        [one] => {
+            let on = parse_firmware_value(one)?;
+            let mode_value = if on { "system" } else { "sv" };
+            let firmware = if on { "on" } else { "off" };
+            let (data, text, exit) = write_intent_cmd(
+                backend,
+                paths,
+                dry_run,
+                WriteAction::Firmware(on),
+                &paths.mode_file,
+                mode_value,
+                reload,
+            )?;
+            let data = match data {
+                Json::Obj(mut entries) => {
+                    entries.push(("firmware".into(), Json::from(firmware)));
+                    entries.push(("mode".into(), Json::from(mode_value)));
+                    Json::Obj(entries)
+                }
+                other => other,
+            };
+            Ok((data, text, exit))
+        }
+        _ => Err(CliError::invalid("usage: firmware on|off|system|sv|status")),
+    }
 }
 
 fn cmd_status<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cmd {
@@ -1021,15 +1190,46 @@ fn data_num(data: &Json, key: &str) -> i64 {
     }
 }
 
+/// Legacy flat `sv --json pl` mapping (additive, from observed first then effective).
+fn legacy_pl_alias(tel: &Telemetry, limits: Limits1P2) -> Json {
+    let (pl1, pl2, mode) = if tel.observed_vendor_perf == Some(true) {
+        (Json::Null, Json::Null, Json::from("vendor"))
+    } else if let (Some(a), Some(b)) = (tel.observed_pl1_w, tel.observed_pl2_w) {
+        if a > 0 || b > 0 {
+            (
+                Json::Num(i64::from(a)),
+                Json::Num(i64::from(b)),
+                Json::from("envelope"),
+            )
+        } else {
+            (Json::Null, Json::Null, Json::from("none"))
+        }
+    } else {
+        (
+            Json::Num(i64::from(limits.pl1_w)),
+            Json::Num(i64::from(limits.pl2_w)),
+            Json::from("envelope"),
+        )
+    };
+    Json::obj([
+        ("pl1", pl1),
+        ("pl2", pl2),
+        ("known", Json::Bool(true)),
+        ("mode", mode),
+    ])
+}
 fn pl_read<B: Backend>(backend: &mut B, paths: &Paths) -> Cmd {
     let cfg = read_config_required(backend, paths)?;
     let hwmon = discover_hwmon(backend);
     let tel = read_telemetry(backend, hwmon.as_deref());
     let pol = eval_policy(backend, paths, &cfg, &tel);
     let watts = effective_pl_w(cfg.pl, pol.effective_tier, tel.on_battery);
-    let limits = match cfg.pl {
-        PlMode::Manual(w) => manual_pl_limits(w, tel.on_battery),
-        PlMode::Auto => applied_pl_limits(watts, tel.on_battery),
+    let limits = match manual_mode_limits(cfg.pl, tel.on_battery) {
+        Some(limits) => limits,
+        None => applied_pl_limits(
+            effective_pl_w(PlMode::Auto, pol.effective_tier, tel.on_battery),
+            tel.on_battery,
+        ),
     };
     let data = Json::obj([
         ("config", config_json(&cfg)),
@@ -1060,6 +1260,7 @@ fn pl_read<B: Backend>(backend: &mut B, paths: &Paths) -> Cmd {
                 ),
             ]),
         ),
+        ("legacy", legacy_pl_alias(&tel, limits)),
     ]);
     let text = format!(
         "pl config: mode={} effective={}W pl1={}W pl2={}W tier={}\nobserved: pl1={:?} pl2={:?} power1_cap_uw={:?} vendor_perf={:?}",
@@ -1075,6 +1276,44 @@ fn pl_read<B: Backend>(backend: &mut B, paths: &Paths) -> Cmd {
     );
     Ok((data, text, 0))
 }
+fn write_pl_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
+    backend: &mut B,
+    paths: &Paths,
+    dry_run: bool,
+    pl: PlMode,
+    reload: &mut F,
+) -> Cmd {
+    let mut cfg = read_config_for_write(backend, paths)?;
+    let vendor_perf_disabled = pl.is_manual() && cfg.vendor_perf;
+    if vendor_perf_disabled {
+        cfg.vendor_perf = false;
+    }
+    cfg.set_pl(pl)
+        .map_err(|e| CliError::invalid(e.to_string()))?;
+    let data = Json::obj([
+        ("action", Json::from("pl")),
+        ("dry_run", Json::Bool(dry_run)),
+        ("config", config_json(&cfg)),
+        ("vendor_perf_disabled", Json::Bool(vendor_perf_disabled)),
+    ]);
+    let prefix = if dry_run {
+        "dry-run: would update"
+    } else {
+        "updated"
+    };
+    let note = if vendor_perf_disabled {
+        " (vendor_perf disabled for manual PL)"
+    } else {
+        ""
+    };
+    let text = format!("{prefix} pl{note}\n{}", cfg.to_toml());
+    if !dry_run {
+        cfg.write_atomic(&paths.config)
+            .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
+        reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
+    }
+    Ok((data, text, 0))
+}
 fn cmd_pl<B: Backend, F: FnMut() -> Result<(), String>>(
     backend: &mut B,
     paths: &Paths,
@@ -1084,53 +1323,78 @@ fn cmd_pl<B: Backend, F: FnMut() -> Result<(), String>>(
     dry_run: bool,
     reload: &mut F,
 ) -> Cmd {
+    if reset && clear {
+        return Err(CliError::invalid("cannot combine --reset and --clear"));
+    }
     if reset || clear {
         if !args.is_empty() {
             return Err(CliError::invalid(
                 "usage: pl --reset|--clear (takes no value)",
             ));
         }
-        return write_cmd(
-            backend,
-            paths,
-            dry_run,
-            WriteAction::Pl(PlMode::Auto),
-            reload,
-        );
+        let mut cfg = read_config_for_write(backend, paths)?;
+        let vendor_perf_before = cfg.vendor_perf;
+        cfg.set_pl(PlMode::Auto)
+            .map_err(|e| CliError::invalid(e.to_string()))?;
+        if clear {
+            cfg.vendor_perf = false;
+        }
+        let marker_present = backend.exists(&paths.manual_fan_file);
+        let (mut marker_cleared, mut vendor_perf_cleared) = (false, false);
+        if !dry_run {
+            backend
+                .remove(&paths.manual_fan_file)
+                .map_err(|e| CliError::io(format!("marker remove failed: {e}")))?;
+            marker_cleared = marker_present;
+            vendor_perf_cleared = clear && vendor_perf_before;
+            cfg.write_atomic(&paths.config)
+                .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
+            reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
+        }
+        let mode_tag = if clear { "clear" } else { "reset" };
+        let data = Json::obj([
+            ("action", Json::from("pl")),
+            ("mode", Json::from(mode_tag)),
+            ("dry_run", Json::Bool(dry_run)),
+            ("config", config_json(&cfg)),
+            ("pl_mode", Json::from("auto")),
+            ("marker_present", Json::Bool(marker_present)),
+            ("marker_cleared", Json::Bool(marker_cleared)),
+            ("vendor_perf_before", Json::Bool(vendor_perf_before)),
+            ("vendor_perf_cleared", Json::Bool(vendor_perf_cleared)),
+            ("vendor_perf_disabled", Json::Bool(clear)),
+        ]);
+        let text = if clear {
+            if dry_run {
+                format!(
+                    "dry-run: would clear pl to mode=auto, vendor_perf=false (before={vendor_perf_before}, marker_present={marker_present}); full handback to firmware is 'sv firmware on'\n{}",
+                    cfg.to_toml()
+                )
+            } else {
+                format!(
+                    "updated pl --clear: mode=auto, vendor_perf=false (cleared={vendor_perf_cleared}), marker_cleared={marker_cleared}; full handback to firmware is 'sv firmware on'\n{}",
+                    cfg.to_toml()
+                )
+            }
+        } else if dry_run {
+            format!(
+                "dry-run: would reset pl to mode=auto (marker_present={marker_present})\n{}",
+                cfg.to_toml()
+            )
+        } else {
+            format!(
+                "updated pl --reset: mode=auto, marker_cleared={marker_cleared}\n{}",
+                cfg.to_toml()
+            )
+        };
+        return Ok((data, text, 0));
     }
     match args {
         [] => pl_read(backend, paths),
-        [one] => parse_pl_arg(std::slice::from_ref(one))
-            .and_then(|v| write_cmd(backend, paths, dry_run, WriteAction::Pl(v), reload)),
-        [a, b] => {
-            let na = a
-                .parse::<u8>()
-                .ok()
-                .filter(|w| (3..=20).contains(w))
-                .ok_or_else(|| {
-                    CliError::invalid(format!("invalid pl watts '{a}' (integer 3..=20)"))
-                })?;
-            let nb = b
-                .parse::<u8>()
-                .ok()
-                .filter(|w| (3..=20).contains(w))
-                .ok_or_else(|| {
-                    CliError::invalid(format!("invalid pl watts '{b}' (integer 3..=20)"))
-                })?;
-            if na != nb {
-                return Err(CliError::invalid(
-                    "pl N M requires N == M (PL pair is symmetric)",
-                ));
-            }
-            write_cmd(
-                backend,
-                paths,
-                dry_run,
-                WriteAction::Pl(PlMode::Manual(na)),
-                reload,
-            )
+        _ => {
+            let pl = parse_pl_arg(args)?;
+            write_pl_cmd(backend, paths, dry_run, pl, reload)
         }
-        _ => Err(CliError::invalid("usage: pl auto|N|N N|--reset|--clear")),
     }
 }
 
@@ -1907,6 +2171,70 @@ fn wrapper(ok: bool, command: &str, key: &str, value: Json) -> CliResult {
         stderr: String::new(),
     }
 }
+/// Additive top-level legacy fields for old read-form `--json` scripts.
+fn legacy_read_fields(
+    command: &str,
+    flags: &Flags,
+    rest: &[String],
+    data: &Json,
+) -> Vec<(String, Json)> {
+    let mut out = Vec::new();
+    match command {
+        "tier" if rest.is_empty() => {
+            if let Some(value) = data_get(data, "tier") {
+                out.push(("intent".to_string(), value.clone()));
+                out.push(("tier".to_string(), value.clone()));
+            }
+        }
+        "firmware" if rest.is_empty() || (rest.len() == 1 && rest[0] == "status") => {
+            if let Some(value) = data_get(data, "firmware") {
+                out.push(("firmware".to_string(), value.clone()));
+            }
+            if let Some(value) = data_get(data, "mode") {
+                out.push(("mode".to_string(), value.clone()));
+            }
+        }
+        "turbo" if rest.is_empty() => {
+            for key in ["turbo", "effective", "source", "error"] {
+                if let Some(value) = data_get(data, key) {
+                    out.push((key.to_string(), value.clone()));
+                }
+            }
+        }
+        "pl" if rest.is_empty() && !flags.reset && !flags.clear => {
+            if let Some(legacy) = data_get(data, "legacy") {
+                for key in ["pl1", "pl2", "known", "mode"] {
+                    if let Some(value) = data_get(legacy, key) {
+                        out.push((key.to_string(), value.clone()));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+fn wrapper_with_legacy(
+    ok: bool,
+    command: &str,
+    key: &str,
+    value: Json,
+    legacy: Vec<(String, Json)>,
+) -> CliResult {
+    let mut entries: Vec<(String, Json)> = vec![
+        ("schema_version".to_string(), Json::Num(1)),
+        ("ok".to_string(), Json::Bool(ok)),
+        ("command".to_string(), Json::from(command)),
+        (key.to_string(), value),
+    ];
+    entries.extend(legacy);
+    let out = Json::obj(entries);
+    CliResult {
+        exit_code: 0,
+        stdout: format!("{out}\n"),
+        stderr: String::new(),
+    }
+}
 fn fail(json: bool, command: &str, err: &CliError) -> CliResult {
     if json {
         let error = Json::obj([
@@ -2038,10 +2366,20 @@ pub fn execute_with_runner<B: Backend, F: FnMut() -> Result<(), String>, R: Serv
             &CliError::invalid("--json and --kv cannot be combined"),
         );
     }
-    let (flags, words) = match parse_args(args) {
+    let (flags, mut words) = match parse_args(args) {
         Ok(v) => v,
         Err(e) => return fail(json_pre, &hint, &e),
     };
+    if words.first().map(String::as_str) == Some("ctl") {
+        words.remove(0);
+        if words.is_empty() && !flags.help && !flags.version {
+            return fail(
+                flags.json,
+                "ctl",
+                &CliError::invalid("ctl requires a command"),
+            );
+        }
+    }
     if flags.help {
         return match help_result(words.first().map(String::as_str)) {
             Ok(r) => r,
@@ -2141,48 +2479,52 @@ pub fn execute_with_runner<B: Backend, F: FnMut() -> Result<(), String>, R: Serv
         "off" => cmd_off_on(runner, rest, dry_run, false),
         "on" => cmd_off_on(runner, rest, dry_run, true),
         "autostart" => cmd_autostart(runner, rest, dry_run),
-        "tier" => parse_tier_arg(rest).and_then(|v| {
-            write_intent_cmd(
-                backend,
-                paths,
-                dry_run,
-                WriteAction::Tier(v),
-                &paths.tier_file,
-                v.as_str(),
-                reload,
-            )
-        }),
+        "tier" => {
+            if rest.is_empty() {
+                cmd_tier_read(backend, paths)
+            } else {
+                parse_tier_arg(rest).and_then(|v| {
+                    write_intent_cmd(
+                        backend,
+                        paths,
+                        dry_run,
+                        WriteAction::Tier(v),
+                        &paths.tier_file,
+                        v.as_str(),
+                        reload,
+                    )
+                })
+            }
+        }
         "fan" => parse_percent_arg(rest)
             .and_then(|v| write_cmd(backend, paths, dry_run, WriteAction::Fan(v), reload)),
-        "turbo" => parse_turbo_arg(rest).and_then(|v| {
-            write_intent_cmd(
-                backend,
-                paths,
-                dry_run,
-                WriteAction::Turbo(v),
-                &paths.turbo_file,
-                v.as_str(),
-                reload,
-            )
-        }),
-        "firmware" => parse_firmware_arg(rest).and_then(|v| {
-            let mode_value = if v { "system" } else { "sv" };
-            write_intent_cmd(
-                backend,
-                paths,
-                dry_run,
-                WriteAction::Firmware(v),
-                &paths.mode_file,
-                mode_value,
-                reload,
-            )
-        }),
+        "turbo" => {
+            if rest.is_empty() {
+                cmd_turbo_read(backend, paths)
+            } else {
+                parse_turbo_arg(rest).and_then(|v| {
+                    write_intent_cmd(
+                        backend,
+                        paths,
+                        dry_run,
+                        WriteAction::Turbo(v),
+                        &paths.turbo_file,
+                        v.as_str(),
+                        reload,
+                    )
+                })
+            }
+        }
+        "firmware" | "mode" => {
+            cmd_firmware(backend, paths, rest, dry_run, raw_command == "mode", reload)
+        }
         other => Err(CliError::invalid(format!("unknown command '{other}'"))),
     };
     match outcome {
         Ok((data, text, exit)) => {
             if flags.json {
-                let mut r = wrapper(true, &command, "data", data);
+                let legacy = legacy_read_fields(&command, &flags, rest, &data);
+                let mut r = wrapper_with_legacy(true, &command, "data", data, legacy);
                 r.exit_code = exit;
                 r
             } else if flags.kv {

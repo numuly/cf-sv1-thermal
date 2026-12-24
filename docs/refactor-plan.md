@@ -398,3 +398,10 @@
 ---
 
 *文档完（2026-12-23 重写；计划未实施）。后续阶段须独立契约/授权；本轮仅文档/决策/契约与最小 superseded 指注。*
+
+
+## P6-CLI-1 Phase 1 兼容/重构记录（2026-12-24）
+
+- 完成旧 CLI 缺口 A1–A6（无参读、`mode` 双向别名、不对称手动 PL+`vendor_perf` 交互、`pl --reset/--clear` 安全映射、线性菜单补齐+确认门控、`sv ctl <cmd>` 与旧读 JSON additive 别名），并有 10 个新增测试 + 3 个既有测试更新覆盖；对照表见 `docs/cli-compat.md`。改动集中在既有 `userspace/src/{model,config,policy,daemon,cli,menu}.rs` 与 `userspace/tests/**`，未新增 crates/依赖/unsafe/网络/命令入口（`Command::new` 仍仅 `service.rs` 的 systemctl）。
+- `cli.rs`/`daemon.rs` 拆分仍**暂缓**（历史用户决定保留）；`cli.rs` 现约 2600 行量级（report-only，无线数硬门禁）。旧仓库只读参考未改（clean `4b517f6f...`）。
+- 打包：Debian `0.2.0-4`、RPM Release 4、Arch pkgrel 4、`build-deb.sh` 默认 `ec/evidence/p6/cli-sv_0.2.0-4_amd64.deb`、`m4-offline-check.sh` 0.2.0-4；离线构建/检查完成未部署。Phase 2 部署 `0.2.0-4`、真机 safe-write/menu/follow/fixture migrate/停止线与回退演练草案保留并按 verifier PASS 后独立契约执行；保留全部历史 waivers/未验证项；不宣称 P6 verifier PASS/P5 全量/旧 waivers 关闭。

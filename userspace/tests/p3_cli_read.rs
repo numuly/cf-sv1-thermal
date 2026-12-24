@@ -464,6 +464,11 @@ fn pl_read_reset_clear_dual_arg_dry_run_and_kv() {
     let obs = get(data, "observed");
     assert_eq!(as_i64(get(obs, "pl1_w")), 0);
     assert_eq!(as_i64(get(obs, "power1_cap_uw")), 0);
+    // Additive top-level legacy read fields (observed 0/0 vendor off -> none).
+    assert_eq!(as_str(get(&out, "mode")), "none");
+    assert!(matches!(get(&out, "pl1"), Json::Null));
+    assert!(matches!(get(&out, "pl2"), Json::Null));
+    assert!(as_bool(get(&out, "known")));
     let r = execute(&args(&["pl", "--kv"]), &mut backend, &paths, &mut reload);
     assert_eq!(r.exit_code, 0);
     assert!(r.stdout.contains("effective.watts=17"));
@@ -474,6 +479,7 @@ fn pl_read_reset_clear_dual_arg_dry_run_and_kv() {
     assert!(r.stdout.contains("pl config: mode=auto"));
     assert_eq!(reloads.get(), 0);
 
+    // Pair N M: equal values normalize to symmetric Manual(w) (watts in TOML).
     let r = execute(
         &args(&["pl", "12", "12", "--json"]),
         &mut backend,
@@ -485,34 +491,90 @@ fn pl_read_reset_clear_dual_arg_dry_run_and_kv() {
         as_str(get(get(get(get(&out, "data"), "config"), "pl"), "mode")),
         "manual"
     );
+    assert!(!as_bool(get(get(&out, "data"), "vendor_perf_disabled")));
     assert_eq!(reloads.get(), 1);
     assert_eq!(
         Config::load(&paths.config).expect("cfg").pl,
         PlMode::Manual(12)
     );
+    assert!(fs::read_to_string(&paths.config)
+        .expect("read")
+        .contains("watts = 12"));
 
-    let before = fs::read_to_string(&paths.config).expect("read");
+    // Asymmetric pair 12 15 writes pl1/pl2 (no watts) and reads back.
     let r = execute(
         &args(&["pl", "12", "15", "--json"]),
         &mut backend,
         &paths,
         &mut reload,
     );
-    assert_eq!(r.exit_code, 2);
-    let out = Json::parse(&r.stdout).expect("mismatch json");
-    assert_eq!(as_str(get(get(&out, "error"), "code")), "invalid_argument");
-    assert_eq!(reloads.get(), 1);
-    assert_eq!(fs::read_to_string(&paths.config).expect("read"), before);
+    let out = ok_json(&r);
+    let data = get(&out, "data");
+    assert_eq!(as_i64(get(get(get(data, "config"), "pl"), "pl1")), 12);
+    assert_eq!(as_i64(get(get(get(data, "config"), "pl"), "pl2")), 15);
+    assert_eq!(
+        Config::load(&paths.config).expect("cfg").pl,
+        PlMode::ManualPair { pl1: 12, pl2: 15 }
+    );
+    assert!(fs::read_to_string(&paths.config)
+        .expect("read")
+        .contains("pl1 = 12"));
+    assert_eq!(reloads.get(), 2);
+    let r = execute(&args(&["pl", "--json"]), &mut backend, &paths, &mut reload);
+    let out = ok_json(&r);
+    let data = get(&out, "data");
+    let eff = get(data, "effective");
+    assert_eq!(as_i64(get(eff, "pl1_w")), 12);
+    assert_eq!(as_i64(get(eff, "pl2_w")), 15);
+    assert_eq!(as_i64(get(eff, "watts")), 15);
+    assert_eq!(
+        as_str(get(get(get(data, "config"), "pl"), "mode")),
+        "manual"
+    );
+    assert_eq!(as_i64(get(get(get(data, "config"), "pl"), "pl1")), 12);
+    assert_eq!(as_i64(get(get(get(data, "config"), "pl"), "pl2")), 15);
+    // Observed positive pair maps to legacy envelope alias.
+    state
+        .borrow_mut()
+        .files
+        .insert(hw("panasonic_pl1_w"), "12\n".into());
+    state
+        .borrow_mut()
+        .files
+        .insert(hw("panasonic_pl2_w"), "15\n".into());
+    let r = execute(&args(&["pl", "--json"]), &mut backend, &paths, &mut reload);
+    let out = ok_json(&r);
+    assert_eq!(as_i64(get(&out, "pl1")), 12);
+    assert_eq!(as_i64(get(&out, "pl2")), 15);
+    assert_eq!(as_str(get(&out, "mode")), "envelope");
+    assert!(as_bool(get(&out, "known")));
+
+    let before = fs::read_to_string(&paths.config).expect("read");
     for bad in [
+        args(&["pl", "2"]),
+        args(&["pl", "21"]),
+        args(&["pl", "0"]),
+        args(&["pl", "255"]),
         args(&["pl", "2", "2"]),
         args(&["pl", "21", "21"]),
+        args(&["pl", "12", "2"]),
+        args(&["pl", "12", "21"]),
+        args(&["pl", "12", "255"]),
+        args(&["pl", "12", "x"]),
         args(&["pl", "auto", "auto"]),
+        args(&["pl", "auto", "12"]),
+        args(&["pl", "12", "15", "16"]),
+        args(&["pl", "--reset", "9"]),
+        args(&["pl", "--clear", "9"]),
+        args(&["pl", "--reset", "--clear"]),
     ] {
         let r = execute(&bad, &mut backend, &paths, &mut reload);
-        assert_eq!(r.exit_code, 2, "{bad:?}");
-        assert_eq!(reloads.get(), 1);
+        assert_eq!(r.exit_code, 2, "{bad:?} stderr={}", r.stderr);
+        assert_eq!(reloads.get(), 2, "{bad:?}");
+        assert_eq!(fs::read_to_string(&paths.config).expect("read"), before);
     }
 
+    // Dry-run symmetric/asymmetric writes nothing and does not reload.
     let r = execute(
         &args(&["pl", "9", "9", "--dry-run", "--json"]),
         &mut backend,
@@ -520,14 +582,24 @@ fn pl_read_reset_clear_dual_arg_dry_run_and_kv() {
         &mut reload,
     );
     let out = ok_json(&r);
-    assert!(as_bool(get(get(&out, "data"), "dry_run")));
-    assert_eq!(
-        as_i64(get(get(get(get(&out, "data"), "config"), "pl"), "watts")),
-        9
-    );
-    assert_eq!(reloads.get(), 1);
+    let data = get(&out, "data");
+    assert!(as_bool(get(data, "dry_run")));
+    assert_eq!(as_i64(get(get(get(data, "config"), "pl"), "watts")), 9);
+    assert_eq!(reloads.get(), 2);
     assert_eq!(fs::read_to_string(&paths.config).expect("read"), before);
+    let r = execute(
+        &args(&["pl", "9", "11", "--dry-run", "--json"]),
+        &mut backend,
+        &paths,
+        &mut reload,
+    );
+    let out = ok_json(&r);
+    let data = get(&out, "data");
+    assert_eq!(as_i64(get(get(get(data, "config"), "pl"), "pl1")), 9);
+    assert_eq!(as_i64(get(get(get(data, "config"), "pl"), "pl2")), 11);
+    assert_eq!(reloads.get(), 2);
 
+    // --reset writes mode=auto preserving vendor_perf and clears the marker.
     let r = execute(
         &args(&["pl", "--reset", "--json"]),
         &mut backend,
@@ -539,10 +611,12 @@ fn pl_read_reset_clear_dual_arg_dry_run_and_kv() {
         as_str(get(get(get(get(&out, "data"), "config"), "pl"), "mode")),
         "auto"
     );
-    assert_eq!(reloads.get(), 2);
+    assert_eq!(as_str(get(get(&out, "data"), "mode")), "reset");
+    assert_eq!(as_str(get(get(&out, "data"), "pl_mode")), "auto");
+    assert_eq!(reloads.get(), 3);
     assert_eq!(Config::load(&paths.config).expect("cfg").pl, PlMode::Auto);
 
-    // --clear equivalent; start from manual again.
+    // --clear disables vendor_perf as well and clears marker; start manual again.
     let r = execute(
         &args(&["pl", "8", "--json"]),
         &mut backend,
@@ -550,7 +624,12 @@ fn pl_read_reset_clear_dual_arg_dry_run_and_kv() {
         &mut reload,
     );
     assert_eq!(r.exit_code, 0, "{}", r.stderr);
-    assert_eq!(reloads.get(), 3);
+    assert_eq!(reloads.get(), 4);
+    fs::write(&paths.manual_fan_file, "marker").expect("marker");
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.manual_fan_file.clone(), "marker".into());
     let before = fs::read_to_string(&paths.config).expect("read");
     let r = execute(
         &args(&["pl", "--clear", "--dry-run", "--json"]),
@@ -558,8 +637,14 @@ fn pl_read_reset_clear_dual_arg_dry_run_and_kv() {
         &paths,
         &mut reload,
     );
-    assert_eq!(r.exit_code, 0);
-    assert_eq!(reloads.get(), 3);
+    let out = ok_json(&r);
+    let data = get(&out, "data");
+    assert!(as_bool(get(data, "dry_run")));
+    assert!(as_bool(get(data, "marker_present")));
+    assert!(!as_bool(get(data, "marker_cleared")));
+    assert!(fs::write(&paths.manual_fan_file, "marker").is_ok());
+    assert!(PathBuf::from(&paths.manual_fan_file).exists());
+    assert_eq!(reloads.get(), 4);
     assert_eq!(fs::read_to_string(&paths.config).expect("read"), before);
     let r = execute(
         &args(&["pl", "--clear", "--json"]),
@@ -567,16 +652,14 @@ fn pl_read_reset_clear_dual_arg_dry_run_and_kv() {
         &paths,
         &mut reload,
     );
-    assert_eq!(r.exit_code, 0);
-    assert_eq!(reloads.get(), 4);
-    assert_eq!(Config::load(&paths.config).expect("cfg").pl, PlMode::Auto);
-    let r = execute(
-        &args(&["pl", "--reset", "9"]),
-        &mut backend,
-        &paths,
-        &mut reload,
-    );
-    assert_eq!(r.exit_code, 2);
+    let out = ok_json(&r);
+    let data = get(&out, "data");
+    assert_eq!(as_str(get(data, "mode")), "clear");
+    assert!(as_bool(get(data, "marker_cleared")));
+    assert_eq!(reloads.get(), 5);
+    let cfg = Config::load(&paths.config).expect("cfg");
+    assert_eq!(cfg.pl, PlMode::Auto);
+    assert!(!cfg.vendor_perf);
     cleanup(&dir);
 }
 

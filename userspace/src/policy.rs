@@ -159,6 +159,8 @@ pub fn tier_envelope_w(tier: Tier) -> u8 {
 pub fn effective_pl_w(mode: PlMode, effective_tier: Tier, on_battery: Option<bool>) -> u8 {
     let mut watts = match mode {
         PlMode::Manual(w) => w.clamp(PL_MIN_W, PL_MAX_W),
+        // Pair's single-number view is the short-term (PL2) value, like the auto envelope.
+        PlMode::ManualPair { pl2, .. } => pl2.clamp(PL_MIN_W, PL_MAX_W),
         PlMode::Auto => tier_envelope_w(effective_tier),
     };
     if battery_failsafe(on_battery) {
@@ -180,13 +182,28 @@ pub fn applied_pl_limits(w: u8, on_battery: Option<bool>) -> Limits1P2 {
         Limits1P2::new(pl1.max(PL_MIN_W), pl2.max(PL_MIN_W))
     }
 }
+/// Fixed manual PL pair (each 3..=20 W); battery/unknown caps each value to 10 W (min 3).
+pub fn manual_pair_limits(pl1: u8, pl2: u8, on_battery: Option<bool>) -> Limits1P2 {
+    let cap = |w: u8| {
+        let mut v = w.clamp(PL_MIN_W, PL_MAX_W);
+        if battery_failsafe(on_battery) {
+            v = v.clamp(PL_MIN_W, BATTERY_CAP_W);
+        }
+        v
+    };
+    Limits1P2::new(cap(pl1), cap(pl2))
+}
+/// Manual mode limits for either the symmetric or asymmetric representation.
+pub fn manual_mode_limits(mode: PlMode, on_battery: Option<bool>) -> Option<Limits1P2> {
+    match mode {
+        PlMode::Auto => None,
+        PlMode::Manual(w) => Some(manual_pair_limits(w, w, on_battery)),
+        PlMode::ManualPair { pl1, pl2 } => Some(manual_pair_limits(pl1, pl2, on_battery)),
+    }
+}
 /// Fixed manual PL keeps the legacy symmetric pair (w,w), capped at 10 W on battery.
 pub fn manual_pl_limits(w: u8, on_battery: Option<bool>) -> Limits1P2 {
-    let mut w = w.clamp(PL_MIN_W, PL_MAX_W);
-    if battery_failsafe(on_battery) {
-        w = w.clamp(PL_MIN_W, BATTERY_CAP_W);
-    }
-    Limits1P2::new(w, w)
+    manual_pair_limits(w, w, on_battery)
 }
 /// Legacy single continuous watts helper used by the `power1_cap` fallback path.
 pub fn applied_pl_fallback_w(limits: Limits1P2) -> u8 {

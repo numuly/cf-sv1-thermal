@@ -462,3 +462,12 @@ P5-3B/P5-3B-2（2026-12-24，新栈真机 reboot/cold boot 验收；L2 真机；
 | `systemd/sv.conf.example` | :18–46 心跳/间隔/bootstrap；:62–67 skin gate；:81/88 功能开关；:92–145 fan target/idle/PI/bleed；:171–187 vendor；:202 dry_run | §8 |
 | `sentinel/sv-sentinel.sh` | :45–55,96–106 ceiling/streak/grace/stale/cooldown | §8、§9 |
 | `/root/sv-next/design.md` | §1 目标/非目标（禁裸端口、S4、PPD/EPP）；§2 必须继承硬件要点/顺序/PL/读回；§3.1 内核安全/接口/watchdog；§3.2 用户态策略；§4 安全模型表；§6 M0–M5 门禁；§7 已定决策；§8 未决项 | §1、§4–§7、§9 |
+
+
+## P6-CLI-1 Phase 1 契约执行记录（2026-12-24，离线；无 verifier PASS/未部署）
+
+- 范围：A1–A6 CLI 兼容实现 + 测试 + A7 版本/离线包 + 文档/证据/独立 commit；Phase 1 零系统写入/零部署/零服务操作/不 kill/不联网/不改 `kernel/**`/旧仓库/旧证据/旧 deb/在线系统；`tasks/TASKS.md` 由 lead 预写原样纳入；全部历史/waivers 保留。
+- A1–A6 均按契约实现并有新增/更新测试：`p6_cli.rs` 8 个测试（a1 无参读/intent 覆盖/config 回落/非法 fail-closed/json/kv；a2 四种 mode/firmware 写别名+status/无参读/dry-run/fallback/非法；a3 配置解析/非法矩阵/policy/CLI manual+vendor_perf_disabled+手工 true fail-closed；a4 reset vs clear/marker/dry-run/reload/非法；a5 菜单新入口只读+写/autostart status；a5 确认门控无 runner；a5 dry-run 零 service 调用/EOF/空行/未知零写；a6 ctl 前缀+旧读顶层别名+写 shape）、`p6_daemon.rs` 2 个测试（不对称 pair 写入/battery cap/AC 恢复/resend/failure fail-safe；旧模块 fallback min+battery floor）；更新 `p2_config`（CLI manual 显式 vendor_perf=false）、`p3_cli_read`（pair 不对称/reset/clear/legacy alias）、`p3_menu`（无参读合法/报错仍零写）。总计 **196 tests passed**。
+- A7：Debian `0.2.0-4`（`control.in`、`build-deb.sh` REVISION=4 默认 `ec/evidence/p6/cli-sv_0.2.0-4_amd64.deb`）、RPM Release 4、Arch pkgrel 4、`m4-offline-check.sh` 0.2.0-4；Cargo/`VERSION_LINE` 保持 `0.2.0`/`sv 0.2.0`；新 deb 450354 B sha256 `bc751e16...`（Version 0.2.0-4/Depends systemd, dkms/amd64/13 payload/无静态 ko/0.1.0/解包 --version=sv 0.2.0/config 与 systemd/config.toml 一致/DKMS 源一致）；旧 p5-5/p5-7/p4 deb 未改。
+- 证据：`ec/evidence/p6/cli-{precheck,old-semantics,build,test-summary,deb-inspect,compat-matrix,final-state,git-check,sha256sum}.txt` + 新 deb；`cli-sha256sum.txt` 覆盖全部 p6 证据/新 deb/当前 config/模块 zst/旧 debs/旧 sha 文件（不含自身）。验证：cli-sha 常规 exit0、p5-8 sha exit0、旧十组以私有 mount namespace bind `p5-8-config-0.2.0-1.toml` 验证 exit0（实际 `/etc/sv/config.toml` 保持 `8648d4a9...`）。
+- 结论边界：P6-CLI-1 尚无独立 L2 verifier（待复核）；Phase 2 部署 `0.2.0-4` 与真机验证仅在 verifier PASS 后另由用户触发/独立契约；不宣称 P6 verifier PASS/P5 全量/M0–M6 全部完整通过/旧 waivers 关闭；保留全部历史/waivers/未验证项。

@@ -271,15 +271,23 @@ fn cli_preserves_new_config_fields_on_write_and_reports_json() {
         written
     );
 
-    // CLI refuses pl manual while vendor_perf is true (invalid_argument exit 2).
+    // CLI manual pl disables vendor_perf explicitly (safe bounded manual) and reports it.
     let r = execute(
         &["pl".into(), "12".into(), "--json".into()],
         &mut backend,
         &paths,
         &mut reload,
     );
-    assert_eq!(r.exit_code, 2);
-    let out = Json::parse(&r.stdout).expect("err json");
-    assert_eq!(as_str(get(get(&out, "error"), "code")), "invalid_argument");
+    assert_eq!(r.exit_code, 0, "stderr={}", r.stderr);
+    let out = Json::parse(&r.stdout).expect("ok json");
+    let data = get(&out, "data");
+    assert!(as_bool(get(data, "vendor_perf_disabled")));
+    assert!(!as_bool(get(get(get(data, "config"), "pl"), "vendor_perf")));
+    let written = Config::load(&paths.config).expect("manual config");
+    assert_eq!(written.pl, PlMode::Manual(12));
+    assert!(!written.vendor_perf);
+    // Hand-written explicit vendor_perf=true + manual still fails closed.
+    let bad = "[pl]\nmode = \"manual\"\nwatts = 12\nvendor_perf = true\n";
+    assert!(Config::parse(bad).is_err());
     let _ = fs::remove_dir_all(&dir);
 }

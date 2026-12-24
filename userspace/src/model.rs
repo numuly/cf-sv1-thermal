@@ -145,13 +145,30 @@ impl FanMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlMode {
     Auto,
+    /// Symmetric manual cap (PL1 == PL2 == w).
     Manual(u8),
+    /// Asymmetric manual pair (PL1 sustained, PL2 short-term); only 3..=20 each.
+    ManualPair {
+        pl1: u8,
+        pl2: u8,
+    },
 }
 impl PlMode {
     pub fn mode_name(self) -> &'static str {
         match self {
             PlMode::Auto => "auto",
-            PlMode::Manual(_) => "manual",
+            PlMode::Manual(_) | PlMode::ManualPair { .. } => "manual",
+        }
+    }
+    pub const fn is_manual(self) -> bool {
+        !matches!(self, PlMode::Auto)
+    }
+    /// Normalize equal values to the symmetric `Manual(w)` form.
+    pub const fn from_pair(pl1: u8, pl2: u8) -> Self {
+        if pl1 == pl2 {
+            PlMode::Manual(pl1)
+        } else {
+            PlMode::ManualPair { pl1, pl2 }
         }
     }
 }

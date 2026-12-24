@@ -341,7 +341,7 @@ for tool in rpmbuild makepkg; do
     echo "  $tool missing: recorded, static checks only, no build claimed"
   fi
 done
-DEB="$TMP/m4-sv_0.2.0-3_amd64.deb"
+DEB="$TMP/m4-sv_0.2.0-4_amd64.deb"
 if grep -q 'panasonic-ec-0\.1\.0' "$ROOT/packaging/deb/build-deb.sh"; then
   fail "build-deb.sh still references 0.1.0 DKMS path"
 fi
@@ -349,7 +349,7 @@ grep -Fq 'packaging/deb/preinst.in' "$ROOT/packaging/deb/build-deb.sh" || fail "
 bash "$ROOT/packaging/deb/build-deb.sh" "$DEB"
 [ -f "$DEB" ] || fail ".deb output missing: $DEB"
 deb_version="$(dpkg-deb -f "$DEB" Version)"
-[ "$deb_version" = "0.2.0-3" ] || fail "unexpected .deb Version: $deb_version"
+[ "$deb_version" = "0.2.0-4" ] || fail "unexpected .deb Version: $deb_version"
 echo "deb Version: $deb_version"
 deps="$(dpkg-deb -f "$DEB" Depends)"
 [ "$deps" = "systemd, dkms" ] || fail "unexpected .deb Depends: $deps"

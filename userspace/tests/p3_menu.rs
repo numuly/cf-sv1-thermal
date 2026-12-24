@@ -303,6 +303,7 @@ fn menu_listed_in_help_completions_and_unknown_does_not_panic() {
     // Invalid menu operation lines only re-prompt (EOF keeps exit 0, no write).
     let (mut backend, state) = mock_base();
     install_config(&state, &paths, &Config::default());
+    seed_proc(&state);
     let (reloads, mut reload) = counting_reload(state.clone(), paths.clone());
     let mut runner = NoCallRunner::new();
     let mut output = Vec::new();
@@ -312,18 +313,20 @@ fn menu_listed_in_help_completions_and_unknown_does_not_panic() {
         &mut reload,
         &mut runner,
         false,
-        &b"?\ntier\nfan-speed nope\npl\nmode maybe\nturbo on extra\nquit\n"[..],
+        &b"?\ntier\npl\nbogus input here\npl 2 2\nmode maybe\nturbo on extra\nfan-speed nope\nquit\n"[..],
         &mut output,
     );
     assert!(res.is_ok());
     assert_eq!(reloads.get(), 0);
     let text = String::from_utf8(output).expect("utf8");
     assert!(text.contains("commands:"), "{text}");
+    assert!(text.contains("pl config:"), "{text}");
     assert!(
-        text.matches("unknown or invalid input").count() >= 3,
+        text.matches("unknown or invalid input").count() >= 2,
         "{text}"
     );
     assert!(text.contains("error:"), "{text}");
+    assert!(runner.calls.is_empty());
     let _ = Json::Null;
     cleanup(&dir);
 }

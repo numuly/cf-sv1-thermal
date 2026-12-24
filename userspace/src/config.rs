@@ -514,6 +514,8 @@ impl Config {
                 &[
                     "mode",
                     "watts",
+                    "pl1",
+                    "pl2",
                     "vendor_perf",
                     "vendor_min_busy_pct",
                     "vendor_vr_fallback_c",
@@ -521,23 +523,54 @@ impl Config {
             )?;
             let mode = get_quoted(pl, "mode", "pl")?.unwrap_or("auto");
             let watts = get_int(pl, "watts", "pl")?;
+            let pl1 = get_int(pl, "pl1", "pl")?;
+            let pl2 = get_int(pl, "pl2", "pl")?;
             cfg.pl = match mode {
-                "auto" if watts.is_some() => {
-                    return Err(ConfigError::new(
-                        "stale watts is not allowed for pl mode 'auto'",
-                    ));
-                }
-                "auto" => PlMode::Auto,
-                "manual" => {
-                    let w = watts.ok_or_else(|| {
-                        ConfigError::new("pl mode 'manual' requires watts in 3..=20")
-                    })?;
-                    if !(i64::from(PL_MIN_W)..=i64::from(PL_MAX_W)).contains(&w) {
-                        return Err(ConfigError::new(format!(
-                            "pl watts {w} out of range 3..=20"
-                        )));
+                "auto" => {
+                    if watts.is_some() {
+                        return Err(ConfigError::new(
+                            "stale watts is not allowed for pl mode 'auto'",
+                        ));
                     }
-                    PlMode::Manual(w as u8)
+                    if pl1.is_some() || pl2.is_some() {
+                        return Err(ConfigError::new(
+                            "stale pl1/pl2 is not allowed for pl mode 'auto'",
+                        ));
+                    }
+                    PlMode::Auto
+                }
+                "manual" => {
+                    let check = |value: i64, name: &str| -> Result<u8, ConfigError> {
+                        if !(i64::from(PL_MIN_W)..=i64::from(PL_MAX_W)).contains(&value) {
+                            return Err(ConfigError::new(format!(
+                                "pl {name} {value} out of range 3..=20"
+                            )));
+                        }
+                        Ok(value as u8)
+                    };
+                    match (watts, pl1, pl2) {
+                        (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
+                            return Err(ConfigError::new(
+                                "pl mode 'manual' accepts either watts or pl1+pl2, not both",
+                            ));
+                        }
+                        (Some(w), None, None) => PlMode::Manual(check(w, "watts")?),
+                        (None, Some(a), Some(b)) => {
+                            let a = check(a, "pl1")?;
+                            let b = check(b, "pl2")?;
+                            PlMode::from_pair(a, b)
+                        }
+                        (None, Some(_), None) | (None, None, Some(_)) => {
+                            return Err(ConfigError::new(
+                                "pl mode 'manual' requires both pl1 and pl2 (or watts)",
+                            ));
+                        }
+                        (None, None, None) => {
+                            return Err(ConfigError::new(
+                                "pl mode 'manual' requires watts in 3..=20 or pl1 and pl2 in 3..=20",
+                            ));
+                        }
+                    }
                 }
                 other => {
                     return Err(ConfigError::new(format!(
@@ -550,7 +583,7 @@ impl Config {
                 cfg.vendor_perf = v;
                 vendor_explicit = true;
             }
-            if !vendor_explicit && cfg.pl != PlMode::Auto {
+            if !vendor_explicit && cfg.pl.is_manual() {
                 // Manual PL cannot use vendor_perf; explicit vendor_perf=true still fails below.
                 cfg.vendor_perf = false;
             }
@@ -570,7 +603,7 @@ impl Config {
                 }
                 cfg.vendor_vr_fallback_c = v as i32;
             }
-            if cfg.vendor_perf && cfg.pl != PlMode::Auto {
+            if cfg.vendor_perf && cfg.pl.is_manual() {
                 return Err(ConfigError::new(
                     "vendor_perf is only allowed with [pl] mode = \"auto\"",
                 ));
@@ -727,8 +760,13 @@ impl Config {
         }
         out.push_str("\n[pl]\n");
         out.push_str(&format!("mode = \"{}\"\n", self.pl.mode_name()));
-        if let PlMode::Manual(w) = self.pl {
-            out.push_str(&format!("watts = {w}\n"));
+        match self.pl {
+            PlMode::Manual(w) => out.push_str(&format!("watts = {w}\n")),
+            PlMode::ManualPair { pl1, pl2 } => {
+                out.push_str(&format!("pl1 = {pl1}\n"));
+                out.push_str(&format!("pl2 = {pl2}\n"));
+            }
+            PlMode::Auto => {}
         }
         out.push_str(&format!("vendor_perf = {}\n", self.vendor_perf));
         if self.vendor_min_busy_pct != 50 {
@@ -794,17 +832,31 @@ impl Config {
         Ok(())
     }
     pub fn set_pl(&mut self, pl: PlMode) -> Result<(), ConfigError> {
-        if let PlMode::Manual(w) = pl {
-            if !(PL_MIN_W..=PL_MAX_W).contains(&w) {
-                return Err(ConfigError::new(format!(
-                    "pl watts {w} out of range 3..=20"
-                )));
+        let normalized = match pl {
+            PlMode::Auto => PlMode::Auto,
+            PlMode::Manual(w) => {
+                if !(PL_MIN_W..=PL_MAX_W).contains(&w) {
+                    return Err(ConfigError::new(format!(
+                        "pl watts {w} out of range 3..=20"
+                    )));
+                }
+                PlMode::Manual(w)
             }
-            if self.vendor_perf {
-                return Err(ConfigError::new("vendor_perf requires pl mode auto"));
+            PlMode::ManualPair { pl1, pl2 } => {
+                for (name, w) in [("pl1", pl1), ("pl2", pl2)] {
+                    if !(PL_MIN_W..=PL_MAX_W).contains(&w) {
+                        return Err(ConfigError::new(format!(
+                            "pl {name} {w} out of range 3..=20"
+                        )));
+                    }
+                }
+                PlMode::from_pair(pl1, pl2)
             }
+        };
+        if normalized.is_manual() && self.vendor_perf {
+            return Err(ConfigError::new("vendor_perf requires pl mode auto"));
         }
-        self.pl = pl;
+        self.pl = normalized;
         Ok(())
     }
     pub fn set_turbo(&mut self, turbo: TurboMode) -> Result<(), ConfigError> {

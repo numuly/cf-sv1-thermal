@@ -13,7 +13,7 @@ use crate::model::{
 };
 use crate::policy::{
     applied_pl_fallback_w, applied_pl_limits, battery_failsafe, curve_desired_cfg,
-    desired_no_turbo, effective_fan_plan, effective_pl_w, effective_tier, manual_pl_limits,
+    desired_no_turbo, effective_fan_plan, effective_pl_w, effective_tier, manual_mode_limits,
     pl_duty_stable, pl_envelope_step, pl_skin_backstop, AutoTier, FanPlan, TurboGuard,
 };
 use crate::reassert::{Bootstrap, GapTracker, ReassertSchedule, ResumeGap};
@@ -508,7 +508,7 @@ impl<B: Backend> Daemon<B> {
         tel: &Telemetry,
         current_duty: Option<u8>,
     ) -> u8 {
-        if let PlMode::Manual(_) = self.config.pl {
+        if self.config.pl.is_manual() {
             return effective_pl_w(self.config.pl, tier, on_battery);
         }
         let ceiling = effective_pl_w(PlMode::Auto, tier, on_battery);
@@ -949,13 +949,13 @@ impl<B: Backend> Daemon<B> {
         }
         // PL dual-value block.
         if !vendor_on {
-            let desired_limits = match self.config.pl {
-                PlMode::Manual(w) => manual_pl_limits(w, tel.on_battery),
-                PlMode::Auto => {
+            let desired_limits =
+                if let Some(limits) = manual_mode_limits(self.config.pl, tel.on_battery) {
+                    limits
+                } else {
                     let w = self.desired_pl(now, eff_tier, tel.on_battery, &tel, applied_duty);
                     applied_pl_limits(w, tel.on_battery)
-                }
-            };
+                };
             let hwmon_pl1 = format!("{}/panasonic_pl1_w", self.hwmon);
             let hwmon_pl2 = format!("{}/panasonic_pl2_w", self.hwmon);
             let use_pair = self.backend.exists(&hwmon_pl1) && self.backend.exists(&hwmon_pl2);
@@ -971,7 +971,7 @@ impl<B: Backend> Daemon<B> {
             if self.last_pl == Some(desired_limits) && mismatch {
                 self.drift_count += 1;
             }
-            let manual_resend = matches!(self.config.pl, PlMode::Manual(_))
+            let manual_resend = self.config.pl.is_manual()
                 && self
                     .pl_last_send
                     .is_none_or(|t| now.saturating_sub(t) >= self.config.pl_reassert);
@@ -985,7 +985,7 @@ impl<B: Backend> Daemon<B> {
                         applied_pl_fallback_w(desired_limits),
                     )
                 };
-                if matches!(self.config.pl, PlMode::Manual(_)) {
+                if self.config.pl.is_manual() {
                     self.pl_last_send = Some(now);
                 }
                 self.chk(now, r)?;
