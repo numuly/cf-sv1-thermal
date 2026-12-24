@@ -2,6 +2,40 @@
 
 > 持久化时间：2026-12-23（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
 
+## 本轮（P6-ONSITE Phase A 预备：写契约/授权 + 只读基线预检 + 重启前备份/采样 + 重启后只读采集方案；**零系统写/零重启/零 suspend/零部署/不改 live/不装内核/不联网/不改旧证据 raw/旧包/旧仓库/隔离 clone**；**本轮不执行步骤 1–7，等 lead 向用户确认并通知后再执行**）
+
+> **授权来源**：用户 2026-12-24 明确“验证吧”现场授权 + `docs/authorization.md §1–4/§5` 长期授权；**仅 Phase A 预备**；当前 live 基线（lead 只读确认）：boot `702e5fdc-7eb1-4d33-b4b0-a342c5dbef9a`、PID 411131 单 `/usr/bin/sv daemon`、`sv 0.2.0-9` installed、`/usr/bin/sv --version`=`sv 0.2.0`、config `8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126`/150 B/0644 root:root、doctor 25/25 healthy hints={}、state managed/balanced/17/17/auto:quiet/quiet/vendor off/no_turbo=0/errors clean/trips=0、模块 zst `a738f1a0...`/srcversion `7B7E06B9...`、AC=1、无 acpi_call/EBUSY/8080/18080/外部高 CPU、旧仓库 clean `4b517f6f...`、隔离 clone clean `5bbc0f4...`。
+>
+> **用户批准的现场验证顺序与安全规则（写入契约；每步执行前需 lead 向用户确认/按需物理配合；本轮不执行）**：
+> 0. **预备（本轮）**：追加契约/授权（`tasks/TASKS.md` 顶部 + `docs/authorization.md §5` 文末 append-only 0 deletions；保留历史/waivers/旧 `ESC[1J` 行）；只读预检、备份当前 config/state/rollback 包信息、记录 boot_id/PID/NRestarts/enabled/group/doctor/温度/无外部高 CPU/无 8080/18080/llama 等、无 pending 系统变更；设计每步停止线/回退/证据路径（新前缀 `ec/evidence/p6/onsite-*`，不覆盖旧证据；旧包/旧十组/旧仓库保留）。
+> 1. **基线 + AC 计划重启**：AC 在线、无外部高 CPU 时做一次计划重启；验证重启后 boot_id 变化、modules-load 自动加载 `panasonic_ec`、`sv.service` enabled 自动启动且 managed、`sv-ctl` 用户/preset/config 完整、doctor 25/25、errors clean/温度正常、NRestarts 记录。**重启前需用户保存工作并确认**；重启可能中断本会话/工具连接，需在重启前落盘预检/契约并准备重启后一键采集脚本（只读，如 `ec/evidence/p6/onsite-postboot-collect.sh`，不自动安装系统服务）。**本轮不执行重启**。
+> 2. **真机 CLI 安全写/恢复 + 真实 TTY 菜单**：tier/pl/fan-profile/fan-speed/firmware/turbo/restore/preset 选安全值写+reload+读回+恢复原值；真实 TTY 菜单交互、危险确认/取消、root gating；不做长时间失去散热保护的 off/on（如需测试仅当场可立即恢复且有停止线，否则跳过并写阻塞）；不能放宽阈值。
+> 3. **AC↔电池实时边沿**：先告知用户何时拔 AC/插回；拔后采样 `on_battery=true` → power-saver/10W/10W/no_turbo=1/EPP power/vendor off/curve quiet/errors clean/doctor；插回采样 balanced/17/17/on_battery=false/no_turbo=0/EPP balance_performance/curve quiet；记录切换延迟/异常；异常停手/交还 firmware。
+> 4. **电池档冷启动（需用户配合）**：计划关机→拔 AC→电池供电开机→尽快采样 state/EPP/no_turbo/PL/curve/vendor/errors/doctor→安全时插回 AC 验证恢复；若电池启动无法确认/用户不便，明确记录阻塞不硬来。
+> 5. **RTC 自唤醒（需用户守候/电源键兜底）**：先只读确认 wakeup 源；临时禁用输入唤醒源（serio0/i8042 等记录原值）、设 +90s wakealarm 并读回、单次 `systemctl suspend`；用户在场守候/电源键兜底；醒来验证 wakealarm 消耗、IRQ8/rtc0 计数、pm_wakeup_irq、PM entry/exit 时长、FIRMWARE hold/SIGHUP 恢复、恢复所有唤醒源原值；失败按停止线恢复 firmware 并记录。**执行前必须由 lead 向用户确认准备就绪**。
+> 6. **闭环负载/soak**：严格既有停止线不放宽（保守 skin≥40/VR≥49/die≥84 及严格 42/51/88、硬件 43/52/90；errors/trip/EBUSY/服务异常/外部负载立即停；自动停载清理）；评估/执行可控 PI/skin-trust/EPP 闭环短/中负载与 30–60min soak；vendor 0xFF/staging 已有配置但真机 8 核触发未验，可设计带自动停止线和用户在场兜底的分级测试，若早停/风险不可控如实记录不宣称达标；全程无外部高 CPU；异常立即交还 firmware，不 kill 外部进程。
+> 7. **可选**：真实新内核 DKMS 自动重建+重启、fresh install（VM/验证机）如需额外内核/联网/可能影响在线，**先方案+用户明确确认，不擅自做**；保留历史未验证/waivers。
+> - **通用**：单一 EC 写者；不改 `/root/sv1/sv`；不装额外内核/MOK/旧栈/联网装包除先说明风险并获明确确认；不写 `platform_profile`；不放宽阈值/PL 范围/EC 规则；不 suspend/RTC/电池/长时负载除非按上述步骤用户在场且明确执行；每步写证据/停止线/回滚，独立 L2 verifier 复核；当前 live 保护。
+>
+> **Phase A 本轮范围**：
+> 1. 只读确认 HEAD=`8ce811bf4bfb1bfe65b7aa5a16c0b996768b3b8f`（parent `077ea70...`；origin=remote、clean）、live（PID 411131/`sv 0.2.0-9`/doctor 25/25/config `8648d4a9...`/boot `702e5fdc...`/模块/AC/温度/无 acpi_call/EBUSY/外部高 CPU/8080/18080）、旧仓库 clean、隔离 clone clean、旧包未变、无 `/tmp` 残留。
+> 2. 写 `tasks/TASKS.md` 顶部 P6-ONSITE 契约（lead 已写）；`docs/authorization.md §5` 文末 append-only 追加现场验证授权（0 deletions；引用用户 2026-12-24 现场指令 + 长期授权；注明哪些步骤需每次用户确认/物理操作；新内核/MOK/联网需另行明确确认）。**本轮系统写仅限必要时备份/只读；不执行重启/任何 live 状态改变。**
+> 3. 生成预备证据（新前缀 `ec/evidence/p6/onsite-*`）：`onsite-precheck.txt`、`onsite-config-backup.toml`（当前 `8648d4a9...`）、`onsite-pre-reboot-state.txt`（boot_id、PID、NRestarts、enabled、group、doctor 25/25、state、module/srcversion/DKMS、温度、AC、boot params、wakeup 源只读快照、当前 package/assets/rollback 包信息等）；备份关键只读日志/证据状态（journal 关键摘要等）供重启后对比；准备重启后只读采集脚本 `ec/evidence/p6/onsite-postboot-collect.sh`（只读、不写系统、不自动安装服务）与逐步验证清单；记录回退包 `0.2.0-7`/`0.2.0-4`、config 备份、异常回退/保持 firmware 方案；`onsite-sha256sum.txt` 覆盖本轮 onsite 证据 + 备份 + 回退包等（不含自身），`sha256sum -c --quiet` rc0。
+> 4. 不创建系统服务/定时器/自动脚本到系统路径；不改 live service/module/config；不重启；不执行步骤 1–7；不 kill 外部进程；不改旧证据 raw/旧包/旧仓库/隔离 clone/源码/打包/kernel。
+> 5. 独立 commit（不 amend；父必须 `8ce811bf4bfb1bfe65b7aa5a16c0b996768b3b8f`）+ 非 force push；仅允许 tracked 路径：`docs/authorization.md`（append-only）+ `tasks/TASKS.md`（lead 预写原样纳入）；ignored `ec/evidence/p6/onsite-*`；零源码/打包/kernel/旧证据/旧包/系统改动。
+>
+> **允许修改**：`docs/authorization.md`（仅文末 append）、`tasks/TASKS.md`（lead 维护、executor 不编辑仅原样纳入）、`ec/evidence/p6/onsite-*`（新证据/备份/只读脚本；不改旧证据）。**不改**：`README.md`/其他 docs、`userspace/**`、`packaging/**`、`kernel/**`、`scripts/**`、`systemd/**`、旧 `ec/evidence/p6/menu-int-*`/`upgrade-*`/`cli-*`/`p5-*`/旧包/旧仓库/隔离 clone/`/root/sv1/sv`/live 系统。
+> **验收判据**：
+> 1. `git status -sb` clean；HEAD=origin=remote；新 commit 父 `8ce811b...`；`git diff --check` rc0；`git diff --name-only 8ce811b..HEAD` 仅 `docs/authorization.md` + `tasks/TASKS.md`；`docs/authorization.md` 相对 `3dba230` deletions=0 且 insertions>386
+> 2. 证据存在且可读：`onsite-precheck.txt`、`onsite-config-backup.toml` sha `8648d4a9...`、`onsite-pre-reboot-state.txt`、`onsite-postboot-collect.sh`（`bash -n` rc0、只读设计、无系统服务安装）、`onsite-sha256sum.txt` verify rc0
+> 3. live 未变：boot_id `702e5fdc...`、PID 411131、`sv 0.2.0-9`、doctor 25/25 healthy、config `8648d4a9...`、`/var/lib/sv`+`/run/sv-sentinel` 空、NRestarts=0、无 pending 系统变更（无 scheduled reboot/shutdown、无新 upgrade 状态）、AC=1、无 acpi_call/EBUSY/外部高 CPU/8080/18080
+> 4. 旧仓库 clean `4b517f6f...`、隔离 clone clean `5bbc0f4...`、旧包 sha 未变、无 `/tmp` 本轮残留
+> **证据路径**：`/root/sv-next/ec/evidence/p6/onsite-precheck.txt`、`onsite-config-backup.toml`、`onsite-pre-reboot-state.txt`、`onsite-pre-reboot-journal.txt`（只读摘要）、`onsite-postboot-collect.sh`、`onsite-checklist.md`、`onsite-sha256sum.txt`
+> **红线**：本轮不重启/不 suspend/不关机/不改 live 服务/模块/config/不写 EC/不装包/不联网/不改旧证据 raw/旧包/旧仓库/隔离 clone/源码/打包/kernel；不改历史 `ESC[1J` 行；不创建系统服务/定时器；不宣称步骤 1–7 已执行/未验证项已通过/P6/P5 全量/M0–M6/旧 waivers 关闭。
+> **状态（lead 预写）**：P6-ONSITE Phase A 预备执行中；步骤 1–7 未执行；待 lead 向用户汇报并确认第一步（重启前保存工作/保持 AC/关闭外部高负载）后再另行下发执行契约。
+
+---
+
 ## 本轮（P6-MENU-INT-P：纯文档/证据记录轮——记录 Phase 2 独立 L2 verifier PASS + 最终 live 状态/低项注记/未验证边界；**零系统写入、不改 live/服务/模块/config/旧包/源码/打包/kernel/旧证据 raw/旧仓库/隔离 clone**；不改旧证据原文仅允许既有 addendum/新记录证据；独立 commit + 非 force push；不宣称 P6/P5 全量/M0–M6 全通过/旧 waivers 关闭；不宣称本记录提交已获独立 verifier）
 
 > **授权来源/前置**：用户 2026-12-24 Phase 2 / 最终记录指令 + `docs/authorization.md §1–4/§5` 长期授权；Phase 2 执行 commit `5f1e0d2b241c8c28135f01ab00fa8c3ba0d02d3f`（父 `82cafbacdbdc01d50a8899b64e40c1d652a20468`）+ tasks DOCFIX `5ebe1f834ee58e2f21c4070217c3f3315d55d4cc`（父 `5f1e0d2...`）已获独立 L2 verifier **PASS**（复核 HEAD `5ebe1f8...`/父 `5f1e0d2...`/基线 `82cafba...`）：A 提交/范围/授权/旧资产/sha、B 部署真实性与范围、C 当前 live/doctor 25/25/模块/温度、D TTY 只读冒烟真实性及独立复跑、E 文档/证据准确性 全 PASS；无阻断；低严重度观察：① `menu-int-live-post-deploy.txt` 追加 addendum 澄清原始 `daemon count=2`/`dkms.conf` 误报（原始行保留）；② `menu-int-final-state.txt` 追加 addendum + `menu-int-sha` 仅刷新该项（保留旧 git-check 快照）；`menu-int-live-final-state/git-check` DOCFIX 后追加；③ 宿主 `/tmp` 仍有早期 `sv-p2-test-*` 等无关遗留（无 `p6*/menu-int*` 本轮残留）；④ 受只读边界未联网查远端 refs、未重放旧十组 mount namespace bind；try-restart 瞬时 firmware 状态由代码/journal/前后健康推证。
