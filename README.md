@@ -23,10 +23,11 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
 - `tests/behavior/` — M0 behavior corpus/decisions; `design.md` is the baseline
   design document.
 
-## Current status (2026-12-24; P5-7 defaults aligned to old machine [fan PI + vendor_perf AC/performance + skin_trust] + thermal incident read-only evidence/conditional recovery BLOCKED + offline source/packaging `0.2.0-3`/docs/evidence [no deploy]; P5-6 AC-only closeout + P5-6/P5-5+DOCFIX verifier PASS; P5-5 offline version alignment `sv 0.2.0` / Debian `0.2.0-2`; P5-FINAL verifier PASS recorded for `e22a35d` in P5-FINAL-P — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
+## Current status (2026-12-24; P5-7 defaults aligned to old machine [fan PI + vendor_perf AC/performance + skin_trust] + incident read-only evidence/conditional recovery EXECUTED after external llama.cpp load ended (online restored old-default healthy state, new defaults/packages offline only) + offline source/packaging `0.2.0-3`/docs/evidence [no deploy]; P5-6 AC-only closeout + P5-6/P5-5+DOCFIX verifier PASS; P5-5 offline version alignment `sv 0.2.0` / Debian `0.2.0-2`; P5-FINAL verifier PASS recorded for `e22a35d` in P5-FINAL-P — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
 
-- **P5-7 (2026-12-24; offline source/packaging/docs/evidence + read-only incident
-  evidence + conditional recovery gate BLOCKED; zero deploy/install/kill;
+- **P5-7 (2026-12-24; offline source/packaging/docs/evidence + read-only
+  incident evidence + conditional recovery EXECUTED after external load ended;
+  zero deploy/install/kill; online restored old-default healthy state;
   no independent L2 verifier yet)**: new default configuration now matches the
   old machine backup (`ec/evidence/m2/old-sv-backup/root/etc/sv.conf`, sha
   `cffe2437c121f63519f8d6e248b8500cdfaead7e3cbabdc2b504fb06f00c3247`,
@@ -64,21 +65,41 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   module/0.1.0, unpacked `usr/bin/sv --version` -> `sv 0.2.0`, DKMS source/
   `dkms.conf`/default config match repo; historical P5-5 `0.2.0-2` deb sha
   `064f1d46...` and evidence untouched; RPM/Arch builds remain unverified
-  (tools absent). **Thermal incident / recovery gate**: read-only
-  `ec/evidence/p5/p5-7-live-incident.txt` records boot
+  (tools absent). **Thermal incident / recovery result**: read-only
+  `ec/evidence/p5/p5-7-live-incident.txt` records the incident-time boot
   `702e5fdc-7eb1-4d33-b4b0-a342c5dbef9a`/MainPID 875, `phase=firmware`/
   `ownership=firmware`/`heartbeat_ok=false`/`no_turbo=1`/`pl_w=19`/
   `errors.thermal_trips=1`/`last_reason=thermal`/`last_error=safety hold`,
   doctor `ok=true healthy=false` (thermal_trips/last_reason false), incident
-  VR 51.75 °C; short read-only gate in `p5-7-live-recovery.txt` found external
-  `llama-minicpm5.service`/`llama-server` PID 47764 (~550% CPU, model
-  `MiniCPM5-2B-heretic-abliterated-Q4_K_M.gguf`) still active, so recovery is
-  **BLOCKED** and the service stays in safe FIRMWARE hold: no reload/stop/
-  rmmod/modprobe/start, no kill, zero system writes. **Online NOT deployed/
-  unchanged**: live still `sv 0.2.0-1`, online `/usr/bin/sv --version` still
-  `sv 0.1.0`, DKMS `panasonic-ec/0.2.0` 56, module zst `a738f1a0...`, config
-  sha `c2b9c0b1...` (old config fan auto/vendor false), `/etc/sv.conf` absent;
-  old repo clean `4b517f6f...`; old evidence/old sha/old debs unchanged.
+  VR 51.75 °C. The initial short-window gate in `p5-7-live-recovery.txt` found
+  external `llama-minicpm5.service`/`llama-server` PID 47764 (later PID
+  66882, ~550% CPU, model `MiniCPM5-2B-heretic-abliterated-Q4_K_M.gguf`)
+  still active, so it was **BLOCKED** (FIRMWARE held, no kill, no recovery
+  commands) — that segment is retained as history. After the user confirmed
+  llama.cpp was closed, read-only recheck confirmed `llama-minicpm5.service
+  inactive/MainPID=0`, no llama-server/llama-bench/llama-cli/strings/model/
+  opencode model process, no 8080/18080 listener, load 0.59, safe temperatures
+  (VR 25.75 °C, skin 22.15/21.65 °C, die 22.65 °C), AC=1. Recovery executed
+  under the authorized gate: `systemctl reload sv` rc0 (managed but historical
+  `thermal_trips=1/last_reason=thermal` remained, doctor unhealthy) ->
+  `systemctl stop sv` rc0 (inactive/dead/MainPID=0, no daemon, hwmon firmware)
+  -> `rmmod panasonic_ec` rc0 (no residue) -> `modprobe panasonic_ec` rc0
+  (default firmware/errors clean) -> `systemctl start sv` rc0. **Recovery
+  SUCCESS**: new MainPID `68981` (`sv:sv` UID/GID 974, no CAP/NoNewPrivs=1,
+  active+enabled/NRestarts=0), state `phase=managed`/`ownership=managed`/
+  `tier=auto`/`effective_tier=balanced`/`pl_w=17`/`pl1_w=17`/`pl2_w=17`/
+  `fan=auto:quiet`/`curve=quiet`/`no_turbo=0`/all errors 0/`thermal_trips=0`/
+  `last_reason=none`/`heartbeat_ok=true`; hwmon managed/hb1/mode2/quiet/
+  pl1=pl2=17/cap17000000/vendor off/errors clean; `sv doctor --json` 18/18
+  healthy; config sha `c2b9c0b1...` unchanged; `/etc/sv.conf` absent; no
+  acpi_call/EBUSY; 15 s / 6-sample stable window (12:08:11–12:08:27) no errors/
+  jumps. **Online status after recovery / new package NOT deployed**: live
+  boot `702e5fdc...`/MainPID 68981/`sv 0.2.0-1`/online `/usr/bin/sv --version`
+  `sv 0.1.0`/DKMS `panasonic-ec/0.2.0` 56/module zst `a738f1a0...`/config sha
+  `c2b9c0b1...` (old config fan auto/vendor false) unchanged and healthy; new
+  defaults (`fan=pi`, `vendor_perf=true`) and `0.2.0-3` package exist only in
+  offline source/package and are NOT deployed; old repo clean `4b517f6f...`;
+  old evidence/old sha/old debs unchanged.
   Evidence `ec/evidence/p5/p5-7-{live-incident,live-recovery,precheck,build,
   fixture-migrate,deb-inspect,final-state,git-check,sha256sum}.txt`.
   **P5-7 has no independent L2 verifier yet (pending review); P5-7-P record
