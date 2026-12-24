@@ -23,7 +23,7 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
 - `tests/behavior/` — M0 behavior corpus/decisions; `design.md` is the baseline
   design document.
 
-## Current status (2026-12-24; P5-3B/P5-3B-2 AC-online cold-boot record added; earlier P5-4B/P5-4A history retained)
+## Current status (2026-12-24; P5-3B/P5-3B-2 AC-online cold-boot record + P5-3B-ERRATA/verifier-FAIL status updated; earlier P5-4B/P5-4A history retained)
 
 - **M0/M1**: completed (contract/corpus; M1 read-only module built and
   real-machine read-only acceptance passed earlier).
@@ -369,7 +369,7 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   do not claim P5-4A full pass, P5 full pass, or old waivers closed);
   rollback/reinstall
   failure-recovery drills, real `/etc/sv.conf` migration (file absent;
-  postinst migrate no-op), P5-3B reboot/cold boot was not done at that time (later read-only acceptance on 2026-12-24, no independent L2 verifier yet; see P5-3B/P5-3B-2 bullet), P5-4 remaining soak/load,
+  postinst migrate no-op), P5-3B reboot/cold boot was not done at that time (later read-only acceptance on 2026-12-24, then independent L2 verifier initially FAIL on evidence labeling/docs, errata pending re-review; see P5-3B/P5-3B-2 bullet), P5-4 remaining soak/load,
   real `off/on/autostart/menu/follow`, heating/real over-temp/ACPI failure
   injection, real PL 0/0xFF/255, `0x79` readback, `pl_active` direct readback,
   `systemd-analyze security` for 0.2.0, RPM/Arch actual builds remain
@@ -416,27 +416,45 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   unless a later contract/authorization says otherwise); do not enter P5-3B or
   the rest of P5-4; do not claim P5 full pass or old waivers closed; M6-4 RTC
   self-wakeup waiver remains open.** Still unverified: real `/etc/sv.conf`
-  migration, failure-recovery/rollback drill, P5-3B reboot/cold boot was not done at that time (later read-only acceptance on 2026-12-24, no independent L2 verifier yet; see P5-3B/P5-3B-2 bullet), real
+  migration, failure-recovery/rollback drill, P5-3B reboot/cold boot was not done at that time (later read-only acceptance on 2026-12-24, then independent L2 verifier initially FAIL on evidence labeling/docs, errata pending re-review; see P5-3B/P5-3B-2 bullet), real
   `off/on/autostart/menu/follow`, real over-temperature/ACPI failure injection,
   real PL 0/0xFF/255, `0x79` readback, `pl_active` direct readback,
   `systemd-analyze security` 0.2.0, RPM/Arch actual builds. Evidence
   `ec/evidence/p5/p5-4b-{precheck,soak,stopline,final-state}.txt` (P5-4B-2
   doc sync does not refresh git-check/sha).
 - **P5-3B / P5-3B-2 (2026-12-24, new-stack real-machine reboot/cold-boot
-  acceptance; L2 real machine; read-only after reboot; P5-3B has NO
-  independent L2 verifier yet; AC 0->1 live edge under a running daemon NOT
-  directly observed/not claimed passed; historical boot 63e43057 was a
-  battery boot with AC connected ~07:39:05 and is AC-runtime evidence only,
-  NOT an AC-online cold boot; do not claim P5-3B PASS/P5 full pass/old
-  waivers closed)**:
-  Battery-profile cold boot was observed on boot
-  `5592f300-a84e-4d1a-90d6-901d0d585683` (PID 853, power-saver/PL10/
-  no_turbo=1/EPP=power). Boot `63e43057-5a7a-4dd8-b5ca-8e91c072dec6`
-  (PID 815) was a battery boot (07:37:34 kernel `AC Adapter [AC] (off-line)`,
-  07:37:36 anacron skipped on `ConditionACPower=true`); AC online was detected
-  ~07:39:05 and AC runtime state was verified from 07:39:23 (NOT an AC-online
-  cold boot; user confirmed only the intentional reboot, logs prove boot-early
-  AC off-line). **AC-online cold boot (P5-3B-2)**: after a pre-authorized
+  acceptance; L2 real machine; read-only after reboot; independent L2
+  verifier initially FAIL (only B raw-evidence factual labeling + D
+  docs/authorization accuracy; A commit/scope chain, C current live and the
+  P5-3B-2 AC-online cold-boot part PASS; no system/security anomaly, no
+  rollback/real-machine action needed); after this ERRATA round awaiting
+  independent L2 verifier re-review (do not claim PASS); AC<->battery
+  real-time edge NOT directly observed/not claimed passed; do not claim
+  P5-3B PASS/P5 full pass/old waivers closed)**:
+  Boot `5592f300-a84e-4d1a-90d6-901d0d585683` (PID 853) was NOT a
+  battery-profile cold boot: boot 00:43:43; kernel 00:43:47 `ACPI: AC: AC
+  Adapter [AC] (on-line)`; anacron normal; systemd-modules-load 00:43:46.956
+  inserted `panasonic_ec` before sv.service Started 00:43:49.604; pre-reboot
+  `p5-3b-precheck.txt` (AC online=1/BAT Not charging 100%) and
+  `p5-3b-reboot.txt` (AC online=1), plus UPower 00:43:50 100% fully-charged,
+  all show AC online. AC was unplugged ~07:11/07:12 (UPower 07:12:07
+  discharging 99%); first `ConditionACPower=true` unmet 07:20; the 07:20–07:21
+  samples (`on_battery=true`, state managed/power-saver/PL10/10/no_turbo=1/
+  EPP=power/curve quiet/vendor off/errors clean, doctor 18/18, no EBUSY) are
+  the same boot's battery runtime state AFTER AC unplug — NOT a battery cold
+  boot. Boot 5592 was an AC-online cold boot + later 07:20 battery runtime
+  (its AC-profile state was not sampled on that boot; do not treat it as a
+  fully verified AC cold boot or label the 07:20 data as battery cold boot).
+  Boot `63e43057-5a7a-4dd8-b5ca-8e91c072dec6` (PID 815) was the true
+  battery-powered boot (07:37:34 kernel `AC Adapter [AC] (off-line)`, 07:37:36
+  anacron skipped on `ConditionACPower=true`, sv.service Started 07:37:36, AC
+  recognized ~07:39:05); AC runtime state from 07:39:23 was verified
+  (managed/balanced/17/17/no_turbo=0/EPP `balance_performance`, PID 815,
+  doctor 18/18, no EBUSY), but the 07:37:36–07:39:05 battery window did not
+  sample state/EPP/PL policy values -> **battery-profile cold-boot policy
+  values not directly measured/pending**; that boot was NOT an AC-online cold
+  boot (user confirmed only the intentional reboot, logs prove boot-early AC
+  off-line). **AC-online cold boot (P5-3B-2)**: after a pre-authorized
   scheduled reboot (`shutdown -r +2`, planned 07:57:50; actual boot
   `uptime -s` 2026-12-24 07:58:11 = +21 s, journal start 07:58:14; previous
   boot 63e43057 ended 07:57:52), new boot_id
@@ -483,7 +501,12 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   file; no stop line/recovery. Evidence `ec/evidence/p5/p5-3b2-cold-boot.txt`
   (full raw), `p5-3b2-reboot.txt` ACTUAL BOOT ADDENDUM, `p5-3b-final-state.txt`
   current-boot section (old 63e43057 history preserved),
-  `p5-3b2-ac-boot-timeline.txt`. Retained waivers remain (M6-3 long soak,
+  `p5-3b2-ac-boot-timeline.txt`. ERRATA addenda were appended (append-only,
+  original bytes unchanged) to `p5-3b-cold-boot.txt`,
+  `p5-3b-final-state-battery.txt`, `p5-3b-reboot.txt`,
+  `p5-3b2-cold-boot.txt`, `p5-3b-cold-boot-ac.txt`,
+  `p5-3b-final-state.txt`, `p5-3b-ac-transition.txt`,
+  `p5-3b2-reboot-plan.txt`; summary `p5-3b-errata.txt`. Retained waivers remain (M6-3 long soak,
   M6-4 RTC, real `/etc/sv.conf` migration, failure-recovery/rollback drill,
   real off/on/autostart/menu/follow, PL 0/0xFF/255, `0x79` readback,
   `pl_active`, `systemd-analyze security` 0.2.0, RPM/Arch builds).
