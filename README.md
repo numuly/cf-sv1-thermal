@@ -287,8 +287,7 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   firmware/mode3/cool/hb0/pwm1=0/cap0/pl1=0/pl2=0/vendor off/errors clean/
   srcversion `7B7E06B9BE1E882C9734FB3`/vermagic 56/`heartbeat_timeout=15`;
   `systemctl start sv` -> at the P5-3A-2 time point **MainPID 239680**
-  `sv:sv` (UID/GID 974 no CAP/NoNewPrivs=1; current live after P5-4A-IR-2 is
-  284949), active+enabled/NRestarts=0, managed/balanced/17/17/
+  `sv:sv` (UID/GID 974 no CAP/NoNewPrivs=1; P5-4A-IR-2/P5-4B time-point live is 284949; after P5-3B-2 the current live is boot 702e5fdc-7eb1-4d33-b4b0-a342c5dbef9a/PID 875), active+enabled/NRestarts=0, managed/balanced/17/17/
   quiet/vendor off/no_turbo=0/errors clean, doctor 18/18, read-only CLI exit 0,
   config sha `c2b9c0b1...` unchanged, `/etc/sv.conf` absent, no `manual-fan`,
   no `acpi_call`, temps safe/AC=1, old evidence/P5-1/P5-2 evidence/old repo/old
@@ -337,7 +336,7 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   `intel_pstate/no_turbo` `0664 root:sv` (read-only check, no value write) ->
   modprobe default firmware/mode3/cool/hb0/pwm1=0/cap0/pl1=pl2=0/vendor
   off/pen1=0x0/pen2=0x0/cefm=0x0/eple=0x1/errors clean/`heartbeat_timeout=15`
-  -> start sv **new MainPID 261676** (P5-4A-1 time point; after IR-2 current live 284949; `sv:sv` 974, Cap=0, NoNewPrivs=1,
+  -> start sv **new MainPID 261676** (P5-4A-1 time point; P5-4A-IR-2/P5-4B time-point live 284949; after P5-3B-2 current live boot 702e5fdc/PID 875; `sv:sv` 974, Cap=0, NoNewPrivs=1,
   active+enabled/running/NRestarts=0, state managed/balanced/17/17/quiet/
   vendor off/no_turbo=0/errors clean/last_reason=none, hwmon
   managed/mode2/quiet/hb1/pwm1=0/power1_cap=17000000/pl1=pl2=17/vendor off,
@@ -364,7 +363,7 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   (normal rollback/reinstall succeeded; failure-recovery path not drilled).
   P5-4A independent L2 verifier initially concluded **FAIL** (only item C
   current live, high severity; A/B/D PASS); after the IR-2 recovery the live
-  state is healthy again (new MainPID 284949); **subsequent independent L2
+  state was healthy again at the P5-4A-IR-2/P5-4B time point (new MainPID 284949; current live after P5-3B-2 is boot 702e5fdc/PID 875); **subsequent independent L2
   verifier re-review PASS** (`86c8c92...`, parent `dcba7a1...`; A/B/C/D PASS;
   only 2 low-severity non-blocking doc blemishes fixed; P5-4A+IR scope only;
   do not claim P5-4A full pass, P5 full pass, or old waivers closed);
