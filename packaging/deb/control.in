@@ -1,5 +1,5 @@
 Package: sv
-Version: 0.2.0-1
+Version: 0.2.0-2
 Architecture: amd64
 Maintainer: sv-next maintainers <sv-next@localhost>
 Depends: systemd, dkms

@@ -23,7 +23,54 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
 - `tests/behavior/` — M0 behavior corpus/decisions; `design.md` is the baseline
   design document.
 
-## Current status (2026-12-24; P5-FINAL verifier PASS recorded for `e22a35d` in P5-FINAL-P — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
+## Current status (2026-12-24; P5-5 offline version alignment `sv 0.2.0` / Debian `0.2.0-2`; P5-FINAL verifier PASS recorded for `e22a35d` in P5-FINAL-P — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
+
+- **P5-5 (2026-12-24, source/packaging/docs/evidence offline only; zero system
+  writes; no deploy/restart/load)**: aligned repository source/binary version
+  to `sv 0.2.0` (`userspace/Cargo.toml`/`Cargo.lock` `0.2.0`, `cli.rs`
+  `VERSION_LINE = "sv 0.2.0"`, `p3_cli_read.rs` assertion updated; built
+  release binary and unpacked new-package binary both print `sv 0.2.0`) and
+  Debian revision to `0.2.0-2` (`control.in`, `build-deb.sh` `REVISION=2`,
+  new default output `ec/evidence/p5/p5-5-sv_0.2.0-2_amd64.deb`; RPM
+  `Version: 0.2.0`/`Release: 2`, Arch `pkgver=0.2.0`/`pkgrel=2` synced and
+  statically checked only; DKMS source remains `panasonic-ec/0.2.0`; historical
+  0.1.0 DKMS cleanup and P4 `0.2.0-1` records retained). `docs/abi.md` restored
+  the historical P1 wording token `当前活机仍运行` required by the existing P1
+  static check (`m3` regression had been failing on the prior commit).
+  Offline gates all exit 0: `cargo fmt --check`, `cargo test --offline
+  --locked` (**183 tests passed**), `cargo clippy --offline --locked
+  --all-targets -- -D warnings`, `cargo build --offline --locked --release`,
+  `bash scripts/m3-offline-check.sh` (`M3 OFFLINE CHECK: OK`), `bash
+  scripts/m4-offline-check.sh` (`M4 OFFLINE CHECK: OK`; temporary deb Version
+  `0.2.0-2`, Depends `systemd, dkms`, 13 payload files, no static `.ko`).
+  New offline deb `ec/evidence/p5/p5-5-sv_0.2.0-2_amd64.deb` (437316 bytes,
+  sha256 `064f1d4625bc248ce7a17078f2ea44dfca0843c97936c0778e612001b3e5b664`;
+  `dpkg-deb -f` -> `sv 0.2.0-2 systemd, dkms amd64`; 13 payload, scripts 0755,
+  no 0.1.0 payload, default config matches `systemd/config.toml`; extracted
+  `usr/bin/sv --version` -> `sv 0.2.0`). **NOT deployed**: nothing installed/
+  `dpkg -i`/replaced; live remains boot `702e5fdc-...`/PID 875/`sv 0.2.0-1`/
+  online `/usr/bin/sv --version` still `sv 0.1.0` (known constant)/DKMS only
+  `panasonic-ec/0.2.0` 56/module zst `a738f1a0...`/decompressed `8e23f064...`/
+  srcversion `7B7E06B9BE1E882C9734FB3`/config sha `c2b9c0b1...`/doctor 18/18/
+  AC=1/no EBUSY; old evidence/old repo/old debs/old sha unchanged. Evidence
+  `ec/evidence/p5/p5-5-{precheck,build,final-state,git-check,sha256sum}.txt` +
+  new deb. **User 2026-12-24 supplemental decisions (recorded; do not treat
+  deferred items as verified)**: (1) continue low-risk closeout with P5-5
+  version alignment first, keep online `0.2.0-1` stable, offline-only changes,
+  no unnecessary restart/deploy; (2) RTC self-wakeup/suspend/resume/battery
+  cold boot/AC<->battery edges deferred to read-only analysis/test-plan only,
+  no suspend/RTC experiment, battery tests marked unverified; (3) 30-60 min
+  8-core full-load soak is not run unattended, retain waiver/stop lines; short
+  controlled checks not done this stage/deferred; (4) normal rollback/
+  reinstall not repeated; no deliberate thermal trip/real over-temp/ACPI
+  failure injection/real PL `0`/`0xFF`/`255`; (5) real `/etc/sv.conf`
+  migration left for archived-fixture temp-target validation, never change
+  online `/etc/sv.conf` or `/etc/sv/config.toml`; (6) RPM/Arch actual builds
+  deferred (tools absent, read-only check only); (7) live A/B, restoring old
+  stack, reinstalling acpi-call-dkms, extra kernels, MOK not done (weak-
+  baseline limitation retained); (8) `cli.rs`/`daemon.rs` split deferred.
+  All prior history/waivers/unverified items remain; no P5 full pass/old
+  waivers closed/verifier claim for P5-5.
 
 - **P5-FINAL-P (2026-12-24, docs/evidence/commit only; zero system writes;
   records the final independent L2 verifier re-review PASS for P5-FINAL
