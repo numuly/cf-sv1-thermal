@@ -23,7 +23,7 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
 - `tests/behavior/` — M0 behavior corpus/decisions; `design.md` is the baseline
   design document.
 
-## Current status (2026-12-23)
+## Current status (2026-12-24; P5-3B/P5-3B-2 AC-online cold-boot record added; earlier P5-4B/P5-4A history retained)
 
 - **M0/M1**: completed (contract/corpus; M1 read-only module built and
   real-machine read-only acceptance passed earlier).
@@ -148,11 +148,16 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
     `panasonic-ec/0.2.0`, MainPID 196762 `sv:sv` no CAP, doctor 18 checks
     healthy; at the P5-2 final time point MainPID 212268; at the P5-3A-2 time point
     MainPID was 239680; at the P5-4A-1 time point
-    MainPID was 261676; after the P5-4A-IR-2 recovery the current live MainPID
-    is 284949 (unchanged through P5-4B; P5-4B-1 stop-line condition was met at sample n=11 (elapsed 10.969 s;
+    MainPID was 261676; at the P5-4A-IR-2/P5-4B time point MainPID was 284949
+    (unchanged through P5-4B; P5-4B-1 stop-line condition was met at sample n=11 (elapsed 10.969 s;
     STOPLINE log 11.418 s; soak end 12.195 s [unit wall 12.214 s]),
-    no thermal trip/no recovery) — see the P5/P5-1, P5-2, P5-3A,
-    P5-4A, P5-4A-IR and P5-4B bullets below.
+    no thermal trip/no recovery); after the P5-3B/P5-3B-2 reboots the current
+    live is boot_id `702e5fdc-7eb1-4d33-b4b0-a342c5dbef9a` (reboot
+    2026-12-24 07:58:11) MainPID **875** `sv:sv` (UID/GID 974, no CAP,
+    NoNewPrivs=1, Seccomp=2), AC=1/BAT1 Full/100/on_battery=false,
+    managed/balanced/17/17/quiet/vendor off/no_turbo=0/errors clean, doctor
+    18/18 — see the P5/P5-1, P5-2, P5-3A, P5-3B/P5-3B-2, P5-4A, P5-4A-IR and
+    P5-4B bullets below.
   - **Not all milestones M0–M6 are claimed fully passed**: M6-3/M6-4 waivers
     and M2/M3/M4 retained carry-over (except the closed cold-boot timing
     waiver) remain; **P5-4B soak did not reach 1800 s (STOPLINE early stop),
@@ -365,7 +370,7 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   do not claim P5-4A full pass, P5 full pass, or old waivers closed);
   rollback/reinstall
   failure-recovery drills, real `/etc/sv.conf` migration (file absent;
-  postinst migrate no-op), P5-3B reboot/cold boot, P5-4 remaining soak/load,
+  postinst migrate no-op), P5-3B reboot/cold boot was not done at that time (later read-only acceptance on 2026-12-24, no independent L2 verifier yet; see P5-3B/P5-3B-2 bullet), P5-4 remaining soak/load,
   real `off/on/autostart/menu/follow`, heating/real over-temp/ACPI failure
   injection, real PL 0/0xFF/255, `0x79` readback, `pl_active` direct readback,
   `systemd-analyze security` for 0.2.0, RPM/Arch actual builds remain
@@ -412,12 +417,77 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   unless a later contract/authorization says otherwise); do not enter P5-3B or
   the rest of P5-4; do not claim P5 full pass or old waivers closed; M6-4 RTC
   self-wakeup waiver remains open.** Still unverified: real `/etc/sv.conf`
-  migration, failure-recovery/rollback drill, P5-3B reboot/cold boot, real
+  migration, failure-recovery/rollback drill, P5-3B reboot/cold boot was not done at that time (later read-only acceptance on 2026-12-24, no independent L2 verifier yet; see P5-3B/P5-3B-2 bullet), real
   `off/on/autostart/menu/follow`, real over-temperature/ACPI failure injection,
   real PL 0/0xFF/255, `0x79` readback, `pl_active` direct readback,
   `systemd-analyze security` 0.2.0, RPM/Arch actual builds. Evidence
   `ec/evidence/p5/p5-4b-{precheck,soak,stopline,final-state}.txt` (P5-4B-2
   doc sync does not refresh git-check/sha).
+- **P5-3B / P5-3B-2 (2026-12-24, new-stack real-machine reboot/cold-boot
+  acceptance; L2 real machine; read-only after reboot; P5-3B has NO
+  independent L2 verifier yet; AC 0->1 live edge under a running daemon NOT
+  directly observed/not claimed passed; historical boot 63e43057 was a
+  battery boot with AC connected ~07:39:05 and is AC-runtime evidence only,
+  NOT an AC-online cold boot; do not claim P5-3B PASS/P5 full pass/old
+  waivers closed)**:
+  Battery-profile cold boot was observed on boot
+  `5592f300-a84e-4d1a-90d6-901d0d585683` (PID 853, power-saver/PL10/
+  no_turbo=1/EPP=power). Boot `63e43057-5a7a-4dd8-b5ca-8e91c072dec6`
+  (PID 815) was a battery boot (07:37:34 kernel `AC Adapter [AC] (off-line)`,
+  07:37:36 anacron skipped on `ConditionACPower=true`); AC online was detected
+  ~07:39:05 and AC runtime state was verified from 07:39:23 (NOT an AC-online
+  cold boot; user confirmed only the intentional reboot, logs prove boot-early
+  AC off-line). **AC-online cold boot (P5-3B-2)**: after a pre-authorized
+  scheduled reboot (`shutdown -r +2`, planned 07:57:50; actual boot
+  `uptime -s` 2026-12-24 07:58:11 = +21 s, journal start 07:58:14; previous
+  boot 63e43057 ended 07:57:52), new boot_id
+  `702e5fdc-7eb1-4d33-b4b0-a342c5dbef9a` (kernel `7.0.0-56-generic` only;
+  `/lib/modules`/`/boot`/GRUB 56 only, `GRUB_DEFAULT=0`). Boot-early AC
+  evidence: 07:58:15 kernel `ACPI: AC: AC Adapter [AC] (on-line)` (only AC
+  Adapter line in the boot, no off-line), `ConditionACPower` satisfied
+  (anacron.service Started 07:58:17, not skipped), UPower line_power_AC
+  online=yes, current AC=1/BAT1 Full/100/on_battery=false. Startup timing:
+  systemd-modules-load inserted `panasonic_ec` 07:58:14 before sv.service
+  Started 07:58:17; `sv.service` enabled symlink/is-enabled, active/running/
+  Result=success/NRestarts=0/ExecMainStatus=0/ConditionResult=yes; MainPID
+  **875** `/usr/bin/sv daemon` `sv:sv` UID/GID 974, CapPrm/CapEff/CapBnd/
+  CapAmb=0, NoNewPrivs=1, Seccomp=2, cgroup `/system.slice/sv.service`;
+  no failed units/no sv-p5/soak/pending units/no jobs. Package/module/config:
+  `sv 0.2.0-1`, `dpkg --audit` rc0, DKMS only `panasonic-ec/0.2.0,
+  7.0.0-56-generic, x86_64: installed`, single module `.ko.zst` zst sha
+  `a738f1a0...`/decompressed `8e23f064...`/srcversion
+  `7B7E06B9BE1E882C9734FB3`/vermagic 56/`heartbeat_timeout=15`; `/usr/src`
+  only `panasonic-ec-0.2.0` matching repo; config sha
+  `c2b9c0b1743bdc20102253e75d1fb07c08790be58ff70c6762456dd9e17c2d90` unchanged
+  0644 root:root; `/etc/sv.conf` absent; `/var/lib/sv`+`/run/sv-sentinel`
+  2775 `sv:sv-ctl` empty; installed unit/sysusers/tmpfiles/udev/modules-load/
+  config match repo; no `acpi_call`//proc/acpi/call; old stack not restored.
+  Cold-start AC profile: state managed/balanced/pl1=pl2=17/curve=quiet/
+  vendor off/no_turbo=0/heartbeat_ok=true/errors all 0 (acpi/invalid/watchdog/
+  thermal_trips)/die_source=ok/last_reason=none/on_battery=false/drift_count=0;
+  hwmon6 read 0444 / write 0664 root:sv with correct values; EPP cpu0..7
+  `balance_performance` 0664 root:sv; `intel_pstate/no_turbo=0` 0664 root:sv;
+  governor powersave; `sv doctor --json` ok=true healthy=true 18/18 rc0;
+  read-only CLI `status`/`status --json`/`--version` exit0 (`sv 0.1.0` known
+  constant); temps safe; 6 read-only samples 08:32:20–08:32:41 (~25 s) stable
+  (same PID 875, no errors growth/EBUSY/permission regression/temp jump).
+  Current-boot journal/dmesg clean of project errors/WARN/Oops/ACPI Error/
+  thermal trip/EPP EBUSY/`Device or resource busy`/sv tick failed/failed
+  restart (historical 22:47:40 EBUSY not recurred; only known baseline noise:
+  MOK taint/module verification, early `die thermal source unavailable`
+  fallback warning then die_source=ok, ucsi_acpi, tailscale, desktop noise);
+  sv.service has a single Started line. Old evidence p5/p5-2/p5-3/p5-4/
+  p5-4b sha verify all rc0; old repo clean `4b517f6f...`; old debs unchanged;
+  p4 deb retained; external apt packages (tailscale 1.106.6/openssh-server
+  1:10.2p1-2ubuntu3.8) only recorded, not uninstalled, no project asset
+  impact; no llama/8080/18080/yes load; no `/tmp/p5*` residue; no failure
+  file; no stop line/recovery. Evidence `ec/evidence/p5/p5-3b2-cold-boot.txt`
+  (full raw), `p5-3b2-reboot.txt` ACTUAL BOOT ADDENDUM, `p5-3b-final-state.txt`
+  current-boot section (old 63e43057 history preserved),
+  `p5-3b2-ac-boot-timeline.txt`. Retained waivers remain (M6-3 long soak,
+  M6-4 RTC, real `/etc/sv.conf` migration, failure-recovery/rollback drill,
+  real off/on/autostart/menu/follow, PL 0/0xFF/255, `0x79` readback,
+  `pl_active`, `systemd-analyze security` 0.2.0, RPM/Arch builds).
 - **P5-4A-IR (2026-12-23, incident handling + recovery; L2 real machine;
   P5-4A independent L2 verifier initially FAIL item C current live only;
   subsequent independent L2 verifier re-review PASS `86c8c92...`, parent
