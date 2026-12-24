@@ -23,7 +23,7 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
 - `tests/behavior/` — M0 behavior corpus/decisions; `design.md` is the baseline
   design document.
 
-## Current status (2026-12-24; P5-6 AC-only read-only closeout: RTC analysis/plan + archived-fixture temp migration + RPM/Arch tool check; P5-5+DOCFIX verifier PASS; P5-5 offline version alignment `sv 0.2.0` / Debian `0.2.0-2`; P5-FINAL verifier PASS recorded for `e22a35d` in P5-FINAL-P — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
+## Current status (2026-12-24; P5-6 AC-only closeout + P5-6/P5-5+DOCFIX verifier PASS: RTC read-only analysis/plan + archived-fixture temp migration + RPM/Arch tool check; P5-5 offline version alignment `sv 0.2.0` / Debian `0.2.0-2`; P5-FINAL verifier PASS recorded for `e22a35d` in P5-FINAL-P — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
 
 - **P5-5 (2026-12-24, source/packaging/docs/evidence offline only; zero system
   writes; no deploy/restart/load)**: aligned repository source/binary version
@@ -72,30 +72,45 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   All prior history/waivers/unverified items remain; no P5 full pass/old
   waivers closed/verifier claim for P5-5.
 
-- **P5-6 / P5-5+DOCFIX verifier PASS (2026-12-24, AC-only read-only
-  closeout + docs/evidence; zero system writes, no deploy/restart/suspend/RTC/
-  wakealarm or wakeup-source write/load/network; not committed/pushed this
-  round, `tasks/TASKS.md` untouched)**: **P5-5 + DOCFIX independent L2
-  verifier PASS** at HEAD `60d819f52b68700871798dc261c28a3464228c14` (parent
-  `bf39c4b3317a07f896a5b73d60047e6385f3e9be`; A/B/C/D PASS; no blockers;
-  low-severity non-blocking observations do not affect acceptance; source/new
-  packages `0.2.0`/`0.2.0-2` offline only; **live still `0.2.0-1`, online
-  `/usr/bin/sv --version` still `sv 0.1.0`, not deployed**).
+- **P5-6 AC-only closeout + P5-6/P5-5+DOCFIX verifier PASS (2026-12-24;
+  read-only analysis + /tmp fixture + docs/evidence/commit; zero system
+  writes, no deploy/restart/suspend/RTC/wakealarm or wakeup-source write/
+  load/network)**: **P5-6 + P5-6-DOCFIX independent L2 verifier PASS** at HEAD
+  `08c0f9df20b7dfa7fcef63d8191842230055b86f` (parent
+  `620e11a3b4cc2ef0fccd7ff92d2ed4beefd29309`; grandparent
+  `60d819f52b68700871798dc261c28a3464228c14`; A commit/scope/chain, B RTC/
+  fixture/RPM raw evidence, C online read-only live/old assets, D docs/
+  authorization all PASS; no blockers, no system anomaly; low-severity text
+  observations do not affect acceptance; the P5-6-P record commit itself
+  awaits later historical handling; no P5 full pass / all M0-M6 fully passed /
+  old waivers closed). Commit/evidence status (complete): P5-6 main commit
+  `620e11a...` (parent `60d819f...`) + P5-6-DOCFIX `08c0f9d...` (parent
+  `620e11a...`) both independent commits (no amend) + non-force pushes; post
+  `p5-6-git-check.txt`/`p5-6-final-state.txt` and `p5-6-sha256sum.txt`
+  completed; nine-group sha verify (p5-6 + old eight groups p5/p5-2/p5-3/
+  p5-4/p5-4b/p5-3b/p5-final/p5-5) exit 0; P5-6-P refreshes final evidence
+  hashes (see `ec/evidence/p5/p5-6-verifier-pass.txt` and the p5-6 sha file).
+  **P5-5 + DOCFIX independent L2 verifier PASS** at HEAD `60d819f...` (parent
+  `bf39c4b...`; A/B/C/D PASS; no blockers; low-severity observations do not
+  affect acceptance; source/new packages `0.2.0`/`0.2.0-2` offline only;
+  **live still `sv 0.2.0-1`, online `/usr/bin/sv --version` still
+  `sv 0.1.0`, P5-5 new package NOT deployed**).
   **RTC read-only analysis** (P5-3A raw `ec/evidence/p5/p5-3-suspend-resume.txt`
-  unchanged; no suspend/RTC/wakealarm/wakeup-source write): +60 s alarm target
-  `1798030432`, actual wake `1798030428.9` (56 s PM entry/exit), wakealarm
-  still `[1798030432]` unconsumed, `/proc/driver/rtc` alarm_IRQ=yes/
-  alrm_pending=no, RTC wake counters all 0, IRQ8 rtc0 count=0, PNP0B00:00/
-  alarmtimer wakeup `event_count=0`, `pm_wakeup_irq=1` i8042, IRQ1 i8042
-  count=551, serio0 `event_count=535`, 20:53:51 cinnamon/keyring activity ->
-  **RTC self-wakeup not confirmed/failed; evidence points to IRQ1 i8042/input
-  early wake** (no extrapolation to exact key/user action or whether RTC would
-  fire with inputs quiet); **M6-4 RTC waiver remains open**. Current read-only
-  wakeup enumeration: `/proc/acpi/wakeup` enabled PEG0/RP08/GLAN/XHCI/TXHC/
-  TDM0/TRP0/LID0; `/sys/class/wakeup/*` 66 entries all wakeup_count=0; serio0
-  and rtc0 `power/wakeup=enabled` 0644 root:root; USB 3-3 enabled, 3-10/
-  usb1..4 disabled; wakealarm empty; `mem_sleep=[s2idle]`; `state=freeze mem
-  disk`; `/usr/sbin/rtcwake` present; nothing written. Future reversible plan
+  unchanged; no suspend/RTC/wakealarm/wakeup-source write; still deferred/
+  unverified): +60 s alarm target `1798030432`, actual wake `1798030428.9`
+  (56 s PM entry/exit), wakealarm still `[1798030432]` unconsumed, `/proc/
+  driver/rtc` alarm_IRQ=yes/alrm_pending=no, RTC wake counters all 0, IRQ8
+  rtc0 count=0, PNP0B00:00/alarmtimer wakeup `event_count=0`,
+  `pm_wakeup_irq=1` i8042, IRQ1 i8042 count=551, serio0 `event_count=535`,
+  20:53:51 cinnamon/keyring activity -> **RTC self-wakeup not confirmed/
+  failed; evidence points to IRQ1 i8042/input early wake** (no extrapolation
+  to exact key/user action or whether RTC would fire with inputs quiet);
+  **M6-4 RTC waiver remains open**. Current read-only wakeup enumeration:
+  `/proc/acpi/wakeup` enabled PEG0/RP08/GLAN/XHCI/TXHC/TDM0/TRP0/LID0;
+  `/sys/class/wakeup/*` 66 entries all wakeup_count=0; serio0 and rtc0
+  `power/wakeup=enabled` 0644 root:root; USB 3-3 enabled, 3-10/usb1..4
+  disabled; wakealarm empty; `mem_sleep=[s2idle]`; `state=freeze mem disk`;
+  `/usr/sbin/rtcwake` present; nothing written. Future reversible plan
   documented (only with user physically present and separate authorization:
   temporarily disable input wake sources while keeping lid/power-button
   fallback, +90 s alarm readback without pre-suspend clear, single `systemctl
@@ -103,9 +118,10 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   + IRQ8/rtc0 wakeup_count + PNP0B00/alarmtimer event + `pm_wakeup_irq` with
   serio0 event_count unchanged, FIRMWARE hold, explicit SIGHUP recovery,
   restore every wake source, stop line/manual power-button fallback); not
-  executed this round.
-  **Archived legacy config fixture temp migration** (never touched `/etc`):
-  source read-only `/root/sv1/sv/systemd/sv.conf.example` sha256
+  executed; RTC self-wakeup/battery/edges remain unverified.
+  **Archived legacy config fixture temp migration** (never touched `/etc`;
+  fixture temp target only): source read-only `/root/sv1/sv/systemd/
+  sv.conf.example` sha256
   `6d043dfea7a3297dd7431bb51770f2a0645ec79ae75b0d9d9a15084c6a1a2c85` (12499 B);
   installed `/usr/bin/sv config migrate` in `/tmp/p5-6-mig-p7urz8`: dry-run
   rc0 zero files created/no overwrite/errors=[] (3 warnings: `dry_run`,
@@ -129,13 +145,12 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
   migration only via fixture temp target; live A/B, old stack restore,
   acpi-call-dkms reinstall, extra kernels, MOK not done (weak-baseline
   limitation retained); `cli.rs`/`daemon.rs` split deferred.
-  Evidence `ec/evidence/p5/p5-6-{rtc-analysis,mig-fixture,rpm-arch,final-state,git-check}.txt`
-  (`sha256sum` left for commit round). **P5-6 awaits independent L2 verifier;
-  do NOT claim P5-6 verifier PASS / P5 full pass / all M0-M6 fully passed /
-  old waivers closed**; live unchanged (boot `702e5fdc...`/PID 875/`sv 0.2.0-1`/
+  Offline live unchanged (boot `702e5fdc...`/PID 875/`sv 0.2.0-1`/online
   `/usr/bin/sv --version` `sv 0.1.0`/DKMS `panasonic-ec/0.2.0` 56/module zst
   `a738f1a0...`/config `c2b9c0b1...`/AC=1/managed balanced 17/17/no_turbo=0/
-  errors clean/doctor 18/18); all history/waivers/unverified items retained.
+  errors clean/doctor 18/18); all history/waivers/unverified items retained;
+  do NOT claim P5 full pass / all M0-M6 fully passed / old waivers closed /
+  P5-6-P commit reviewed.
 
 - **P5-FINAL-P (2026-12-24, docs/evidence/commit only; zero system writes;
   records the final independent L2 verifier re-review PASS for P5-FINAL
