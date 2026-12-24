@@ -84,9 +84,10 @@ fn config_default_roundtrip_and_comments() {
     assert_eq!(cfg.version, 1);
     assert!(!cfg.firmware_handback);
     assert_eq!(cfg.tier, TierIntent::Auto);
-    assert_eq!(cfg.fan, FanMode::Auto);
+    assert_eq!(cfg.fan, FanMode::Pi);
     assert_eq!(cfg.pl, PlMode::Auto);
     assert_eq!(cfg.turbo, TurboMode::Auto);
+    assert!(cfg.vendor_perf);
     let toml = cfg.to_toml();
     assert_eq!(parse(&toml), cfg);
     assert_eq!(cfg.to_string(), toml);
@@ -193,6 +194,8 @@ fn config_rejects_unknown_retired_duplicate_and_bad_values() {
     cfg.set_fan(FanMode::Percent(40)).expect("fan");
     assert!(cfg.set_fan(FanMode::Percent(0)).is_err());
     assert!(cfg.set_fan(FanMode::Percent(101)).is_err());
+    assert!(cfg.set_pl(PlMode::Manual(20)).is_err());
+    cfg.vendor_perf = false;
     cfg.set_pl(PlMode::Manual(20)).expect("pl");
     assert!(cfg.set_pl(PlMode::Manual(2)).is_err());
     assert!(cfg.set_pl(PlMode::Manual(21)).is_err());
@@ -205,7 +208,10 @@ fn config_rejects_unknown_retired_duplicate_and_bad_values() {
 #[test]
 fn config_atomic_write_and_load() {
     let (dir, path) = tmp_path("atomic");
-    let mut cfg = Config::default();
+    let mut cfg = Config {
+        vendor_perf: false,
+        ..Config::default()
+    };
     cfg.set_fan(FanMode::Percent(37)).expect("fan");
     cfg.set_pl(PlMode::Manual(13)).expect("pl");
     cfg.set_turbo(TurboMode::Off).expect("turbo");

@@ -420,7 +420,12 @@ fn vendor_daemon_startup_observed_on_leaves_before_controls_and_off_failure_pend
 #[test]
 fn manual_marker_drives_fan_in_auto_and_pi_and_restores() {
     // Auto mode: active marker writes pwm1_enable=1 then pwm1=N and is not overwritten.
-    let (dir, paths, backend, state) = daemon_fixture("p2-manual-auto", &Config::default());
+    let auto_cfg = Config {
+        fan: FanMode::Auto,
+        vendor_perf: false,
+        ..Config::default()
+    };
+    let (dir, paths, backend, state) = daemon_fixture("p2-manual-auto", &auto_cfg);
     state
         .borrow_mut()
         .files
@@ -832,6 +837,7 @@ fn vendor_staging_requires_actual_duty_and_idle_never_prespin() {
     // Idle (power < load): no staging pre-spin to 100 and no vendor entry.
     let cfg2 = Config {
         tier: TierIntent::Fixed(sv::model::Tier::Performance),
+        fan: FanMode::Auto,
         vendor_perf: true,
         ..Config::default()
     };

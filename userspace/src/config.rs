@@ -545,8 +545,14 @@ impl Config {
                     )));
                 }
             };
+            let mut vendor_explicit = false;
             if let Some(v) = get_bool(pl, "vendor_perf", "pl")? {
                 cfg.vendor_perf = v;
+                vendor_explicit = true;
+            }
+            if !vendor_explicit && cfg.pl != PlMode::Auto {
+                // Manual PL cannot use vendor_perf; explicit vendor_perf=true still fails below.
+                cfg.vendor_perf = false;
             }
             if let Some(v) = get_int(pl, "vendor_min_busy_pct", "pl")? {
                 if !(0..=100).contains(&v) {
@@ -724,9 +730,7 @@ impl Config {
         if let PlMode::Manual(w) = self.pl {
             out.push_str(&format!("watts = {w}\n"));
         }
-        if self.vendor_perf {
-            out.push_str("vendor_perf = true\n");
-        }
+        out.push_str(&format!("vendor_perf = {}\n", self.vendor_perf));
         if self.vendor_min_busy_pct != 50 {
             out.push_str(&format!(
                 "vendor_min_busy_pct = {}\n",

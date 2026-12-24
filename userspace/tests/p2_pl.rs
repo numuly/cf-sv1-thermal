@@ -218,7 +218,10 @@ fn daemon_legacy_fallback_uses_power1_cap_17_for_17_20() {
 
 #[test]
 fn manual_pl_keeps_symmetric_pair_and_failure_failsafe() {
-    let mut cfg = Config::default();
+    let mut cfg = Config {
+        vendor_perf: false,
+        ..Config::default()
+    };
     cfg.set_pl(PlMode::Manual(15)).unwrap();
     let (dir, paths, backend, state) = daemon_fixture("p2-pl-manual", &cfg);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("manual start");
@@ -431,6 +434,7 @@ fn daemon_pl_step_interval_and_manual_pl_reassert_timers() {
     // Manual PL default pl_reassert=60 resends the same pair once at +60.
     let mut cfg = Config {
         bootstrap_at: vec![],
+        vendor_perf: false,
         ..Config::default()
     };
     cfg.set_pl(PlMode::Manual(15)).unwrap();
@@ -466,6 +470,7 @@ fn daemon_pl_step_interval_and_manual_pl_reassert_timers() {
     let mut cfg = Config {
         pl_reassert: 30,
         bootstrap_at: vec![],
+        vendor_perf: false,
         ..Config::default()
     };
     cfg.set_pl(PlMode::Manual(15)).unwrap();

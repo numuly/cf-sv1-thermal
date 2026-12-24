@@ -61,8 +61,12 @@ fn default_toml_matches_shipped_and_new_defaults_omitted() {
     let shipped = include_str!("../../systemd/config.toml");
     let d = Config::default();
     assert_eq!(d.to_toml(), shipped);
+    assert_eq!(d.fan, FanMode::Pi);
+    assert_eq!(d.pl, PlMode::Auto);
+    assert_eq!(d.tier, TierIntent::Auto);
+    assert_eq!(d.turbo, TurboMode::Auto);
     assert!(d.skin_trust);
-    assert!(!d.vendor_perf);
+    assert!(d.vendor_perf);
     assert_eq!(d.vendor_min_busy_pct, 50);
     assert_eq!(d.vendor_vr_fallback_c, 55);
     assert_eq!(d.low, 40);
@@ -80,9 +84,13 @@ fn default_toml_matches_shipped_and_new_defaults_omitted() {
     assert_eq!((t.kp_pct_c, t.ki_centi_pct_c, t.rate_pct), (6, 20, 5));
     assert_eq!(Config::parse(shipped).expect("shipped parses"), d);
     let toml = d.to_toml();
+    assert!(toml.contains("[fan]\nmode = \"pi\""), "{toml}");
+    assert!(
+        toml.contains("[pl]\nmode = \"auto\"\nvendor_perf = true"),
+        "{toml}"
+    );
     for key in [
         "skin_trust",
-        "vendor_perf",
         "vendor_min_busy_pct",
         "vendor_vr_fallback_c",
         "bootstrap_at",
@@ -208,6 +216,11 @@ fn schema_rejects_invalid_new_values_and_unknown_keys() {
     assert_eq!(Config::parse(&text).expect("roundtrip"), cfg);
     let mut p = Config::line_default_for_test();
     assert!(p.set_fan(FanMode::Pi).is_ok());
+    assert!(p.set_pl(PlMode::Manual(20)).is_err());
+    let mut p = Config {
+        vendor_perf: false,
+        ..p
+    };
     assert!(p.set_pl(PlMode::Manual(20)).is_ok());
     let _ = fs::remove_dir_all(std::env::temp_dir().join("nonexistent-sv-test"));
 }

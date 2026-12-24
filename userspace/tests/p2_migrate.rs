@@ -164,7 +164,7 @@ fn plan_fan_continuous_false_keeps_auto_and_warns_tuning() {
     );
     let no_flag = plan_migration("[governor]\nfan_kp_pct_c = 7\n", Path::new("/etc/sv.conf"));
     assert!(no_flag.errors.is_empty());
-    assert_eq!(no_flag.config.fan, FanMode::Auto);
+    assert_eq!(no_flag.config.fan, FanMode::Pi);
     assert!(no_flag.warnings.iter().any(|w| w.contains("fan_kp_pct_c")));
 }
 
@@ -184,8 +184,14 @@ fn plan_pl_modes_conflicts_and_invalid_fail_closed() {
         );
         assert!(p.errors.is_empty(), "{w}: {:?}", p.errors);
         assert_eq!(p.config.pl, PlMode::Manual(w));
+        assert!(
+            !p.config.vendor_perf,
+            "manual PL must disable default vendor_perf"
+        );
+        assert!(p.toml.contains("vendor_perf = false"));
         let parsed = Config::parse(&p.toml).expect("manual parse");
         assert_eq!(parsed.pl, PlMode::Manual(w));
+        assert_eq!(parsed, p.config);
     }
     // Conflict pl_per_tier + pl_watts -> error and no TOML bytes committed by apply.
     let p = plan_migration(
@@ -336,6 +342,79 @@ fn plan_defaultish_output_roundtrips_and_keeps_systemd_config_compat() {
     let p2 = plan_migration("[governor]\nlow = 40\n", Path::new("/etc/sv.conf"));
     assert!(p2.errors.is_empty());
     assert_eq!(p2.toml, shipped);
+}
+
+#[test]
+fn old_machine_fixture_migrates_to_new_default() {
+    let old = include_str!("fixtures/old-machine-sv.conf");
+    assert_eq!(old.len(), 12494);
+    assert!(old.contains("pl_per_tier = true"));
+    assert!(old.contains("fan_continuous = true"));
+    assert!(old.contains("vendor_perf = true"));
+    assert!(old.contains("vendor_vr_fallback_c = 55"));
+    assert!(!old.contains("\nskin_trust"));
+    let plan = plan_migration(old, Path::new("/etc/sv.conf"));
+    assert!(plan.errors.is_empty(), "{:?}", plan.errors);
+    let d = Config::default();
+    assert_eq!(plan.config.fan, FanMode::Pi);
+    assert_eq!(plan.config.pl, PlMode::Auto);
+    assert!(plan.config.vendor_perf);
+    assert!(plan.config.skin_trust);
+    assert_eq!(plan.config.vendor_vr_fallback_c, 55);
+    assert_eq!(plan.config.vendor_min_busy_pct, 50);
+    assert_eq!(plan.config.fan_tuning, d.fan_tuning);
+    assert_eq!(plan.config, d);
+    let shipped = include_str!("../../systemd/config.toml");
+    assert_eq!(plan.toml, d.to_toml());
+    assert_eq!(plan.toml, shipped);
+    let parsed = Config::parse(&plan.toml).expect("generated default TOML parses");
+    assert_eq!(parsed, d);
+    assert_eq!(parsed.to_toml(), plan.toml);
+    let mut extra: Vec<String> = plan.warnings.clone();
+    extra.sort();
+    assert_eq!(extra.len(), 3, "{extra:?}");
+    for key in ["interval", "socket", "dry_run"] {
+        assert!(
+            plan.warnings.iter().any(|w| w.contains(key)),
+            "{key}: {:?}",
+            plan.warnings
+        );
+    }
+    assert!(plan.warnings.iter().all(|w| w.contains("no equivalent")));
+}
+
+#[test]
+fn explicit_vendor_false_preserved_and_missing_defaults_true() {
+    let old = "[governor]\npl_per_tier = true\nfan_continuous = true\nvendor_perf = false\n";
+    let p = plan_migration(old, Path::new("/etc/sv.conf"));
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    assert!(!p.config.vendor_perf);
+    assert_eq!(p.config.fan, FanMode::Pi);
+    assert!(p.toml.contains("vendor_perf = false"));
+    let parsed = Config::parse(&p.toml).expect("explicit false parses");
+    assert!(!parsed.vendor_perf);
+    assert_eq!(parsed, p.config);
+    let p = plan_migration(
+        "[governor]\npl_per_tier = true\n",
+        Path::new("/etc/sv.conf"),
+    );
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    assert!(p.config.vendor_perf);
+    assert!(p.toml.contains("vendor_perf = true"));
+    // Explicit vendor_perf=true with manual PL (with or without pl_per_tier) still fails.
+    for old in [
+        "[governor]\npl_watts = 12\nvendor_perf = true\n",
+        "[governor]\npl_per_tier = true\npl_watts = 12\nvendor_perf = true\n",
+    ] {
+        let p = plan_migration(old, Path::new("/etc/sv.conf"));
+        assert!(!p.errors.is_empty(), "{old}: {:?}", p.errors);
+    }
+    // Manual PL without explicit vendor_perf stays valid with vendor_perf=false.
+    let p = plan_migration("[governor]\npl_watts = 12\n", Path::new("/etc/sv.conf"));
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    assert_eq!(p.config.pl, PlMode::Manual(12));
+    assert!(!p.config.vendor_perf);
+    assert_eq!(Config::parse(&p.toml).expect("manual parse"), p.config);
 }
 
 #[test]

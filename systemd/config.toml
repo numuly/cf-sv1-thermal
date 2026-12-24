@@ -6,10 +6,11 @@ firmware_handback = false
 tier = "auto"
 
 [fan]
-mode = "auto"
+mode = "pi"
 
 [pl]
 mode = "auto"
+vendor_perf = true
 
 [turbo]
 mode = "auto"

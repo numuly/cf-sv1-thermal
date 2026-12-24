@@ -3,8 +3,8 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 VERSION=0.2.0
-REVISION=2
-OUT=${1:-"$ROOT/ec/evidence/p5/p5-5-sv_${VERSION}-${REVISION}_amd64.deb"}
+REVISION=3
+OUT=${1:-"$ROOT/ec/evidence/p5/p5-7-sv_${VERSION}-${REVISION}_amd64.deb"}
 (
   cd "$ROOT/userspace"
   CARGO_NET_OFFLINE=true cargo build --offline --locked --release

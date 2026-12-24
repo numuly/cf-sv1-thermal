@@ -418,7 +418,10 @@ fn cli_reload(
 fn cli_json_status_doctor_writes_dry_run_and_errors() {
     let (dir, paths) = tmp_paths("cli");
     let (mut backend, state) = mock_base();
-    let cfg = Config::default();
+    let cfg = Config {
+        vendor_perf: false,
+        ..Config::default()
+    };
     install_config(&state, &paths, &cfg);
     let (reloads, mut reload) = cli_reload(state.clone(), paths.clone());
 
@@ -580,7 +583,11 @@ fn cli_json_status_doctor_writes_dry_run_and_errors() {
     assert_eq!(fs::read_to_string(&paths.config).expect("read"), invalid);
     assert_eq!(reloads.get(), 5);
 
-    install_config(&state, &paths, &Config::default());
+    let manual_cfg = Config {
+        vendor_perf: false,
+        ..Config::default()
+    };
+    install_config(&state, &paths, &manual_cfg);
     let mut failing_reload = || Err::<(), String>("boom".to_string());
     let r = execute(
         &args(&["pl", "8", "--json"]),
@@ -666,7 +673,11 @@ fn daemon_fixture(
 }
 #[test]
 fn daemon_start_tick_reload_drift_and_sensor_loss() {
-    let cfg = Config::default();
+    let cfg = Config {
+        fan: FanMode::Auto,
+        vendor_perf: false,
+        ..Config::default()
+    };
     let (dir, paths, backend, state) = daemon_fixture("daemon-basic", &cfg);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
     assert_eq!(d.phase(), Phase::Managed);
@@ -711,7 +722,11 @@ fn daemon_start_tick_reload_drift_and_sensor_loss() {
     );
     assert_eq!(as_i64(get(&state_file_json(&paths), "timestamp")), 2);
 
-    let mut next = Config::default();
+    let mut next = Config {
+        fan: FanMode::Auto,
+        vendor_perf: false,
+        ..Config::default()
+    };
     next.set_fan(FanMode::Percent(55)).unwrap();
     next.set_pl(PlMode::Manual(12)).unwrap();
     install_config(&state, &paths, &next);
@@ -989,7 +1004,10 @@ fn fs_backend_tempdir_and_state_read_missing() {
 }
 
 fn manual_fan_pl_config() -> Config {
-    let mut cfg = Config::default();
+    let mut cfg = Config {
+        vendor_perf: false,
+        ..Config::default()
+    };
     cfg.set_fan(FanMode::Percent(80)).unwrap();
     cfg.set_pl(PlMode::Manual(12)).unwrap();
     cfg
@@ -1591,7 +1609,10 @@ fn daemon_dynamic_pl_envelope_backstop_floor_manual_and_failure() {
     assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 3);
     cleanup(&dir);
 
-    let mut manual = Config::default();
+    let mut manual = Config {
+        vendor_perf: false,
+        ..Config::default()
+    };
     manual.set_pl(PlMode::Manual(15)).unwrap();
     let (dir, paths, backend, state) = daemon_fixture("pl-manual", &manual);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("manual start");
@@ -1652,7 +1673,12 @@ fn daemon_dynamic_pl_envelope_backstop_floor_manual_and_failure() {
 }
 #[test]
 fn daemon_dynamic_pl_room_interval_hysteresis() {
-    let (dir, paths, backend, state) = daemon_fixture("pl-room-nonfar", &Config::default());
+    let legacy = Config {
+        fan: FanMode::Auto,
+        vendor_perf: false,
+        ..Config::default()
+    };
+    let (dir, paths, backend, state) = daemon_fixture("pl-room-nonfar", &legacy);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
     set_temp_mc(&state, "temp4_input", 50000);
     d.tick_at(20).expect("down 1");
@@ -1667,7 +1693,7 @@ fn daemon_dynamic_pl_room_interval_hysteresis() {
     assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 17);
     cleanup(&dir);
 
-    let (dir, paths, backend, state) = daemon_fixture("pl-room-far", &Config::default());
+    let (dir, paths, backend, state) = daemon_fixture("pl-room-far", &legacy);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
     set_temp_mc(&state, "temp4_input", 50000);
     d.tick_at(20).expect("down 1");

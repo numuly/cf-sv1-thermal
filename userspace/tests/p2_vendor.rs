@@ -1,6 +1,8 @@
 mod common;
 use common::*;
-use sv::model::{BootTime, Tier};
+use sv::config::Config;
+use sv::model::{BootTime, Tier, TurboMode};
+use sv::policy::desired_no_turbo;
 use sv::vendor::{
     decide_vendor, parse_aml_hex, reset_profile, vendor_vr_target, wants_vendor_perf,
     PlModeInternal, ResetProfile, VendorController, VendorDecision, VendorInput, VendorTruth,
@@ -85,6 +87,50 @@ fn vendor_constants_and_wants_rule() {
     assert_eq!(vendor_vr_target(28, Some(49.0)), 27);
     assert_eq!(vendor_vr_target(28, Some(54.0)), 22);
     assert_eq!(vendor_vr_target(28, Some(70.0)), 22);
+}
+
+#[test]
+fn default_config_vendor_gate_and_turbo_auto() {
+    let cfg = Config::default();
+    assert!(cfg.vendor_perf);
+    assert_eq!(cfg.turbo, TurboMode::Auto);
+    let ac = Some(false);
+    // AC balanced does not want vendor; battery/unknown never want it.
+    assert!(!wants_vendor_perf(cfg.vendor_perf, ac, Tier::Balanced));
+    assert!(wants_vendor_perf(cfg.vendor_perf, ac, Tier::Performance));
+    assert!(!wants_vendor_perf(
+        cfg.vendor_perf,
+        Some(true),
+        Tier::Performance
+    ));
+    assert!(!wants_vendor_perf(cfg.vendor_perf, None, Tier::Performance));
+    // Default turbo=auto keeps no_turbo=0 on AC balanced/performance only when guard allows.
+    assert_eq!(desired_no_turbo(cfg.turbo, Tier::Balanced, ac, true), 0);
+    assert_eq!(desired_no_turbo(cfg.turbo, Tier::Performance, ac, true), 0);
+    assert_eq!(
+        desired_no_turbo(cfg.turbo, Tier::Performance, ac, false),
+        1,
+        "over-temperature guard must never be bypassed"
+    );
+    assert_eq!(
+        desired_no_turbo(cfg.turbo, Tier::Performance, Some(true), true),
+        1
+    );
+    // Default config values reach staging under AC performance when busy gate holds.
+    let (mut b, _state) = mock_base();
+    let mut c = VendorController::new();
+    let want = wants_vendor_perf(cfg.vendor_perf, ac, Tier::Performance);
+    for t in [0u64, 5] {
+        let mut i = input(&c, t, want);
+        i.busy_pct = Some(50.0);
+        i.min_busy_pct = cfg.vendor_min_busy_pct;
+        i.vr_fallback_c = cfg.vendor_vr_fallback_c;
+        let out = c.step(&i, &mut b, HW).expect("default staging");
+        if t == 5 {
+            assert_eq!(out.mode, PlModeInternal::Staging);
+            assert_eq!(out.fan_floor, Some(100));
+        }
+    }
 }
 
 #[test]

@@ -61,7 +61,11 @@ fn seed_proc(state: &Rc<RefCell<MockState>>) {
 fn menu_main_path_operations_invalid_input_and_quit() {
     let (dir, paths) = tmp_paths("p3-menu");
     let (mut backend, state) = mock_base();
-    install_config(&state, &paths, &Config::default());
+    let cfg = Config {
+        vendor_perf: false,
+        ..Config::default()
+    };
+    install_config(&state, &paths, &cfg);
     seed_proc(&state);
     let (reloads, mut reload) = counting_reload(state.clone(), paths.clone());
     let mut runner = NoCallRunner::new();
@@ -108,7 +112,7 @@ quit
     let cfg = Config::load(&paths.config).expect("cfg");
     assert!(cfg.firmware_handback);
     assert_eq!(cfg.tier, sv::model::TierIntent::Auto);
-    assert_eq!(cfg.fan, sv::model::FanMode::Auto);
+    assert_eq!(cfg.fan, sv::model::FanMode::Pi);
     assert_eq!(cfg.pl, PlMode::Auto);
     assert_eq!(cfg.turbo, sv::model::TurboMode::Auto);
     assert_eq!(

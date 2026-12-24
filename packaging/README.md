@@ -1,22 +1,31 @@
-# sv packaging and deployment notes (P5-5 offline build: `sv 0.2.0-2`, binary `sv 0.2.0`; DKMS `panasonic-ec/0.2.0`; historical P4 package `sv 0.2.0-1`)
+# sv packaging and deployment notes (P5-7 offline build: `sv 0.2.0-3`, binary `sv 0.2.0`; DKMS `panasonic-ec/0.2.0`; historical P5-5 `sv 0.2.0-2` and P4 `sv 0.2.0-1`)
 
 This directory holds the systemd/udev/sysusers/tmpfiles/modules-load files and
 the Debian/RPM/Arch/DKMS packaging skeletons. The current source tree/build
-binary reports `sv 0.2.0` (P5-5 aligned Cargo/binary version from the
-historical `0.1.0`); the P5-5 offline Debian package is `sv 0.2.0-2`
-(`ec/evidence/p5/p5-5-sv_0.2.0-2_amd64.deb`; RPM `Version: 0.2.0` / `Release:
-2`, Arch `pkgver=0.2.0` / `pkgrel=2` synced and statically checked only), with
-DKMS module version `0.2.0` unchanged. **P5-5 is offline source/packaging/
-docs/evidence only and does NOT deploy**: the current test machine still runs
-the already-installed `sv 0.2.0-1` / `panasonic-ec/0.2.0` (P5-1 upgrade; P5-4A
-rollback/reinstall drill executed), its online `/usr/bin/sv --version` still
-prints `sv 0.1.0` (known constant in that installed package), and the P5-5
-`0.2.0-2` package/binary has not been installed, replaced or restarted. The
-old `sv` stack remains uninstalled/not restored. Historical P4 notes below
-stay as time-point records: P4 was **offline implementation/build/static
-verification only** (no package was installed/upgraded/rolled back/purged,
-no service/module changed, no account/udev/system path changed); its former
-live statement described `sv 0.1.0-2` / `panasonic-ec/0.1.0` before P5-1. The
+binary reports `sv 0.2.0` (unchanged upstream version); the P5-7 offline
+Debian package is `sv 0.2.0-3`
+(`ec/evidence/p5/p5-7-sv_0.2.0-3_amd64.deb`; RPM `Version: 0.2.0` / `Release:
+3`, Arch `pkgver=0.2.0` / `pkgrel=3` synced and statically checked only), with
+DKMS module version `0.2.0` unchanged. P5-7 also aligns the shipped default
+config to the old machine: `[fan] mode = "pi"`, `[pl] mode = "auto"` +
+`vendor_perf = true` (only AC + performance/staging; safety gates retained;
+`to_toml` always emits `vendor_perf = true|false`). The historical P5-5
+offline Debian package remains `sv 0.2.0-2`
+(`ec/evidence/p5/p5-5-sv_0.2.0-2_amd64.deb`, sha256
+`064f1d4625bc248ce7a17078f2ea44dfca0843c97936c0778e612001b3e5b664`), retained
+untouched. **P5-7 is offline source/packaging/docs/evidence only and does
+NOT deploy**: the current test machine still runs the already-installed
+`sv 0.2.0-1` / `panasonic-ec/0.2.0` (P5-1 upgrade; P5-4A rollback/reinstall
+drill executed), its online `/usr/bin/sv --version` still prints `sv 0.1.0`
+(known constant in that installed package), its `/etc/sv/config.toml` is
+still the old default (`fan auto`, `vendor_perf false`, sha `c2b9c0b1...`) and
+the P5-7 `0.2.0-3` package/binary has not been installed, replaced or
+restarted. The old `sv` stack remains uninstalled/not restored. Historical P4
+notes below stay as time-point records: P4 was **offline implementation/
+build/static verification only** (no package was installed/upgraded/rolled
+back/purged, no service/module changed, no account/udev/system path
+changed); its former live statement described `sv 0.1.0-2` /
+`panasonic-ec/0.1.0` before P5-1. The
 P4 verifier-FAIL fix round was offline-only: Debian `preinst` cleans the old
 `panasonic-ec/0.1.0` registration before dpkg removes the old source, RPM
 `%pre` and Arch `pre_install`/`pre_upgrade` mirror it, tmpfiles no longer
@@ -28,8 +37,9 @@ force; P5-5 does not claim deployment or real-machine acceptance of the
 
 ## Package contents and install paths
 
-Debian (`p5-5-sv_0.2.0-2_amd64.deb`, P5-5 offline; historical P4
-`p4-sv_0.2.0-1_amd64.deb`), RPM and Arch payloads (13 files in the deb):
+Debian (`p5-7-sv_0.2.0-3_amd64.deb`, P5-7 offline; historical P5-5
+`p5-5-sv_0.2.0-2_amd64.deb` and P4 `p4-sv_0.2.0-1_amd64.deb`), RPM and Arch
+payloads (13 files in the deb):
 
 - `/usr/bin/sv` (0755): daemon/CLI binary.
 - `/usr/src/panasonic-ec-0.2.0/{Makefile,panasonic-ec.c,panasonic-ec-core.h,dkms.conf}` (0644): DKMS source copied from the P1-verified `kernel/panasonic-ec/` tree (the only module source in the package; no prebuilt `.ko` payload; `dkms.conf` has `PACKAGE_NAME="panasonic-ec"`, `PACKAGE_VERSION="0.2.0"`, `AUTOINSTALL="yes"`).
@@ -141,11 +151,12 @@ payload above (13 files: binary, DKMS 0.2.0 source/dkms.conf, systemd unit,
 sysusers/tmpfiles/modules-load/udev rules, config, default config, README; plus
 DEBIAN/control+conffiles+preinst+postinst+prerm+postrm, all scripts 0755; the
 DEBIAN control scripts are not counted in the 13 payload files). Its output path can be passed
-as `$1`; default is the ignored P5-5 evidence name
-`ec/evidence/p5/p5-5-sv_0.2.0-2_amd64.deb` (historical P4 default was
+as `$1`; default is the ignored P5-7 evidence name
+`ec/evidence/p5/p5-7-sv_0.2.0-3_amd64.deb` (historical P5-5 default was
+`ec/evidence/p5/p5-5-sv_0.2.0-2_amd64.deb`, P4 default was
 `ec/evidence/p4/p4-sv_0.2.0-1_amd64.deb`). The offline gate always passes a
-temporary path and never overwrites historical `ec/evidence/m4/`, `p4/` or
-`p5/p5-5-*` artifacts. `packaging/rpm/sv.spec` and `packaging/arch/PKGBUILD` are skeletons
+temporary path and never overwrites historical `ec/evidence/m4/`, `p4/`,
+`p5/p5-5-*` or `p5/p5-7-*` artifacts. `packaging/rpm/sv.spec` and `packaging/arch/PKGBUILD` are skeletons
 checked syntax/statically only because `rpmbuild`/`makepkg` are absent; no
 RPM/Arch build is claimed.
 
@@ -225,3 +236,32 @@ evidence were not changed. RPM/Arch `rpmbuild`/`makepkg` remain absent and were
 only checked read-only; actual RPM/Arch builds remain deferred. Historical
 P4 evidence under `ec/evidence/p4/` and old debs were not modified. P5-5 is
 offline only; no P5 full pass or old waiver closure is claimed.
+
+## Offline verification record (P5-7)
+
+P5-7 kept Cargo/`VERSION_LINE` at `sv 0.2.0` and moved the Debian revision
+from `0.2.0-2` to `0.2.0-3` (`control.in`, `build-deb.sh` `REVISION=3`, default
+output `ec/evidence/p5/p5-7-sv_0.2.0-3_amd64.deb`), RPM `Release: 3`, Arch
+`pkgrel=3`; `m4-offline-check.sh` expects temporary deb Version `0.2.0-3` and
+the new default `systemd/config.toml` (`fan pi`, `pl auto` + `vendor_perf =
+true`). DKMS 0.2.0 sources/`dkms.conf` and kernel C/header are unchanged.
+Offline gates (`ec/evidence/p5/p5-7-build.txt`): `cargo fmt --check`,
+`cargo test --offline --locked` (**186 tests passed**), `cargo clippy
+--offline --locked --all-targets -- -D warnings`, `cargo build --offline
+--locked --release`, `bash scripts/m3-offline-check.sh` (`M3 OFFLINE CHECK:
+OK`), `bash scripts/m4-offline-check.sh` (`M4 OFFLINE CHECK: OK`) and
+`bash packaging/deb/build-deb.sh ec/evidence/p5/p5-7-sv_0.2.0-3_amd64.deb`.
+The new offline deb `ec/evidence/p5/p5-7-sv_0.2.0-3_amd64.deb` has its
+size/sha256 recorded in the ignored evidence (`p5-7-build.txt`/
+`p5-7-deb-inspect.txt`, not embedded here to avoid a self-referential hash);
+`dpkg-deb -f` -> `sv 0.2.0-3`, Depends `systemd, dkms`, Architecture `amd64`;
+13 payload files, no static `.ko`, no `0.1.0`; unpacked `usr/bin/sv --version`
+-> `sv 0.2.0`; DKMS 0.2.0 source/`dkms.conf` and default config match repo
+(`ec/evidence/p5/p5-7-deb-inspect.txt`). **Not deployed**: nothing installed/
+replaced; online package remains `sv 0.2.0-1`, online `/usr/bin/sv --version`
+still `sv 0.1.0`, online `/etc/sv/config.toml` remains the old default
+(`fan auto`, `vendor_perf false`, sha `c2b9c0b1...`); online service is in
+safe FIRMWARE thermal hold (external `llama-server` still active, recovery
+gate blocked; no kill). Historical P5-5 `0.2.0-2` deb and all earlier
+evidence are unchanged. P5-7 has no independent L2 verifier yet; no P5 full
+pass or old waiver closure is claimed.

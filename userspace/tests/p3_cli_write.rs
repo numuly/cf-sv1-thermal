@@ -332,7 +332,7 @@ fn preset_and_restore_dry_run_and_reload() {
     let cfg = Config::load(&paths.config).expect("cfg");
     assert!(cfg.firmware_handback);
     assert_eq!(cfg.tier, TierIntent::Auto);
-    assert_eq!(cfg.fan, FanMode::Auto);
+    assert_eq!(cfg.fan, FanMode::Pi);
     assert_eq!(cfg.pl, PlMode::Auto);
     assert_eq!(cfg.turbo, TurboMode::Auto);
     assert_eq!(

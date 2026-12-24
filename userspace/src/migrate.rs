@@ -279,22 +279,28 @@ pub fn plan_migration(old_text: &str, old_path: &Path) -> MigrationPlan {
         }
     }
     // PL vendor keys.
-    let mut vendor_true = false;
+    let mut vendor_explicit = None;
     if let Some(raw) = gov_map.get("vendor_perf") {
         match parse_bool(raw) {
             Ok(v) => {
                 cfg.vendor_perf = v;
-                vendor_true = v;
+                vendor_explicit = Some(v);
             }
             Err(e) => errors.push(format!("[governor] vendor_perf: {e}")),
         }
     }
-    if vendor_true && (pl_per_tier != Some(true) || pl_watts.is_some_and(|w| w.is_some())) {
+    if vendor_explicit == Some(true)
+        && (pl_per_tier != Some(true) || pl_watts.is_some_and(|w| w.is_some()))
+    {
         errors.push(
             "[governor] vendor_perf=true requires pl_per_tier=true and no pl_watts; \
              incompatible combination"
                 .into(),
         );
+    }
+    // Manual PL cannot carry the new default vendor_perf=true; explicit true above still errors.
+    if cfg.pl != PlMode::Auto && vendor_explicit != Some(true) {
+        cfg.vendor_perf = false;
     }
     if let Some(raw) = gov_map.get("vendor_min_busy_pct") {
         match parse_i64(raw) {

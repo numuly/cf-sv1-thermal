@@ -23,7 +23,73 @@ CLI), systemd/udev integration and Debian/RPM/Arch packaging skeletons.
 - `tests/behavior/` — M0 behavior corpus/decisions; `design.md` is the baseline
   design document.
 
-## Current status (2026-12-24; P5-6 AC-only closeout + P5-6/P5-5+DOCFIX verifier PASS: RTC read-only analysis/plan + archived-fixture temp migration + RPM/Arch tool check; P5-5 offline version alignment `sv 0.2.0` / Debian `0.2.0-2`; P5-FINAL verifier PASS recorded for `e22a35d` in P5-FINAL-P — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
+## Current status (2026-12-24; P5-7 defaults aligned to old machine [fan PI + vendor_perf AC/performance + skin_trust] + thermal incident read-only evidence/conditional recovery BLOCKED + offline source/packaging `0.2.0-3`/docs/evidence [no deploy]; P5-6 AC-only closeout + P5-6/P5-5+DOCFIX verifier PASS; P5-5 offline version alignment `sv 0.2.0` / Debian `0.2.0-2`; P5-FINAL verifier PASS recorded for `e22a35d` in P5-FINAL-P — P5-3B re-review PASS after ERRATA + all P5 stage final status/verifier records/retained waivers; earlier history retained)
+
+- **P5-7 (2026-12-24; offline source/packaging/docs/evidence + read-only incident
+  evidence + conditional recovery gate BLOCKED; zero deploy/install/kill;
+  no independent L2 verifier yet)**: new default configuration now matches the
+  old machine backup (`ec/evidence/m2/old-sv-backup/root/etc/sv.conf`, sha
+  `cffe2437c121f63519f8d6e248b8500cdfaead7e3cbabdc2b504fb06f00c3247`,
+  12494 B): `fan.mode="pi"`, `pl.mode="auto"`, `vendor_perf=true`,
+  `skin_trust=true`, `vendor_min_busy_pct=50`, `vendor_vr_fallback_c=55`,
+  `tier/pl/turbo=auto`. The old repo example's `# vendor_perf = false` line
+  is the sv-sim characterization baseline; the old machine has active
+  `vendor_perf = true` since 2026-11-14, so the machine backup/user decision
+  wins (documented in `docs/decisions/2026-12-24-sv-next-defaults-alignment.md`).
+  `Config::default().to_toml()` now equals `systemd/config.toml` byte-for-byte
+  (`[fan] mode = "pi"`, `[pl] mode = "auto"` + `vendor_perf = true`);
+  `[pl]` always emits explicit `vendor_perf = true|false`. `wants_vendor_perf`
+  semantics are unchanged: only AC + performance/staging may want vendor
+  (battery/balanced/unknown never); safety gates and turbo guard are
+  unchanged; `turbo=auto` keeps `no_turbo=0` on AC balanced/performance when
+  the guard allows (guard deny still yields 1). Migration maps the old machine
+  backup to the new defaults, preserves explicit `vendor_perf=false`, treats
+  missing `vendor_perf` as the new default true, and keeps manual `pl_watts`
+  valid with `vendor_perf=false` unless `vendor_perf=true` is explicit
+  (explicit true + manual still fails closed). Read-only tracked fixture
+  `userspace/tests/fixtures/old-machine-sv.conf` is byte-identical to the old
+  machine backup (sha `cffe2437...`/12494 B); migration/default tests updated
+  and extended. Offline gates all exit 0: `cargo fmt --check`, `cargo test
+  --offline --locked` (**186 tests passed**), `cargo clippy --offline --locked
+  --all-targets -- -D warnings`, `cargo build --offline --locked --release`,
+  `bash scripts/m3-offline-check.sh` (`M3 OFFLINE CHECK: OK`; kernel C/header
+  hash unchanged), `bash scripts/m4-offline-check.sh` (`M4 OFFLINE CHECK: OK`;
+  temporary deb Version `0.2.0-3`). Packaging is bumped offline to Debian
+  `0.2.0-3` (`control.in`, `build-deb.sh` `REVISION=3` default output
+  `ec/evidence/p5/p5-7-sv_0.2.0-3_amd64.deb`), RPM Release 3, Arch pkgrel 3;
+  Cargo/`VERSION_LINE` remain `sv 0.2.0`; DKMS 0.2.0 sources/`dkms.conf`/
+  kernel C/header unchanged. New offline deb: 438088 bytes, sha256
+  `47fa7174a0106509c441afa960e32dcad0733ed65e4c52642f448d595d30a320`,
+  Version `0.2.0-3`, Depends `systemd, dkms`, 13 payload files, no static
+  module/0.1.0, unpacked `usr/bin/sv --version` -> `sv 0.2.0`, DKMS source/
+  `dkms.conf`/default config match repo; historical P5-5 `0.2.0-2` deb sha
+  `064f1d46...` and evidence untouched; RPM/Arch builds remain unverified
+  (tools absent). **Thermal incident / recovery gate**: read-only
+  `ec/evidence/p5/p5-7-live-incident.txt` records boot
+  `702e5fdc-7eb1-4d33-b4b0-a342c5dbef9a`/MainPID 875, `phase=firmware`/
+  `ownership=firmware`/`heartbeat_ok=false`/`no_turbo=1`/`pl_w=19`/
+  `errors.thermal_trips=1`/`last_reason=thermal`/`last_error=safety hold`,
+  doctor `ok=true healthy=false` (thermal_trips/last_reason false), incident
+  VR 51.75 °C; short read-only gate in `p5-7-live-recovery.txt` found external
+  `llama-minicpm5.service`/`llama-server` PID 47764 (~550% CPU, model
+  `MiniCPM5-2B-heretic-abliterated-Q4_K_M.gguf`) still active, so recovery is
+  **BLOCKED** and the service stays in safe FIRMWARE hold: no reload/stop/
+  rmmod/modprobe/start, no kill, zero system writes. **Online NOT deployed/
+  unchanged**: live still `sv 0.2.0-1`, online `/usr/bin/sv --version` still
+  `sv 0.1.0`, DKMS `panasonic-ec/0.2.0` 56, module zst `a738f1a0...`, config
+  sha `c2b9c0b1...` (old config fan auto/vendor false), `/etc/sv.conf` absent;
+  old repo clean `4b517f6f...`; old evidence/old sha/old debs unchanged.
+  Evidence `ec/evidence/p5/p5-7-{live-incident,live-recovery,precheck,build,
+  fixture-migrate,deb-inspect,final-state,git-check,sha256sum}.txt`.
+  **P5-7 has no independent L2 verifier yet (pending review); P5-7-P record
+  commit awaits later historical handling; no claim of P5-7 verifier PASS,
+  P5 full pass, all M0-M6 fully passed, or old waivers closed; all history/
+  waivers/unverified items remain retained (RTC/suspend/battery/edges,
+  M6-3/M6-4, no long soak, real `/etc/sv.conf` migration fixture-only, RPM/
+  Arch builds, failure/rollback drills, real interactive/thermal/ACPI
+  injection/PL boundary, live A/B/old stack/acpi-call/extra kernel/MOK/
+  cli-daemon split; P5-7 deployment + short verification awaits a separate
+  contract after verifier PASS).**
 
 - **P5-5 (2026-12-24, source/packaging/docs/evidence offline only; zero system
   writes; no deploy/restart/load)**: aligned repository source/binary version

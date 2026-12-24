@@ -427,7 +427,7 @@ fn status_sensors_overview_policy_config_read_and_kv() {
     );
     assert_eq!(r.exit_code, 0);
     assert!(r.stdout.contains("config.tier=auto"));
-    assert!(r.stdout.contains("config.fan.mode=auto"));
+    assert!(r.stdout.contains("config.fan.mode=pi"));
     let r = execute(&args(&["config"]), &mut backend, &paths, &mut reload);
     assert_eq!(r.exit_code, 0);
     assert!(r.stdout.contains("[sv]"));
@@ -446,7 +446,11 @@ fn status_sensors_overview_policy_config_read_and_kv() {
 fn pl_read_reset_clear_dual_arg_dry_run_and_kv() {
     let (dir, paths) = tmp_paths("p3-pl");
     let (mut backend, state) = mock_base();
-    install_config(&state, &paths, &Config::default());
+    let cfg = Config {
+        vendor_perf: false,
+        ..Config::default()
+    };
+    install_config(&state, &paths, &cfg);
     let (reloads, mut reload) = counting_reload(state.clone(), paths.clone());
 
     let r = execute(&args(&["pl", "--json"]), &mut backend, &paths, &mut reload);
@@ -599,7 +603,7 @@ fn fan_profile_and_fan_speed_marker_roundtrip() {
     );
     let out = ok_json(&r);
     let data = get(&out, "data");
-    assert_eq!(as_str(get(data, "profile")), "auto");
+    assert_eq!(as_str(get(data, "profile")), "pi");
     assert_eq!(as_str(get(data, "observed_curve")), "cool");
     assert_eq!(as_str(get(get(data, "manual_fan"), "state")), "inactive");
     let r = execute(
@@ -609,7 +613,7 @@ fn fan_profile_and_fan_speed_marker_roundtrip() {
         &mut reload,
     );
     assert_eq!(r.exit_code, 0);
-    assert!(r.stdout.contains("profile=auto"));
+    assert!(r.stdout.contains("profile=pi"));
     assert!(r.stdout.contains("manual_fan.state=inactive"));
     let r = execute(
         &args(&["fan-profile", "list", "--json"]),
