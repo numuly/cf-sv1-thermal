@@ -819,6 +819,11 @@ impl<B: Backend> Daemon<B> {
                 if let Some(speed) = vout.manual_written.filter(|s| Some(*s) == manual_speed) {
                     self.fan.note_manual_retake(speed);
                     self.last_fan = Some(FanPlan::Manual(speed));
+                } else {
+                    // Vendor released fan to EC auto; force next tick to reassert manual duty.
+                    self.fan.on_resume();
+                    self.fan.note_claim_change();
+                    self.last_fan = None;
                 }
             }
             self.effective_tier = eff_tier;

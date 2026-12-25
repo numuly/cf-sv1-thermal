@@ -1052,4 +1052,48 @@ mod tests {
         tick(&mut fan, 26.0, 32, 34);
         assert_eq!(fan.duty(), 0);
     }
+
+    /// Vendor VR leave: EC dropped to auto but controller still owned duty=100;
+    /// force reassert (on_resume + note_claim_change) must rewrite pwm on next step.
+    #[test]
+    fn vendor_leave_reasserts_same_duty_after_ec_auto() {
+        let cfg = mkcfg();
+        let mut fan = owned(100);
+        fan.on_resume();
+        fan.note_claim_change();
+        assert!(fan.release_pending());
+        assert!(fan.claim_refresh_pending());
+
+        let writes = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let writes2 = writes.clone();
+        let mut fi = input(&cfg, 10);
+        fi.skin = Some(50.0); // >= SKIN_HARD_LINE_C => desired duty 100
+        fi.die = 70;
+        let out = fan.step(fi, &mut |d| {
+            writes2.lock().unwrap().push(d);
+            Ok(())
+        });
+
+        assert_eq!(*writes.lock().unwrap(), vec![100]);
+        assert_eq!(fan.duty(), 100);
+        assert!(!fan.release_pending());
+        assert!(!fan.claim_refresh_pending());
+        assert!(out.events.iter().any(|e| e.contains("fan duty")));
+    }
+
+    /// manual_after_leave retake keeps controller state aligned with written speed.
+    #[test]
+    fn manual_retake_after_vendor_leave_sets_state() {
+        let mut fan = owned(100);
+        fan.on_resume();
+        fan.note_claim_change();
+        fan.note_manual_retake(60);
+
+        assert_eq!(fan.duty(), 60);
+        assert!(!fan.release_pending());
+        assert!(!fan.claim_refresh_pending());
+        assert_eq!(fan.integral(), 0);
+        assert_eq!(fan.refused(), 0);
+        assert_eq!(fan.fallback_until(), None);
+    }
 }
