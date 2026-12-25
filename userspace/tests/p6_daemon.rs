@@ -193,3 +193,81 @@ fn a3_daemon_legacy_module_fallback_writes_min_pair_with_battery_floor() {
     );
     let _ = fs::remove_dir_all(&dir2);
 }
+
+#[test]
+fn a4_state_exposes_fan_gate_power_diagnostics_without_decision_changes() {
+    use sv::json::Json;
+    use sv::model::FanMode;
+    use sv::sysfs::THERMAL_ROOT;
+    let mut cfg = Config::default();
+    cfg.set_fan(FanMode::Pi).unwrap();
+    let (dir, paths, backend, state) = daemon_fixture("p6-a4-diag", &cfg);
+    // Cool idle baseline: skin 26, die 30.
+    for (name, val) in [
+        ("temp1_input", 20000),
+        ("temp2_input", 25000),
+        ("temp3_input", 26000),
+        ("temp4_input", 27000),
+        ("temp5_input", 24000),
+    ] {
+        state
+            .borrow_mut()
+            .files
+            .insert(hw(name), format!("{val}\n"));
+    }
+    state
+        .borrow_mut()
+        .files
+        .insert(format!("{THERMAL_ROOT}/thermal_zone0/temp"), "30000\n".into());
+    let base_energy: u64 = 123_456_789_012;
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start diag");
+    let st = state_json(&paths);
+    // Existing keys are preserved; diagnostics are appended (backward compatible).
+    assert_eq!(as_str(get(&st, "phase")), "managed");
+    assert!(matches!(get(&st, "power_w"), Json::Null));
+    assert_eq!(as_str(get(&st, "fan_gate")), "idle");
+    assert_eq!(as_i64(get(&st, "fan_target_c")), 34);
+    assert_eq!(as_i64(get(&st, "fan_duty_pct")), i64::from(d.fan_duty()));
+    assert_eq!(as_i64(get(&st, "fan_duty_pct")), 0);
+    assert_eq!(as_i64(get(&st, "fan_integral_centi")), 0);
+    assert!(matches!(get(&st, "fan_gate_kick_pct"), Json::Null));
+    assert!(as_bool(get(&st, "fan_gate_initialized")));
+
+    // 10 W over 5 s drives the existing idle->load gate after load_dwell_s=5.
+    for (t, energy) in [
+        (5u64, base_energy + 50_000_000),
+        (10, base_energy + 100_000_000),
+        (15, base_energy + 150_000_000),
+    ] {
+        state
+            .borrow_mut()
+            .files
+            .insert(sv::sysfs::RAPL_ENERGY.into(), format!("{energy}\n"));
+        d.tick_at(t).expect("tick");
+        let st = state_json(&paths);
+        let pw = match get(&st, "power_w") {
+            Json::Float(w) => *w,
+            Json::Num(n) => *n as f64,
+            other => panic!("power_w not numeric: {other}"),
+        };
+        assert!((pw - 10.0).abs() < 1e-6, "power_w={pw}");
+        if t == 5 {
+            assert_eq!(as_str(get(&st, "fan_gate")), "idle");
+            assert_eq!(as_i64(get(&st, "fan_target_c")), 34);
+            assert!(matches!(get(&st, "fan_gate_kick_pct"), Json::Null));
+        } else if t == 10 {
+            // Existing gate transition: load target 28 and one 30% kick.
+            assert_eq!(as_str(get(&st, "fan_gate")), "load");
+            assert_eq!(as_i64(get(&st, "fan_target_c")), 28);
+            assert_eq!(as_i64(get(&st, "fan_gate_kick_pct")), 30);
+            assert_eq!(as_i64(get(&st, "fan_duty_pct")), 30);
+            assert!(as_bool(get(&st, "fan_gate_initialized")));
+        } else {
+            assert_eq!(as_str(get(&st, "fan_gate")), "load");
+            assert_eq!(as_i64(get(&st, "fan_target_c")), 28);
+            assert!(matches!(get(&st, "fan_gate_kick_pct"), Json::Null));
+            assert_eq!(as_i64(get(&st, "fan_duty_pct")), i64::from(d.fan_duty()));
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

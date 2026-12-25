@@ -261,6 +261,10 @@ pub struct Daemon<B: Backend> {
     ac_edge: AcEdgeState,
     boot_origin: u64,
     last_rapl: Option<(u64, u64)>,
+    last_power_w: Option<f64>,
+    fan_target_c: Option<i32>,
+    fan_gate_kick_pct: Option<u8>,
+    fan_gate_initialized: bool,
     manual_active: bool,
     epp_system_done: bool,
 }
@@ -325,6 +329,10 @@ impl<B: Backend> Daemon<B> {
             ac_edge: AcEdgeState::new(),
             boot_origin: now,
             last_rapl: None,
+            last_power_w: None,
+            fan_target_c: None,
+            fan_gate_kick_pct: None,
+            fan_gate_initialized: false,
             manual_active: false,
             epp_system_done: false,
         };
@@ -439,6 +447,30 @@ impl<B: Backend> Daemon<B> {
             ("on_battery", opt_bool(self.telemetry.on_battery)),
             ("ppd_maybe", Json::Bool(self.telemetry.ppd_maybe)),
             ("drift_count", Json::Num(self.drift_count as i64)),
+            (
+                "power_w",
+                self.last_power_w.map_or(Json::Null, Json::Float),
+            ),
+            ("fan_gate", Json::from(self.fan.gate().as_str())),
+            (
+                "fan_target_c",
+                self.fan_target_c
+                    .map_or(Json::Null, |v| Json::Num(i64::from(v))),
+            ),
+            (
+                "fan_gate_kick_pct",
+                self.fan_gate_kick_pct
+                    .map_or(Json::Null, |v| Json::Num(i64::from(v))),
+            ),
+            ("fan_duty_pct", Json::Num(i64::from(self.fan.duty()))),
+            (
+                "fan_integral_centi",
+                Json::Num(i64::from(self.fan.integral())),
+            ),
+            (
+                "fan_gate_initialized",
+                Json::Bool(self.fan_gate_initialized),
+            ),
         ];
         if let Some(err) = &self.last_error {
             entries.push(("last_error", Json::from(err.as_str())));
@@ -716,6 +748,8 @@ impl<B: Backend> Daemon<B> {
         );
         let eff_tier = effective_tier(manual, auto_out.tier, tel.on_battery, mode_system);
         let power_w = self.observe_power(&tel, now);
+        self.last_power_w = power_w;
+        self.fan_gate_kick_pct = None;
         let skin1 = tel.temps_mc[1].map(|mc| (mc as f32 / 1000.0).round() as i32);
         let skin2 = tel.temps_mc[2].map(|mc| (mc as f32 / 1000.0).round() as i32);
         let die_i = tel.die_c.map(|d| d.round() as i32);
@@ -857,6 +891,9 @@ impl<B: Backend> Daemon<B> {
                     &gate_cfg,
                 );
                 // The gate owns the target: idle 34 C vs per-tier load target.
+                self.fan_target_c = Some(gate_step.target_c);
+                self.fan_gate_kick_pct = gate_step.kick;
+                self.fan_gate_initialized |= gate_step.initialized;
                 cfg.target_c = gate_step.target_c;
                 let untrusted_for = self.skin.untrusted_for(BootTime(now));
                 let hwmon = self.hwmon.clone();
