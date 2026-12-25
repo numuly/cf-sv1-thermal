@@ -898,3 +898,10 @@
   - **更正②（临时清理声称与实际）**：此前收口时 `/tmp/step6d-cargo-test-rerun.log`、`/tmp/step6d-verifier-closeout.txt` 仍存在；本轮已删除（`/tmp/step6d-*` 现无残留）；`ec/evidence/p6/__pycache__/onsite-step6d-diag.cpython-314.pyc` 已于前一轮清理（gitignored，不在 sha 清单）。
   - **更正③（计数/哈希值）**：6D BLOCKED 收口 commit 实际 hash 为 `2c1bec81374b7f57d8bc1abed6f96a518d831130`（非 `2c1bec835...`）；`docs/authorization.md` 相对 `3dba230` 此刻实际为 `735/0`（非 `737/0`）；旧 sha 清单实际 `24` 份（非 `22`）。`onsite-step6c-rerun-docfix-sha256sum.txt` rc=1 原因为后续 append 导致 `docs/authorization.md`/`tasks/TASKS.md` hash 变化，旧 raw 未改。
   - **状态**：6D 仍为 **verifier BLOCKED（非 PASS）**；根因证据成立但需 verifier 再复核；不宣称 P6/P5 全量/M0–M6/旧 waivers 关闭。
+
+- **P6-ONSITE 步骤 6D verifier BLOCKED 勘误（2026-12-25；本段为文末 append-only，保留此前全部历史/原始授权/修订/结果/旧行，不改旧行；相对 `3dba230` 保持 0 deletions；纯文档更正/临时清理，无系统写/无负载/无物理操作）**：
+  - **更正①（duty 方向；旧行保留不改）**：上一段“泄放实际 3–5%/tick，非固定 5%/tick”方向写反。raw 实际：**泄放固定 5%/tick**（`30→25→20→15→10→5→0`，idx14/18/23/28/33/38；对应 `RELEASE_BLEED_CENTI_PCT=500→duty_step=5`）；**回升为 3–5%/tick**（idx63–98 `+5,+5,+3,+4,+3,+4,+3,+4` 到 31，settle `31→32→36→40→41` 即 `+1,+4,+4,+1`，最大 41）。泄放归因：skin 25.75–26.75°C 时 err 绝对值持续 > deadband 1°C，实际走 `fan.rs` 一般 PI 分支并由 `model.rs` 默认 `rate_pct=5` 钳位；**不是** `RELEASE_BLEED_CENTI_PCT` deadband bleed 分支（进入 deadband 前 duty 已为 0）。保留“泄放固定 5%/tick（30→25→20→15→10→5→0，idx14/18/23/28/33/38）”这一 raw 事实。
+  - **更正②（skin>28°C 口径；旧行保留不改）**：state `skin_c` 首次 >28°C 在 idx53/53s（28.15°C）；raw 保守 `skin` 字段（`max(state,temp2)`）在 idx51/51s 已为 28.15°C（state 27.75，temp2=28150）。两者口径均写清，以 raw 为准。
+  - **更正③（计数/哈希值）**：6D BLOCKED 收口 commit 实际 hash 为 `2c1bec81374b7f57d8bc1abed6f96a518d831130`；`docs/authorization.md` 相对 `3dba230` 此刻实际为 `735/0`（append 后见最终计数）；旧 sha 清单实际 24 份。`onsite-step6c-rerun-docfix-sha256sum.txt` rc=1 原因为后续 append 导致 docs/tasks hash 变化，旧 raw 未改。
+  - **清理**：已删除 `/tmp/step6d-cargo-test-rerun.log`、`/tmp/step6d-verifier-closeout.txt`（本轮确认残留后清理）；`/tmp/step6d-*` 现无残留；`ec/evidence/p6/__pycache__/onsite-step6d-diag.cpython-314.pyc` 前一轮已清理（gitignored，不在 sha 清单）。未删任何证据 raw/sha 清单文件。
+  - **状态**：6D 仍为 **verifier BLOCKED（非 PASS）**，待 verifier 再复核；不宣称 P6/P5 全量/M0–M6/旧 waivers 关闭。
