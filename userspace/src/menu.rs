@@ -70,7 +70,7 @@ pub const SAVE_CURSOR: &str = "\x1b7";
 pub const RESTORE_CURSOR: &str = "\x1b8";
 pub const IDLE_EXIT_NOTE: &str = "idle for 5 minutes, auto-exit";
 pub const TRAY_UNAVAILABLE: &str = "t: tray autostart is not available in sv-next (no tray; use 'autostart status' read-only or 'autostart on|off confirm' for the system unit)";
-const HELP_NOTE: &str = "help: 1-4 tier · f firmware · r turbo · d details · ? help · q quit; t n/a (no tray); typed commands overview/status/doctor/policy/sensors/config/tier/preset/fan-profile/fan-speed/pl/firmware|mode/turbo/autostart/restore/off/on/help; root-only writes show 'needs root: sudo sv ...'";
+const HELP_NOTE: &str = "help: 1-4 tier  d details  f firmware  r turbo  ? help  q quit  |  typed: doctor/status/overview/config/tier/preset/pl/firmware/turbo/autostart/restore";
 
 pub fn menu_header() -> String {
     "sv menu - line mode; enter a command, ? for help, q to quit".to_string()
@@ -595,15 +595,15 @@ fn menu_page(view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
     lines.push(content_line(&status_sentence(view), cols));
     lines.push(content_line(note.unwrap_or(""), cols));
     lines.push(content_line(
-        "[1] auto  [2] power-saver  [3] balanced  [4] performance",
+        &format!("{:<14}{:<16}{:<14}{}", "[1] auto", "[2] power-saver", "[3] balanced", "[4] performance"),
         cols,
     ));
     lines.push(content_line(
-        "[d] details  [f] firmware  [r] turbo  [t] tray (n/a)",
+        &format!("{:<14}{:<16}{:<14}{}", "[d] details", "[f] firmware", "[r] turbo", "[?] help"),
         cols,
     ));
     lines.push(content_line(
-        "[?] help  [q] quit  · typed commands: doctor / status / overview / ...",
+        "[q] quit     commands: doctor / status / overview / config / ...",
         cols,
     ));
     lines.push(String::new());
