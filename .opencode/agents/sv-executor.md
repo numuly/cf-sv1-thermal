@@ -1,7 +1,6 @@
 ---
 description: "sv-next 唯一执行者：按任务契约改代码、分级验证、写证据，按授权操作真机"
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash
 steps: 40
 permissions:
   - action: edit

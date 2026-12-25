@@ -1,7 +1,6 @@
 ---
 description: "sv-next 领域负责人（架构/内核/用户态/硬件安全）：写任务契约，调度 sv-executor 并领域复核"
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash#max
 steps: 40
 permissions:
   - action: edit

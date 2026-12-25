@@ -1,7 +1,6 @@
 ---
 description: "sv-next 独立审核员：全新上下文、只拿原始材料按 AC 复现，输出 PASS/FAIL/BLOCKED"
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash#max
 steps: 30
 permissions:
   - action: edit
