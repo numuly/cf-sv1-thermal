@@ -2,7 +2,19 @@
 
 > 持久化时间：2026-12-23（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
 
-## 本轮（P6-ONSITE 步骤 6G：0.2.0-10 受控安装 + 分级验证/条件性 soak；L2 真机部署+负载）
+## 本轮（P6-ONSITE 步骤 6H 收尾：0.2.0-11 RAPL 修复验证 + 30min soak；L2 verifier PASS）
+
+> **授权**：用户 2026-12-25 “继续，不要停/最高权限/超越旧 sv”（见 `docs/authorization.md §1-§4/§5`）；本轮仅文档/证据对齐收尾，不改代码/不改旧证据/不跑负载/不安装/不物理操作。
+> **基线/HEAD**：`aaaddcc`（step6h: 30min 8c soak completed）= origin/master，clean。
+> **6G 根因（已证实）**：`/sys/class/powercap/intel-rapl:0/energy_uj` 权限 `0400 root:root`，sv 以 `User=sv` 运行 DAC 拒绝读取 -> `power_w=null`（0 samples）-> gate 不进 load -> 4c 负载 VR 触 51.5 绝对线（6G 4c120 BLOCKED_BY_STOPLINE，已回滚 0.2.0-9）。证据：`ec/evidence/p6/onsite-step6g-validate-{precheck,stage-4c120-raw,rollback}.txt`。
+> **0.2.0-11 修复**：udev 规则将 `energy_uj`/`max_energy_range_uj` 设为 `0440 root:sv`（`packaging/udev/99-sv-rapl.rules`），daemon 增加 `rapl_read_error` 可观测字段（`permission_denied` 等）；安装后 trigger 生效，`runuser -u sv` 可读。证据：`ec/evidence/p6/onsite-step6h-{precheck,install,summary}.txt`。
+> **6H 主验证（已安装 0.2.0-11）**：idle30 post-reload 30/30 power_w 非空（1.026–1.790W）`rapl_read_error=null` gate=idle；2c60/4c120/8c300 全 PASS 无 stopline（max VR 39.05/40.05/50.35°C，max die 58/48/83°C，max skin 25.75/30.15/32.95°C）；gate 正常进 load，duty 响应，8c 见 vendor toggle（False+True）；`doctor 25/25`，config `8648d4a9...` 不变。证据：`ec/evidence/p6/onsite-step6h-{idle30-postreload,2c60,4c120,8c300,final,summary}.txt`。
+> **6H 30min soak（8c1800s，aaaddcc）**：COMPLETED 1800s，1655 samples，`stop_reason=null`，cleanup_ok，pgid_alive=false；max VR **50.85°C**（<51.5 绝对线，但 >47°C 余量阈值，余量紧）、max skin 33.15°C、max die 73.0°C；vendor 约 10 次 True->False 退出，后续样本 duty 100/100/100/100/(95...) 无掉 0 空窗观测（duty 连续性）；恢复后 `managed/balanced/idle/clean`，`doctor 25/25`，config 不变。证据：`ec/evidence/p6/onsite-step6h-soak30m-{precheck,raw,stdout.log,analysis.json,summary,final,git-check,sha256sum}.txt`。
+> **限制/未证实**：soak 脚本未采 `pwm1_enable`，故“vendor 退出后无 pwm1=0/en2 空窗”**仅由 duty 连续性侧证，未由 pwm1_enable 直接证明**；VR 峰值 50.85°C 余量紧（距 51.5 仅 0.65°C）；soak 在用户明确要求下执行（余量阈值不满足仍要求跑）。
+> **verifier**：**6H 主验证 + 6H 30min soak 均独立 verifier PASS**（aaaddcc）。
+> **状态**：6H 主+soak verifier PASS；0.2.0-11 仍安装；不宣称 P6/P5 全量/M0–M6/旧 waivers 关闭。
+
+## P6-ONSITE 步骤 6G（历史本轮：0.2.0-10 受控安装 + 分级验证/条件性 soak；L2 真机部署+负载）
 
 > **用户指令/授权**：用户 2026-12-25 “拍板/最高权限/继续推进，目标超越旧 sv”；rerun 指令“bak 阻断已修复...立即重跑 P6-ONSITE 6G 安装+验证（同契约，预检应通过）...立即执行。”。按 `docs/authorization.md §1–4/§5` 长期授权 + 本契约执行；executor 先于真机操作 append-only 记录授权（0 deletions）。L2 独立 verifier（本轮不替代）。
 > **基线**：合同基线 `8912cb9`（HEAD 当时）；实际执行时 HEAD=`d2e34c4`（=8912cb9 + 前次 6G BLOCKED docs 提交 1961f4f/d2e34c4，无其他漂移）。已安装 `/usr/bin/sv` 0.2.0-9 sha `8b95d0d8...`；config `8648d4a9...`；回滚包 `ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`；目标包 `ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb` sha `47f4b84d...`。

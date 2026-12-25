@@ -1037,3 +1037,10 @@
   - **vendor 空窗观察**：10 次 vendor True->False 后后续样本 duty 100/100/100/100/95... 无 duty=0 掉落（见 analysis.json）；但本脚本未采样 pwm1_enable，故“无 pwm1=0/en2 空窗”仅为 duty 连续性观察，**未证明** enable 状态（局限记录）。
   - **收尾恢复**：无 stopline/无 safety hold。停载后 settle 时 state 为 managed/performance/load（冷却中）；按契约做最小恢复 `systemctl reload sv`（rc=0, 19:19:04+08:00），自然回落后确认 managed/balanced/idle/clean。final：doctor 25/25 healthy，config 8648d4a9... 与 bak cmp rc0 不变，sv service active/running managed，temps 冷却（skin 26.25/VR 30.65/die 32C），无残留进程/监听/临时 unit。`ec/evidence/p6/onsite-step6h-soak30m-final.txt`。
   - **结论/边界**：soak 30min 完成、无触线、cleanup_ok、基线恢复。VR 峰值 50.85C 仍高于 47C 余量门槛（但低于 51.5 绝对停止线），说明有热惯性/余量紧张；不宣称 verifier PASS/P6/P5 全量/M0-M6/旧 waivers 关闭。
+
+- **P6-ONSITE 6H closeout / 文档对齐记录（2026-12-25；本段为文末 append-only，0 deletions；不改旧行/不改旧证据/不改代码/不跑负载/不安装/不物理操作）**：
+  - **授权/指令来源**：用户 2026-12-25 “继续，不要停/最高权限/超越旧 sv”（本轮对话）+ 本文件 §1-§4 长期授权；本轮为 L0/L1 文档收尾对齐，无真机写入/负载/安装。
+  - **基线**：HEAD/origin=`aaaddccfc1474f94ad8b4bc2f4d9e62666c7f624`（`step6h: 30min 8c soak completed (stopline protected)`），工作区 clean（开始前）。
+  - **本轮动作（仅文档/证据索引对齐）**：更新 `tasks/TASKS.md` 本轮段（记录 6H soak verifier PASS@aaaddcc；写清 6G 根因=RAPL energy_uj 权限 0400 root:root -> sv DAC 拒绝/power_w null/gate idle；0.2.0-11 修复=udev 0440 root:sv + rapl_read_error 观测；soak 通过但 VR 余量紧 50.85C/脚本未采 pwm1_enable 的限制；标明 6H 主+soak 均独立 verifier PASS）；对齐 `docs/gates.md` 增补 P6-ONSITE 6G/6H 状态与关键证据路径（无旧证据索引文件）；新增 `ec/evidence/p6/onsite-step6h-closeout.txt`（183a9f0 reassert 证据评估：6G 无 vendor-on 证据、6H soak vendor 切换但无 pwm1_enable 采样 -> 证据不足，建议保留+补采样、不做控制策略大改；“超越旧 sv”剩余缺口/最小计划；需用户在场项单列）。
+  - **边界/未做**：未改代码/内核/userspace/打包/阈值/策略；未改旧证据 raw；未跑负载/未安装/未重启/未物理操作；未触碰 `/root/sv1/**`；未宣称 P6/P5/M0-M6/旧 waivers 关闭。
+  - **结果**：文档对齐完成；见本次 commit（含 tasks/gates/authorization/closeout 证据文件）。

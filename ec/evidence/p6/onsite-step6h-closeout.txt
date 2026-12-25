@@ -1,0 +1,36 @@
+P6-ONSITE 6H closeout (docs-only alignment; no load/install/physical ops)
+HEAD/origin at closeout baseline: aaaddccfc1474f94ad8b4bc2f4d9e62666c7f624 (master)
+Date: 2026-12-25
+Scope: record 6H main+soak verifier PASS, align docs/gates evidence status, list gaps/next minimal plan. No code/old-evidence changes.
+
+== 6H/6G status (factual) ==
+- 6G (0.2.0-10, rerun) BLOCKED_BY_STOPLINE: 4c120 VR 51.75>=51.5 at 52 samples (skin 34.85/die 74.0); gate=idle, duty=0, pwm1=0/enable=2, fan_target=34, vendor off, power_w=null (0 samples). Root cause: RAPL energy_uj 0400 root:root -> sv (User=sv) DAC read denied -> power_w null -> gate not entering load. Rolled back to 0.2.0-9. Evidence: ec/evidence/p6/onsite-step6g-validate-{precheck,install,load.py,stage-2c60-raw,stage-2c60-rerun-raw,stage-4c120-raw,stage-8c300.txt,soak30m.txt,final-state,rollback,git-check,sha256sum}.txt
+- 6H fix (0.2.0-11, installed): udev 0440 root:sv for energy_uj/max_energy_range_uj + rapl_read_error observable field; trigger effective; runuser -u sv readable. Evidence: ec/evidence/p6/onsite-step6h-{precheck,install,summary}.txt
+- 6H main verification (0.2.0-11): idle30-postreload 30/30 power_w non-null (1.026-1.790W) rapl_read_error=null gate=idle; 2c60/4c120/8c300 PASS no stopline (max VR 39.05/40.05/50.35C; max die 58/48/83C; max skin 25.75/30.15/32.95C); gate entered load; vendor toggled False+True in 8c; doctor 25/25; config 8648d4a9... unchanged. Evidence: ec/evidence/p6/onsite-step6h-{idle30,idle30-postreload,2c60,4c120,8c300,final,summary,load-script.py}.txt
+- 6H 30min soak (8c1800s, aaaddcc): COMPLETED 1800s, 1655 samples, stop_reason=null, cleanup_ok, pgid_alive=false; max VR 50.85C (<51.5 abs, but >47C margin threshold; margin tight, 0.65C to line), max skin 33.15C, max die 73.0C; ~10 vendor True->False exits, next samples duty 100/100/100/100/(95...) no duty drop to 0 observed; recovered to managed/balanced/idle/clean, doctor 25/25, config unchanged. Evidence: ec/evidence/p6/onsite-step6h-soak30m-{precheck,raw,stdout.log,analysis.json,summary,final,git-check,sha256sum}.txt
+- Verifier: 6H main + 6H 30min soak both independent verifier PASS (aaaddcc).
+
+== 183a9f0 reassert evidence assessment (retain + sample, no big control-strategy change) ==
+- Commit referenced: 183a9f0 (reassert/control-strategy related; not re-evaluated by code change in this round).
+- 6G validate: no vendor-on path evidence during the failing 4c120 (gate=idle, vendor=off whole run, fan never engaged) because power_w=null blocked gate entry before vendor staging. Therefore 6G provides NO evidence for/against the 183a9f0 vendor-on reassert behavior.
+- 6H soak: vendor toggled (False+True observed in 8c300; ~10 True->False exits in soak) and post-exit duty samples stayed 100/100/100/100/(95...) with no duty=0 window observed (duty continuity side-evidence). BUT onsite-step6h-load-script.py did NOT sample pwm1_enable; "no pwm1=0/en2 empty window" is NOT directly proven.
+- Assessment: evidence INSUFFICIENT to close 183a9f0 reassert risk. Recommendation: RETAIN current control strategy (no big change), add one minimal evidence run that samples pwm1_enable+pwm1+duty+vendor+gate at 1s during a vendor-toggle window (controlled load, existing stoplines) to directly confirm/deny pwm1=0/en2 empty window. Do not broaden control-policy changes without that evidence.
+
+== Gaps / next minimal plan to surpass old sv (no claim of closure) ==
+Minimal plan (smallest next steps, evidence-first):
+1) VR margin optimization (evidence-driven only): collect pwm1_enable-sampling trace during vendor toggle; if empty-window confirmed, minimal fix limited to vendor-exit reassert path + single regression test + controlled rerun; if not confirmed, no control change.
+2) Real kernel-upgrade DKMS rebuild + reboot verification (real 6.17/target kernel path): install/boot target kernel, verify dkms autoinstall, module load, sv health, one controlled load smoke with stoplines. NOT done.
+3) Secure Boot / MOK enrollment + signed-module path verification (if Secure Boot enabled on target boot). NOT done.
+4) Old-config migration verification (real /etc/sv.conf or legacy config fixtures on live layout) beyond existing fixture tests; preserve rollback. NOT done.
+5) Packaging/runtime surface still unproven on real targets: RPM build/install, Arch build/install, power-profiles-daemon interaction, live A/B comparison vs old sv baseline. NOT done.
+6) Longer/varied soak only after margin evidence is acceptable (VR headroom); do not relax stoplines.
+
+Needs user present / explicit on-site action (do NOT auto-run):
+- Physical presence / watch during any load/soak/stress run (stopline safety, power/thermal risk).
+- Real reboot / kernel selection (GRUB) for kernel-upgrade+DKMS verification.
+- Secure Boot/MOK enrollment (firmware UI / key enrollment) if required.
+- Any AC/battery plug event, suspend/resume RTC wake, or hardware-state transitions.
+- Installing packages on production target / changing bootloader or Secure Boot state.
+- Any action requiring credentials, firmware access, or physical intervention.
+
+Boundaries: no stopline relaxation (skin 43/VR 52/die 90 abs; script lines per contract), no old-evidence mutation, no claim of P6/P5/M0-M6/old waivers closed.
