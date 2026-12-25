@@ -4,10 +4,11 @@ use sv::config::Config;
 use sv::model::{BootTime, Tier, TurboMode};
 use sv::policy::desired_no_turbo;
 use sv::vendor::{
-    decide_vendor, parse_aml_hex, reset_profile, vendor_vr_target, wants_vendor_perf,
-    PlModeInternal, ResetProfile, VendorController, VendorDecision, VendorInput, VendorTruth,
-    STAGING_BUSY_TICKS, STAGING_READY_DUTY_PCT, STAGING_READY_TICKS, STAGING_RETRY_BLOCK_S,
-    STAGING_TIMEOUT_S, VENDOR_VR_SHIFT_MAX_C, VENDOR_VR_SOFT_C,
+    decide_vendor, parse_aml_hex, reset_profile, vendor_vr_exit_c, vendor_vr_target,
+    wants_vendor_perf, PlModeInternal, ResetProfile, VendorController, VendorDecision, VendorInput,
+    VendorTruth, STAGING_BUSY_TICKS, STAGING_READY_DUTY_PCT, STAGING_READY_TICKS,
+    STAGING_RETRY_BLOCK_S, STAGING_TIMEOUT_S, VENDOR_VR_EXIT_C, VENDOR_VR_REENTRY_BLOCK_S,
+    VENDOR_VR_SHIFT_MAX_C, VENDOR_VR_SOFT_C,
 };
 
 fn input(c: &VendorController, now: u64, want: bool) -> VendorInput {
@@ -73,8 +74,13 @@ fn vendor_constants_and_wants_rule() {
     assert_eq!(STAGING_READY_TICKS, 5);
     assert_eq!(STAGING_TIMEOUT_S, 90);
     assert_eq!(STAGING_RETRY_BLOCK_S, 300);
+    assert_eq!(VENDOR_VR_REENTRY_BLOCK_S, 120);
+    assert_eq!(VENDOR_VR_EXIT_C, 49.0);
     assert_eq!(VENDOR_VR_SOFT_C, 48.0);
     assert_eq!(VENDOR_VR_SHIFT_MAX_C, 6);
+    assert_eq!(vendor_vr_exit_c(55), 49.0);
+    assert_eq!(vendor_vr_exit_c(45), 45.0);
+    assert_eq!(vendor_vr_exit_c(49), 49.0);
     assert!(wants_vendor_perf(true, Some(false), Tier::Performance));
     assert!(!wants_vendor_perf(true, Some(true), Tier::Performance));
     assert!(!wants_vendor_perf(true, None, Tier::Performance));
@@ -217,6 +223,129 @@ fn staging_ready_needs_90_duty_x5_and_vr_le_48_then_enters_vendor() {
 }
 
 #[test]
+fn vendor_vr_exit_49_blocks_restage_but_other_reasons_do_not() {
+    // VR trip at effective 49.0 leaves and blocks re-stage for 120s.
+    let (mut b, state) = mock_base();
+    let mut c = VendorController::new();
+    enter_vendor(&mut c, &mut b, 0);
+    state.borrow_mut().clear_writes();
+    // 48.9: no trip.
+    let mut i = input(&c, 70, true);
+    i.observed = Some(true);
+    i.vr = Some(48.9);
+    i.die = Some(60.0);
+    i.skin = Some(32.0);
+    let out = c.step(&i, &mut b, HW).expect("48.9 no trip");
+    assert!(out.vendor_on);
+    assert!(!c.staging_blocked(70));
+
+    // 49.0: VR trip, leave, 120s reentry block.
+    let mut i = input(&c, 75, true);
+    i.observed = Some(true);
+    i.vr = Some(49.0);
+    i.die = Some(60.0);
+    i.skin = Some(32.0);
+    let out = c.step(&i, &mut b, HW).expect("49.0 trip");
+    assert!(out.left_vendor);
+    assert!(!out.vendor_on);
+    assert_eq!(out.mode, PlModeInternal::TierEnvelope);
+    assert!(out.events.iter().any(|e| e.contains("leaving (VR)")));
+    assert!(c.staging_blocked(75));
+    assert!(c.staging_blocked(194));
+    assert!(!c.staging_blocked(195));
+    // No re-stage during VR reentry block.
+    for t in [80u64, 85, 100, 150, 194] {
+        let mut i = input(&c, t, true);
+        i.busy_pct = Some(100.0);
+        i.vr = Some(40.0);
+        i.duty = Some(100);
+        let out = c.step(&i, &mut b, HW).expect("blocked");
+        assert_ne!(out.mode, PlModeInternal::Staging, "t={t}");
+        assert!(!out.entered_vendor, "t={t}");
+    }
+    // After block, staging can start again.
+    let out = c
+        .step(&input(&c, 195, true), &mut b, HW)
+        .expect("post block 1");
+    assert_eq!(out.mode, PlModeInternal::TierEnvelope);
+    let out = c
+        .step(&input(&c, 200, true), &mut b, HW)
+        .expect("post block 2");
+    assert_eq!(out.mode, PlModeInternal::Staging);
+
+    // die/skin/!want/manual leave do NOT set VR reentry block.
+    for (name, mutator) in [
+        (
+            "die",
+            Box::new(|i: &mut VendorInput| {
+                i.vr = Some(40.0);
+                i.die = Some(92.0);
+                i.skin = Some(32.0);
+                i.want = true;
+            }) as Box<dyn Fn(&mut VendorInput)>,
+        ),
+        (
+            "skin",
+            Box::new(|i: &mut VendorInput| {
+                i.vr = Some(40.0);
+                i.die = Some(60.0);
+                i.skin = Some(43.0);
+                i.want = true;
+            }),
+        ),
+        (
+            "want",
+            Box::new(|i: &mut VendorInput| {
+                i.vr = Some(40.0);
+                i.die = Some(60.0);
+                i.skin = Some(32.0);
+                i.want = false;
+            }),
+        ),
+    ] {
+        let (mut b2, _s2) = mock_base();
+        let mut c2 = VendorController::new();
+        enter_vendor(&mut c2, &mut b2, 0);
+        let mut i = input(&c2, 70, true);
+        i.observed = Some(true);
+        mutator(&mut i);
+        let out = c2.step(&i, &mut b2, HW).expect(name);
+        assert!(out.left_vendor, "{name}");
+        assert!(
+            !c2.staging_blocked(71),
+            "{name} must not set VR reentry block"
+        );
+    }
+    // manual leave also does not set VR reentry block.
+    let (mut b3, _s3) = mock_base();
+    let mut c3 = VendorController::new();
+    enter_vendor(&mut c3, &mut b3, 0);
+    let mut i = input(&c3, 70, true);
+    i.observed = Some(true);
+    i.manual = Some(40);
+    i.vr = Some(40.0);
+    let out = c3.step(&i, &mut b3, HW).expect("manual");
+    assert!(out.left_vendor || out.off_pending);
+    assert!(
+        !c3.staging_blocked(71),
+        "manual must not set VR reentry block"
+    );
+
+    // Lower config fallback is respected (more conservative than 49).
+    let (mut b4, _s4) = mock_base();
+    let mut c4 = VendorController::new();
+    // enter with default
+    enter_vendor(&mut c4, &mut b4, 0);
+    let mut i = input(&c4, 70, true);
+    i.observed = Some(true);
+    i.vr = Some(45.0);
+    i.vr_fallback_c = 45;
+    let out = c4.step(&i, &mut b4, HW).expect("fallback 45");
+    assert!(out.left_vendor);
+    assert!(c4.staging_blocked(71));
+}
+
+#[test]
 fn staging_timeout_90s_blocks_retry_300s_and_survives_reset() {
     let (mut b, state) = mock_base();
     state.borrow_mut().clear_writes();
@@ -318,9 +447,9 @@ fn vendor_trip_boundaries_and_off_failure_pending_backoff() {
     let mut c = VendorController::new();
     enter_vendor(&mut c, &mut b, 0);
     state.borrow_mut().clear_writes();
-    // Below all trip lines (VR 54, die 91, skin 42.9) keeps vendor on.
+    // Below all trip lines (VR 48.9, die 91.9, skin 42.9) keeps vendor on.
     for (vr, die, skin) in [
-        (Some(54.9), Some(91.9), Some(42.9)),
+        (Some(48.9), Some(91.9), Some(42.9)),
         (None, Some(91.0), Some(42.0)),
     ] {
         let mut i = input(&c, 70, true);
@@ -338,7 +467,7 @@ fn vendor_trip_boundaries_and_off_failure_pending_backoff() {
         .insert(hw("panasonic_vendor_perf"), 1);
     let mut i = input(&c, 80, true);
     i.observed = Some(true);
-    i.vr = Some(55.0);
+    i.vr = Some(49.0);
     let out = c.step(&i, &mut b, HW).expect("trip");
     assert!(out.off_pending);
     assert!(!out.vendor_on);
@@ -348,7 +477,7 @@ fn vendor_trip_boundaries_and_off_failure_pending_backoff() {
     for t in [85u64, 90, 139] {
         let mut i = input(&c, t, true);
         i.observed = Some(true);
-        i.vr = Some(55.0);
+        i.vr = Some(49.0);
         let out = c.step(&i, &mut b, HW).expect("backoff");
         assert!(out.off_pending);
         assert!(state.borrow().writes.is_empty(), "t={t}");
@@ -356,7 +485,7 @@ fn vendor_trip_boundaries_and_off_failure_pending_backoff() {
     // At 140 (60 s after attempt) off lands and mode returns Envelope.
     let mut i = input(&c, 140, true);
     i.observed = Some(true);
-    i.vr = Some(55.0);
+    i.vr = Some(49.0);
     let out = c.step(&i, &mut b, HW).expect("retry off");
     assert!(!out.off_pending);
     assert!(out.left_vendor);

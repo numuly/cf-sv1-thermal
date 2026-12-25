@@ -782,7 +782,12 @@ impl<B: Backend> Daemon<B> {
                 self.config.die_reflex_c as f32,
             )
         };
-        let want_vendor = wants_vendor_perf(self.config.vendor_perf, tel.on_battery, eff_tier);
+        let mut want_vendor = wants_vendor_perf(self.config.vendor_perf, tel.on_battery, eff_tier);
+        // VR guard: vendor_on bypasses fan/curve/PL; force leave before hard stopline.
+        let vr_exit_c = crate::vendor::vendor_vr_exit_c(self.config.vendor_vr_fallback_c);
+        if self.vendor.vendor_on() && tel.vr_c.is_some_and(|v| v >= vr_exit_c) {
+            want_vendor = false;
+        }
         let applied_duty = if self.config.fan == FanMode::Pi {
             Some(self.fan.duty())
         } else {

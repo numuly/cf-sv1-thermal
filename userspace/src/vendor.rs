@@ -8,8 +8,14 @@ pub const STAGING_READY_DUTY_PCT: u8 = 90;
 pub const STAGING_READY_TICKS: u32 = 5;
 pub const STAGING_TIMEOUT_S: u64 = 90;
 pub const STAGING_RETRY_BLOCK_S: u64 = 300;
+pub const VENDOR_VR_REENTRY_BLOCK_S: u64 = 120;
+pub const VENDOR_VR_EXIT_C: f32 = 49.0;
 pub const VENDOR_VR_SOFT_C: f32 = 48.0;
 pub const VENDOR_VR_SHIFT_MAX_C: i32 = 6;
+
+pub fn vendor_vr_exit_c(vr_fallback_c: i32) -> f32 {
+    (vr_fallback_c as f32).min(VENDOR_VR_EXIT_C)
+}
 
 pub fn wants_vendor_perf(enabled: bool, on_battery: Option<bool>, effective_tier: Tier) -> bool {
     enabled && on_battery == Some(false) && effective_tier == Tier::Performance
@@ -359,7 +365,9 @@ impl VendorController {
                         .push("vendor perf: external leave reconciled".into());
                     return Ok(outcome);
                 }
-                let trip = input.vr.is_some_and(|v| v >= input.vr_fallback_c as f32)
+                let vr_exit_c = vendor_vr_exit_c(input.vr_fallback_c);
+                let vr_trip = input.vr.is_some_and(|v| v >= vr_exit_c);
+                let trip = vr_trip
                     || input.die.is_some_and(|d| d >= 92.0)
                     || input.skin.is_some_and(|s| s >= 43.0);
                 if let Some(speed) = input.manual {
@@ -372,7 +380,7 @@ impl VendorController {
                     return Ok(outcome);
                 }
                 if trip || !input.want {
-                    let why = if input.vr.is_some_and(|v| v >= input.vr_fallback_c as f32) {
+                    let why = if vr_trip {
                         "VR"
                     } else if input.die.is_some_and(|d| d >= 92.0) {
                         "die"
@@ -382,6 +390,11 @@ impl VendorController {
                         "not wanted"
                     };
                     outcome.events.push(format!("vendor perf: leaving ({why})"));
+                    if vr_trip {
+                        // Prevent immediate re-stage: PI/floor takes over while VR cools.
+                        self.staging_blocked_until =
+                            Some(input.now.saturating_add(VENDOR_VR_REENTRY_BLOCK_S));
+                    }
                     self.off_pending = true;
                     self.attempt_off(input.now, backend, hwmon, &mut outcome)?;
                     outcome.mode = self.mode;
