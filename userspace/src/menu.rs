@@ -595,11 +595,17 @@ fn menu_page(view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
     lines.push(content_line(&status_sentence(view), cols));
     lines.push(content_line(note.unwrap_or(""), cols));
     lines.push(content_line(
-        &format!("{:<14}{:<16}{:<14}{}", "[1] auto", "[2] power-saver", "[3] balanced", "[4] performance"),
+        &format!(
+            "{:<14}{:<16}{:<14}{}",
+            "[1] auto", "[2] power-saver", "[3] balanced", "[4] performance"
+        ),
         cols,
     ));
     lines.push(content_line(
-        &format!("{:<14}{:<16}{:<14}{}", "[d] details", "[f] firmware", "[r] turbo", "[?] help"),
+        &format!(
+            "{:<14}{:<16}{:<14}{}",
+            "[d] details", "[f] firmware", "[r] turbo", "[?] help"
+        ),
         cols,
     ));
     lines.push(content_line(
