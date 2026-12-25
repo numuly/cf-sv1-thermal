@@ -464,6 +464,23 @@ struct PolicyEval {
     on_battery: Option<bool>,
     manual_fan: ManualFan,
 }
+fn read_live_state<B: Backend>(backend: &mut B, path: &str) -> Option<Json> {
+    let text = backend.read(path).ok()?;
+    Json::parse(&text).ok()
+}
+fn live_state_tier(state: &Json) -> Option<Tier> {
+    match data_get(state, "effective_tier") {
+        Some(Json::Str(s)) => Tier::parse(s),
+        _ => None,
+    }
+}
+fn live_state_no_turbo(state: &Json) -> Option<u8> {
+    match data_get(state, "no_turbo") {
+        Some(Json::Num(n)) if *n == 0 || *n == 1 => Some(*n as u8),
+        _ => None,
+    }
+}
+
 fn eval_policy<B: Backend>(
     backend: &mut B,
     paths: &Paths,
@@ -488,13 +505,28 @@ fn eval_policy<B: Backend>(
         TierIntent::Fixed(t) => Some(t),
         TierIntent::Auto => None,
     };
-    let eff = effective_tier(
+    let projected_eff = effective_tier(
         manual_tier,
         Tier::Balanced,
         on_battery,
         merged.mode == ControlMode::System,
     );
-    let (desired_no_turbo, desired_lever) = lever_desired(
+    let live_state = read_live_state(backend, &paths.state);
+    let (eff, effective_tier_source) = live_state
+        .as_ref()
+        .and_then(live_state_tier)
+        .map(|t| (t, "state"))
+        .unwrap_or((projected_eff, "projection"));
+    let (projected_no_turbo, _projected_lever) = lever_desired(
+        merged.mode,
+        merged.mode_source,
+        merged.tier,
+        projected_eff,
+        on_ac,
+        merged.turbo,
+        merged.turbo_source,
+    );
+    let (_live_calc_no_turbo, desired_lever) = lever_desired(
         merged.mode,
         merged.mode_source,
         merged.tier,
@@ -503,6 +535,11 @@ fn eval_policy<B: Backend>(
         merged.turbo,
         merged.turbo_source,
     );
+    let (desired_no_turbo, desired_no_turbo_source) = live_state
+        .as_ref()
+        .and_then(live_state_no_turbo)
+        .map(|v| (v, "state"))
+        .unwrap_or((projected_no_turbo, "projection"));
     let mut errors = merged.errors.clone();
     if let Some(warning) = manual_fan.warning() {
         errors.push(warning);
@@ -515,10 +552,15 @@ fn eval_policy<B: Backend>(
         ("turbo", Json::from(merged.turbo.as_str())),
         ("turbo_source", Json::from(merged.turbo_source.as_str())),
         ("effective_tier", Json::from(eff.as_str())),
+        ("effective_tier_source", Json::from(effective_tier_source)),
         ("on_battery", on_battery.map_or(Json::Null, Json::Bool)),
         ("on_ac", Json::Bool(on_ac)),
         ("manual_fan", manual_fan_json(&manual_fan)),
         ("desired_no_turbo", Json::Num(i64::from(desired_no_turbo))),
+        (
+            "desired_no_turbo_source",
+            Json::from(desired_no_turbo_source),
+        ),
         ("desired_lever", Json::from(desired_lever)),
         (
             "sources",
@@ -701,6 +743,7 @@ fn write_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
     action.apply(&mut cfg)?;
     finish_write(cfg, action.name(), dry_run, paths, reload)
 }
+#[allow(clippy::too_many_arguments)]
 fn write_intent_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
     backend: &mut B,
     paths: &Paths,
@@ -708,6 +751,7 @@ fn write_intent_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
     action: WriteAction,
     intent_path: &str,
     intent_value: &str,
+    strict: bool,
     reload: &mut F,
 ) -> Cmd {
     let mut cfg = read_config_for_write(backend, paths)?;
@@ -717,6 +761,17 @@ fn write_intent_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
     let text;
     if dry_run {
         text = format!("dry-run: would update {}\n{}", action.name(), cfg.to_toml());
+    } else if strict {
+        // Safety-critical (firmware/mode): config+reload must succeed; no leftover intent on config failure.
+        cfg.write_atomic(&paths.config)
+            .map_err(|e| CliError::io(format!("config write failed (run as root?): {e}")))?;
+        config_updated = true;
+        backend
+            .write_atomic(intent_path, &format!("{intent_value}\n"))
+            .map_err(|e| CliError::io(format!("intent write failed: {e}")))?;
+        intent_written = true;
+        reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
+        text = format!("updated {}\n{}", action.name(), cfg.to_toml());
     } else {
         backend
             .write_atomic(intent_path, &format!("{intent_value}\n"))
@@ -822,23 +877,11 @@ fn cmd_tier_read<B: Backend>(backend: &mut B, paths: &Paths) -> Cmd {
     Ok((data, value.to_string(), 0))
 }
 fn cmd_turbo_read<B: Backend>(backend: &mut B, paths: &Paths) -> Cmd {
-    let (cfg, tr) = read_turbo_effective(backend, paths)?;
-    let mode = match read_policy_file(backend, &paths.mode_file) {
-        PolicyRead::Missing => {
-            if cfg.firmware_handback {
-                ControlMode::System
-            } else {
-                ControlMode::Sv
-            }
-        }
-        other => classify_mode(other, cfg.firmware_handback).value,
-    };
-    let tier = match read_policy_file(backend, &paths.tier_file) {
-        PolicyRead::Missing => cfg.tier,
-        other => classify_tier(other).value,
-    };
+    let (_cfg, tr) = read_turbo_effective(backend, paths)?;
+    let (_cfg2, mr) = read_mode_effective(backend, paths)?;
+    let (_cfg3, tier_r) = read_tier_effective(backend, paths)?;
     let value = tr.value.as_str();
-    let effective = if mode == ControlMode::Sv && tier == TierIntent::Auto {
+    let effective = if mr.value == ControlMode::Sv && tier_r.value == TierIntent::Auto {
         "auto"
     } else {
         value
@@ -888,6 +931,7 @@ fn cmd_firmware<B: Backend, F: FnMut() -> Result<(), String>>(
                 WriteAction::Firmware(on),
                 &paths.mode_file,
                 mode_value,
+                true,
                 reload,
             )?;
             let data = match data {
@@ -1649,9 +1693,8 @@ fn cmd_fan_profile<B: Backend, F: FnMut() -> Result<(), String>>(
                 ),
             ]);
             let text = format!(
-                "fan profile: {}\nobserved_curve={:?} raw_observed_curve={:?}\nmanual_fan={}",
+                "fan profile: {}\nobserved_curve={:?}\nmanual_fan={}",
                 cfg.fan.mode_name(),
-                tel.observed_curve.map(Curve::as_str),
                 tel.observed_curve.map(Curve::as_str),
                 manual_fan_json(&manual),
             );
@@ -1925,11 +1968,21 @@ fn cmd_preset<B: Backend, F: FnMut() -> Result<(), String>>(
                 .map_err(|e| CliError::invalid(e.to_string()))?;
             cfg.set_fan(fan)
                 .map_err(|e| CliError::invalid(e.to_string()))?;
+            let tier_intent = tier.as_str();
+            let marker_cleared = !dry_run && backend.exists(&paths.manual_fan_file);
+            let mut intent_written = false;
             let text = if dry_run {
                 format!("dry-run: would apply preset {name}\n{}", cfg.to_toml())
             } else {
                 cfg.write_atomic(&paths.config)
                     .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
+                backend
+                    .write_atomic(&paths.tier_file, &format!("{tier_intent}\n"))
+                    .map_err(|e| CliError::io(format!("tier intent write failed: {e}")))?;
+                intent_written = true;
+                backend
+                    .remove(&paths.manual_fan_file)
+                    .map_err(|e| CliError::io(format!("marker remove failed: {e}")))?;
                 reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
                 format!("applied preset {name}\n{}", cfg.to_toml())
             };
@@ -1938,6 +1991,8 @@ fn cmd_preset<B: Backend, F: FnMut() -> Result<(), String>>(
                 ("preset", Json::from(name.as_str())),
                 ("dry_run", Json::Bool(dry_run)),
                 ("config", config_json(&cfg)),
+                ("intent_written", Json::Bool(intent_written)),
+                ("marker_cleared", Json::Bool(marker_cleared)),
             ]);
             Ok((data, text, 0))
         }
@@ -2743,6 +2798,7 @@ pub fn execute_with_runner<B: Backend, F: FnMut() -> Result<(), String>, R: Serv
                         WriteAction::Tier(v),
                         &paths.tier_file,
                         v.as_str(),
+                        false,
                         reload,
                     )
                 })
@@ -2762,6 +2818,7 @@ pub fn execute_with_runner<B: Backend, F: FnMut() -> Result<(), String>, R: Serv
                         WriteAction::Turbo(v),
                         &paths.turbo_file,
                         v.as_str(),
+                        false,
                         reload,
                     )
                 })

@@ -355,12 +355,29 @@ pub fn read_view<B: Backend>(backend: &mut B, paths: &Paths) -> MenuView {
         crate::model::TierIntent::Auto => None,
         crate::model::TierIntent::Fixed(tier) => Some(tier),
     };
-    let eff = effective_tier(
+    let projected_eff = effective_tier(
         manual_tier,
         Tier::Balanced,
         tel.on_battery,
         merged.mode == crate::intent::ControlMode::System,
     );
+    let live_state = backend
+        .read(&paths.state)
+        .ok()
+        .and_then(|t| crate::json::Json::parse(&t).ok());
+    let eff = live_state
+        .as_ref()
+        .and_then(|s| match s {
+            crate::json::Json::Obj(entries) => entries
+                .iter()
+                .find(|(k, _)| k == "effective_tier")
+                .and_then(|(_, v)| match v {
+                    crate::json::Json::Str(x) => Tier::parse(x),
+                    _ => None,
+                }),
+            _ => None,
+        })
+        .unwrap_or(projected_eff);
     let watts = effective_pl_w(cfg.pl, eff, tel.on_battery);
     let limits = manual_mode_limits(cfg.pl, tel.on_battery).unwrap_or_else(|| {
         applied_pl_limits(
