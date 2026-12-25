@@ -26,3 +26,9 @@ SUBSYSTEM=="cpu", ACTION=="add|change", KERNEL=="cpu*", RUN+="/usr/bin/chgrp sv 
 # matches cpu0..cpuN only (not cpufreq/cpuidle). Real-machine driver-load
 # timing is UNVERIFIED until P5.
 SUBSYSTEM=="cpu", ACTION=="add|change", KERNEL=="cpu[0-9]*", RUN+="/usr/bin/chgrp sv /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference", RUN+="/usr/bin/chmod 0664 /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference"
+
+# Permissions-only authorization for intel-rapl package energy counter used by
+# sv for power_w/gate observation. Only group/mode on the two read-only counter
+# attributes are changed (0440 root:sv, minimal exposure; no world-read); no
+# value writes, no service/script. Matches package-0 only (the path read by sv).
+SUBSYSTEM=="powercap", ACTION=="add|change", KERNEL=="intel-rapl:0", RUN+="/usr/bin/chgrp sv /sys%p/energy_uj /sys%p/max_energy_range_uj", RUN+="/usr/bin/chmod 0440 /sys%p/energy_uj /sys%p/max_energy_range_uj"

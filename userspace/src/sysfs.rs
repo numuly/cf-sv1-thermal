@@ -36,6 +36,7 @@ pub struct Telemetry {
     pub observed_vendor_perf: Option<bool>,
     pub rapl_energy_uj: Option<u64>,
     pub rapl_max_uj: Option<u64>,
+    pub rapl_read_error: Option<String>,
     pub on_battery: Option<bool>,
     pub battery_present: bool,
     pub ppd_maybe: bool,
@@ -54,6 +55,24 @@ fn read_trimmed<B: Backend>(b: &mut B, path: &str) -> Option<String> {
 }
 fn parse_num<T: std::str::FromStr>(text: &str) -> Option<T> {
     text.trim().parse::<T>().ok()
+}
+fn read_rapl_u64<B: Backend>(backend: &mut B, path: &str) -> (Option<u64>, Option<String>) {
+    match backend.read(path) {
+        Ok(text) => match parse_num::<u64>(text.trim()) {
+            Some(v) => (Some(v), None),
+            None => (None, Some("parse_error".to_string())),
+        },
+        Err(e) => {
+            let reason = if e.contains("Permission denied") {
+                "permission_denied"
+            } else if e.contains("No such file or directory") {
+                "not_found"
+            } else {
+                "read_error"
+            };
+            (None, Some(reason.to_string()))
+        }
+    }
 }
 pub fn discover_hwmon<B: Backend>(backend: &mut B) -> Option<String> {
     for entry in backend.list(HWMON_ROOT) {
@@ -159,8 +178,11 @@ pub fn read_telemetry<B: Backend>(backend: &mut B, hwmon: Option<&str>) -> Telem
         }
     }
     t.die_c = read_thermal_die(backend);
-    t.rapl_energy_uj = read_trimmed(backend, RAPL_ENERGY).and_then(|s| parse_num::<u64>(&s));
-    t.rapl_max_uj = read_trimmed(backend, RAPL_MAX).and_then(|s| parse_num::<u64>(&s));
+    let (rapl_energy_uj, rapl_energy_err) = read_rapl_u64(backend, RAPL_ENERGY);
+    let (rapl_max_uj, rapl_max_err) = read_rapl_u64(backend, RAPL_MAX);
+    t.rapl_energy_uj = rapl_energy_uj;
+    t.rapl_max_uj = rapl_max_uj;
+    t.rapl_read_error = rapl_energy_err.or(rapl_max_err);
     let (on_battery, battery_present) = read_power_supply(backend);
     t.on_battery = on_battery;
     t.battery_present = battery_present;

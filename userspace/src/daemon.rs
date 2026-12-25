@@ -448,6 +448,7 @@ impl<B: Backend> Daemon<B> {
             ("ppd_maybe", Json::Bool(self.telemetry.ppd_maybe)),
             ("drift_count", Json::Num(self.drift_count as i64)),
             ("power_w", self.last_power_w.map_or(Json::Null, Json::Float)),
+            ("rapl_read_error", opt_str(&self.telemetry.rapl_read_error)),
             ("fan_gate", Json::from(self.fan.gate().as_str())),
             (
                 "fan_target_c",

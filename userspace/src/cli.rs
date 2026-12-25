@@ -386,6 +386,10 @@ fn telemetry_json(hwmon: Option<&str>, t: &Telemetry) -> Json {
             "rapl_max_uj",
             t.rapl_max_uj.map_or(Json::Null, |v| Json::Num(v as i64)),
         ),
+        (
+            "rapl_read_error",
+            t.rapl_read_error.clone().map_or(Json::Null, Json::from),
+        ),
         ("on_battery", t.on_battery.map_or(Json::Null, Json::Bool)),
         ("battery_present", Json::Bool(t.battery_present)),
         ("ppd_maybe", Json::Bool(t.ppd_maybe)),
@@ -1332,7 +1336,7 @@ fn cmd_sensors<B: Backend>(backend: &mut B, args: &[String]) -> Cmd {
         other => other,
     };
     let text = format!(
-        "hwmon={}\ndegraded={}\nskin_c={:?} vr_c={:?} die_c={:?}\nownership={:?} heartbeat={:?}\nobserved_curve={:?}\nobserved_pl1_w={:?} observed_pl2_w={:?} observed_pl_uw={:?} observed_vendor_perf={:?}\nacpi_errors={:?} invalid_temp={:?} watchdog_timeouts={:?} thermal_trips={:?} die_source={:?} last_reason={:?}\nrapl_energy_uj={:?} rapl_max_uj={:?}\nno_turbo={:?} on_battery={:?} battery_present={}\nppd_maybe={}",
+        "hwmon={}\ndegraded={}\nskin_c={:?} vr_c={:?} die_c={:?}\nownership={:?} heartbeat={:?}\nobserved_curve={:?}\nobserved_pl1_w={:?} observed_pl2_w={:?} observed_pl_uw={:?} observed_vendor_perf={:?}\nacpi_errors={:?} invalid_temp={:?} watchdog_timeouts={:?} thermal_trips={:?} die_source={:?} last_reason={:?}\nrapl_energy_uj={:?} rapl_max_uj={:?} rapl_read_error={:?}\nno_turbo={:?} on_battery={:?} battery_present={}\nppd_maybe={}",
         hwmon.as_deref().unwrap_or("missing"),
         degraded,
         tel.skin_c,
@@ -1353,6 +1357,7 @@ fn cmd_sensors<B: Backend>(backend: &mut B, args: &[String]) -> Cmd {
         tel.errors.last_reason,
         tel.rapl_energy_uj,
         tel.rapl_max_uj,
+        tel.rapl_read_error,
         tel.no_turbo,
         tel.on_battery,
         tel.battery_present,
@@ -2156,7 +2161,7 @@ fn overview_once<B: Backend>(backend: &mut B, paths: &Paths) -> Result<(Json, St
         ("state", state.unwrap_or(Json::Null)),
     ]);
     let text = format!(
-        "{line}\ndetails:\n  tier={} effective={} control={} turbo={} fan_profile={} curve={}\n  pl={}/{}W vendor={}\n  temps: skin={} vr={} die={}\n  owner={} errors: {}\n  power: rapl_energy_uj={:?} no_turbo={:?} ppd_maybe={}\n  manual_fan={}\n  state: {}",
+        "{line}\ndetails:\n  tier={} effective={} control={} turbo={} fan_profile={} curve={}\n  pl={}/{}W vendor={}\n  temps: skin={} vr={} die={}\n  owner={} errors: {}\n  power: rapl_energy_uj={:?} rapl_read_error={:?} no_turbo={:?} ppd_maybe={}\n  manual_fan={}\n  state: {}",
         data_str(&pol.json, "tier"),
         pol.effective_tier.as_str(),
         pol.control.as_str(),
@@ -2172,6 +2177,7 @@ fn overview_once<B: Backend>(backend: &mut B, paths: &Paths) -> Result<(Json, St
         owner,
         errors,
         tel.rapl_energy_uj,
+        tel.rapl_read_error,
         tel.no_turbo,
         tel.ppd_maybe,
         manual_fan_json(&pol.manual_fan),
