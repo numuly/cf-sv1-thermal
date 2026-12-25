@@ -70,6 +70,16 @@ grep -Fq "CURRENT=$VERSION" "$ROOT/packaging/arch/sv.install" || fail "sv.instal
 grep -Fq "linux-headers" "$ROOT/packaging/arch/PKGBUILD" || fail "PKGBUILD optdepends linux-headers missing"
 grep -Fq "mokutil" "$ROOT/packaging/arch/PKGBUILD" || fail "PKGBUILD optdepends mokutil missing"
 
+# Templates must use placeholders (no hardcoded version in sources).
+grep -Fq 'CURRENT=@VERSION@' "$ROOT/packaging/arch/sv.install.in" || fail "sv.install.in not templated with @VERSION@"
+grep -Fqx 'pkgver=@VERSION@' "$ROOT/packaging/arch/PKGBUILD.in" || fail "PKGBUILD.in pkgver not templated"
+grep -Fqx 'pkgrel=@REVISION@' "$ROOT/packaging/arch/PKGBUILD.in" || fail "PKGBUILD.in pkgrel not templated"
+grep -Fq 'Version:        @VERSION@' "$ROOT/packaging/rpm/sv.spec.in" || fail "sv.spec.in Version not templated"
+grep -Fq 'Release:        @REVISION@%{?dist}' "$ROOT/packaging/rpm/sv.spec.in" || fail "sv.spec.in Release not templated"
+
+# Rendered RPM/Arch outputs must match canonical render (shared DKMS blocks + versions).
+bash "$ROOT/scripts/render-packaging.sh" --check || fail "render-packaging --check failed"
+
 grep -Fq "EXPECTED_DEB_VERSION=\"$EXPECTED\"" "$ROOT/scripts/m4-offline-check.sh" \
   || fail "m4 expected deb version != $EXPECTED"
 

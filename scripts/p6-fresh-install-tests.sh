@@ -218,7 +218,7 @@ cat > "$FAKE/chown" <<'EOF'
 #!/bin/sh
 echo "chown $*" >> "$CALL_LOG"
 if [ "${CHOWN_FAIL_MODE:-0}" = 1 ]; then
-  case "$*" in *"/var/lib/sv/mode") exit 1 ;; esac
+  case "$*" in *"/var/lib/sv/mode"*|*".sv-mode.tmp."*) exit 1 ;; esac
 fi
 exit 0
 EOF
@@ -226,7 +226,7 @@ cat > "$FAKE/chmod" <<EOF
 #!/bin/sh
 echo "chmod \$*" >> "\$CALL_LOG"
 if [ "\${CHMOD_FAIL_MODE:-0}" = 1 ]; then
-  case "\$*" in *"/var/lib/sv/mode") exit 1 ;; esac
+  case "\$*" in *"/var/lib/sv/mode"*|*".sv-mode.tmp."*) exit 1 ;; esac
 fi
 exec "$REAL_CHMOD" "\$@"
 EOF
@@ -357,8 +357,9 @@ bad_users="$(grep -E '^usermod -aG sv-ctl (root|daemon|sv|sv-hw|nologinuser|fals
 [ "$(cat "$FAKE_STATE/group_members")" = "alice,bob" ] || fail "group members unexpected: $(cat "$FAKE_STATE/group_members")"
 [ "$(mode_content)" = "sv" ] || fail "mode file content: $(mode_content)"
 [ "$(mode_mode)" = "664" ] || fail "mode file mode: $(mode_mode)"
-log_has 'chown sv:sv-ctl /var/lib/sv/mode'
-log_has 'chmod 0664 /var/lib/sv/mode'
+# item 4: atomic staging+mv, never chown/chmod target in group-writable /var/lib/sv
+log_lacks 'chown sv:sv-ctl /var/lib/sv/mode'
+log_lacks 'chmod 0664 /var/lib/sv/mode'
 log_has 'systemctl daemon-reload'
 log_has 'systemctl preset sv.service'
 log_lacks 'systemctl enable sv.service'
@@ -648,7 +649,6 @@ echo "PASS fresh-mode-symlink"
 
 reset_env "CFSV1-2" yes absent
 run_postinst fresh-mode-chown-fail 0 fresh "CHOWN_FAIL_MODE=1"
-out_has 'chown of /var/lib/sv/mode failed'
 out_has 'mode_ok=0 enabled_ok=1'
 out_has 'reboot required'
 fresh_no_start_or_poll
@@ -657,7 +657,6 @@ echo "PASS fresh-mode-chown-fail"
 
 reset_env "CFSV1-2" yes absent
 run_postinst fresh-mode-chmod-fail 0 fresh "CHMOD_FAIL_MODE=1"
-out_has 'chmod 0664 /var/lib/sv/mode failed'
 out_has 'mode_ok=0 enabled_ok=1'
 out_has 'reboot required'
 fresh_no_start_or_poll

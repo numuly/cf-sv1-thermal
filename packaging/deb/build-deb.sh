@@ -7,6 +7,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 VERSION=${VERSION:?missing VERSION in packaging/version.env}
 REVISION=${REVISION:?missing REVISION in packaging/version.env}
 OUT=${1:-"$ROOT/ec/evidence/p6/menu-sv_${VERSION}-${REVISION}_amd64.deb"}
+RENDER="$ROOT/scripts/render-packaging.sh"
 
 render_template() {
   src=$1
@@ -16,12 +17,7 @@ render_template() {
 
 if [ "${1:-}" = "--render-dir" ]; then
   dir=${2:?"usage: build-deb.sh --render-dir DIR"}
-  mkdir -p "$dir"
-  render_template "$ROOT/packaging/deb/control.in" "$dir/control"
-  for f in preinst postinst prerm postrm; do
-    render_template "$ROOT/packaging/deb/$f.in" "$dir/$f"
-    chmod 0755 "$dir/$f"
-  done
+  sh "$RENDER" --render-deb "$dir"
   exit 0
 fi
 
@@ -49,12 +45,7 @@ install -D -m 0644 "$ROOT/packaging/deb/sv.default" "$STAGE/etc/default/sv"
 install -D -m 0644 "$ROOT/systemd/config.toml" "$STAGE/etc/sv/config.toml"
 install -D -m 0644 "$ROOT/packaging/README.md" "$STAGE/usr/share/doc/sv/README.md"
 install -D -m 0644 "$ROOT/systemd/config.toml" "$STAGE/usr/share/doc/sv/config.toml.default"
-render_template "$ROOT/packaging/deb/control.in" "$STAGE/DEBIAN/control"
-chmod 0644 "$STAGE/DEBIAN/control"
+sh "$RENDER" --render-deb "$STAGE/DEBIAN"
 install -D -m 0644 "$ROOT/packaging/deb/conffiles" "$STAGE/DEBIAN/conffiles"
-for f in preinst postinst prerm postrm; do
-  render_template "$ROOT/packaging/deb/$f.in" "$STAGE/DEBIAN/$f"
-  chmod 0755 "$STAGE/DEBIAN/$f"
-done
 mkdir -p "$(dirname "$OUT")"
 dpkg-deb --root-owner-group --build "$STAGE" "$OUT"

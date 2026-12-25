@@ -1,0 +1,34 @@
+# Arch packaging skeleton (bash -n and static checks only in the offline gate;
+# makepkg is not installed). Stage the listed artifacts in $srcdir before a
+# real package build. post_install/post_upgrade/post_remove live in sv.install.
+pkgname=sv
+pkgver=@VERSION@
+pkgrel=@REVISION@
+pkgdesc="Panasonic CF-SV1 thermal and power governor"
+arch=('x86_64')
+license=('GPL-2.0-only')
+depends=('systemd' 'dkms')
+optdepends=('linux-headers: build the panasonic-ec kernel module via DKMS' 'mokutil: inspect Secure Boot and enroll MOK')
+backup=('/etc/sv/config.toml' '/etc/default/sv')
+install='sv.install'
+source=()
+sha256sums=()
+
+package() {
+  install -Dm0755 "$srcdir/sv" "$pkgdir/usr/bin/sv"
+  install -Dm0644 "$srcdir/Makefile" "$pkgdir/usr/src/panasonic-ec-$pkgver/Makefile"
+  install -Dm0644 "$srcdir/panasonic-ec.c" "$pkgdir/usr/src/panasonic-ec-$pkgver/panasonic-ec.c"
+  install -Dm0644 "$srcdir/panasonic-ec-core.h" "$pkgdir/usr/src/panasonic-ec-$pkgver/panasonic-ec-core.h"
+  install -Dm0644 "$srcdir/dkms.conf" "$pkgdir/usr/src/panasonic-ec-$pkgver/dkms.conf"
+  install -Dm0644 "$srcdir/source.sha256" "$pkgdir/usr/src/panasonic-ec-$pkgver/source.sha256"
+  install -Dm0644 "$srcdir/sv.service" "$pkgdir/usr/lib/systemd/system/sv.service"
+  install -Dm0644 "$srcdir/sv.sysusers.conf" "$pkgdir/usr/lib/sysusers.d/sv.conf"
+  install -Dm0644 "$srcdir/sv.tmpfiles.conf" "$pkgdir/usr/lib/tmpfiles.d/sv.conf"
+  install -Dm0644 "$srcdir/modules-load.conf" "$pkgdir/usr/lib/modules-load.d/panasonic-ec.conf"
+  install -Dm0644 "$srcdir/70-panasonic-ec.rules" "$pkgdir/usr/lib/udev/rules.d/70-panasonic-ec.rules"
+  install -Dm0644 "$srcdir/50-sv.preset" "$pkgdir/usr/lib/systemd/system-preset/50-sv.preset"
+  install -Dm0644 "$srcdir/sv.default" "$pkgdir/etc/default/sv"
+  install -Dm0644 "$srcdir/config.toml" "$pkgdir/etc/sv/config.toml"
+  install -Dm0644 "$srcdir/README.md" "$pkgdir/usr/share/doc/sv/README.md"
+  install -Dm0644 "$srcdir/config.toml" "$pkgdir/usr/share/doc/sv/config.toml.default"
+}

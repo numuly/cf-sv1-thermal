@@ -13,112 +13,12 @@ CURRENT="@VERSION@"
 SRC_ROOT=/usr/src
 DKMS_BASE="/var/lib/dkms/$DKMS_PKG"
 
-valid_version() {
-  printf '%s' "$1" | grep -Eq '^[0-9]+(\.[0-9]+)+$'
-}
-check_current() {
-  valid_version "$CURRENT" || fail "invalid/unrendered DKMS version '$CURRENT' in preinst"
-}
-remove_dkms_version() {
-  ver=$1
-  src="$SRC_ROOT/$DKMS_PKG-$ver"
-  tree="$DKMS_BASE/$ver"
-  if [ -e "$src" ] || [ -L "$src" ]; then
-    if [ -L "$src" ] || [ ! -d "$src" ]; then
-      fail "refusing to clean unexpected DKMS source path: $src"
-    fi
-  fi
-  if [ -e "$tree" ] || [ -L "$tree" ]; then
-    if [ -L "$tree" ] || [ ! -d "$tree" ]; then
-      fail "refusing to clean unexpected DKMS tree path: $tree"
-    fi
-  fi
-  if [ -d "$src" ] && command -v dkms >/dev/null 2>&1; then
-    if dkms status -m "$DKMS_PKG" -v "$ver" 2>/dev/null | grep -Fq "$DKMS_PKG/$ver"; then
-      dkms remove -m "$DKMS_PKG" -v "$ver" --all || fail "dkms remove $DKMS_PKG/$ver failed"
-    fi
-  fi
-  if [ -d "$tree" ]; then
-    rm -rf -- "$tree" || fail "cannot remove DKMS tree $tree"
-  fi
-  if [ -d "$src" ]; then
-    rm -rf -- "$src" || fail "cannot remove DKMS source $src"
-  fi
-}
-assert_no_stale() {
-  keep=$1
-  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
-    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
-      fail "refusing unexpected DKMS base path: $DKMS_BASE"
-    fi
-    for entry in "$DKMS_BASE"/*; do
-      [ -e "$entry" ] || [ -L "$entry" ] || continue
-      name=${entry##*/}
-      case "$name" in kernel-*) continue ;; esac
-      if ! valid_version "$name"; then continue; fi
-      if [ "$keep" = 1 ] && [ "$name" = "$CURRENT" ]; then continue; fi
-      fail "stale DKMS tree remains: $entry"
-    done
-  fi
-  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
-    [ -e "$entry" ] || [ -L "$entry" ] || continue
-    name=${entry##*/}
-    ver=${name#"$DKMS_PKG"-}
-    if ! valid_version "$ver"; then continue; fi
-    if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
-    fail "stale DKMS source remains: $entry"
-  done
-  if command -v dkms >/dev/null 2>&1; then
-    status_out=""
-    if status_out="$(dkms status -m "$DKMS_PKG" 2>/dev/null)"; then :; else status_out=""; fi
-    if [ -n "$status_out" ]; then
-      while IFS= read -r line; do
-        [ -n "$line" ] || continue
-        case "$line" in "$DKMS_PKG/"*) ;; *) continue ;; esac
-        ver=${line#"$DKMS_PKG"/}
-        ver=${ver%%,*}
-        if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
-        if valid_version "$ver"; then
-          fail "stale DKMS registration remains: $line"
-        fi
-      done <<EOF
-$status_out
-EOF
-    fi
-  fi
-}
-cleanup_dkms() {
-  keep=$1
-  if [ -L "$SRC_ROOT" ]; then fail "refusing symlinked source root: $SRC_ROOT"; fi
-  if [ -L /var/lib/dkms ]; then fail "refusing symlinked DKMS root: /var/lib/dkms"; fi
-  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
-    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
-      fail "refusing unexpected DKMS base path: $DKMS_BASE"
-    fi
-    for entry in "$DKMS_BASE"/*; do
-      [ -e "$entry" ] || [ -L "$entry" ] || continue
-      name=${entry##*/}
-      case "$name" in kernel-*) continue ;; esac
-      if ! valid_version "$name"; then continue; fi
-      if [ "$keep" = 1 ] && [ "$name" = "$CURRENT" ]; then continue; fi
-      remove_dkms_version "$name"
-    done
-  fi
-  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
-    [ -e "$entry" ] || [ -L "$entry" ] || continue
-    name=${entry##*/}
-    ver=${name#"$DKMS_PKG"-}
-    if ! valid_version "$ver"; then continue; fi
-    if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
-    remove_dkms_version "$ver"
-  done
-  assert_no_stale "$keep"
-}
+@SV_DKMS_BLOCK:old@
 
 case "$1" in
   install|upgrade)
     check_current
-    cleanup_dkms 1
+    cleanup_old_dkms
     ;;
 esac
 exit 0

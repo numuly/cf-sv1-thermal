@@ -244,10 +244,22 @@ fi
 for needle in 'systemctl preset sv.service' 'systemctl enable sv.service' 'reboot required' 'fresh install complete: sv.service enabled; reboot required'; do
   printf '%s\n' "$fresh_block" | grep -Fq "$needle" || fail "fresh_install_bootstrap missing required reboot-only logic: $needle"
 done
-if grep -RnE 'systemctl[[:space:]]+(preset|is-enabled|enable|start|stop)([[:space:]]|$)' \
+if grep -RnE 'systemctl[[:space:]]+(start|stop)([[:space:]]|$)' \
   "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in"; then
-  fail "fresh-install systemctl actions (preset/is-enabled/enable/start/stop) are only allowed in Debian postinst"
+  fail "systemctl start/stop are not allowed in rpm/arch/preinst/prerm/postrm (fresh install only enables + reboot required; upgrade uses try-restart in post handlers)"
 fi
+# item 11: rpm/arch fresh-install bootstrap may use preset/is-enabled/enable (same as debian postinst), never start/stop.
+for f in "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; do
+  bad="$(grep -nE 'systemctl[[:space:]]+(preset|is-enabled|enable)([[:space:]]|$)' "$f" | grep -v 'for tool in' || true)"
+  if [ -n "$bad" ]; then
+    # allowed only as preset/is-enabled/enable for sv.service
+    bad2="$(printf '%s\n' "$bad" | grep -Ev 'systemctl (preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
+    if [ -n "$bad2" ]; then
+      printf '%s\n' "$bad2"
+      fail "disallowed systemctl action in $(basename "$f")"
+    fi
+  fi
+done
 sysctl_re='sys''temctl|udev''adm'
 sys_udev_hits="$(grep -RniE "$sysctl_re" "$ROOT/packaging" --exclude=README.md || true)"
 if [ -n "$sys_udev_hits" ]; then
@@ -278,7 +290,7 @@ fi
 if grep -RFn 'sv-upgrade-restart' "$ROOT/packaging/deb" "$ROOT/packaging/rpm" "$ROOT/packaging/arch" >/dev/null; then
   fail "packaging contains complex upgrade helper reference"
 fi
-if grep -REn '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; then
+if grep -REn '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" "$ROOT/packaging/shared/dkms-cleanup.sh.in"; then
   fail "packaging maintainer/scriptlet silently ignores failures (|| true / || :)"
 fi
 for f in "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/PKGBUILD"; do
@@ -300,15 +312,16 @@ for f in "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; do
   grep -Fq '/usr/bin/sv config migrate --from "$old" --to "$tmp"' "$f" || fail "scriptlet missing config migration: $f"
   grep -Fq 'groupdel sv-ctl' "$f" || fail "scriptlet missing sv-ctl groupdel: $f"
 done
-for f in "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in"; do
-  for needle in 'valid_version()' 'assert_no_stale' 'command -v dkms' 'refusing to clean unexpected' 'kernel-*)' '-L "$tree"' 'rm -rf -- "$tree"' 'rm -rf -- "$src"'; do
-    grep -Fq -- "$needle" "$f" || fail "deb cleanup logic missing in $f: $needle"
-  done
+for f in "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/deb/postinst.in"; do
+  grep -Fq '@SV_DKMS_BLOCK:' "$f" || fail "deb maintainer missing shared DKMS block marker: $f"
+done
+for needle in 'valid_version()' 'assert_no_stale()' 'cleanup_old_dkms()' 'cleanup_all_dkms()' 'command -v dkms' 'refusing to clean unexpected' 'kernel-*)' '-L "$tree"' 'rm -rf -- "$tree"' 'rm -rf -- "$src"'; do
+  grep -Fq -- "$needle" "$ROOT/packaging/shared/dkms-cleanup.sh.in" || fail "shared DKMS template missing: $needle"
 done
 grep -Fq 'cleanup_old_dkms' "$ROOT/packaging/rpm/sv.spec" || fail "rpm %pre cleanup_old_dkms missing"
 grep -Fq 'cleanup_old_dkms' "$ROOT/packaging/arch/sv.install" || fail "arch cleanup_old_dkms missing"
-grep -Fq 'cleanup_dkms_all' "$ROOT/packaging/deb/prerm.in" || fail "deb prerm cleanup_dkms_all missing"
-grep -Fq 'cleanup_dkms_all' "$ROOT/packaging/deb/postrm.in" || fail "deb postrm cleanup_dkms_all missing"
+grep -Fq 'cleanup_all_dkms' "$ROOT/packaging/deb/prerm.in" || fail "deb prerm cleanup_all_dkms missing"
+grep -Fq 'cleanup_all_dkms' "$ROOT/packaging/deb/postrm.in" || fail "deb postrm cleanup_all_dkms missing"
 grep -Fq 'upgrade_try_restart' "$ROOT/packaging/deb/postinst.in" || fail "deb postinst upgrade_try_restart missing"
 grep -Fq 'upgrade_try_restart' "$ROOT/packaging/rpm/sv.spec" || fail "rpm %post upgrade_try_restart missing"
 grep -Fq 'upgrade_try_restart' "$ROOT/packaging/arch/sv.install" || fail "arch post_upgrade upgrade_try_restart missing"
@@ -405,7 +418,7 @@ if grep -q 'panasonic-ec-0\.1\.0' "$ROOT/packaging/deb/build-deb.sh"; then
 fi
 grep -Fq 'packaging/version.env' "$ROOT/packaging/deb/build-deb.sh" || fail "build-deb.sh does not read packaging/version.env"
 grep -Fq 'render_template' "$ROOT/packaging/deb/build-deb.sh" || fail "build-deb.sh does not render templates"
-grep -Fq 'for f in preinst postinst prerm postrm' "$ROOT/packaging/deb/build-deb.sh" || fail "build-deb.sh does not install preinst/postinst/prerm/postrm"
+grep -Fq 'sh "$RENDER" --render-deb "$STAGE/DEBIAN"' "$ROOT/packaging/deb/build-deb.sh" || fail "build-deb.sh does not render/install maintainer scripts via render-packaging.sh"
 bash "$ROOT/packaging/deb/build-deb.sh" "$DEB"
 [ -f "$DEB" ] || fail ".deb output missing: $DEB"
 deb_version="$(dpkg-deb -f "$DEB" Version)"
@@ -548,7 +561,7 @@ for needle in \
   'valid_version()' \
   'assert_no_stale' \
   "CURRENT=\"$UPSTREAM_VERSION\"" \
-  'cleanup_dkms 1' \
+  'cleanup_old_dkms' \
   'command -v dkms' \
   'refusing to clean unexpected' \
   '-L "$tree"' \
@@ -560,8 +573,8 @@ done
 if grep -Fq 'systemctl' "$DEB_CTRL/preinst"; then
   fail "preinst must not run systemctl"
 fi
-grep -Fq 'cleanup_dkms_all' "$DEB_CTRL/prerm" || fail "prerm missing generic DKMS cleanup"
-grep -Fq 'cleanup_dkms_all' "$DEB_CTRL/postrm" || fail "postrm missing generic DKMS fallback cleanup"
+grep -Fq 'cleanup_all_dkms' "$DEB_CTRL/prerm" || fail "prerm missing generic DKMS cleanup"
+grep -Fq 'cleanup_all_dkms' "$DEB_CTRL/postrm" || fail "postrm missing generic DKMS fallback cleanup"
 for needle in \
   'userdel sv' 'groupdel sv' 'groupdel sv-ctl' \
   'for f in tier mode turbo' '/var/lib/sv' \

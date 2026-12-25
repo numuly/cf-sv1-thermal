@@ -67,104 +67,104 @@ CURRENT="%{version}"
 SRC_ROOT=/usr/src
 DKMS_BASE="/var/lib/dkms/$DKMS_PKG"
 valid_version() {
-    printf '%s' "$1" | grep -Eq '^[0-9]+(\.[0-9]+)+$'
+  printf '%s' "$1" | grep -Eq '^[0-9]+(\.[0-9]+)+$'
 }
 check_current() {
-    valid_version "$CURRENT" || fail "invalid RPM DKMS version '$CURRENT'"
+  valid_version "$CURRENT" || fail "invalid/unrendered DKMS version '$CURRENT'"
 }
 remove_dkms_version() {
-    ver=$1
-    src="$SRC_ROOT/$DKMS_PKG-$ver"
-    tree="$DKMS_BASE/$ver"
-    if [ -e "$src" ] || [ -L "$src" ]; then
-        if [ -L "$src" ] || [ ! -d "$src" ]; then
-            fail "refusing to clean unexpected DKMS source path: $src"
-        fi
+  ver=$1
+  src="$SRC_ROOT/$DKMS_PKG-$ver"
+  tree="$DKMS_BASE/$ver"
+  if [ -e "$src" ] || [ -L "$src" ]; then
+    if [ -L "$src" ] || [ ! -d "$src" ]; then
+      fail "refusing to clean unexpected DKMS source path: $src"
     fi
-    if [ -e "$tree" ] || [ -L "$tree" ]; then
-        if [ -L "$tree" ] || [ ! -d "$tree" ]; then
-            fail "refusing to clean unexpected DKMS tree path: $tree"
-        fi
+  fi
+  if [ -e "$tree" ] || [ -L "$tree" ]; then
+    if [ -L "$tree" ] || [ ! -d "$tree" ]; then
+      fail "refusing to clean unexpected DKMS tree path: $tree"
     fi
-    if [ -d "$src" ] && command -v dkms >/dev/null 2>&1; then
-        if dkms status -m "$DKMS_PKG" -v "$ver" 2>/dev/null | grep -Fq "$DKMS_PKG/$ver"; then
-            dkms remove -m "$DKMS_PKG" -v "$ver" --all || fail "dkms remove $DKMS_PKG/$ver failed"
-        fi
+  fi
+  if [ -d "$src" ] && command -v dkms >/dev/null 2>&1; then
+    if dkms status -m "$DKMS_PKG" -v "$ver" 2>/dev/null | grep -Fq "$DKMS_PKG/$ver"; then
+      dkms remove -m "$DKMS_PKG" -v "$ver" --all || fail "dkms remove $DKMS_PKG/$ver failed"
     fi
-    if [ -d "$tree" ]; then
-        rm -rf -- "$tree" || fail "cannot remove DKMS tree $tree"
-    fi
-    if [ -d "$src" ]; then
-        rm -rf -- "$src" || fail "cannot remove DKMS source $src"
-    fi
+  fi
+  if [ -d "$tree" ]; then
+    rm -rf -- "$tree" || fail "cannot remove DKMS tree $tree"
+  fi
+  if [ -d "$src" ]; then
+    rm -rf -- "$src" || fail "cannot remove DKMS source $src"
+  fi
 }
 assert_no_stale() {
-    keep=$1
-    if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
-        if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
-            fail "refusing unexpected DKMS base path: $DKMS_BASE"
-        fi
-        for entry in "$DKMS_BASE"/*; do
-            [ -e "$entry" ] || [ -L "$entry" ] || continue
-            name=${entry##*/}
-            case "$name" in kernel-*) continue ;; esac
-            if ! valid_version "$name"; then continue; fi
-            if [ "$keep" = 1 ] && [ "$name" = "$CURRENT" ]; then continue; fi
-            fail "stale DKMS tree remains: $entry"
-        done
+  keep=${1:-0}
+  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
+    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
+      fail "refusing unexpected DKMS base path: $DKMS_BASE"
     fi
-    for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
-        [ -e "$entry" ] || [ -L "$entry" ] || continue
-        name=${entry##*/}
-        ver=${name#"$DKMS_PKG"-}
-        if ! valid_version "$ver"; then continue; fi
-        if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
-        fail "stale DKMS source remains: $entry"
+    for entry in "$DKMS_BASE"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      name=${entry##*/}
+      case "$name" in kernel-*) continue ;; esac
+      if ! valid_version "$name"; then continue; fi
+      if [ "$keep" = 1 ] && [ "$name" = "$CURRENT" ]; then continue; fi
+      fail "stale DKMS tree remains: $entry"
     done
-    if command -v dkms >/dev/null 2>&1; then
-        status_out=""
-        if status_out="$(dkms status -m "$DKMS_PKG" 2>/dev/null)"; then :; else status_out=""; fi
-        if [ -n "$status_out" ]; then
-            while IFS= read -r line; do
-                [ -n "$line" ] || continue
-                case "$line" in "$DKMS_PKG/"*) ;; *) continue ;; esac
-                ver=${line#"$DKMS_PKG"/}
-                ver=${ver%%,*}
-                if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
-                if valid_version "$ver"; then
-                    fail "stale DKMS registration remains: $line"
-                fi
-            done <<EOF
+  fi
+  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=${entry##*/}
+    ver=${name#"$DKMS_PKG"-}
+    if ! valid_version "$ver"; then continue; fi
+    if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
+    fail "stale DKMS source remains: $entry"
+  done
+  if command -v dkms >/dev/null 2>&1; then
+    status_out=""
+    if status_out="$(dkms status -m "$DKMS_PKG" 2>/dev/null)"; then :; else status_out=""; fi
+    if [ -n "$status_out" ]; then
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        case "$line" in "$DKMS_PKG/"*) ;; *) continue ;; esac
+        ver=${line#"$DKMS_PKG"/}
+        ver=${ver%%,*}
+        if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
+        if valid_version "$ver"; then
+          fail "stale DKMS registration remains: $line"
+        fi
+      done <<EOF
 $status_out
 EOF
-        fi
     fi
+  fi
 }
 cleanup_old_dkms() {
-    if [ -L "$SRC_ROOT" ]; then fail "refusing symlinked source root: $SRC_ROOT"; fi
-    if [ -L /var/lib/dkms ]; then fail "refusing symlinked DKMS root: /var/lib/dkms"; fi
-    if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
-        if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
-            fail "refusing unexpected DKMS base path: $DKMS_BASE"
-        fi
-        for entry in "$DKMS_BASE"/*; do
-            [ -e "$entry" ] || [ -L "$entry" ] || continue
-            name=${entry##*/}
-            case "$name" in kernel-*) continue ;; esac
-            if ! valid_version "$name"; then continue; fi
-            if [ "$name" = "$CURRENT" ]; then continue; fi
-            remove_dkms_version "$name"
-        done
+  if [ -L "$SRC_ROOT" ]; then fail "refusing symlinked source root: $SRC_ROOT"; fi
+  if [ -L /var/lib/dkms ]; then fail "refusing symlinked DKMS root: /var/lib/dkms"; fi
+  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
+    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
+      fail "refusing unexpected DKMS base path: $DKMS_BASE"
     fi
-    for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
-        [ -e "$entry" ] || [ -L "$entry" ] || continue
-        name=${entry##*/}
-        ver=${name#"$DKMS_PKG"-}
-        if ! valid_version "$ver"; then continue; fi
-        if [ "$ver" = "$CURRENT" ]; then continue; fi
-        remove_dkms_version "$ver"
+    for entry in "$DKMS_BASE"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      name=${entry##*/}
+      case "$name" in kernel-*) continue ;; esac
+      if ! valid_version "$name"; then continue; fi
+      if [ "$name" = "$CURRENT" ]; then continue; fi
+      remove_dkms_version "$name"
     done
-    assert_no_stale 1
+  fi
+  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=${entry##*/}
+    ver=${name#"$DKMS_PKG"-}
+    if ! valid_version "$ver"; then continue; fi
+    if [ "$ver" = "$CURRENT" ]; then continue; fi
+    remove_dkms_version "$ver"
+  done
+  assert_no_stale 1
 }
 check_current
 cleanup_old_dkms
@@ -182,49 +182,49 @@ CURRENT="%{version}"
 SRC_ROOT=/usr/src
 DKMS_BASE="/var/lib/dkms/$DKMS_PKG"
 valid_version() {
-    printf '%s' "$1" | grep -Eq '^[0-9]+(\.[0-9]+)+$'
+  printf '%s' "$1" | grep -Eq '^[0-9]+(\.[0-9]+)+$'
 }
 assert_no_stale() {
-    keep=$1
-    if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
-        if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
-            fail "refusing unexpected DKMS base path: $DKMS_BASE"
-        fi
-        for entry in "$DKMS_BASE"/*; do
-            [ -e "$entry" ] || [ -L "$entry" ] || continue
-            name=${entry##*/}
-            case "$name" in kernel-*) continue ;; esac
-            if ! valid_version "$name"; then continue; fi
-            if [ "$keep" = 1 ] && [ "$name" = "$CURRENT" ]; then continue; fi
-            fail "stale DKMS tree remains: $entry"
-        done
+  keep=${1:-0}
+  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
+    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
+      fail "refusing unexpected DKMS base path: $DKMS_BASE"
     fi
-    for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
-        [ -e "$entry" ] || [ -L "$entry" ] || continue
-        name=${entry##*/}
-        ver=${name#"$DKMS_PKG"-}
-        if ! valid_version "$ver"; then continue; fi
-        if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
-        fail "stale DKMS source remains: $entry"
+    for entry in "$DKMS_BASE"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      name=${entry##*/}
+      case "$name" in kernel-*) continue ;; esac
+      if ! valid_version "$name"; then continue; fi
+      if [ "$keep" = 1 ] && [ "$name" = "$CURRENT" ]; then continue; fi
+      fail "stale DKMS tree remains: $entry"
     done
-    if command -v dkms >/dev/null 2>&1; then
-        status_out=""
-        if status_out="$(dkms status -m "$DKMS_PKG" 2>/dev/null)"; then :; else status_out=""; fi
-        if [ -n "$status_out" ]; then
-            while IFS= read -r line; do
-                [ -n "$line" ] || continue
-                case "$line" in "$DKMS_PKG/"*) ;; *) continue ;; esac
-                ver=${line#"$DKMS_PKG"/}
-                ver=${ver%%,*}
-                if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
-                if valid_version "$ver"; then
-                    fail "stale DKMS registration remains: $line"
-                fi
-            done <<EOF
+  fi
+  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=${entry##*/}
+    ver=${name#"$DKMS_PKG"-}
+    if ! valid_version "$ver"; then continue; fi
+    if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
+    fail "stale DKMS source remains: $entry"
+  done
+  if command -v dkms >/dev/null 2>&1; then
+    status_out=""
+    if status_out="$(dkms status -m "$DKMS_PKG" 2>/dev/null)"; then :; else status_out=""; fi
+    if [ -n "$status_out" ]; then
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        case "$line" in "$DKMS_PKG/"*) ;; *) continue ;; esac
+        ver=${line#"$DKMS_PKG"/}
+        ver=${ver%%,*}
+        if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
+        if valid_version "$ver"; then
+          fail "stale DKMS registration remains: $line"
+        fi
+      done <<EOF
 $status_out
 EOF
-        fi
     fi
+  fi
 }
 skip_try_restart() {
     echo "sv post: notice: $1; skipping try-restart; reboot required" >&2
@@ -288,6 +288,158 @@ upgrade_try_restart() {
     echo "sv post: upgrade try-restart of active sv.service completed (module srcversion $disk_src matches); verify with 'sv doctor'" >&2
     return 0
 }
+read_auto_enable() {
+    auto_setting=default
+    auto_value_shown=""
+    [ -f /etc/default/sv ] || return 0
+    while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+        line="$(printf '%s' "$raw_line" | tr -d '\r')"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [ -n "$line" ] || continue
+        case "$line" in '#'*) continue ;; esac
+        case "$line" in
+            export[[:space:]]*)
+                line="${line#export}"
+                line="${line#"${line%%[![:space:]]*}"}"
+                ;;
+        esac
+        case "$line" in
+            *=*) ;;
+            *) continue ;;
+        esac
+        name="${line%%=*}"
+        value="${line#*=}"
+        name="${name%"${name##*[![:space:]]}"}"
+        [ "$name" = "AUTO_ENABLE_CLOSED_LOOP" ] || continue
+        value="${value#"${value%%[![:space:]]*}"}"
+        value="${value%"${value##*[![:space:]]}"}"
+        if [ -z "$value" ]; then
+            auto_setting=invalid
+            auto_value_shown=""
+            continue
+        fi
+        quote_ok=1
+        case "$value" in
+            \"*\")
+                inner="${value#\"}"
+                inner="${inner%\"}"
+                case "$inner" in *\"*) quote_ok=0 ;; esac
+                value="$inner"
+                ;;
+            \'*\')
+                inner="${value#\'}"
+                inner="${inner%\'}"
+                case "$inner" in *\'*) quote_ok=0 ;; esac
+                value="$inner"
+                ;;
+            \"*|\'*)
+                quote_ok=0
+                ;;
+        esac
+        if [ "$quote_ok" != 1 ]; then
+            auto_setting=invalid
+            auto_value_shown="$value"
+            continue
+        fi
+        case "$value" in
+            yes) auto_setting=yes; auto_value_shown="yes" ;;
+            no) auto_setting=no; auto_value_shown="no" ;;
+            *) auto_setting=invalid; auto_value_shown="$value" ;;
+        esac
+    done < /etc/default/sv
+    return 0
+}
+fresh_install_bootstrap() {
+    module_ready=$1
+    read_auto_enable
+    product=""
+    if [ -r /sys/class/dmi/id/product_name ]; then
+        if ! product="$(tr -d '\r\n' < /sys/class/dmi/id/product_name 2>/dev/null)"; then product=""; fi
+    fi
+    supported=0
+    case "$product" in CFSV1*) supported=1 ;; esac
+    if [ "$supported" != 1 ]; then
+        echo "sv post: unsupported hardware (${product:-unknown}); closed loop left dormant (no mode/preset/enable/start)" >&2
+        return 0
+    fi
+    if [ "$auto_setting" = no ]; then
+        echo "sv post: note: AUTO_ENABLE_CLOSED_LOOP=no in /etc/default/sv; closed loop left dormant (no mode/preset/enable/start)" >&2
+        return 0
+    fi
+    if [ "$auto_setting" = invalid ]; then
+        echo "sv post: warning: invalid/empty AUTO_ENABLE_CLOSED_LOOP value '${auto_value_shown}' in /etc/default/sv (only exact yes or no accepted); closed loop left dormant (no mode/preset/enable/start)" >&2
+        return 0
+    fi
+    mode_ok=1
+    if [ -L /var/lib/sv/mode ] || { [ -e /var/lib/sv/mode ] && [ ! -f /var/lib/sv/mode ]; }; then
+        echo "sv post: warning: /var/lib/sv/mode exists but is not a regular file; refusing to overwrite; mode intent not set; reboot required" >&2
+        mode_ok=0
+    elif [ -f /var/lib/sv/mode ]; then
+        echo "sv post: note: /var/lib/sv/mode already exists; keeping existing mode intent" >&2
+    else
+        mode_staging_dir=""
+        for d in /etc/sv /var/lib; do
+            if [ -L "$d" ] || [ ! -d "$d" ]; then continue; fi
+            dperm="$(LC_ALL=C stat -c '%a' "$d" 2>/dev/null || true)"
+            downer="$(LC_ALL=C stat -c '%u' "$d" 2>/dev/null || true)"
+            case "$dperm" in
+                700|750|755) [ "$downer" = "0" ] && mode_staging_dir="$d" ;;
+            esac
+            [ -n "$mode_staging_dir" ] && break
+        done
+        if [ -z "$mode_staging_dir" ]; then
+            echo "sv post: warning: no root-only staging dir for mode intent (expected /etc/sv); mode intent not set; reboot required" >&2
+            mode_ok=0
+        else
+            mode_tmp="$mode_staging_dir/.sv-mode.tmp.$$"
+            if [ -L "$mode_tmp" ] || { [ -e "$mode_tmp" ] && [ ! -f "$mode_tmp" ]; }; then
+                echo "sv post: warning: stale non-regular staging path $mode_tmp; mode intent not set; reboot required" >&2
+                mode_ok=0
+            else
+                rm -f -- "$mode_tmp" 2>/dev/null || [ ! -e "$mode_tmp" ]
+                if printf 'sv\n' > "$mode_tmp"; then
+                    if ! chown sv:sv-ctl "$mode_tmp"; then
+                        echo "sv post: warning: chown of $mode_tmp failed; mode intent not set; reboot required" >&2
+                        rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
+                        mode_ok=0
+                    elif ! chmod 0664 "$mode_tmp"; then
+                        echo "sv post: warning: chmod 0664 $mode_tmp failed; mode intent not set; reboot required" >&2
+                        rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
+                        mode_ok=0
+                    elif ! mv -fT -- "$mode_tmp" /var/lib/sv/mode; then
+                        echo "sv post: warning: atomic rename of mode intent failed; mode intent not set; reboot required" >&2
+                        rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
+                        mode_ok=0
+                    fi
+                else
+                    echo "sv post: warning: cannot write $mode_tmp; closed loop mode intent not set; reboot required if starting" >&2
+                    rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
+                    mode_ok=0
+                fi
+            fi
+        fi
+    fi
+    enabled_ok=1
+    if ! systemctl preset sv.service; then
+        echo "sv post: warning: systemctl preset sv.service failed; trying systemctl enable sv.service" >&2
+    fi
+    if ! systemctl is-enabled --quiet sv.service; then
+        if ! systemctl enable sv.service; then
+            echo "sv post: warning: systemctl enable sv.service failed; sv.service not enabled; repair: systemctl enable sv.service; reboot required" >&2
+            enabled_ok=0
+        fi
+    fi
+    if [ "$module_ready" != 1 ]; then
+        echo "sv post: notice: kernel module not confirmed ready during install; module is not loaded and sv.service is not started during install; repair headers/DKMS (install linux-headers-$(uname -r); dkms autoinstall -m panasonic-ec) then reboot required" >&2
+    fi
+    if [ "$enabled_ok" = 1 ] && [ "$mode_ok" = 1 ]; then
+        echo "sv post: fresh install complete: sv.service enabled; reboot required — panasonic_ec will load via modules-load.d and sv.service will start after reboot (not started now)" >&2
+    else
+        echo "sv post: notice: fresh install configured with issues (mode_ok=${mode_ok} enabled_ok=${enabled_ok}); no module carried/loaded and no service started now; repair issues above then reboot required" >&2
+    fi
+    return 0
+}
 migrate_legacy_config() {
     new=/etc/sv/config.toml
     old=/etc/sv.conf
@@ -331,51 +483,85 @@ valid_version "$CURRENT" || fail "invalid RPM DKMS version '$CURRENT'"
 is_upgrade=0
 if [ "${1:-1}" -ge 2 ]; then is_upgrade=1; fi
 kver="$(uname -r)"
-[ -d "/lib/modules/$kver/build" ] || fail "kernel headers/build tree missing: /lib/modules/$kver/build"
-[ -f "/lib/modules/$kver/build/Makefile" ] || fail "kernel build Makefile missing: /lib/modules/$kver/build/Makefile"
+module_ready=1
+if [ ! -d "/lib/modules/$kver/build" ] || [ ! -f "/lib/modules/$kver/build/Makefile" ]; then
+    if [ "$is_upgrade" = 1 ]; then
+        fail "kernel headers/build tree missing: /lib/modules/$kver/build (install kernel headers for $kver)"
+    fi
+    echo "sv post: warning: kernel headers/build tree missing: /lib/modules/$kver/build; skipping DKMS build/install on fresh install; reboot required" >&2
+    module_ready=0
+fi
 dkms_source_ready=1
 if [ ! -f "/usr/src/panasonic-ec-$CURRENT/dkms.conf" ]; then
     if [ "$is_upgrade" = 1 ]; then
         echo "sv post: notice: DKMS source missing: /usr/src/panasonic-ec-$CURRENT/dkms.conf; skipping DKMS add/build/install on upgrade; reboot required" >&2
-        dkms_source_ready=0
     else
-        fail "DKMS source missing: /usr/src/panasonic-ec-$CURRENT/dkms.conf"
+        echo "sv post: warning: DKMS source missing: /usr/src/panasonic-ec-$CURRENT/dkms.conf; skipping DKMS add/build/install on fresh install; reboot required" >&2
     fi
+    dkms_source_ready=0
 fi
-if [ "$dkms_source_ready" = 1 ]; then
+if [ "$dkms_source_ready" = 1 ] && [ "$module_ready" = 1 ]; then
     if ! dkms status -m "$DKMS_PKG" -v "$CURRENT" 2>/dev/null | grep -Fq "$DKMS_PKG/$CURRENT"; then
-        dkms add -m "$DKMS_PKG" -v "$CURRENT" || fail "dkms add failed"
+        if ! dkms add -m "$DKMS_PKG" -v "$CURRENT"; then
+            if [ "$is_upgrade" = 1 ]; then fail "dkms add failed"; fi
+            echo "sv post: warning: dkms add failed for $DKMS_PKG/$CURRENT on $kver (non-fatal on fresh install); reboot required" >&2
+            module_ready=0
+        fi
     fi
-    st=""
-    if dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" >/dev/null 2>&1; then
-        st="$(dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver")"
+    if [ "$module_ready" = 1 ]; then
+        st=""
+        if dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" >/dev/null 2>&1; then
+            st="$(dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver")"
+        fi
+        if printf '%s\n' "$st" | grep -Fq ": installed"; then
+            :
+        elif printf '%s\n' "$st" | grep -Fq ": built"; then
+            if ! dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver"; then
+                if [ "$is_upgrade" = 1 ]; then fail "dkms install failed for $kver"; fi
+                echo "sv post: warning: dkms install failed for $kver (non-fatal on fresh install); reboot required" >&2
+                module_ready=0
+            fi
+        else
+            if ! dkms build -m "$DKMS_PKG" -v "$CURRENT" -k "$kver"; then
+                if [ "$is_upgrade" = 1 ]; then fail "dkms build failed for $kver"; fi
+                echo "sv post: warning: dkms build failed for $kver (non-fatal on fresh install); reboot required" >&2
+                module_ready=0
+            elif ! dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver"; then
+                if [ "$is_upgrade" = 1 ]; then fail "dkms install failed for $kver"; fi
+                echo "sv post: warning: dkms install failed for $kver (non-fatal on fresh install); reboot required" >&2
+                module_ready=0
+            fi
+        fi
+        if [ "$module_ready" = 1 ]; then
+            dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" | grep -Fq ": installed" || {
+                if [ "$is_upgrade" = 1 ]; then fail "DKMS status not installed for $kver"; fi
+                echo "sv post: warning: DKMS status not installed for $kver (non-fatal on fresh install); reboot required" >&2
+                module_ready=0
+            }
+        fi
     fi
-    if printf '%s\n' "$st" | grep -Fq ": installed"; then
-        :
-    elif printf '%s\n' "$st" | grep -Fq ": built"; then
-        dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail "dkms install failed for $kver"
-    else
-        dkms build -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail "dkms build failed for $kver"
-        dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" || fail "dkms install failed for $kver"
-    fi
-    dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" | grep -Fq ": installed" || fail "DKMS status not installed for $kver"
 fi
 assert_no_stale 1
 modpath=""
 if ! modpath="$(modinfo -k "$kver" -F filename panasonic_ec 2>/dev/null)"; then modpath=""; fi
 if [ -z "$modpath" ] || [ ! -f "$modpath" ]; then
     echo "sv post: notice: on-disk module file not confirmed for $kver (filename=${modpath:-unknown}); continuing package configuration; reboot required" >&2
+    module_ready=0
 else
     modname=""
     if ! modname="$(modinfo -k "$kver" -F name panasonic_ec 2>/dev/null)"; then modname=""; fi
     if [ "$modname" != "panasonic_ec" ]; then
         echo "sv post: notice: modinfo name not confirmed for $kver (name=${modname:-unknown}); continuing package configuration; reboot required" >&2
+        module_ready=0
     fi
     vermagic=""
     if ! vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec 2>/dev/null)"; then vermagic=""; fi
     case "$vermagic" in
         *"$kver"*) ;;
-        *) echo "sv post: notice: modinfo vermagic mismatch or unknown for $kver (vermagic=${vermagic:-unknown}); continuing package configuration; reboot required" >&2 ;;
+        *)
+            echo "sv post: notice: modinfo vermagic mismatch or unknown for $kver (vermagic=${vermagic:-unknown}); continuing package configuration; reboot required" >&2
+            module_ready=0
+            ;;
     esac
 fi
 systemd-sysusers /usr/lib/sysusers.d/sv.conf || fail "systemd-sysusers failed"
@@ -389,6 +575,8 @@ systemctl daemon-reload || fail "systemctl daemon-reload failed"
 udevadm control --reload-rules || fail "udevadm reload-rules failed"
 if [ "$is_upgrade" = 1 ]; then
     upgrade_try_restart
+else
+    fresh_install_bootstrap "$module_ready"
 fi
 echo "sv post: note: add desktop user(s) to group sv-ctl to write intents/manual-fan, e.g. usermod -aG sv-ctl <user>" >&2
 exit 0
@@ -404,80 +592,112 @@ if [ "${1:-0}" -eq 0 ]; then
     CURRENT="%{version}"
     SRC_ROOT=/usr/src
     DKMS_BASE="/var/lib/dkms/$DKMS_PKG"
-    valid_version() {
-        printf '%s' "$1" | grep -Eq '^[0-9]+(\.[0-9]+)+$'
-    }
-    remove_dkms_version() {
-        ver=$1
-        src="$SRC_ROOT/$DKMS_PKG-$ver"
-        tree="$DKMS_BASE/$ver"
-        if [ -e "$src" ] || [ -L "$src" ]; then
-            if [ -L "$src" ] || [ ! -d "$src" ]; then
-                fail "refusing to clean unexpected DKMS source path: $src"
-            fi
-        fi
-        if [ -e "$tree" ] || [ -L "$tree" ]; then
-            if [ -L "$tree" ] || [ ! -d "$tree" ]; then
-                fail "refusing to clean unexpected DKMS tree path: $tree"
-            fi
-        fi
-        if [ -d "$src" ] && command -v dkms >/dev/null 2>&1; then
-            if dkms status -m "$DKMS_PKG" -v "$ver" 2>/dev/null | grep -Fq "$DKMS_PKG/$ver"; then
-                dkms remove -m "$DKMS_PKG" -v "$ver" --all || fail "dkms remove $DKMS_PKG/$ver failed"
-            fi
-        fi
-        if [ -d "$tree" ]; then
-            rm -rf -- "$tree" || fail "cannot remove DKMS tree $tree"
-        fi
-        if [ -d "$src" ]; then
-            rm -rf -- "$src" || fail "cannot remove DKMS source $src"
-        fi
-    }
-    valid_version "$CURRENT" || fail "invalid RPM DKMS version '$CURRENT'"
-    if [ -L "$SRC_ROOT" ]; then fail "refusing symlinked source root: $SRC_ROOT"; fi
-    if [ -L /var/lib/dkms ]; then fail "refusing symlinked DKMS root: /var/lib/dkms"; fi
-    if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
-        if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
-            fail "refusing unexpected DKMS base path: $DKMS_BASE"
-        fi
-        for entry in "$DKMS_BASE"/*; do
-            [ -e "$entry" ] || [ -L "$entry" ] || continue
-            name=${entry##*/}
-            case "$name" in kernel-*) continue ;; esac
-            if ! valid_version "$name"; then continue; fi
-            remove_dkms_version "$name"
-        done
+valid_version() {
+  printf '%s' "$1" | grep -Eq '^[0-9]+(\.[0-9]+)+$'
+}
+check_current() {
+  valid_version "$CURRENT" || fail "invalid/unrendered DKMS version '$CURRENT'"
+}
+remove_dkms_version() {
+  ver=$1
+  src="$SRC_ROOT/$DKMS_PKG-$ver"
+  tree="$DKMS_BASE/$ver"
+  if [ -e "$src" ] || [ -L "$src" ]; then
+    if [ -L "$src" ] || [ ! -d "$src" ]; then
+      fail "refusing to clean unexpected DKMS source path: $src"
     fi
-    for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
-        [ -e "$entry" ] || [ -L "$entry" ] || continue
-        name=${entry##*/}
-        ver=${name#"$DKMS_PKG"-}
-        if ! valid_version "$ver"; then continue; fi
-        remove_dkms_version "$ver"
+  fi
+  if [ -e "$tree" ] || [ -L "$tree" ]; then
+    if [ -L "$tree" ] || [ ! -d "$tree" ]; then
+      fail "refusing to clean unexpected DKMS tree path: $tree"
+    fi
+  fi
+  if [ -d "$src" ] && command -v dkms >/dev/null 2>&1; then
+    if dkms status -m "$DKMS_PKG" -v "$ver" 2>/dev/null | grep -Fq "$DKMS_PKG/$ver"; then
+      dkms remove -m "$DKMS_PKG" -v "$ver" --all || fail "dkms remove $DKMS_PKG/$ver failed"
+    fi
+  fi
+  if [ -d "$tree" ]; then
+    rm -rf -- "$tree" || fail "cannot remove DKMS tree $tree"
+  fi
+  if [ -d "$src" ]; then
+    rm -rf -- "$src" || fail "cannot remove DKMS source $src"
+  fi
+}
+assert_no_stale() {
+  keep=${1:-0}
+  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
+    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
+      fail "refusing unexpected DKMS base path: $DKMS_BASE"
+    fi
+    for entry in "$DKMS_BASE"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      name=${entry##*/}
+      case "$name" in kernel-*) continue ;; esac
+      if ! valid_version "$name"; then continue; fi
+      if [ "$keep" = 1 ] && [ "$name" = "$CURRENT" ]; then continue; fi
+      fail "stale DKMS tree remains: $entry"
     done
-    if [ -d "$DKMS_BASE" ]; then
-        for entry in "$DKMS_BASE"/kernel-*; do
-            [ -L "$entry" ] || continue
-            rm -f -- "$entry" || fail "cannot remove DKMS kernel link $entry"
-        done
-    fi
-    if command -v dkms >/dev/null 2>&1; then
-        status_out=""
-        if status_out="$(dkms status -m "$DKMS_PKG" 2>/dev/null)"; then :; else status_out=""; fi
-        if [ -n "$status_out" ]; then
-            while IFS= read -r line; do
-                [ -n "$line" ] || continue
-                case "$line" in "$DKMS_PKG/"*) ;; *) continue ;; esac
-                ver=${line#"$DKMS_PKG"/}
-                ver=${ver%%,*}
-                if valid_version "$ver"; then
-                    fail "stale DKMS registration remains: $line"
-                fi
-            done <<EOF
+  fi
+  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=${entry##*/}
+    ver=${name#"$DKMS_PKG"-}
+    if ! valid_version "$ver"; then continue; fi
+    if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
+    fail "stale DKMS source remains: $entry"
+  done
+  if command -v dkms >/dev/null 2>&1; then
+    status_out=""
+    if status_out="$(dkms status -m "$DKMS_PKG" 2>/dev/null)"; then :; else status_out=""; fi
+    if [ -n "$status_out" ]; then
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        case "$line" in "$DKMS_PKG/"*) ;; *) continue ;; esac
+        ver=${line#"$DKMS_PKG"/}
+        ver=${ver%%,*}
+        if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
+        if valid_version "$ver"; then
+          fail "stale DKMS registration remains: $line"
+        fi
+      done <<EOF
 $status_out
 EOF
-        fi
     fi
+  fi
+}
+cleanup_all_dkms() {
+  if [ -L "$SRC_ROOT" ]; then fail "refusing symlinked source root: $SRC_ROOT"; fi
+  if [ -L /var/lib/dkms ]; then fail "refusing symlinked DKMS root: /var/lib/dkms"; fi
+  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
+    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
+      fail "refusing unexpected DKMS base path: $DKMS_BASE"
+    fi
+    for entry in "$DKMS_BASE"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      name=${entry##*/}
+      case "$name" in kernel-*) continue ;; esac
+      if ! valid_version "$name"; then continue; fi
+      remove_dkms_version "$name"
+    done
+  fi
+  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=${entry##*/}
+    ver=${name#"$DKMS_PKG"-}
+    if ! valid_version "$ver"; then continue; fi
+    remove_dkms_version "$ver"
+  done
+  if [ -d "$DKMS_BASE" ]; then
+    for entry in "$DKMS_BASE"/kernel-*; do
+      [ -L "$entry" ] || continue
+      rm -f -- "$entry" || fail "cannot remove DKMS kernel link $entry"
+    done
+  fi
+  assert_no_stale 0
+}
+    check_current
+    cleanup_all_dkms
 fi
 exit 0
 
@@ -495,88 +715,117 @@ CURRENT="%{version}"
 SRC_ROOT=/usr/src
 DKMS_BASE="/var/lib/dkms/$DKMS_PKG"
 valid_version() {
-    printf '%s' "$1" | grep -Eq '^[0-9]+(\.[0-9]+)+$'
+  printf '%s' "$1" | grep -Eq '^[0-9]+(\.[0-9]+)+$'
+}
+check_current() {
+  valid_version "$CURRENT" || fail "invalid/unrendered DKMS version '$CURRENT'"
 }
 remove_dkms_version() {
-    ver=$1
-    src="$SRC_ROOT/$DKMS_PKG-$ver"
-    tree="$DKMS_BASE/$ver"
-    if [ -e "$src" ] || [ -L "$src" ]; then
-        if [ -L "$src" ] || [ ! -d "$src" ]; then
-            fail "refusing to clean unexpected DKMS source path: $src"
-        fi
+  ver=$1
+  src="$SRC_ROOT/$DKMS_PKG-$ver"
+  tree="$DKMS_BASE/$ver"
+  if [ -e "$src" ] || [ -L "$src" ]; then
+    if [ -L "$src" ] || [ ! -d "$src" ]; then
+      fail "refusing to clean unexpected DKMS source path: $src"
     fi
-    if [ -e "$tree" ] || [ -L "$tree" ]; then
-        if [ -L "$tree" ] || [ ! -d "$tree" ]; then
-            fail "refusing to clean unexpected DKMS tree path: $tree"
-        fi
+  fi
+  if [ -e "$tree" ] || [ -L "$tree" ]; then
+    if [ -L "$tree" ] || [ ! -d "$tree" ]; then
+      fail "refusing to clean unexpected DKMS tree path: $tree"
     fi
-    if [ -d "$src" ] && command -v dkms >/dev/null 2>&1; then
-        if dkms status -m "$DKMS_PKG" -v "$ver" 2>/dev/null | grep -Fq "$DKMS_PKG/$ver"; then
-            dkms remove -m "$DKMS_PKG" -v "$ver" --all || fail "dkms remove $DKMS_PKG/$ver failed"
-        fi
+  fi
+  if [ -d "$src" ] && command -v dkms >/dev/null 2>&1; then
+    if dkms status -m "$DKMS_PKG" -v "$ver" 2>/dev/null | grep -Fq "$DKMS_PKG/$ver"; then
+      dkms remove -m "$DKMS_PKG" -v "$ver" --all || fail "dkms remove $DKMS_PKG/$ver failed"
     fi
-    if [ -d "$tree" ]; then
-        rm -rf -- "$tree" || fail "cannot remove DKMS tree $tree"
-    fi
-    if [ -d "$src" ]; then
-        rm -rf -- "$src" || fail "cannot remove DKMS source $src"
-    fi
+  fi
+  if [ -d "$tree" ]; then
+    rm -rf -- "$tree" || fail "cannot remove DKMS tree $tree"
+  fi
+  if [ -d "$src" ]; then
+    rm -rf -- "$src" || fail "cannot remove DKMS source $src"
+  fi
 }
-cleanup_dkms_all() {
-    if [ -L "$SRC_ROOT" ]; then fail "refusing symlinked source root: $SRC_ROOT"; fi
-    if [ -L /var/lib/dkms ]; then fail "refusing symlinked DKMS root: /var/lib/dkms"; fi
-    if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
-        if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
-            fail "refusing unexpected DKMS base path: $DKMS_BASE"
-        fi
-        for entry in "$DKMS_BASE"/*; do
-            [ -e "$entry" ] || [ -L "$entry" ] || continue
-            name=${entry##*/}
-            case "$name" in kernel-*) continue ;; esac
-            if ! valid_version "$name"; then continue; fi
-            remove_dkms_version "$name"
-        done
+assert_no_stale() {
+  keep=${1:-0}
+  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
+    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
+      fail "refusing unexpected DKMS base path: $DKMS_BASE"
     fi
-    for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
-        [ -e "$entry" ] || [ -L "$entry" ] || continue
-        name=${entry##*/}
-        ver=${name#"$DKMS_PKG"-}
-        if ! valid_version "$ver"; then continue; fi
-        remove_dkms_version "$ver"
+    for entry in "$DKMS_BASE"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      name=${entry##*/}
+      case "$name" in kernel-*) continue ;; esac
+      if ! valid_version "$name"; then continue; fi
+      if [ "$keep" = 1 ] && [ "$name" = "$CURRENT" ]; then continue; fi
+      fail "stale DKMS tree remains: $entry"
     done
-    if [ -d "$DKMS_BASE" ]; then
-        for entry in "$DKMS_BASE"/kernel-*; do
-            [ -L "$entry" ] || continue
-            rm -f -- "$entry" || fail "cannot remove DKMS kernel link $entry"
-        done
-    fi
-    if command -v dkms >/dev/null 2>&1; then
-        status_out=""
-        if status_out="$(dkms status -m "$DKMS_PKG" 2>/dev/null)"; then :; else status_out=""; fi
-        if [ -n "$status_out" ]; then
-            while IFS= read -r line; do
-                [ -n "$line" ] || continue
-                case "$line" in "$DKMS_PKG/"*) ;; *) continue ;; esac
-                ver=${line#"$DKMS_PKG"/}
-                ver=${ver%%,*}
-                if valid_version "$ver"; then
-                    fail "stale DKMS registration remains: $line"
-                fi
-            done <<EOF
+  fi
+  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=${entry##*/}
+    ver=${name#"$DKMS_PKG"-}
+    if ! valid_version "$ver"; then continue; fi
+    if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
+    fail "stale DKMS source remains: $entry"
+  done
+  if command -v dkms >/dev/null 2>&1; then
+    status_out=""
+    if status_out="$(dkms status -m "$DKMS_PKG" 2>/dev/null)"; then :; else status_out=""; fi
+    if [ -n "$status_out" ]; then
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        case "$line" in "$DKMS_PKG/"*) ;; *) continue ;; esac
+        ver=${line#"$DKMS_PKG"/}
+        ver=${ver%%,*}
+        if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
+        if valid_version "$ver"; then
+          fail "stale DKMS registration remains: $line"
+        fi
+      done <<EOF
 $status_out
 EOF
-        fi
     fi
+  fi
 }
-valid_version "$CURRENT" || fail "invalid RPM DKMS version '$CURRENT'"
+cleanup_all_dkms() {
+  if [ -L "$SRC_ROOT" ]; then fail "refusing symlinked source root: $SRC_ROOT"; fi
+  if [ -L /var/lib/dkms ]; then fail "refusing symlinked DKMS root: /var/lib/dkms"; fi
+  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
+    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
+      fail "refusing unexpected DKMS base path: $DKMS_BASE"
+    fi
+    for entry in "$DKMS_BASE"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      name=${entry##*/}
+      case "$name" in kernel-*) continue ;; esac
+      if ! valid_version "$name"; then continue; fi
+      remove_dkms_version "$name"
+    done
+  fi
+  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=${entry##*/}
+    ver=${name#"$DKMS_PKG"-}
+    if ! valid_version "$ver"; then continue; fi
+    remove_dkms_version "$ver"
+  done
+  if [ -d "$DKMS_BASE" ]; then
+    for entry in "$DKMS_BASE"/kernel-*; do
+      [ -L "$entry" ] || continue
+      rm -f -- "$entry" || fail "cannot remove DKMS kernel link $entry"
+    done
+  fi
+  assert_no_stale 0
+}
+check_current
 if [ "${1:-0}" -eq 0 ]; then
     # True uninstall ($1=0): remove all panasonic-ec DKMS versions/trees/links,
     # runtime directories, package accounts and /etc/sv.
     for tool in userdel groupdel; do
         command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
     done
-    cleanup_dkms_all
+    cleanup_all_dkms
     systemctl daemon-reload || fail "systemctl daemon-reload failed"
     udevadm control --reload-rules || fail "udevadm reload-rules failed"
     kver="$(uname -r)"

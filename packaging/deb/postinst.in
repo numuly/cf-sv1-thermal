@@ -10,53 +10,9 @@ DKMS_PKG=panasonic-ec
 CURRENT="@VERSION@"
 SRC_ROOT=/usr/src
 DKMS_BASE="/var/lib/dkms/$DKMS_PKG"
-valid_version() {
-  printf '%s' "$1" | grep -Eq '^[0-9]+(\.[0-9]+)+$'
-}
 # Assert no stale panasonic-ec version/source/tree/registration remains except
 # the current package version (preinst owns cleanup; this is an assertion).
-assert_no_stale() {
-  keep=$1
-  if [ -e "$DKMS_BASE" ] || [ -L "$DKMS_BASE" ]; then
-    if [ -L "$DKMS_BASE" ] || [ ! -d "$DKMS_BASE" ]; then
-      fail "refusing unexpected DKMS base path: $DKMS_BASE"
-    fi
-    for entry in "$DKMS_BASE"/*; do
-      [ -e "$entry" ] || [ -L "$entry" ] || continue
-      name=${entry##*/}
-      case "$name" in kernel-*) continue ;; esac
-      if ! valid_version "$name"; then continue; fi
-      if [ "$keep" = 1 ] && [ "$name" = "$CURRENT" ]; then continue; fi
-      fail "stale DKMS tree remains: $entry"
-    done
-  fi
-  for entry in "$SRC_ROOT"/$DKMS_PKG-*; do
-    [ -e "$entry" ] || [ -L "$entry" ] || continue
-    name=${entry##*/}
-    ver=${name#"$DKMS_PKG"-}
-    if ! valid_version "$ver"; then continue; fi
-    if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
-    fail "stale DKMS source remains: $entry"
-  done
-  if command -v dkms >/dev/null 2>&1; then
-    status_out=""
-    if status_out="$(dkms status -m "$DKMS_PKG" 2>/dev/null)"; then :; else status_out=""; fi
-    if [ -n "$status_out" ]; then
-      while IFS= read -r line; do
-        [ -n "$line" ] || continue
-        case "$line" in "$DKMS_PKG/"*) ;; *) continue ;; esac
-        ver=${line#"$DKMS_PKG"/}
-        ver=${ver%%,*}
-        if [ "$keep" = 1 ] && [ "$ver" = "$CURRENT" ]; then continue; fi
-        if valid_version "$ver"; then
-          fail "stale DKMS registration remains: $line"
-        fi
-      done <<EOF
-$status_out
-EOF
-    fi
-  fi
-}
+@SV_DKMS_BLOCK:assert@
 
 # Non-fatal legacy config migration /etc/sv.conf -> /etc/sv/config.toml.
 # Runs after sysusers/tmpfiles/chown/chmod so the group and directories exist.
@@ -342,18 +298,49 @@ fresh_install_bootstrap() {
   elif [ -f /var/lib/sv/mode ]; then
     echo "sv postinst: note: /var/lib/sv/mode already exists; keeping existing mode intent" >&2
   else
-    if printf 'sv\n' > /var/lib/sv/mode; then
-      if ! chown sv:sv-ctl /var/lib/sv/mode; then
-        echo "sv postinst: warning: chown of /var/lib/sv/mode failed; closed loop mode intent may be unusable; reboot required" >&2
-        mode_ok=0
-      fi
-      if ! chmod 0664 /var/lib/sv/mode; then
-        echo "sv postinst: warning: chmod 0664 /var/lib/sv/mode failed; closed loop mode intent may be unusable; reboot required" >&2
-        mode_ok=0
-      fi
-    else
-      echo "sv postinst: warning: cannot write /var/lib/sv/mode; closed loop mode intent not set; check /var/lib/sv; reboot required if starting" >&2
+    # Write in a root-only staging dir, then atomic mv -fT into the
+    # group-writable /var/lib/sv. Never redirect/chown/chmod through /var/lib/sv.
+    mode_staging_dir=""
+    for d in /etc/sv /var/lib; do
+      if [ -L "$d" ] || [ ! -d "$d" ]; then continue; fi
+      dperm="$(LC_ALL=C stat -c '%a' "$d" 2>/dev/null || true)"
+      downer="$(LC_ALL=C stat -c '%u' "$d" 2>/dev/null || true)"
+      case "$dperm" in
+        700|750|755) [ "$downer" = "0" ] && mode_staging_dir="$d" ;;
+      esac
+      [ -n "$mode_staging_dir" ] && break
+    done
+    if [ -z "$mode_staging_dir" ]; then
+      echo "sv postinst: warning: no root-only staging dir for mode intent (expected /etc/sv); mode intent not set; reboot required" >&2
       mode_ok=0
+    else
+      mode_tmp="$mode_staging_dir/.sv-mode.tmp.$$"
+      # Clean any stale tmp from a previous interrupted run (only regular file).
+      if [ -L "$mode_tmp" ] || { [ -e "$mode_tmp" ] && [ ! -f "$mode_tmp" ]; }; then
+        echo "sv postinst: warning: stale non-regular staging path $mode_tmp; mode intent not set; reboot required" >&2
+        mode_ok=0
+      else
+        rm -f -- "$mode_tmp" 2>/dev/null || [ ! -e "$mode_tmp" ]
+        if printf 'sv\n' > "$mode_tmp"; then
+          if ! chown sv:sv-ctl "$mode_tmp"; then
+            echo "sv postinst: warning: chown of $mode_tmp failed; mode intent not set; reboot required" >&2
+            rm -f -- "$mode_tmp" || echo "sv postinst: warning: cannot remove $mode_tmp" >&2
+            mode_ok=0
+          elif ! chmod 0664 "$mode_tmp"; then
+            echo "sv postinst: warning: chmod 0664 $mode_tmp failed; mode intent not set; reboot required" >&2
+            rm -f -- "$mode_tmp" || echo "sv postinst: warning: cannot remove $mode_tmp" >&2
+            mode_ok=0
+          elif ! mv -fT -- "$mode_tmp" /var/lib/sv/mode; then
+            echo "sv postinst: warning: atomic rename of mode intent failed; mode intent not set; reboot required" >&2
+            rm -f -- "$mode_tmp" || echo "sv postinst: warning: cannot remove $mode_tmp" >&2
+            mode_ok=0
+          fi
+        else
+          echo "sv postinst: warning: cannot write $mode_tmp; closed loop mode intent not set; reboot required if starting" >&2
+          rm -f -- "$mode_tmp" || echo "sv postinst: warning: cannot remove $mode_tmp" >&2
+          mode_ok=0
+        fi
+      fi
     fi
   fi
   enabled_ok=1

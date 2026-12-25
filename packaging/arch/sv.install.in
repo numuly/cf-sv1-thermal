@@ -1,0 +1,436 @@
+#!/bin/bash
+# Arch .INSTALL scriptlets for sv (static/syntax checked only in offline gate).
+# Generic panasonic-ec DKMS cleanup helpers: strictly limited to panasonic-ec
+# numeric version names under /usr/src and /var/lib/dkms/panasonic-ec; refuses
+# symlinks/unexpected path types; safe when dkms is missing; idempotent.
+DKMS_PKG=panasonic-ec
+CURRENT=@VERSION@
+SRC_ROOT=/usr/src
+DKMS_BASE="/var/lib/dkms/$DKMS_PKG"
+
+fail() {
+  echo "sv: $*" >&2
+  echo 'sv: repair hints: install kernel headers (e.g. linux-headers / linux-headers-$(uname -r)); dkms autoinstall -m panasonic-ec; then reboot (panasonic_ec loads via modules-load.d); Secure Boot/MOK: mokutil --sb-state, mokutil --import /var/lib/dkms/mok.pub then reboot to enroll' >&2
+  exit 1
+}
+fail_install() { fail "$@"; }
+
+@SV_DKMS_BLOCK:old_all@
+migrate_legacy_config() {
+  set -e
+  local new=/etc/sv/config.toml old=/etc/sv.conf default=/usr/share/doc/sv/config.toml.default tmp out
+  [ -f "$old" ] || return 0
+  if [ -f "$new" ] && ! cmp -s "$new" "$default"; then
+    echo "sv: note: $new differs from default; skipping migration from $old; migrate manually with /usr/bin/sv config migrate" >&2
+    return 0
+  fi
+  tmp="/etc/sv/config.toml.migrate.$$"
+  out=""
+  if ! out="$(/usr/bin/sv config migrate --from "$old" --to "$tmp" 2>&1)"; then
+    echo "sv: warning: migration from $old failed (non-fatal); old file and current config retained: $out" >&2
+    rm -f "$tmp" || echo "sv: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  if [ ! -f "$tmp" ]; then
+    echo "sv: warning: migration from $old produced no file $tmp (non-fatal); current config retained: $out" >&2
+    rm -f "$tmp" || echo "sv: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  if ! chown root:root "$tmp"; then
+    echo "sv: warning: chown of $tmp failed (non-fatal); current config retained" >&2
+    rm -f "$tmp" || echo "sv: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  if ! chmod 0644 "$tmp"; then
+    echo "sv: warning: chmod of $tmp failed (non-fatal); current config retained" >&2
+    rm -f "$tmp" || echo "sv: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  if ! mv -f "$tmp" "$new"; then
+    echo "sv: warning: replacing $new failed (non-fatal); current config retained" >&2
+    rm -f "$tmp" || echo "sv: warning: cannot remove temporary migration file $tmp" >&2
+    return 0
+  fi
+  echo "sv: migrated $old -> $new; old file kept (backup $old.bak); review and remove $old manually" >&2
+  return 0
+}
+pre_install() {
+  check_current
+  cleanup_old_dkms
+}
+pre_upgrade() {
+  check_current
+  cleanup_old_dkms
+}
+install_or_upgrade_dkms() {
+  set -e
+  local is_upgrade=$1 kver modpath modname vermagic st
+  local dkms_source_ready=1
+  local module_ready=1
+  for tool in systemd-sysusers systemd-tmpfiles depmod systemctl udevadm dkms chown chmod cmp mv rm getent grep tr stat; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
+  done
+  valid_version "$CURRENT" || fail "invalid DKMS version '$CURRENT' in sv.install"
+  kver="$(uname -r)"
+  if [ ! -d "/lib/modules/$kver/build" ] || [ ! -f "/lib/modules/$kver/build/Makefile" ]; then
+    if [ "$is_upgrade" = 1 ]; then
+      fail "kernel headers/build tree missing: /lib/modules/$kver/build"
+    fi
+    echo "sv: warning: kernel headers/build tree missing: /lib/modules/$kver/build (install linux-headers for $kver); skipping DKMS build/install on fresh install; reboot required" >&2
+    module_ready=0
+  fi
+  if [ ! -f "/usr/src/panasonic-ec-$CURRENT/dkms.conf" ]; then
+    if [ "$is_upgrade" = 1 ]; then
+      echo "sv: notice: DKMS source missing: /usr/src/panasonic-ec-$CURRENT/dkms.conf; skipping DKMS add/build/install on upgrade; reboot required" >&2
+    else
+      echo "sv: warning: DKMS source missing: /usr/src/panasonic-ec-$CURRENT/dkms.conf; skipping DKMS add/build/install on fresh install; reboot required" >&2
+    fi
+    dkms_source_ready=0
+  fi
+  if [ "$dkms_source_ready" = 1 ] && [ "$module_ready" = 1 ]; then
+    if ! dkms status -m "$DKMS_PKG" -v "$CURRENT" 2>/dev/null | grep -Fq "$DKMS_PKG/$CURRENT"; then
+      if ! dkms add -m "$DKMS_PKG" -v "$CURRENT"; then
+        if [ "$is_upgrade" = 1 ]; then fail "dkms add failed"; fi
+        echo "sv: warning: dkms add failed for $DKMS_PKG/$CURRENT on $kver (non-fatal on fresh install); reboot required" >&2
+        module_ready=0
+      fi
+    fi
+    if [ "$module_ready" = 1 ]; then
+      st=""
+      if dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" >/dev/null 2>&1; then
+        st="$(dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver")"
+      fi
+      if printf '%s\n' "$st" | grep -Fq ": installed"; then
+        :
+      elif printf '%s\n' "$st" | grep -Fq ": built"; then
+        if ! dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver"; then
+          if [ "$is_upgrade" = 1 ]; then fail "dkms install failed for $kver"; fi
+          echo "sv: warning: dkms install failed for $kver (non-fatal on fresh install); reboot required" >&2
+          module_ready=0
+        fi
+      else
+        if ! dkms build -m "$DKMS_PKG" -v "$CURRENT" -k "$kver"; then
+          if [ "$is_upgrade" = 1 ]; then fail "dkms build failed for $kver"; fi
+          echo "sv: warning: dkms build failed for $kver (non-fatal on fresh install); reboot required" >&2
+          module_ready=0
+        elif ! dkms install -m "$DKMS_PKG" -v "$CURRENT" -k "$kver"; then
+          if [ "$is_upgrade" = 1 ]; then fail "dkms install failed for $kver"; fi
+          echo "sv: warning: dkms install failed for $kver (non-fatal on fresh install); reboot required" >&2
+          module_ready=0
+        fi
+      fi
+      if [ "$module_ready" = 1 ]; then
+        dkms status -m "$DKMS_PKG" -v "$CURRENT" -k "$kver" | grep -Fq ": installed" || {
+          if [ "$is_upgrade" = 1 ]; then fail "DKMS status not installed for $kver"; fi
+          echo "sv: warning: DKMS status not installed for $kver (non-fatal on fresh install); reboot required" >&2
+          module_ready=0
+        }
+      fi
+    fi
+  fi
+  assert_no_stale 1
+  modpath=""
+  if ! modpath="$(modinfo -k "$kver" -F filename panasonic_ec 2>/dev/null)"; then modpath=""; fi
+  if [ -z "$modpath" ] || [ ! -f "$modpath" ]; then
+    echo "sv: notice: on-disk module file not confirmed for $kver (filename=${modpath:-unknown}); continuing package configuration; reboot required" >&2
+    module_ready=0
+  else
+    modname=""
+    if ! modname="$(modinfo -k "$kver" -F name panasonic_ec 2>/dev/null)"; then modname=""; fi
+    if [ "$modname" != "panasonic_ec" ]; then
+      echo "sv: notice: modinfo name not confirmed for $kver (name=${modname:-unknown}); continuing package configuration; reboot required" >&2
+      module_ready=0
+    fi
+    vermagic=""
+    if ! vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec 2>/dev/null)"; then vermagic=""; fi
+    case "$vermagic" in
+      *"$kver"*) ;;
+      *)
+        echo "sv: notice: modinfo vermagic mismatch or unknown for $kver (vermagic=${vermagic:-unknown}); continuing package configuration; reboot required" >&2
+        module_ready=0
+        ;;
+    esac
+  fi
+  systemd-sysusers /usr/lib/sysusers.d/sv.conf || fail "systemd-sysusers failed"
+  systemd-tmpfiles --create /usr/lib/tmpfiles.d/sv.conf || fail "systemd-tmpfiles failed"
+  getent group sv-ctl >/dev/null || fail "group sv-ctl missing after systemd-sysusers"
+  chown sv:sv-ctl /var/lib/sv || fail "chown sv:sv-ctl /var/lib/sv failed"
+  chmod 2775 /var/lib/sv || fail "chmod 2775 /var/lib/sv failed"
+  migrate_legacy_config
+  depmod -a "$kver" || fail "depmod failed"
+  systemctl daemon-reload || fail "systemctl daemon-reload failed"
+  udevadm control --reload-rules || fail "udevadm reload-rules failed"
+  if [ "$is_upgrade" = 1 ]; then
+    return 0
+  fi
+  fresh_install_bootstrap "$module_ready"
+}
+read_auto_enable() {
+  auto_setting=default
+  auto_value_shown=""
+  [ -f /etc/default/sv ] || return 0
+  while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+    line="$(printf '%s' "$raw_line" | tr -d '\r')"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [ -n "$line" ] || continue
+    case "$line" in '#'*) continue ;; esac
+    case "$line" in
+      export[[:space:]]*)
+        line="${line#export}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        ;;
+    esac
+    case "$line" in
+      *=*) ;;
+      *) continue ;;
+    esac
+    name="${line%%=*}"
+    value="${line#*=}"
+    name="${name%"${name##*[![:space:]]}"}"
+    [ "$name" = "AUTO_ENABLE_CLOSED_LOOP" ] || continue
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    if [ -z "$value" ]; then
+      auto_setting=invalid
+      auto_value_shown=""
+      continue
+    fi
+    quote_ok=1
+    case "$value" in
+      \"*\")
+        inner="${value#\"}"
+        inner="${inner%\"}"
+        case "$inner" in *\"*) quote_ok=0 ;; esac
+        value="$inner"
+        ;;
+      \'*\')
+        inner="${value#\'}"
+        inner="${inner%\'}"
+        case "$inner" in *\'*) quote_ok=0 ;; esac
+        value="$inner"
+        ;;
+      \"*|\'*)
+        quote_ok=0
+        ;;
+    esac
+    if [ "$quote_ok" != 1 ]; then
+      auto_setting=invalid
+      auto_value_shown="$value"
+      continue
+    fi
+    case "$value" in
+      yes) auto_setting=yes; auto_value_shown="yes" ;;
+      no) auto_setting=no; auto_value_shown="no" ;;
+      *) auto_setting=invalid; auto_value_shown="$value" ;;
+    esac
+  done < /etc/default/sv
+  return 0
+}
+fresh_install_bootstrap() {
+  local module_ready=$1
+  read_auto_enable
+  local product=""
+  if [ -r /sys/class/dmi/id/product_name ]; then
+    if ! product="$(tr -d '\r\n' < /sys/class/dmi/id/product_name 2>/dev/null)"; then product=""; fi
+  fi
+  local supported=0
+  case "$product" in CFSV1*) supported=1 ;; esac
+  if [ "$supported" != 1 ]; then
+    echo "sv: unsupported hardware (${product:-unknown}); closed loop left dormant (no mode/preset/enable/start)" >&2
+    return 0
+  fi
+  if [ "$auto_setting" = no ]; then
+    echo "sv: note: AUTO_ENABLE_CLOSED_LOOP=no in /etc/default/sv; closed loop left dormant (no mode/preset/enable/start)" >&2
+    return 0
+  fi
+  if [ "$auto_setting" = invalid ]; then
+    echo "sv: warning: invalid/empty AUTO_ENABLE_CLOSED_LOOP value '${auto_value_shown}' in /etc/default/sv (only exact yes or no accepted); closed loop left dormant (no mode/preset/enable/start)" >&2
+    return 0
+  fi
+  local mode_ok=1
+  if [ -L /var/lib/sv/mode ] || { [ -e /var/lib/sv/mode ] && [ ! -f /var/lib/sv/mode ]; }; then
+    echo "sv: warning: /var/lib/sv/mode exists but is not a regular file; refusing to overwrite; mode intent not set; reboot required" >&2
+    mode_ok=0
+  elif [ -f /var/lib/sv/mode ]; then
+    echo "sv: note: /var/lib/sv/mode already exists; keeping existing mode intent" >&2
+  else
+    local mode_staging_dir="" d dperm downer mode_tmp
+    for d in /etc/sv /var/lib; do
+      if [ -L "$d" ] || [ ! -d "$d" ]; then continue; fi
+      dperm="$(LC_ALL=C stat -c '%a' "$d" 2>/dev/null || true)"
+      downer="$(LC_ALL=C stat -c '%u' "$d" 2>/dev/null || true)"
+      case "$dperm" in
+        700|750|755) [ "$downer" = "0" ] && mode_staging_dir="$d" ;;
+      esac
+      [ -n "$mode_staging_dir" ] && break
+    done
+    if [ -z "$mode_staging_dir" ]; then
+      echo "sv: warning: no root-only staging dir for mode intent (expected /etc/sv); mode intent not set; reboot required" >&2
+      mode_ok=0
+    else
+      mode_tmp="$mode_staging_dir/.sv-mode.tmp.$$"
+      if [ -L "$mode_tmp" ] || { [ -e "$mode_tmp" ] && [ ! -f "$mode_tmp" ]; }; then
+        echo "sv: warning: stale non-regular staging path $mode_tmp; mode intent not set; reboot required" >&2
+        mode_ok=0
+      else
+        rm -f -- "$mode_tmp" 2>/dev/null || [ ! -e "$mode_tmp" ]
+        if printf 'sv\n' > "$mode_tmp"; then
+          if ! chown sv:sv-ctl "$mode_tmp"; then
+            echo "sv: warning: chown of $mode_tmp failed; mode intent not set; reboot required" >&2
+            rm -f -- "$mode_tmp" || echo "sv: warning: cannot remove $mode_tmp" >&2
+            mode_ok=0
+          elif ! chmod 0664 "$mode_tmp"; then
+            echo "sv: warning: chmod 0664 $mode_tmp failed; mode intent not set; reboot required" >&2
+            rm -f -- "$mode_tmp" || echo "sv: warning: cannot remove $mode_tmp" >&2
+            mode_ok=0
+          elif ! mv -fT -- "$mode_tmp" /var/lib/sv/mode; then
+            echo "sv: warning: atomic rename of mode intent failed; mode intent not set; reboot required" >&2
+            rm -f -- "$mode_tmp" || echo "sv: warning: cannot remove $mode_tmp" >&2
+            mode_ok=0
+          fi
+        else
+          echo "sv: warning: cannot write $mode_tmp; closed loop mode intent not set; reboot required if starting" >&2
+          rm -f -- "$mode_tmp" || echo "sv: warning: cannot remove $mode_tmp" >&2
+          mode_ok=0
+        fi
+      fi
+    fi
+  fi
+  local enabled_ok=1
+  if ! systemctl preset sv.service; then
+    echo "sv: warning: systemctl preset sv.service failed; trying systemctl enable sv.service" >&2
+  fi
+  if ! systemctl is-enabled --quiet sv.service; then
+    if ! systemctl enable sv.service; then
+      echo "sv: warning: systemctl enable sv.service failed; sv.service not enabled; repair: systemctl enable sv.service; reboot required" >&2
+      enabled_ok=0
+    fi
+  fi
+  if [ "$module_ready" != 1 ]; then
+    echo "sv: notice: kernel module not confirmed ready during install; module is not loaded and sv.service is not started during install; repair headers/DKMS (install linux-headers for $(uname -r); dkms autoinstall -m panasonic-ec) then reboot required" >&2
+  fi
+  if [ "$enabled_ok" = 1 ] && [ "$mode_ok" = 1 ]; then
+    echo "sv: fresh install complete: sv.service enabled; reboot required — panasonic_ec will load via modules-load.d and sv.service will start after reboot (not started now)" >&2
+  else
+    echo "sv: notice: fresh install configured with issues (mode_ok=${mode_ok} enabled_ok=${enabled_ok}); no module carried/loaded and no service started now; repair issues above then reboot required" >&2
+  fi
+  return 0
+}
+skip_try_restart() {
+  echo "sv: notice: $1; skipping try-restart; reboot required" >&2
+}
+dkms_source_matches() {
+  local src_dir="/usr/src/panasonic-ec-$CURRENT"
+  [ -f "$src_dir/dkms.conf" ] || return 1
+  [ -f "$src_dir/source.sha256" ] || return 1
+  grep -Fq 'PACKAGE_NAME="panasonic-ec"' "$src_dir/dkms.conf" || return 1
+  grep -Fq "PACKAGE_VERSION=\"$CURRENT\"" "$src_dir/dkms.conf" || return 1
+  ( cd "$src_dir" && sha256sum -c --quiet source.sha256 ) >/dev/null 2>&1 || return 1
+  return 0
+}
+upgrade_try_restart() {
+  set -e
+  if ! systemctl is-active --quiet sv.service; then
+    echo "sv: note: sv.service is not active; skipping upgrade try-restart" >&2
+    return 0
+  fi
+  local kver loaded_src disk_src modpath vermagic modname
+  kver="$(uname -r)"
+  if [ ! -d /sys/module/panasonic_ec ]; then
+    skip_try_restart "panasonic_ec module not loaded while sv.service is active; install headers/DKMS module (dkms autoinstall -m panasonic-ec) then restart sv.service"
+    return 0
+  fi
+  loaded_src=""
+  if [ -f /sys/module/panasonic_ec/srcversion ]; then
+    if ! loaded_src="$(cat /sys/module/panasonic_ec/srcversion 2>/dev/null)"; then loaded_src=""; fi
+  fi
+  loaded_src="$(printf '%s' "$loaded_src" | tr -d '[:space:]')"
+  disk_src=""
+  modpath=""
+  vermagic=""
+  modname=""
+  if ! disk_src="$(modinfo -k "$kver" -F srcversion panasonic_ec 2>/dev/null)"; then disk_src=""; fi
+  if ! modpath="$(modinfo -k "$kver" -F filename panasonic_ec 2>/dev/null)"; then modpath=""; fi
+  if ! vermagic="$(modinfo -k "$kver" -F vermagic panasonic_ec 2>/dev/null)"; then vermagic=""; fi
+  if ! modname="$(modinfo -k "$kver" -F name panasonic_ec 2>/dev/null)"; then modname=""; fi
+  disk_src="$(printf '%s' "$disk_src" | tr -d '[:space:]')"
+  if [ -z "$loaded_src" ] || [ -z "$disk_src" ] || [ "$loaded_src" != "$disk_src" ]; then
+    skip_try_restart "loaded panasonic_ec module (srcversion=${loaded_src:-unknown}) does not match on-disk module for kernel $kver (srcversion=${disk_src:-unknown})"
+    return 0
+  fi
+  case "$vermagic" in
+    *"$kver"*) ;;
+    *)
+      skip_try_restart "module vermagic mismatch or unknown for kernel $kver (${vermagic:-unknown})"
+      return 0
+      ;;
+  esac
+  if [ "$modname" != "panasonic_ec" ] || [ -z "$modpath" ] || [ ! -f "$modpath" ]; then
+    skip_try_restart "on-disk module file/name not confirmed for kernel $kver (path=${modpath:-unknown} name=${modname:-unknown})"
+    return 0
+  fi
+  if ! dkms_source_matches; then
+    skip_try_restart "DKMS source for $CURRENT missing or inconsistent with dkms.conf/source.sha256 under /usr/src/panasonic-ec-$CURRENT; reinstall package or repair source"
+    return 0
+  fi
+  if ! systemctl try-restart sv.service; then
+    echo "sv: warning: try-restart of sv.service failed; service may be inactive/failed with firmware safe; no restart loop; inspect 'sv status' and 'sv doctor'; repair: start sv.service (or rollback package) after checking 'sv doctor'; reboot required if service stays failed" >&2
+    return 0
+  fi
+  echo "sv: upgrade try-restart of active sv.service completed (module srcversion $disk_src matches); verify with 'sv doctor'" >&2
+  return 0
+}
+post_install() {
+  install_or_upgrade_dkms 0
+}
+post_upgrade() {
+  install_or_upgrade_dkms 1
+  upgrade_try_restart
+}
+pre_remove() {
+  check_current
+  cleanup_all_dkms
+}
+post_remove() {
+  set -e
+  for tool in depmod systemctl udevadm getent userdel groupdel rm rmdir grep; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
+  done
+  check_current
+  cleanup_all_dkms
+  systemctl daemon-reload || fail "systemctl daemon-reload failed"
+  udevadm control --reload-rules || fail "udevadm reload-rules failed"
+  local kver
+  kver="$(uname -r)"
+  [ -d "/lib/modules/$kver" ] || fail "missing module tree /lib/modules/$kver"
+  depmod -a "$kver" || fail "depmod failed"
+  if [ -d /run/sv ]; then
+    rm -rf /run/sv || fail "cannot remove /run/sv"
+  fi
+  if [ -e /run/sv-sentinel/manual-fan ]; then
+    rm -f /run/sv-sentinel/manual-fan || fail "cannot remove /run/sv-sentinel/manual-fan"
+  fi
+  if [ -d /run/sv-sentinel ]; then
+    if ! rmdir /run/sv-sentinel 2>/dev/null; then
+      echo "sv post_remove: note: /run/sv-sentinel retained (non-empty)" >&2
+    fi
+  fi
+  if [ -d /var/lib/sv ]; then
+    echo "sv: note: /var/lib/sv retained (user data/intent files)" >&2
+  fi
+  if getent passwd sv >/dev/null 2>&1; then
+    userdel sv || fail "userdel sv failed"
+  fi
+  if getent group sv >/dev/null 2>&1; then
+    groupdel sv || fail "groupdel sv failed"
+  fi
+  if getent group sv-ctl >/dev/null 2>&1; then
+    groupdel sv-ctl || fail "groupdel sv-ctl failed"
+  fi
+  if [ -d /etc/sv ]; then
+    if ! rmdir /etc/sv 2>/dev/null; then
+      echo "sv post_remove: note: /etc/sv retained (config or non-empty)" >&2
+    fi
+  fi
+}

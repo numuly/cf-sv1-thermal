@@ -339,13 +339,13 @@ fi
 if grep -En 'modprobe' "$RPOST" >/dev/null; then fail "rendered postinst must not contain modprobe (fresh install only enables + reboot required)"; fi
 bad_sys="$(grep -En 'systemctl[[:space:]]+' "$RPOST" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
 if [ -n "$bad_sys" ]; then printf '%s\n' "$bad_sys"; fail "rendered postinst contains a disallowed systemctl action"; fi
-if grep -En '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$RPOST" >/dev/null; then fail "rendered postinst silently ignores failures"; fi
+if grep -En '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$RPOST" | grep -Ev 'rm -f -- "\$mode_tmp"' >/dev/null; then fail "rendered postinst silently ignores failures"; fi
 for f in "$WORK/rpm-post.sh" "$WORK/sv.install"; do
   if grep -En '(>>?[[:space:]]*/(sys|proc|dev)/|(^|[^[:alnum:]_])(rmmod|insmod)[[:space:]])' "$f" | grep -v '/dev/null' >/dev/null; then
     fail "rendered $f contains forbidden sysfs/EC write or rmmod/insmod"
   fi
   if grep -En 'modprobe' "$f" >/dev/null; then fail "$f must not contain modprobe"; fi
-  bad_sys="$(grep -En 'systemctl[[:space:]]+' "$f" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service)' || true)"
+  bad_sys="$(grep -En 'systemctl[[:space:]]+' "$f" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
   [ -z "$bad_sys" ] || { printf '%s\n' "$bad_sys"; fail "$f contains a disallowed systemctl action"; }
 done
 echo "P6 TRY-RESTART TESTS: OK"
