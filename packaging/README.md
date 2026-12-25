@@ -1,9 +1,11 @@
-# sv-next packaging (current: `sv 0.2.0-9` Debian offline package)
+# sv-next packaging (current version: `0.2.0-11`; Debian offline package path may vary by build flow)
+
+> Current version source: `packaging/version.env` (`VERSION=0.2.0`, `REVISION=11`). Older `0.2.0-9/0.2.0-8/0.2.0-7/...` package names/records below are historical/SUPERSEDED unless explicitly revalidated in this round.
 This directory builds/installs the offline Debian package for the
 unprivileged `/usr/bin/sv` daemon + CLI plus the out-of-tree `panasonic-ec`
 DKMS module, systemd unit/preset, udev rules, sysusers/tmpfiles and
 modules-load configuration. `packaging/version.env` is the single version
-source (`VERSION=0.2.0`, `REVISION=9`); `scripts/check-versions.sh` verifies
+source (`VERSION=0.2.0`, `REVISION=11`); `scripts/check-versions.sh` verifies
 Cargo/Cargo.lock/`VERSION_LINE`, `dkms.conf`, Debian templates/build output,
 RPM Version/Release, Arch pkgver/pkgrel and `scripts/m4-offline-check.sh`
 expectations. RPM/Arch are static skeletons only (no `rpmbuild`/`makepkg`
@@ -263,9 +265,9 @@ Upgrades (`$2` non-empty) never run this bootstrap.
   namespace + `setpriv` UID 1000 with supplementary `sv-ctl` group) verifies
   these; evidence `ec/evidence/p6/upgrade-fix-permissions.txt`.
 
-## P6-MENU integration packaging note (`0.2.0-9`; isolated `0.2.0-8` superseded)
+## P6-MENU integration packaging note (historical `0.2.0-9`; isolated `0.2.0-8` superseded)
 
-- `packaging/version.env` is `VERSION=0.2.0`, `REVISION=9`; RPM
+- Historical at that integration: `packaging/version.env` was `VERSION=0.2.0`, `REVISION=9`; current is `0.2.0-11`. RPM
   `Release: 9%{?dist}`; Arch `pkgrel=9`; `scripts/check-versions.sh` and
   `scripts/m4-offline-check.sh` expect `0.2.0-9`. Cargo and CLI
   `VERSION_LINE` remain `0.2.0` / `sv 0.2.0`.
