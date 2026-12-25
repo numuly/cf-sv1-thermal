@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+import argparse,json,os,signal,subprocess,time,datetime,sys,math,glob
+ABS_SKIN=42.5; ABS_VR=51.5; ABS_DIE=89.0
+HARD_SKIN=43.0; HARD_VR=52.0; HARD_DIE=90.0
+HWMON_GLOB='/sys/devices/panasonic_ec/hwmon/hwmon*'
+
+def sv_json(*args):
+    r=subprocess.run(['/usr/bin/sv',*args,'--json'],capture_output=True,text=True)
+    if r.returncode!=0: return None, r.stderr
+    return json.loads(r.stdout), None
+
+def discover_hwmon():
+    ds=sorted(glob.glob(HWMON_GLOB))
+    return ds[-1] if ds else None
+
+def read_hwmon(hwm):
+    d={'pwm1':None,'pwm1_enable':None}
+    if not hwm: return d
+    for k in ('pwm1','pwm1_enable'):
+        try:
+            with open(os.path.join(hwm,k)) as f: d[k]=f.read().strip()
+        except Exception:
+            d[k]=None
+    return d
+
+def read_state():
+    d,err=sv_json('status')
+    if d is None: return None
+    return d['data']['state'], d['data'].get('telemetry',{})
+
+def temps_from(st):
+    return st.get('skin_c'), st.get('vr_c'), st.get('die_c')
+
+def kill_pgid(pgid):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try: os.killpg(pgid, sig)
+        except ProcessLookupError: pass
+        time.sleep(0.5)
+
+def pgid_alive(pgid):
+    try:
+        os.killpg(pgid, 0); return True
+    except ProcessLookupError:
+        return False
+
+WORKER = r"""
+import math, time, sys
+end=time.time()+int(sys.argv[1])
+x=0.0001
+while time.time()<end:
+    for i in range(200000):
+        x=math.sin(x)*math.cos(x+0.1)+math.sqrt(abs(x)+1.1)
+print(x)
+"""
+
+def start_load(workers, seconds):
+    # Use python workers (stress-ng not required). Own PGID for cleanup.
+    procs=[]
+    for _ in range(workers):
+        p=subprocess.Popen([sys.executable,'-c',WORKER,str(seconds+10)], preexec_fn=os.setsid,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        procs.append(p)
+    pgid=os.getpgid(procs[0].pid)
+    return procs, pgid
+
+def main():
+    ap=argparse.ArgumentParser()
+    ap.add_argument('--workers',type=int,required=True)
+    ap.add_argument('--seconds',type=int,required=True)
+    ap.add_argument('--out',required=True)
+    ap.add_argument('--tag',default='')
+    args=ap.parse_args()
+    hwm=discover_hwmon()
+    procs,pgid=start_load(args.workers,args.seconds)
+    start=time.time()
+    samples=[]; stop_reason=None; hard=False
+    try:
+        while True:
+            now=time.time(); elapsed=now-start
+            st_tel=read_state()
+            hw=read_hwmon(hwm)
+            row={'i':len(samples),'t':datetime.datetime.now().isoformat(timespec='seconds'),'elapsed_s':round(elapsed,2),'tag':args.tag,'workers':args.workers,
+                 'pwm1':hw.get('pwm1'),'pwm1_enable':hw.get('pwm1_enable')}
+            if st_tel is None:
+                row['error']='state_read_failed'
+            else:
+                st,tel=st_tel
+                skin,vr,die=temps_from(st)
+                row.update({
+                    'phase':st.get('phase'),'gate':st.get('fan_gate'),'power_w':st.get('power_w'),
+                    'rapl_read_error':st.get('rapl_read_error'),'duty_pct':st.get('fan_duty_pct'),
+                    'fan':st.get('fan'),'fan_target_c':st.get('fan_target_c'),'fan_kick_pct':st.get('fan_gate_kick_pct'),
+                    'effective_tier':st.get('effective_tier'),'pl1_w':st.get('pl1_w'),'pl2_w':st.get('pl2_w'),
+                    'no_turbo':st.get('no_turbo'),'skin_c':skin,'vr_c':vr,'die_c':die,
+                    'drift_count':st.get('drift_count'),'errors':st.get('errors'),
+                    'vendor_perf': tel.get('observed_vendor_perf') if isinstance(tel,dict) else None,
+                    'ppd_maybe':st.get('ppd_maybe'),'on_battery':st.get('on_battery'),
+                    'ownership':st.get('ownership'),
+                })
+                if skin is not None and vr is not None and die is not None:
+                    if skin>=HARD_SKIN or vr>=HARD_VR or die>=HARD_DIE:
+                        stop_reason=f'hard: skin={skin} vr={vr} die={die}'; hard=True
+                    elif skin>=ABS_SKIN or vr>=ABS_VR or die>=ABS_DIE:
+                        stop_reason=f'absolute: skin={skin} vr={vr} die={die}'
+            samples.append(row)
+            print(json.dumps(row, ensure_ascii=False), flush=True)
+            if stop_reason:
+                print('STOPLINE '+stop_reason, flush=True)
+                break
+            if elapsed >= args.seconds:
+                break
+            time.sleep(1)
+    finally:
+        kill_pgid(pgid)
+        for p in procs:
+            try: p.wait(timeout=3)
+            except Exception: pass
+    alive=pgid_alive(pgid)
+    time.sleep(2)
+    st_tel=read_state()
+    settle=None
+    if st_tel:
+        st,_=st_tel; skin,vr,die=temps_from(st)
+        settle={'t':datetime.datetime.now().isoformat(timespec='seconds'),'skin_c':skin,'vr_c':vr,'die_c':die,'gate':st.get('fan_gate'),'power_w':st.get('power_w'),'phase':st.get('phase'),'duty_pct':st.get('fan_duty_pct')}
+    pwm1_zero_en2=[s['i'] for s in samples if s.get('pwm1')=='0' and s.get('pwm1_enable')=='2']
+    summary={
+        'tag':args.tag,'workers':args.workers,'duration_s':args.seconds,
+        'samples':len(samples),'stop_reason':stop_reason,'hard':hard,
+        'pgid':pgid,'cleanup_ok':not alive,'pgid_alive':alive,
+        'max_skin': max((s.get('skin_c') for s in samples if s.get('skin_c') is not None), default=None),
+        'max_vr': max((s.get('vr_c') for s in samples if s.get('vr_c') is not None), default=None),
+        'max_die': max((s.get('die_c') for s in samples if s.get('die_c') is not None), default=None),
+        'gate_values': sorted(set(str(s.get('gate')) for s in samples if s.get('gate'))),
+        'power_w_nonnull': sum(1 for s in samples if s.get('power_w') is not None),
+        'power_w_null': sum(1 for s in samples if s.get('power_w') is None),
+        'max_power_w': max((s.get('power_w') for s in samples if s.get('power_w') is not None), default=None),
+        'max_duty': max((s.get('duty_pct') for s in samples if isinstance(s.get('duty_pct'),int)), default=None),
+        'tiers': sorted(set(str(s.get('effective_tier')) for s in samples if s.get('effective_tier'))),
+        'vendor_seen': sorted(set(str(s.get('vendor_perf')) for s in samples)),
+        'rapl_errors': sorted(set(str(s.get('rapl_read_error')) for s in samples)),
+        'pwm1_values': sorted(set(str(s.get('pwm1')) for s in samples)),
+        'pwm1_enable_values': sorted(set(str(s.get('pwm1_enable')) for s in samples)),
+        'pwm1_zero_en2_count': len(pwm1_zero_en2),
+        'pwm1_zero_en2_sample_is': pwm1_zero_en2[:20],
+        'settle': settle,
+    }
+    analysis={
+        'pwm1_values': summary['pwm1_values'],
+        'pwm1_enable_values': summary['pwm1_enable_values'],
+        'pwm1_zero_en2_count': summary['pwm1_zero_en2_count'],
+        'pwm1_zero_en2_sample_is': summary['pwm1_zero_en2_sample_is'],
+        'vendor_seen': summary['vendor_seen'],
+        'samples': summary['samples'],
+    }
+    with open(args.out,'w') as f:
+        for s in samples: f.write(json.dumps(s,ensure_ascii=False)+'\n')
+        f.write('SUMMARY '+json.dumps(summary,ensure_ascii=False)+'\n')
+        f.write('ANALYSIS '+json.dumps(analysis,ensure_ascii=False)+'\n')
+    print('SUMMARY '+json.dumps(summary,ensure_ascii=False))
+    print('ANALYSIS '+json.dumps(analysis,ensure_ascii=False))
+    print('WROTE '+args.out)
+    if stop_reason: sys.exit(2)
+if __name__=='__main__':
+    main()
