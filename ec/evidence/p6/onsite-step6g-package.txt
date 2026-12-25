@@ -1,0 +1,37 @@
+P6-ONSITE 6G package evidence (offline build only; NOT installed)
+Date: 2026-12-25
+Worktree: /root/sv-next
+Branch/HEAD at build: master (see commits below)
+
+Commits (this round):
+- 183a9f0 fix: reassert fan after vendor leave
+- edb9955 chore: bump version to 0.2.0-10
+
+Version:
+- packaging/version.env: 0.2.0-10 (VERSION=0.2.0 REVISION=10)
+- scripts/check-versions.sh: PASS (check-versions: OK (0.2.0-10))
+
+Fix (minimal):
+- userspace/src/daemon.rs: on vendor VR leave (!off_pending) with no manual_after_leave retake, force fan reassert via fan.on_resume()+fan.note_claim_change() and clear last_fan=None so next tick rewrites manual duty (prevents pwm1=0/en2 EC-auto gap when desired duty unchanged). manual_after_leave path unchanged.
+- userspace/src/fan.rs: added 2 unit tests:
+  - vendor_leave_reasserts_same_duty_after_ec_auto (owned duty=100, release_pending=false -> on_resume+note_claim_change -> step() with skin hard line => set_fan_speed called with 100)
+  - manual_retake_after_vendor_leave_sets_state (note_manual_retake sets duty/clears flags)
+
+Checks:
+- cd /root/sv-next/userspace && cargo test --offline --locked
+  => PASS (all suites; includes fan::tests::vendor_leave_reasserts_same_duty_after_ec_auto ... ok, fan::tests::manual_retake_after_vendor_leave_sets_state ... ok)
+- cd /root/sv-next/userspace && cargo fmt --all -- --check
+  => PASS
+- cd /root/sv-next/userspace && cargo clippy --offline --locked -- -D warnings
+  => PASS (Finished dev profile)
+- cd /root/sv-next && bash scripts/check-versions.sh
+  => PASS (check-versions: OK (0.2.0-10))
+
+Package build (offline, NO install / NO service restart / NO module load / NO load test):
+- Command: cd /root/sv-next && bash packaging/deb/build-deb.sh
+- Result: dpkg-deb built package 'sv'
+- Artifact: /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb
+- Size: 520960 bytes
+- SHA256: 47f4b84d6b738a52c7b91a8473a0030ef68e59e83ea64d67538717d646375f76  ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb
+
+Not done (per scope): no install, no daemon restart, no kernel module load, no load/soak, no physical operations.
