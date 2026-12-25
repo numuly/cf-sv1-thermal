@@ -1044,3 +1044,9 @@
   - **本轮动作（仅文档/证据索引对齐）**：更新 `tasks/TASKS.md` 本轮段（记录 6H soak verifier PASS@aaaddcc；写清 6G 根因=RAPL energy_uj 权限 0400 root:root -> sv DAC 拒绝/power_w null/gate idle；0.2.0-11 修复=udev 0440 root:sv + rapl_read_error 观测；soak 通过但 VR 余量紧 50.85C/脚本未采 pwm1_enable 的限制；标明 6H 主+soak 均独立 verifier PASS）；对齐 `docs/gates.md` 增补 P6-ONSITE 6G/6H 状态与关键证据路径（无旧证据索引文件）；新增 `ec/evidence/p6/onsite-step6h-closeout.txt`（183a9f0 reassert 证据评估：6G 无 vendor-on 证据、6H soak vendor 切换但无 pwm1_enable 采样 -> 证据不足，建议保留+补采样、不做控制策略大改；“超越旧 sv”剩余缺口/最小计划；需用户在场项单列）。
   - **边界/未做**：未改代码/内核/userspace/打包/阈值/策略；未改旧证据 raw；未跑负载/未安装/未重启/未物理操作；未触碰 `/root/sv1/**`；未宣称 P6/P5/M0-M6/旧 waivers 关闭。
   - **结果**：文档对齐完成；见本次 commit（含 tasks/gates/authorization/closeout 证据文件）。
+
+- **Audit 2026-12-25 整改授权记录（前期准备，纯离线；本段为文末 append-only，0 deletions，不改旧行）**：
+  - **授权来源**：用户 2026-12-25 提供 16 项审计整改清单并要求“逐一解决”（原文 `tasks/2026-12-25-audit-remediation.md`，commit `a465bb104f9f59aaedf259284f4723a9db21e765`）+ 本文件 §1–4 长期授权 + `tasks/TASKS.md` 顶部本轮契约（2026-12-25 审计整改）。本记录作为该轮契约/离线整改授权依据。
+  - **范围**：Must fix 1–5、Should fix 6–14、Nice to have 15–16 逐项离线修复、测试、打包/脚本静态或模拟校验、文档更新与证据（证据目录 `ec/evidence/audit-2026-12-25/`）。本轮为纯离线：**不授权也不执行**真机 EC/sysfs/ACPI/AML 写、加载/卸载内核模块、安装/卸载/部署包、启停/重启/修改旧 `sv` 服务、修改 `/root/sv1/**`、修改旧证据/旧包/旧 raw、修改安全阈值/绝对停止线（43/52/90 与 stopline）或单一 EC 写者纪律、新增 Rust 依赖（std-only）、amend/force push。真机操作不在本轮范围。
+  - **安全/证据边界**：只加强不削弱安全边界（sensor_loss fail-safe、fail-safe 到 Cool/固件、先读后写、证据完整性）；`tasks/TASKS.md` 顶部本轮契约冻结具体设计决定/验收；L2 独立 verifier 按原流程复核，不替代；不虚报未运行的真机/真实 RPM/Arch 构建。
+  - **状态**：前期准备完成（仅契约/授权文档与只读基线证据；未改代码/测试/打包/systemd/系统）；实现/验证/结果待后续轮次记录并 append 结果段。
