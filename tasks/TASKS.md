@@ -2,6 +2,26 @@
 
 > 持久化时间：2026-12-23（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
 
+## 本轮（2026-12-26 追平/超越旧 sv 差距闭环；L2 实机/VM/证据收口）
+
+> **授权/约束**：来源 = 用户 2026-12-26 “继续推进直到完全追平/超越旧 sv；不要停不要问；可重启；极致利用任务书和子代理” + `docs/authorization.md §1–4/§5` 长期授权。按 `design.md §6/§9`：M2+ 真机写入/模块加载/服务停启/部署回滚在契约写明授权来源、旧栈停用与回滚步骤、逐项测试与证据路径后直接执行；保留 L2 独立 verifier、安全复核与证据纪律；不改 `/root/sv1/**`、不改旧证据/raw/旧包、不放宽 43/52/90/绝对停止线；不无关破坏。
+> **基线/HEAD（本轮启动）**：`c772980 fix(daemon): auto-recover clean suspend/resume last_reason`（master，clean）。当前 live：`menu-sv 0.2.0-11` 已安装，`sv-panasonic.service` active/enabled，managed/heartbeat_ok（resume-fix build）；独立 verifier PASS（审计 16 项 + resume-hold）；6H soak/verifier PASS 已记录（`ec/evidence/p6/onsite-step6h-soak30m-*`，scorecard “未在记录里看到”为过时信息）。
+> **目标**：逐项消灭 scorecard “未检查/未实测闭环”差距；每项落盘证据；不虚报。
+
+| 差距（scorecard） | 动作/验收 | 状态/证据 |
+|---|---|---|
+| PPD 实机检查（host） | 只读检查 `power-profiles-daemon` 状态/冲突面；记录 `sv` 不写 `platform_profile`/不依赖 PPD 的实际状态；证据落盘 | TODO → executor A |
+| 真实 `/etc/sv.conf` 迁移实测 | 使用临时 fixture/临时目标做真实迁移命令实测（不覆盖系统 `/etc/sv/config.toml`、不改 `/etc/sv.conf`）；校验输出/等价语义/回滚（删除临时文件）；证据落盘 | TODO → executor A |
+| DKMS 重建+重启验证（host） | 记录 dkms status/module/srcversion；`dkms install -m panasonic-ec -v 0.2.0 -k $(uname -r) --force`（或等价安全重建）并确认；安排 post-reboot 证据采集脚本；重启后验证 service/doctor/managed/sensors/heartbeat 自动恢复；证据落盘 | TODO → executor B（最后执行；用户允许重启；post-reboot 脚本先就位） |
+| Fedora/Arch VM 更完整安装后 smoke | 在已有 Fedora/Arch VM（或重建）做安装后 `sv sensors/status/doctor --json`、unit enable/disable（无硬件下安全表现）等 smoke；不宣称真机；关机回收 VM；证据落盘 | TODO → executor C |
+| 旧栈 live A/B（谨慎、可回滚） | 基线=当前 0.2.0-11 健康；旧包仅用本仓库证据内旧 0.2.0-9 deb（`ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`），不触碰 `/root/sv1` 构建；只读对比 + 受控切换，记录回滚并恢复到 0.2.0-11 resume-fix build；单写者/不并发；证据落盘 | TODO → executor D（与 B 错开） |
+| Secure Boot/MOK 实测边界 | 记录 host 实际 Secure Boot/MOK/setup mode 状态作为实测证据；Secure Boot 关闭时 MOK 签名流不可实测，明确标注“未实测（条件不满足）”而非虚报 | TODO（本轮只读记录） |
+| 证据/审核闭环 | 确认 6H soak 等已有证据在记录中可追溯；补齐本轮证据索引/未检查项；汇总“未检查：无/剩余风险” | TODO |
+| VR 余量偏紧（50.85C）技术债 | 不盲调参数/不放宽阈值；仅做有证据的观测（复用已有数据/本轮只读记录），不改控制逻辑 | 观测 only，不改代码 |
+
+**执行顺序（避免 host 冲突）**：先 A/C/D（可并行，C 为 VM、D 为受控 host 切换但必须可回滚且不与重启并发）→ 收集证据/更新记录 → 准备 post-reboot 证据脚本 → B（dkms rebuild + reboot）最后执行。B 执行后由 post-reboot 脚本/后续轮次补齐证据。
+**回滚纪律（D/B）**：任何异常先恢复 0.2.0-11 resume-fix + active service + managed/doctor healthy；不留下旧栈运行态；记录回滚命令与结果。
+
 ## 本轮（2026-12-25 审计整改：16 项 Must/Should/Nice；L2 跨领域·纯离线；前期准备）
 
 > **用户原文/授权**：用户 2026-12-25 提供 16 项审计清单要求“逐一解决”，原文已落盘 `tasks/2026-12-25-audit-remediation.md`（commit `a465bb104f9f59aaedf259284f4723a9db21e765`）；授权来源 = 该 2026-12-25 审计整改请求 + `docs/authorization.md §1–4` 现有长期授权 + 本轮契约（`docs/authorization.md` 文末已 append-only 记录，0 deletions）。本轮为**纯离线**代码/打包/文档/测试/证据整改；**不授权也不执行**真机写 EC/sysfs/ACPI/AML、加载/卸载模块、安装/卸载/部署包、启停/重启/修改旧 `sv` 服务、修改 `/root/sv1/**`、改旧证据/旧包/旧 raw、修改安全阈值/绝对停止线（43/52/90 与 stopline）、绕过单一 EC 写者、新增 Rust 依赖（std-only）、amend/force push。真机操作不在本轮范围；L2 独立 verifier 复核保留（代码/打包改动完成后按流程）。
