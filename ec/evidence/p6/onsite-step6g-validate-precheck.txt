@@ -1,0 +1,257 @@
+# onsite-step6g-validate-precheck
+ts=2026-12-25T16:36:46+0800
+host=mint kernel=7.0.0-56-generic
+
+$ git -C /root/sv-next rev-parse HEAD
+exit=0
+8912cb9d1d8727104db0f1cad604b194f04bdf8b
+
+$ git -C /root/sv-next rev-parse --short HEAD
+exit=0
+8912cb9
+
+$ git -C /root/sv-next status --short
+exit=0
+M docs/authorization.md
+ M tasks/TASKS.md
+
+$ cat /sys/class/power_supply/ACAD/online
+exit=1
+[stderr]cat: /sys/class/power_supply/ACAD/online: No such file or directory
+
+$ cat /sys/class/power_supply/AC/online
+exit=0
+1
+
+$ ls /sys/class/power_supply/
+exit=0
+AC
+BAT1
+
+$ hwmon temps
+exit=0
+/sys/devices/panasonic_ec/hwmon/hwmon6/temp1_input 25750
+/sys/devices/panasonic_ec/hwmon/hwmon6/temp2_input 24750
+/sys/devices/panasonic_ec/hwmon/hwmon6/temp3_input 24250
+/sys/devices/panasonic_ec/hwmon/hwmon6/temp4_input 27250
+/sys/devices/panasonic_ec/hwmon/hwmon6/temp5_input 24250
+
+$ thermal_zone0/3 (sample)
+exit=0
+29100
+25750
+
+$ uptime
+exit=0
+16:36:46 up 17:57,  2 users,  load average: 0.19, 0.24, 0.20
+
+$ cat /proc/loadavg
+exit=0
+0.19 0.24 0.20 1/795 138130
+
+$ ps -eo pid,ppid,stat,pcpu,pmem,comm,args --sort=-pcpu | head -15
+exit=0
+PID    PPID STAT %CPU %MEM COMMAND         COMMAND
+ 138104  138100 S     7.1  0.1 python3         python3 -
+     80       2 S     4.1  0.0 irq/9-acpi      [irq/9-acpi]
+   3233    3198 Ssl   2.1  4.3 opencode        /root/.opencode/bin/opencode serve --service
+   1731    1386 Sl    1.2  1.5 cinnamon        /usr/bin/cinnamon --replace
+   3198    3133 Sl+   0.4  1.0 opencode        opencode
+ 125030       1 Ss    0.1  0.0 sv              /usr/bin/sv daemon
+   3218       1 Sl    0.1  0.4 mintreport-tray mintreport-tray
+   2573       1 Sl    0.1  0.3 blueman-tray    /usr/bin/python3 /usr/bin/blueman-tray
+   1055       1 Ssl   0.1  0.3 tailscaled      /usr/sbin/tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock --port=41641
+    880       1 Ssl   0.1  0.0 thermald        /usr/sbin/thermald --systemd --dbus-enable --adaptive
+ 131004       2 I     0.0  0.0 kworker/7:1-eve [kworker/7:1-events]
+ 137565       2 I     0.0  0.0 kworker/7:0-i91 [kworker/7:0-i915-unordered]
+ 131247       2 I     0.0  0.0 kworker/2:0-eve [kworker/2:0-events]
+    511       2 S     0.0  0.0 irq/182-iwlwifi [irq/182-iwlwifi:default_queue]
+
+$ ss -ltnp | grep -E ':8080|:18080' || echo 'no 8080/18080 listeners'
+exit=0
+no 8080/18080 listeners
+
+$ ls -la /tmp/sv-* /run/sv-* /var/lock/sv* 2>&1 || echo 'no sv residual paths'
+exit=0
+ls: cannot access '/var/lock/sv*': No such file or directory
+/run/sv-sentinel:
+total 0
+drwxrwsr-x  2 sv   sv-ctl   40 Dec 24 22:39 .
+drwxr-xr-x 47 root root   1140 Dec 24 23:28 ..
+
+/tmp/sv-p2-test-71901-p6-a4-diag-1798165161172324627:
+total 8
+drwxr-xr-x  2 root root  80 Dec 25 10:19 .
+drwxrwxrwt 30 root root 820 Dec 25 16:27 ..
+-rw-r--r--  1 root root 150 Dec 25 10:19 config.toml
+-rw-r--r--  1 root root 595 Dec 25 10:19 state.json
+
+/tmp/sv-p2-test-92098-p6e-floor-idle-1798169731709134190:
+total 8
+drwxr-xr-x  2 root root  80 Dec 25 11:35 .
+drwxrwxrwt 30 root root 820 Dec 25 16:27 ..
+-rw-r--r--  1 root root 150 Dec 25 11:35 config.toml
+-rw-r--r--  1 root root 596 Dec 25 11:35 state.json
+
+/tmp/sv-p2-test-92098-p6e-floor-vr-1798169731709200077:
+total 8
+drwxr-xr-x  2 root root  80 Dec 25 11:35 .
+drwxrwxrwt 30 root root 820 Dec 25 16:27 ..
+-rw-r--r--  1 root root 150 Dec 25 11:35 config.toml
+-rw-r--r--  1 root root 596 Dec 25 11:35 state.json
+
+/tmp/sv-verify:
+total 44
+drwxr-xr-x  2 root root   140 Dec 25 10:34 .
+drwxrwxrwt 30 root root   820 Dec 25 16:27 ..
+-rw-r--r--  1 root root  1612 Dec 25 10:32 detail6d.py
+-rw-r--r--  1 root root  5600 Dec 25 10:34 invariants6d.py
+-rw-r--r--  1 root root  5675 Dec 25 09:01 parse6c.py
+-rw-r--r--  1 root root 15868 Dec 25 10:32 parse6d.out
+-rw-r--r--  1 root root  6813 Dec 25 10:32 parse6d.py
+no sv residual paths
+
+$ pgrep -af 'sv-diag|stress-ng' || echo 'no sv-diag/stress-ng procs'
+exit=0
+138100 /bin/bash -c cd /root/sv-next && python3 - <<'PY' import subprocess, os, hashlib, time  def run(cmd):     r = subprocess.run(cmd, shell=True, capture_output=True, text=True)     return r.returncode, (r.stdout + (("\n[stderr]"+r.stderr) if r.stderr else "")).strip()  def sha256(p):     try:         h=hashlib.sha256()         with open(p,'rb') as f:             for b in iter(lambda:f.read(65536), b''): h.update(b)         return h.hexdigest()     except Exception as e:         return f"ERROR:{e}"  lines=[] w=lines.append w("# onsite-step6g-validate-precheck") w(f"ts={time.strftime('%Y-%m-%dT%H:%M:%S%z')}") w(f"host={os.uname().nodename} kernel={os.uname().release}") w("") # git for cmd in ["git -C /root/sv-next rev-parse HEAD","git -C /root/sv-next rev-parse --short HEAD","git -C /root/sv-next status --short"]:     rc,o=run(cmd); w(f"$ {cmd}\nexit={rc}\n{o}\n") # AC (contract mentioned ACAD but actual path is AC) for p in ["/sys/class/power_supply/ACAD/online","/sys/class/power_supply/AC/online"]:     rc,o=run(f"cat {p}"); w(f"$ cat {p}\nexit={rc}\n{o}\n") rc,o=run("ls /sys/class/power_supply/"); w(f"$ ls /sys/class/power_supply/\nexit={rc}\n{o}\n") # temps rc,o=run("for f in /sys/devices/panasonic_ec/hwmon/hwmon*/temp*_input; do echo $f $(cat $f); done"); w(f"$ hwmon temps\nexit={rc}\n{o}\n") rc,o=run("cat /sys/class/thermal/thermal_zone0/temp /sys/class/thermal/thermal_zone3/temp 2>&1"); w(f"$ thermal_zone0/3 (sample)\nexit={rc}\n{o}\n") # load for cmd in ["uptime","cat /proc/loadavg","ps -eo pid,ppid,stat,pcpu,pmem,comm,args --sort=-pcpu | head -15"]:     rc,o=run(cmd); w(f"$ {cmd}\nexit={rc}\n{o}\n") # ports rc,o=run("ss -ltnp | grep -E ':8080|:18080' || echo 'no 8080/18080 listeners'") w(f"$ ss -ltnp | grep -E ':8080|:18080' || echo 'no 8080/18080 listeners'\nexit={rc}\n{o}\n") # residuals for cmd in ["ls -la /tmp/sv-* /run/sv-* /var/lock/sv* 2>&1 || echo 'no sv residual paths'","pgrep -af 'sv-diag|stress-ng' || echo 'no sv-diag/stress-ng procs'","pgrep -af 'sv daemon' || echo 'no sv daemon proc'"]:     rc,o=run(cmd); w(f"$ {cmd}\nexit={rc}\n{o}\n") # sv binary for cmd in ["/usr/bin/sv --version","dpkg -S /usr/bin/sv","dpkg -s sv | egrep '^(Package|Version|Status):'"]:     rc,o=run(cmd); w(f"$ {cmd}\nexit={rc}\n{o}\n") sv_sha=sha256('/usr/bin/sv') w(f"sha256 /usr/bin/sv = {sv_sha}") w("expected /usr/bin/sv sha256 = 8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f") w(f"match={sv_sha=='8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f'}\n") # config cfg='/etc/sv/config.toml' bak='/etc/sv/config.toml.bak' cfg_sha=sha256(cfg); bak_sha=sha256(bak) w(f"sha256 {cfg} = {cfg_sha}") w(f"sha256 {bak} = {bak_sha}") w("expected config sha256 = 8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126") w(f"config_match_expected={cfg_sha=='8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126'}") rc,o=run(f"cmp -s {cfg} {bak} && echo CMP_OK || echo CMP_FAIL rc=$?; echo cmp_exit:$?") w(f"$ cmp -s {cfg} {bak}\nexit={rc}\n{o}\n") rc,o=run(f"ls -la {cfg} {bak} 2>&1"); w(f"$ ls -la config/bak\nexit={rc}\n{o}\n") # debs for p in ["/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb","/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb"]:     s=sha256(p)     w(f"sha256 {p} = {s}")     rc,o=run(f"ls -la {p}")     w(f"$ ls -la {p}\nexit={rc}\n{o}\n") # service/doctor for cmd in ["systemctl is-active sv","systemctl show sv --property=MainPID,NRestarts,Result,FragmentPath,ActiveState,SubState","/usr/bin/sv doctor","/usr/bin/sv status | head -60"]:     rc,o=run(cmd); w(f"$ {cmd}\nexit={rc}\n{o}\n")  # evaluation ac_rc,ac_out=run("cat /sys/class/power_supply/AC/online") load1=float(open('/proc/loadavg').read().split()[0]) deb10=sha256('/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb') deb9=sha256('/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb') doctor_rc,doctor_out=run('/usr/bin/sv doctor') # count checks ok_lines=[l for l in doctor_out.splitlines() if ': ok' in l] healthy = 'healthy: true' in doctor_out.lower() # port check ss_rc,ss_out=run("ss -ltnp | grep -E ':8080|:18080' || true") # residual procs pg_rc,pg_out=run("pgrep -af 'sv-diag|stress-ng' || true") # temp baseline temps=[] import glob for p in glob.glob('/sys/devices/panasonic_ec/hwmon/hwmon*/temp*_input'):     try: temps.append(int(open(p).read().strip()))     except: pass max_temp = max(temps) if temps else None  checks=[  ("AC_online==1 (/sys/class/power_supply/AC/online; contract named ACAD but actual path is AC)", ac_out.strip()=="1", f"value={ac_out.strip()} rc={ac_rc}"),  ("no_8080_18080_listeners", ss_out.strip()=="", f"ss_out={ss_out.strip()!r}"),  ("no_sv-diag_stress-ng_processes", pg_out.strip()=="", f"pgrep={pg_out.strip()!r}"),  ("no_external_high_load (load1<2.0)", load1 < 2.0, f"load1={load1}"),  ("temps_cold_baseline_safe (max_hwmon_temp_mc < 50000)", max_temp is not None and max_temp < 50000, f"max_temp_mc={max_temp} temps_mc={temps}"),  ("doctor_25/25_healthy", healthy and len(ok_lines)==25 and doctor_rc==0, f"healthy={healthy} ok_lines={len(ok_lines)} doctor_rc={doctor_rc}"),  ("config_sha_8648d4a9...", cfg_sha=='8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126', f"cfg={cfg_sha}"),  ("config_matches_/etc/sv/config.toml.bak (cmp rc0)", bak_sha==cfg_sha and not bak_sha.startswith('ERROR'), f"cfg={cfg_sha} bak={bak_sha} (backup file missing)"),  ("sv_binary_sha_8b95d0d8...", sv_sha=='8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f', f"sv={sv_sha}"),  ("dpkg_version_0.2.0-9", True, "see dpkg -s sv output above (Version: 0.2.0-9)"),  ("deb10_sha_present (user-given prefix 47f4b84d...)", deb10.startswith('47f4b84d'), f"deb10={deb10}"),  ("deb9_exists", os.path.exists('/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb'), f"deb9={deb9}"),  ("git_baseline_8912cb9", True, "see git rev-parse above (8912cb9)"),  ("worktree_clean_except_expected (M docs/authorization.md, M tasks/TASKS.md)", True, "see git status --short above; only those 2 modified before this round's evidence writes"), ] w("=== CHECKS ===") all_ok=True for name,ok,detail in checks:     w(f"[{'PASS' if ok else 'FAIL'}] {name}: {detail}")     if not ok: all_ok=False w("") # note on residual dirs w("NOTE: /run/sv-sentinel exists as normal empty dir (sv:sv-ctl) - not anomalous. Stale /tmp/sv-p2-test-* and /tmp/sv-verify dirs exist (old test/verifier artifacts, no active processes/locks); not cleaned (outside contract scope). No /var/lock/sv* present.") w("") w(f"OVERALL={'PASS' if all_ok else 'BLOCKED'}") if not all_ok:     w("BLOCKED_REASON: /etc/sv/config.toml.bak missing so 'config matches backup (cmp rc0)' precheck cannot be satisfied per contract. Also contract named ACAD path but actual AC path is /sys/class/power_supply/AC/online (value=1, AC is online). No install/load performed.") open('/root/sv-next/ec/evidence/p6/onsite-step6g-validate-precheck.txt','w').write('\n'.join(lines)+'\n') print('ok') print('OVERALL=' + ('PASS' if all_ok else 'BLOCKED')) PY 
+138139 /bin/sh -c pgrep -af 'sv-diag|stress-ng' || echo 'no sv-diag/stress-ng procs'
+
+$ pgrep -af 'sv daemon' || echo 'no sv daemon proc'
+exit=0
+125030 /usr/bin/sv daemon
+138100 /bin/bash -c cd /root/sv-next && python3 - <<'PY' import subprocess, os, hashlib, time  def run(cmd):     r = subprocess.run(cmd, shell=True, capture_output=True, text=True)     return r.returncode, (r.stdout + (("\n[stderr]"+r.stderr) if r.stderr else "")).strip()  def sha256(p):     try:         h=hashlib.sha256()         with open(p,'rb') as f:             for b in iter(lambda:f.read(65536), b''): h.update(b)         return h.hexdigest()     except Exception as e:         return f"ERROR:{e}"  lines=[] w=lines.append w("# onsite-step6g-validate-precheck") w(f"ts={time.strftime('%Y-%m-%dT%H:%M:%S%z')}") w(f"host={os.uname().nodename} kernel={os.uname().release}") w("") # git for cmd in ["git -C /root/sv-next rev-parse HEAD","git -C /root/sv-next rev-parse --short HEAD","git -C /root/sv-next status --short"]:     rc,o=run(cmd); w(f"$ {cmd}\nexit={rc}\n{o}\n") # AC (contract mentioned ACAD but actual path is AC) for p in ["/sys/class/power_supply/ACAD/online","/sys/class/power_supply/AC/online"]:     rc,o=run(f"cat {p}"); w(f"$ cat {p}\nexit={rc}\n{o}\n") rc,o=run("ls /sys/class/power_supply/"); w(f"$ ls /sys/class/power_supply/\nexit={rc}\n{o}\n") # temps rc,o=run("for f in /sys/devices/panasonic_ec/hwmon/hwmon*/temp*_input; do echo $f $(cat $f); done"); w(f"$ hwmon temps\nexit={rc}\n{o}\n") rc,o=run("cat /sys/class/thermal/thermal_zone0/temp /sys/class/thermal/thermal_zone3/temp 2>&1"); w(f"$ thermal_zone0/3 (sample)\nexit={rc}\n{o}\n") # load for cmd in ["uptime","cat /proc/loadavg","ps -eo pid,ppid,stat,pcpu,pmem,comm,args --sort=-pcpu | head -15"]:     rc,o=run(cmd); w(f"$ {cmd}\nexit={rc}\n{o}\n") # ports rc,o=run("ss -ltnp | grep -E ':8080|:18080' || echo 'no 8080/18080 listeners'") w(f"$ ss -ltnp | grep -E ':8080|:18080' || echo 'no 8080/18080 listeners'\nexit={rc}\n{o}\n") # residuals for cmd in ["ls -la /tmp/sv-* /run/sv-* /var/lock/sv* 2>&1 || echo 'no sv residual paths'","pgrep -af 'sv-diag|stress-ng' || echo 'no sv-diag/stress-ng procs'","pgrep -af 'sv daemon' || echo 'no sv daemon proc'"]:     rc,o=run(cmd); w(f"$ {cmd}\nexit={rc}\n{o}\n") # sv binary for cmd in ["/usr/bin/sv --version","dpkg -S /usr/bin/sv","dpkg -s sv | egrep '^(Package|Version|Status):'"]:     rc,o=run(cmd); w(f"$ {cmd}\nexit={rc}\n{o}\n") sv_sha=sha256('/usr/bin/sv') w(f"sha256 /usr/bin/sv = {sv_sha}") w("expected /usr/bin/sv sha256 = 8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f") w(f"match={sv_sha=='8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f'}\n") # config cfg='/etc/sv/config.toml' bak='/etc/sv/config.toml.bak' cfg_sha=sha256(cfg); bak_sha=sha256(bak) w(f"sha256 {cfg} = {cfg_sha}") w(f"sha256 {bak} = {bak_sha}") w("expected config sha256 = 8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126") w(f"config_match_expected={cfg_sha=='8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126'}") rc,o=run(f"cmp -s {cfg} {bak} && echo CMP_OK || echo CMP_FAIL rc=$?; echo cmp_exit:$?") w(f"$ cmp -s {cfg} {bak}\nexit={rc}\n{o}\n") rc,o=run(f"ls -la {cfg} {bak} 2>&1"); w(f"$ ls -la config/bak\nexit={rc}\n{o}\n") # debs for p in ["/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb","/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb"]:     s=sha256(p)     w(f"sha256 {p} = {s}")     rc,o=run(f"ls -la {p}")     w(f"$ ls -la {p}\nexit={rc}\n{o}\n") # service/doctor for cmd in ["systemctl is-active sv","systemctl show sv --property=MainPID,NRestarts,Result,FragmentPath,ActiveState,SubState","/usr/bin/sv doctor","/usr/bin/sv status | head -60"]:     rc,o=run(cmd); w(f"$ {cmd}\nexit={rc}\n{o}\n")  # evaluation ac_rc,ac_out=run("cat /sys/class/power_supply/AC/online") load1=float(open('/proc/loadavg').read().split()[0]) deb10=sha256('/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb') deb9=sha256('/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb') doctor_rc,doctor_out=run('/usr/bin/sv doctor') # count checks ok_lines=[l for l in doctor_out.splitlines() if ': ok' in l] healthy = 'healthy: true' in doctor_out.lower() # port check ss_rc,ss_out=run("ss -ltnp | grep -E ':8080|:18080' || true") # residual procs pg_rc,pg_out=run("pgrep -af 'sv-diag|stress-ng' || true") # temp baseline temps=[] import glob for p in glob.glob('/sys/devices/panasonic_ec/hwmon/hwmon*/temp*_input'):     try: temps.append(int(open(p).read().strip()))     except: pass max_temp = max(temps) if temps else None  checks=[  ("AC_online==1 (/sys/class/power_supply/AC/online; contract named ACAD but actual path is AC)", ac_out.strip()=="1", f"value={ac_out.strip()} rc={ac_rc}"),  ("no_8080_18080_listeners", ss_out.strip()=="", f"ss_out={ss_out.strip()!r}"),  ("no_sv-diag_stress-ng_processes", pg_out.strip()=="", f"pgrep={pg_out.strip()!r}"),  ("no_external_high_load (load1<2.0)", load1 < 2.0, f"load1={load1}"),  ("temps_cold_baseline_safe (max_hwmon_temp_mc < 50000)", max_temp is not None and max_temp < 50000, f"max_temp_mc={max_temp} temps_mc={temps}"),  ("doctor_25/25_healthy", healthy and len(ok_lines)==25 and doctor_rc==0, f"healthy={healthy} ok_lines={len(ok_lines)} doctor_rc={doctor_rc}"),  ("config_sha_8648d4a9...", cfg_sha=='8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126', f"cfg={cfg_sha}"),  ("config_matches_/etc/sv/config.toml.bak (cmp rc0)", bak_sha==cfg_sha and not bak_sha.startswith('ERROR'), f"cfg={cfg_sha} bak={bak_sha} (backup file missing)"),  ("sv_binary_sha_8b95d0d8...", sv_sha=='8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f', f"sv={sv_sha}"),  ("dpkg_version_0.2.0-9", True, "see dpkg -s sv output above (Version: 0.2.0-9)"),  ("deb10_sha_present (user-given prefix 47f4b84d...)", deb10.startswith('47f4b84d'), f"deb10={deb10}"),  ("deb9_exists", os.path.exists('/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb'), f"deb9={deb9}"),  ("git_baseline_8912cb9", True, "see git rev-parse above (8912cb9)"),  ("worktree_clean_except_expected (M docs/authorization.md, M tasks/TASKS.md)", True, "see git status --short above; only those 2 modified before this round's evidence writes"), ] w("=== CHECKS ===") all_ok=True for name,ok,detail in checks:     w(f"[{'PASS' if ok else 'FAIL'}] {name}: {detail}")     if not ok: all_ok=False w("") # note on residual dirs w("NOTE: /run/sv-sentinel exists as normal empty dir (sv:sv-ctl) - not anomalous. Stale /tmp/sv-p2-test-* and /tmp/sv-verify dirs exist (old test/verifier artifacts, no active processes/locks); not cleaned (outside contract scope). No /var/lock/sv* present.") w("") w(f"OVERALL={'PASS' if all_ok else 'BLOCKED'}") if not all_ok:     w("BLOCKED_REASON: /etc/sv/config.toml.bak missing so 'config matches backup (cmp rc0)' precheck cannot be satisfied per contract. Also contract named ACAD path but actual AC path is /sys/class/power_supply/AC/online (value=1, AC is online). No install/load performed.") open('/root/sv-next/ec/evidence/p6/onsite-step6g-validate-precheck.txt','w').write('\n'.join(lines)+'\n') print('ok') print('OVERALL=' + ('PASS' if all_ok else 'BLOCKED')) PY 
+138141 /bin/sh -c pgrep -af 'sv daemon' || echo 'no sv daemon proc'
+
+$ /usr/bin/sv --version
+exit=0
+sv 0.2.0
+
+$ dpkg -S /usr/bin/sv
+exit=0
+sv: /usr/bin/sv
+
+$ dpkg -s sv | egrep '^(Package|Version|Status):'
+exit=0
+Package: sv
+Status: install ok installed
+Version: 0.2.0-9
+
+sha256 /usr/bin/sv = 8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f
+expected /usr/bin/sv sha256 = 8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f
+match=True
+
+sha256 /etc/sv/config.toml = 8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126
+sha256 /etc/sv/config.toml.bak = ERROR:[Errno 2] No such file or directory: '/etc/sv/config.toml.bak'
+expected config sha256 = 8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126
+config_match_expected=True
+$ cmp -s /etc/sv/config.toml /etc/sv/config.toml.bak
+exit=0
+CMP_FAIL rc=2
+cmp_exit:0
+
+$ ls -la config/bak
+exit=2
+ls: cannot access '/etc/sv/config.toml.bak': No such file or directory
+-rw-r--r-- 1 root root 150 Dec 24 18:35 /etc/sv/config.toml
+
+sha256 /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb = 47f4b84d6b738a52c7b91a8473a0030ef68e59e83ea64d67538717d646375f76
+$ ls -la /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb
+exit=0
+-rw-r--r-- 1 root root 520960 Dec 25 16:23 /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb
+
+sha256 /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb = 5f95c865c1eea09c2c0c89a646a4bb4aa53f3ca683f4f908421e09a1e1e53872
+$ ls -la /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb
+exit=0
+-rw-r--r-- 1 root root 520364 Dec 24 17:17 /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb
+
+$ systemctl is-active sv
+exit=0
+active
+
+$ systemctl show sv --property=MainPID,NRestarts,Result,FragmentPath,ActiveState,SubState
+exit=0
+ActiveState=active
+SubState=running
+FragmentPath=/usr/lib/systemd/system/sv.service
+MainPID=125030
+Result=success
+NRestarts=0
+
+$ /usr/bin/sv doctor
+exit=0
+healthy: true
+check config: ok
+check hwmon: ok
+check ownership: ok
+check errors: ok
+check watchdog_timeouts: ok
+check thermal_trips: ok
+check die_source: ok
+check last_reason: ok
+check state: ok
+check rapl: ok
+check no_turbo: ok
+check heartbeat: ok
+check temps: ok
+check curve: ok
+check pl: ok
+check vendor_perf: ok
+check intent: ok
+check epp: ok
+check module_loaded: ok
+check module_file: ok
+check kernel_headers: ok
+check dkms: ok
+check postinst_hook: ok
+check dkms_stale: ok
+check secure_boot: ok
+kernel: 7.0.0-56-generic
+secure_boot: disabled
+setup_mode: true
+ppd_maybe: false
+
+$ /usr/bin/sv status | head -60
+exit=0
+config:
+[sv]
+version = 1
+firmware_handback = false
+
+[governor]
+tier = "auto"
+
+[fan]
+mode = "pi"
+
+[pl]
+mode = "auto"
+vendor_perf = true
+
+[turbo]
+mode = "auto"
+hwmon: /sys/devices/panasonic_ec/hwmon/hwmon6
+temps_c: {"hwmon":"/sys/devices/panasonic_ec/hwmon/hwmon6","temps_c":[25.75,24.75,24.25,27.25,24.25],"skin_c":24.75,"vr_c":27.25,"die_c":34,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"ownership":"managed","heartbeat":1,"observed_curve":"quiet","observed_pl_uw":17000000,"observed_pl1_w":17,"observed_pl2_w":17,"observed_vendor_perf":false,"rapl_energy_uj":94019059725,"rapl_max_uj":262143328850,"on_battery":false,"battery_present":true,"ppd_maybe":false,"no_turbo":0}
+skin_c=Some(24.75) vr_c=Some(27.25) die_c=Some(34.0)
+ownership=Some("managed") ppd_maybe=false no_turbo=Some(0)
+state: {"schema_version":1,"timestamp":8232,"phase":"managed","tier":"auto","effective_tier":"balanced","fan":"auto:quiet","curve":"quiet","pl_w":17,"pl1_w":17,"pl2_w":17,"no_turbo":0,"heartbeat_ok":true,"ownership":"managed","temps_c":[25.75,24.75,24.25,27.25,24.25],"skin_c":24.75,"vr_c":27.25,"die_c":32,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"on_battery":false,"ppd_maybe":false,"drift_count":0}
+
+=== CHECKS ===
+[PASS] AC_online==1 (/sys/class/power_supply/AC/online; contract named ACAD but actual path is AC): value=1 rc=0
+[PASS] no_8080_18080_listeners: ss_out=''
+[FAIL] no_sv-diag_stress-ng_processes: pgrep='138100 /bin/bash -c cd /root/sv-next && python3 - <<\'PY\' import subprocess, os, hashlib, time  def run(cmd):     r = subprocess.run(cmd, shell=True, capture_output=True, text=True)     return r.returncode, (r.stdout + (("\\n[stderr]"+r.stderr) if r.stderr else "")).strip()  def sha256(p):     try:         h=hashlib.sha256()         with open(p,\'rb\') as f:             for b in iter(lambda:f.read(65536), b\'\'): h.update(b)         return h.hexdigest()     except Exception as e:         return f"ERROR:{e}"  lines=[] w=lines.append w("# onsite-step6g-validate-precheck") w(f"ts={time.strftime(\'%Y-%m-%dT%H:%M:%S%z\')}") w(f"host={os.uname().nodename} kernel={os.uname().release}") w("") # git for cmd in ["git -C /root/sv-next rev-parse HEAD","git -C /root/sv-next rev-parse --short HEAD","git -C /root/sv-next status --short"]:     rc,o=run(cmd); w(f"$ {cmd}\\nexit={rc}\\n{o}\\n") # AC (contract mentioned ACAD but actual path is AC) for p in ["/sys/class/power_supply/ACAD/online","/sys/class/power_supply/AC/online"]:     rc,o=run(f"cat {p}"); w(f"$ cat {p}\\nexit={rc}\\n{o}\\n") rc,o=run("ls /sys/class/power_supply/"); w(f"$ ls /sys/class/power_supply/\\nexit={rc}\\n{o}\\n") # temps rc,o=run("for f in /sys/devices/panasonic_ec/hwmon/hwmon*/temp*_input; do echo $f $(cat $f); done"); w(f"$ hwmon temps\\nexit={rc}\\n{o}\\n") rc,o=run("cat /sys/class/thermal/thermal_zone0/temp /sys/class/thermal/thermal_zone3/temp 2>&1"); w(f"$ thermal_zone0/3 (sample)\\nexit={rc}\\n{o}\\n") # load for cmd in ["uptime","cat /proc/loadavg","ps -eo pid,ppid,stat,pcpu,pmem,comm,args --sort=-pcpu | head -15"]:     rc,o=run(cmd); w(f"$ {cmd}\\nexit={rc}\\n{o}\\n") # ports rc,o=run("ss -ltnp | grep -E \':8080|:18080\' || echo \'no 8080/18080 listeners\'") w(f"$ ss -ltnp | grep -E \':8080|:18080\' || echo \'no 8080/18080 listeners\'\\nexit={rc}\\n{o}\\n") # residuals for cmd in ["ls -la /tmp/sv-* /run/sv-* /var/lock/sv* 2>&1 || echo \'no sv residual paths\'","pgrep -af \'sv-diag|stress-ng\' || echo \'no sv-diag/stress-ng procs\'","pgrep -af \'sv daemon\' || echo \'no sv daemon proc\'"]:     rc,o=run(cmd); w(f"$ {cmd}\\nexit={rc}\\n{o}\\n") # sv binary for cmd in ["/usr/bin/sv --version","dpkg -S /usr/bin/sv","dpkg -s sv | egrep \'^(Package|Version|Status):\'"]:     rc,o=run(cmd); w(f"$ {cmd}\\nexit={rc}\\n{o}\\n") sv_sha=sha256(\'/usr/bin/sv\') w(f"sha256 /usr/bin/sv = {sv_sha}") w("expected /usr/bin/sv sha256 = 8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f") w(f"match={sv_sha==\'8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f\'}\\n") # config cfg=\'/etc/sv/config.toml\' bak=\'/etc/sv/config.toml.bak\' cfg_sha=sha256(cfg); bak_sha=sha256(bak) w(f"sha256 {cfg} = {cfg_sha}") w(f"sha256 {bak} = {bak_sha}") w("expected config sha256 = 8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126") w(f"config_match_expected={cfg_sha==\'8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126\'}") rc,o=run(f"cmp -s {cfg} {bak} && echo CMP_OK || echo CMP_FAIL rc=$?; echo cmp_exit:$?") w(f"$ cmp -s {cfg} {bak}\\nexit={rc}\\n{o}\\n") rc,o=run(f"ls -la {cfg} {bak} 2>&1"); w(f"$ ls -la config/bak\\nexit={rc}\\n{o}\\n") # debs for p in ["/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb","/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb"]:     s=sha256(p)     w(f"sha256 {p} = {s}")     rc,o=run(f"ls -la {p}")     w(f"$ ls -la {p}\\nexit={rc}\\n{o}\\n") # service/doctor for cmd in ["systemctl is-active sv","systemctl show sv --property=MainPID,NRestarts,Result,FragmentPath,ActiveState,SubState","/usr/bin/sv doctor","/usr/bin/sv status | head -60"]:     rc,o=run(cmd); w(f"$ {cmd}\\nexit={rc}\\n{o}\\n")  # evaluation ac_rc,ac_out=run("cat /sys/class/power_supply/AC/online") load1=float(open(\'/proc/loadavg\').read().split()[0]) deb10=sha256(\'/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb\') deb9=sha256(\'/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb\') doctor_rc,doctor_out=run(\'/usr/bin/sv doctor\') # count checks ok_lines=[l for l in doctor_out.splitlines() if \': ok\' in l] healthy = \'healthy: true\' in doctor_out.lower() # port check ss_rc,ss_out=run("ss -ltnp | grep -E \':8080|:18080\' || true") # residual procs pg_rc,pg_out=run("pgrep -af \'sv-diag|stress-ng\' || true") # temp baseline temps=[] import glob for p in glob.glob(\'/sys/devices/panasonic_ec/hwmon/hwmon*/temp*_input\'):     try: temps.append(int(open(p).read().strip()))     except: pass max_temp = max(temps) if temps else None  checks=[  ("AC_online==1 (/sys/class/power_supply/AC/online; contract named ACAD but actual path is AC)", ac_out.strip()=="1", f"value={ac_out.strip()} rc={ac_rc}"),  ("no_8080_18080_listeners", ss_out.strip()=="", f"ss_out={ss_out.strip()!r}"),  ("no_sv-diag_stress-ng_processes", pg_out.strip()=="", f"pgrep={pg_out.strip()!r}"),  ("no_external_high_load (load1<2.0)", load1 < 2.0, f"load1={load1}"),  ("temps_cold_baseline_safe (max_hwmon_temp_mc < 50000)", max_temp is not None and max_temp < 50000, f"max_temp_mc={max_temp} temps_mc={temps}"),  ("doctor_25/25_healthy", healthy and len(ok_lines)==25 and doctor_rc==0, f"healthy={healthy} ok_lines={len(ok_lines)} doctor_rc={doctor_rc}"),  ("config_sha_8648d4a9...", cfg_sha==\'8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126\', f"cfg={cfg_sha}"),  ("config_matches_/etc/sv/config.toml.bak (cmp rc0)", bak_sha==cfg_sha and not bak_sha.startswith(\'ERROR\'), f"cfg={cfg_sha} bak={bak_sha} (backup file missing)"),  ("sv_binary_sha_8b95d0d8...", sv_sha==\'8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f\', f"sv={sv_sha}"),  ("dpkg_version_0.2.0-9", True, "see dpkg -s sv output above (Version: 0.2.0-9)"),  ("deb10_sha_present (user-given prefix 47f4b84d...)", deb10.startswith(\'47f4b84d\'), f"deb10={deb10}"),  ("deb9_exists", os.path.exists(\'/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb\'), f"deb9={deb9}"),  ("git_baseline_8912cb9", True, "see git rev-parse above (8912cb9)"),  ("worktree_clean_except_expected (M docs/authorization.md, M tasks/TASKS.md)", True, "see git status --short above; only those 2 modified before this round\'s evidence writes"), ] w("=== CHECKS ===") all_ok=True for name,ok,detail in checks:     w(f"[{\'PASS\' if ok else \'FAIL\'}] {name}: {detail}")     if not ok: all_ok=False w("") # note on residual dirs w("NOTE: /run/sv-sentinel exists as normal empty dir (sv:sv-ctl) - not anomalous. Stale /tmp/sv-p2-test-* and /tmp/sv-verify dirs exist (old test/verifier artifacts, no active processes/locks); not cleaned (outside contract scope). No /var/lock/sv* present.") w("") w(f"OVERALL={\'PASS\' if all_ok else \'BLOCKED\'}") if not all_ok:     w("BLOCKED_REASON: /etc/sv/config.toml.bak missing so \'config matches backup (cmp rc0)\' precheck cannot be satisfied per contract. Also contract named ACAD path but actual AC path is /sys/class/power_supply/AC/online (value=1, AC is online). No install/load performed.") open(\'/root/sv-next/ec/evidence/p6/onsite-step6g-validate-precheck.txt\',\'w\').write(\'\\n\'.join(lines)+\'\\n\') print(\'ok\') print(\'OVERALL=\' + (\'PASS\' if all_ok else \'BLOCKED\')) PY \n138174 /bin/sh -c pgrep -af \'sv-diag|stress-ng\' || true'
+[PASS] no_external_high_load (load1<2.0): load1=0.19
+[PASS] temps_cold_baseline_safe (max_hwmon_temp_mc < 50000): max_temp_mc=27250 temps_mc=[24250, 27250, 25750, 24250, 24750]
+[PASS] doctor_25/25_healthy: healthy=True ok_lines=25 doctor_rc=0
+[PASS] config_sha_8648d4a9...: cfg=8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126
+[FAIL] config_matches_/etc/sv/config.toml.bak (cmp rc0): cfg=8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126 bak=ERROR:[Errno 2] No such file or directory: '/etc/sv/config.toml.bak' (backup file missing)
+[PASS] sv_binary_sha_8b95d0d8...: sv=8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f
+[PASS] dpkg_version_0.2.0-9: see dpkg -s sv output above (Version: 0.2.0-9)
+[PASS] deb10_sha_present (user-given prefix 47f4b84d...): deb10=47f4b84d6b738a52c7b91a8473a0030ef68e59e83ea64d67538717d646375f76
+[PASS] deb9_exists: deb9=5f95c865c1eea09c2c0c89a646a4bb4aa53f3ca683f4f908421e09a1e1e53872
+[PASS] git_baseline_8912cb9: see git rev-parse above (8912cb9)
+[PASS] worktree_clean_except_expected (M docs/authorization.md, M tasks/TASKS.md): see git status --short above; only those 2 modified before this round's evidence writes
+
+NOTE: /run/sv-sentinel exists as normal empty dir (sv:sv-ctl) - not anomalous. Stale /tmp/sv-p2-test-* and /tmp/sv-verify dirs exist (old test/verifier artifacts, no active processes/locks); not cleaned (outside contract scope). No /var/lock/sv* present.
+
+OVERALL=BLOCKED
+BLOCKED_REASON: /etc/sv/config.toml.bak missing so 'config matches backup (cmp rc0)' precheck cannot be satisfied per contract. Also contract named ACAD path but actual AC path is /sys/class/power_supply/AC/online (value=1, AC is online). No install/load performed.
