@@ -2,7 +2,7 @@
 use crate::backend::{Backend, Paths};
 use crate::config::Config;
 use crate::epp::{self, AcEdgeState, CPU_ROOT};
-use crate::fan::{self, FanController, FanInput, FanStep, IdleGateCfg};
+use crate::fan::{self, FanController, FanInput, FanStep, Gate, IdleGateCfg};
 use crate::intent::{
     classify_manual_fan, classify_mode, merge_policy, ControlMode, ManualFan, PolicyRead,
 };
@@ -447,10 +447,7 @@ impl<B: Backend> Daemon<B> {
             ("on_battery", opt_bool(self.telemetry.on_battery)),
             ("ppd_maybe", Json::Bool(self.telemetry.ppd_maybe)),
             ("drift_count", Json::Num(self.drift_count as i64)),
-            (
-                "power_w",
-                self.last_power_w.map_or(Json::Null, Json::Float),
-            ),
+            ("power_w", self.last_power_w.map_or(Json::Null, Json::Float)),
             ("fan_gate", Json::from(self.fan.gate().as_str())),
             (
                 "fan_target_c",
@@ -890,6 +887,23 @@ impl<B: Backend> Daemon<B> {
                     BootTime(now),
                     &gate_cfg,
                 );
+                // Load holds a minimum fan duty; VR pressure raises it; staging keeps 100.
+                let mut duty_floor = match gate_step.gate {
+                    Gate::Load => {
+                        let vr_floor = if tel.vr_c.is_some_and(|v| v >= 48.0) {
+                            70
+                        } else if tel.vr_c.is_some_and(|v| v >= 45.0) {
+                            45
+                        } else {
+                            0
+                        };
+                        Some(gate_cfg.kick_pct.max(vr_floor))
+                    }
+                    Gate::Idle => None,
+                };
+                if staging_floor {
+                    duty_floor = Some(duty_floor.map_or(100, |f| f.max(100)));
+                }
                 // The gate owns the target: idle 34 C vs per-tier load target.
                 self.fan_target_c = Some(gate_step.target_c);
                 self.fan_gate_kick_pct = gate_step.kick;
@@ -910,7 +924,7 @@ impl<B: Backend> Daemon<B> {
                     reassert_cool: self.config.reassert_cool,
                     dry_run: false,
                     kick: gate_step.kick,
-                    duty_floor: staging_floor.then_some(100),
+                    duty_floor,
                     cfg: &cfg,
                 };
                 let backend = &mut self.backend;

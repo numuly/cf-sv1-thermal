@@ -215,10 +215,10 @@ fn a4_state_exposes_fan_gate_power_diagnostics_without_decision_changes() {
             .files
             .insert(hw(name), format!("{val}\n"));
     }
-    state
-        .borrow_mut()
-        .files
-        .insert(format!("{THERMAL_ROOT}/thermal_zone0/temp"), "30000\n".into());
+    state.borrow_mut().files.insert(
+        format!("{THERMAL_ROOT}/thermal_zone0/temp"),
+        "30000\n".into(),
+    );
     let base_energy: u64 = 123_456_789_012;
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start diag");
     let st = state_json(&paths);

@@ -515,9 +515,6 @@ impl FanController {
         );
         self.integral = out.integral_centi;
         let mut duty = out.duty;
-        if let Some(floor) = input.duty_floor {
-            duty = duty.max(floor.clamp(input.cfg.duty_min, input.cfg.duty_max));
-        }
         if input.die >= 92 {
             self.hard_until = Some(BootTime(input.now.0.saturating_add(HARD_UNTIL_S)));
         }
@@ -533,6 +530,10 @@ impl FanController {
                 ));
             }
             self.integral = 0;
+        }
+        // The floor is a true lower bound, including on a kick tick.
+        if let Some(floor) = input.duty_floor {
+            duty = duty.max(floor.clamp(input.cfg.duty_min, input.cfg.duty_max));
         }
         let latched = input.envelope
             && duty < self.duty
