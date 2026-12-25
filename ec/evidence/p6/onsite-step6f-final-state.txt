@@ -1,0 +1,56 @@
+== before restore ==
+2026-12-25T14:19:26+08:00
+diag_active=active
+diag_pid=121353
+phase managed tier balanced fan auto:quiet vendor False vr 32.95000076293945 skin 29.649999618530273 die 35 trips 0 reason resume hb True
+== stop sv-diag ==
+diag_active=inactive
+diag_unit=Unit sv-diag.service could not be found.
+pids=124990 /bin/bash -c cd /root/sv-next && {   set -e   out=ec/evidence/p6/onsite-step6f-final-state.txt   exec > >(tee "$out") 2>&1   echo "== before restore =="   date -Is   echo "diag_active=$(systemctl is-active sv-diag.service || true)"   echo "diag_pid=$(systemctl show sv-diag.service -p MainPID --value)"   /root/sv-next/userspace/target/release/sv status --json | python3 -c 'import sys,json d=json.load(sys.stdin); s=d["data"]["state"]; t=d["data"]["telemetry"] print("phase",s["phase"],"tier",s["effective_tier"],"fan",s["fan"],"vendor",t.get("observed_vendor_perf"),"vr",s.get("vr_c"),"skin",s.get("skin_c"),"die",s.get("die_c"),"trips",s["errors"]["thermal_trips"],"reason",s["errors"]["last_reason"],"hb",s["heartbeat_ok"])'   echo "== stop sv-diag =="   systemctl stop sv-diag.service || true   sleep 2   echo "diag_active=$(systemctl is-active sv-diag.service || true)"   echo "diag_unit=$(systemctl status sv-diag.service --no-pager 2>&1 | head -3 || true)"   echo "pids=$(pgrep -af '/root/sv-next/userspace/target/release/sv daemon|sv-diag' || true)"   echo "== hwmon after diag stop =="   H=/sys/devices/panasonic_ec/hwmon/hwmon6   for k in panasonic_ownership panasonic_heartbeat pwm1 pwm1_enable panasonic_vendor_perf panasonic_curve panasonic_errors; do echo "$k=$(cat $H/$k 2>/dev/null)"; done   echo "== start original sv =="   systemctl start sv.service   sleep 2   echo "active=$(systemctl is-active sv.service || true)"   systemctl show sv.service -p MainPID -p NRestarts -p Result -p ActiveState -p SubState -p UnitFileState   echo "sv_bin_sha=$(sha256sum /usr/bin/sv | awk '{print $1}')"   echo "config_sha=$(sha256sum /etc/sv/config.toml | awk '{print $1}')"   echo "== SIGHUP reload =="   kill -HUP $(systemctl show sv.service -p MainPID --value)   sleep 3   echo "== final status =="   /usr/bin/sv status --json | python3 -c 'import sys,json d=json.load(sys.stdin); s=d["data"]["state"]; t=d["data"]["telemetry"] print("phase",s["phase"],"ownership",s["ownership"],"hb",s["heartbeat_ok"],"tier",s["effective_tier"],"fan",s["fan"],"vendor",t.get("observed_vendor_perf")) print("pl1",s["pl1_w"],"pl2",s["pl2_w"],"no_turbo",s["no_turbo"]) print("skin",s["skin_c"],"vr",s["vr_c"),"die",s["die_c"],"on_battery",s["on_battery"])  print("trips",s["errors"]["thermal_trips"],"last_reason",s["errors"]["last_reason"],"acpi",s["errors"]["acpi_errors"],"inv",s["errors"]["invalid_temp"],"wd",s["errors"]["watchdog_timeouts"])'   echo "== doctor =="   /usr/bin/sv doctor 2>&1 | tail -2   echo "doctor_count=$(/usr/bin/sv doctor 2>&1 | grep -c "^check ")"   echo "== residue =="   pgrep -af 'sv-diag|onsite-step6f-load.py' || echo "no residue procs"   systemctl is-active sv-diag.service 2>&1 || true   echo "== temps =="   H=/sys/devices/panasonic_ec/hwmon/hwmon6   for n in 1 2 3 4 5; do l=$(cat $H/temp${n}_label); v=$(cat $H/temp${n}_input); echo "$l=$v"; done }
+125013 /bin/bash -c cd /root/sv-next && {   set -e   out=ec/evidence/p6/onsite-step6f-final-state.txt   exec > >(tee "$out") 2>&1   echo "== before restore =="   date -Is   echo "diag_active=$(systemctl is-active sv-diag.service || true)"   echo "diag_pid=$(systemctl show sv-diag.service -p MainPID --value)"   /root/sv-next/userspace/target/release/sv status --json | python3 -c 'import sys,json d=json.load(sys.stdin); s=d["data"]["state"]; t=d["data"]["telemetry"] print("phase",s["phase"],"tier",s["effective_tier"],"fan",s["fan"],"vendor",t.get("observed_vendor_perf"),"vr",s.get("vr_c"),"skin",s.get("skin_c"),"die",s.get("die_c"),"trips",s["errors"]["thermal_trips"],"reason",s["errors"]["last_reason"],"hb",s["heartbeat_ok"])'   echo "== stop sv-diag =="   systemctl stop sv-diag.service || true   sleep 2   echo "diag_active=$(systemctl is-active sv-diag.service || true)"   echo "diag_unit=$(systemctl status sv-diag.service --no-pager 2>&1 | head -3 || true)"   echo "pids=$(pgrep -af '/root/sv-next/userspace/target/release/sv daemon|sv-diag' || true)"   echo "== hwmon after diag stop =="   H=/sys/devices/panasonic_ec/hwmon/hwmon6   for k in panasonic_ownership panasonic_heartbeat pwm1 pwm1_enable panasonic_vendor_perf panasonic_curve panasonic_errors; do echo "$k=$(cat $H/$k 2>/dev/null)"; done   echo "== start original sv =="   systemctl start sv.service   sleep 2   echo "active=$(systemctl is-active sv.service || true)"   systemctl show sv.service -p MainPID -p NRestarts -p Result -p ActiveState -p SubState -p UnitFileState   echo "sv_bin_sha=$(sha256sum /usr/bin/sv | awk '{print $1}')"   echo "config_sha=$(sha256sum /etc/sv/config.toml | awk '{print $1}')"   echo "== SIGHUP reload =="   kill -HUP $(systemctl show sv.service -p MainPID --value)   sleep 3   echo "== final status =="   /usr/bin/sv status --json | python3 -c 'import sys,json d=json.load(sys.stdin); s=d["data"]["state"]; t=d["data"]["telemetry"] print("phase",s["phase"],"ownership",s["ownership"],"hb",s["heartbeat_ok"],"tier",s["effective_tier"],"fan",s["fan"],"vendor",t.get("observed_vendor_perf")) print("pl1",s["pl1_w"],"pl2",s["pl2_w"],"no_turbo",s["no_turbo"]) print("skin",s["skin_c"],"vr",s["vr_c"),"die",s["die_c"],"on_battery",s["on_battery"])  print("trips",s["errors"]["thermal_trips"],"last_reason",s["errors"]["last_reason"],"acpi",s["errors"]["acpi_errors"],"inv",s["errors"]["invalid_temp"],"wd",s["errors"]["watchdog_timeouts"])'   echo "== doctor =="   /usr/bin/sv doctor 2>&1 | tail -2   echo "doctor_count=$(/usr/bin/sv doctor 2>&1 | grep -c "^check ")"   echo "== residue =="   pgrep -af 'sv-diag|onsite-step6f-load.py' || echo "no residue procs"   systemctl is-active sv-diag.service 2>&1 || true   echo "== temps =="   H=/sys/devices/panasonic_ec/hwmon/hwmon6   for n in 1 2 3 4 5; do l=$(cat $H/temp${n}_label); v=$(cat $H/temp${n}_input); echo "$l=$v"; done }
+== hwmon after diag stop ==
+panasonic_ownership=firmware
+panasonic_heartbeat=0
+pwm1=0
+pwm1_enable=3
+panasonic_vendor_perf=off
+panasonic_curve=cool
+panasonic_errors=acpi_errors=0
+invalid_temp=0
+watchdog_timeouts=0
+thermal_trips=0
+die_source=ok
+last_reason=resume
+== start original sv ==
+active=active
+ActiveState=active
+SubState=running
+UnitFileState=enabled
+MainPID=125030
+Result=success
+NRestarts=0
+sv_bin_sha=8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f
+config_sha=8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126
+== SIGHUP reload ==
+== final status ==
+  File "<string>", line 5
+    print("skin",s["skin_c"],"vr",s["vr_c"),"die",s["die_c"],"on_battery",s["on_battery"]) 
+                                          ^
+SyntaxError: closing parenthesis ')' does not match opening parenthesis '['
+== final status (fixup) ==
+2026-12-25T14:19:47+08:00
+phase managed ownership managed hb True tier balanced fan auto:quiet vendor False
+pl1 17 pl2 17 no_turbo 0
+skin 29.149999618530273 vr 32.54999923706055 die 37 on_battery False
+trips 0 last_reason resume acpi 0 inv 0 wd 0
+== doctor ==
+doctor_count=25
+setup_mode: true
+ppd_maybe: false
+== residue ==
+125079 /bin/bash -c cd /root/sv-next && {   echo "== final status (fixup) =="   date -Is   /usr/bin/sv status --json | python3 -c 'import sys,json d=json.load(sys.stdin); s=d["data"]["state"]; t=d["data"]["telemetry"] print("phase",s["phase"],"ownership",s["ownership"],"hb",s["heartbeat_ok"],"tier",s["effective_tier"],"fan",s["fan"],"vendor",t.get("observed_vendor_perf")) print("pl1",s["pl1_w"],"pl2",s["pl2_w"],"no_turbo",s["no_turbo"]) print("skin",s["skin_c"],"vr",s["vr_c"],"die",s["die_c"],"on_battery",s["on_battery"])  print("trips",s["errors"]["thermal_trips"],"last_reason",s["errors"]["last_reason"],"acpi",s["errors"]["acpi_errors"],"inv",s["errors"]["invalid_temp"],"wd",s["errors"]["watchdog_timeouts"])'   echo "== doctor =="   echo "doctor_count=$(/usr/bin/sv doctor 2>&1 | grep -c "^check ")"   /usr/bin/sv doctor 2>&1 | tail -2   echo "== residue =="   pgrep -af 'sv-diag|onsite-step6f-load.py' || echo "no residue procs"   echo "sv-diag=$(systemctl is-active sv-diag.service 2>&1 || true)"   echo "== cleanup tmp =="   rm -f /tmp/step6f-cargo-test.log /tmp/step6f-clippy.log /tmp/step6f-build.log /tmp/step6f-doctor.txt /tmp/step6f-selftest-dry.txt   ls /tmp/step6f-* 2>&1 || echo "no /tmp/step6f-* residue" } | tee -a ec/evidence/p6/onsite-step6f-final-state.txt
+125083 /bin/bash -c cd /root/sv-next && {   echo "== final status (fixup) =="   date -Is   /usr/bin/sv status --json | python3 -c 'import sys,json d=json.load(sys.stdin); s=d["data"]["state"]; t=d["data"]["telemetry"] print("phase",s["phase"],"ownership",s["ownership"],"hb",s["heartbeat_ok"],"tier",s["effective_tier"],"fan",s["fan"],"vendor",t.get("observed_vendor_perf")) print("pl1",s["pl1_w"],"pl2",s["pl2_w"],"no_turbo",s["no_turbo"]) print("skin",s["skin_c"],"vr",s["vr_c"],"die",s["die_c"],"on_battery",s["on_battery"])  print("trips",s["errors"]["thermal_trips"],"last_reason",s["errors"]["last_reason"],"acpi",s["errors"]["acpi_errors"],"inv",s["errors"]["invalid_temp"],"wd",s["errors"]["watchdog_timeouts"])'   echo "== doctor =="   echo "doctor_count=$(/usr/bin/sv doctor 2>&1 | grep -c "^check ")"   /usr/bin/sv doctor 2>&1 | tail -2   echo "== residue =="   pgrep -af 'sv-diag|onsite-step6f-load.py' || echo "no residue procs"   echo "sv-diag=$(systemctl is-active sv-diag.service 2>&1 || true)"   echo "== cleanup tmp =="   rm -f /tmp/step6f-cargo-test.log /tmp/step6f-clippy.log /tmp/step6f-build.log /tmp/step6f-doctor.txt /tmp/step6f-selftest-dry.txt   ls /tmp/step6f-* 2>&1 || echo "no /tmp/step6f-* residue" } | tee -a ec/evidence/p6/onsite-step6f-final-state.txt
+sv-diag=inactive
+== cleanup tmp ==
+ls: cannot access '/tmp/step6f-*': No such file or directory
+no /tmp/step6f-* residue

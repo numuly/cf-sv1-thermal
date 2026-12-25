@@ -1,0 +1,4 @@
+NO_STOPLINE_TRIGGERED
+- Stage1 2c60s: completed_duration, max skin 27.25 / VR 41.85 / die 60.0C, no errors/trips.
+- Stage2 4c120s: completed_duration, max skin 31.55 / VR 48.95 / die 63.0C, no errors/trips.
+- Stage3 8c300s: completed_duration, max skin 32.05 / VR 50.35 / die 85.0C, no errors/trips. VR peak 50.35C < 51.5C absolute stopline (margin 1.15C). No cleanup anomaly.

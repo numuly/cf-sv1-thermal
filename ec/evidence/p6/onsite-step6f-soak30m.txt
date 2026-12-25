@@ -1,0 +1,2 @@
+NOT_EXECUTED
+reason: 8c300s (stage3) completed without stopline but did NOT meet soak margin condition from contract: "skin<=38/VR<=47/die<=85 且末段不升". Actual stage3 max: skin=32.05C (ok), VR=50.35C (>47, FAIL margin), die=85.0C (borderline ==85). VR peaked at 50.35C twice (idx70, idx236-242) during/just-after vendor_on->VR-exit transitions; end settled to VR 48.95C but peak exceeded 47C margin. Per contract, soak not run.

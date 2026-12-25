@@ -1,0 +1,50 @@
+== git status ==
+ M .opencode/agents/sv-executor.md
+ M .opencode/agents/sv-lead.md
+ M .opencode/agents/sv-verifier.md
+ M docs/authorization.md
+ M tasks/TASKS.md
+== HEAD ==
+3d64845
+== HEAD full ==
+3d64845031326a9fb168181cebc63fd2bafb55b8
+== branch ==
+master
+== log -3 ==
+3d64845 fix: exit vendor perf before vr stopline
+e57e5ec docs: record P6-ONSITE 6E-cont-2 vendor-baseline 8c run results
+d20760b docs: record P6-ONSITE 6E-cont tier-baseline rerun results
+== diff --check ==
+DIFF_CHECK_OK
+== show --stat code commit ==
+3d64845 fix: exit vendor perf before vr stopline
+ userspace/src/daemon.rs      |   7 ++-
+ userspace/src/vendor.rs      |  17 ++++-
+ userspace/tests/p2_vendor.rs | 147 ++++++++++++++++++++++++++++++++++++++++---
+ 3 files changed, 159 insertions(+), 12 deletions(-)
+== old sha256sum spot checks (expected docs/tasks drift only) ==
+-- ec/evidence/p6/onsite-step6e-cont2-sha256sum.txt --
+docs/authorization.md: FAILED
+tasks/TASKS.md: FAILED
+userspace/target/release/sv: FAILED
+sha256sum: WARNING: 3 computed checksums did NOT match
+RC=0
+-- ec/evidence/p6/onsite-step6e-sha256sum.txt --
+docs/authorization.md: FAILED
+tasks/TASKS.md: FAILED
+userspace/target/release/sv: FAILED
+sha256sum: WARNING: 3 computed checksums did NOT match
+RC=0
+== old sha256sum spot checks (corrected RC capture) ==
+-- ec/evidence/p6/onsite-step6e-cont2-sha256sum.txt --
+docs/authorization.md: FAILED
+tasks/TASKS.md: FAILED
+userspace/target/release/sv: FAILED
+sha256sum: WARNING: 3 computed checksums did NOT match
+ACTUAL_RC=1 (expected nonzero due docs/authorization.md + tasks/TASKS.md + userspace/target/release/sv drift; old raw unchanged)
+-- ec/evidence/p6/onsite-step6e-sha256sum.txt --
+docs/authorization.md: FAILED
+tasks/TASKS.md: FAILED
+userspace/target/release/sv: FAILED
+sha256sum: WARNING: 3 computed checksums did NOT match
+ACTUAL_RC=1 (expected nonzero due docs/authorization.md + tasks/TASKS.md + userspace/target/release/sv drift; old raw unchanged)

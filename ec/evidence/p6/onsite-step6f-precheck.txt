@@ -1,0 +1,120 @@
+2026-12-25T14:01:34+08:00
+===
+1
+---
+cat: /sys/class/power_supply/BAT0/status: No such file or directory
+---
+Not charging
+===
+== svc ==
+active
+ActiveState=active
+SubState=running
+UnitFileState=enabled
+MainPID=106587
+Result=success
+NRestarts=0
+== ps ==
+    281       2 I<    0.0  0.0 kworker/R-ext4- [kworker/R-ext4-rsv-conversion]
+ 106587       1 Ss    0.1  0.0 sv              /usr/bin/sv daemon
+ 111982       2 I     0.0  0.0 kworker/u32:5-e [kworker/u32:5-ext4-rsv-conversion]
+ 113859       2 I     0.0  0.0 kworker/u32:2-e [kworker/u32:2-ext4-rsv-conversion]
+ 120319  120310 S     0.0  0.0 grep            grep -E sv|llama|bench|strings|8080|18080|stress|yes 
+== locks ==
+total 4
+drwxr-xr-x  2 sv   sv     60 Dec 25 14:01 .
+drwxr-xr-x 47 root root 1140 Dec 24 23:28 ..
+-rw-r--r--  1 sv   sv    492 Dec 25 14:01 state.json
+---
+ls: cannot access '/run/sv.lock': No such file or directory
+---
+120310 /bin/bash -c cd /root/sv-next && {   echo "== svc =="; systemctl is-active sv.service; systemctl show sv.service -p MainPID -p NRestarts -p Result -p ActiveState -p SubState -p UnitFileState;   echo "== ps =="; ps -eo pid,ppid,stat,pcpu,pmem,comm,args | egrep 'sv|llama|bench|strings|8080|18080|stress|yes ' | grep -v egrep || true;   echo "== locks =="; ls -la /run/sv 2>&1; echo "---"; ls -la /run/sv.lock 2>&1; echo "---"; pgrep -af 'sv-diag|onsite-step6f-load' || true;   echo "== temps =="; for f in /sys/class/hwmon/hwmon*/name; do d=$(dirname $f); n=$(cat $f); echo "### $n $d"; paste <(ls $d/temp*_label 2>/dev/null | sort) <(ls $d/temp*_label 2>/dev/null | sort | xargs -I{} sh -c 'cat {}' 2>/dev/null) 2>/dev/null; for t in $d/temp*_input; do b=$(basename $t _input); l=$(cat $d/${b}_label 2>/dev/null || echo $b); v=$(cat $t 2>/dev/null); echo "$l=$v"; done; done   echo "== config =="; sha256sum /etc/sv/config.toml; stat -c '%a %U:%G %n' /etc/sv/config.toml;   echo "== doctor =="; /usr/bin/sv doctor 2>&1 | tail -5;   echo "== state =="; /usr/bin/sv status 2>&1 | head -60; } >> ec/evidence/p6/onsite-step6f-precheck.txt 2>&1; echo "RC:$?"
+== temps ==
+### AC /sys/class/hwmon/hwmon0
+temp*=
+### acpi_fan /sys/class/hwmon/hwmon1
+temp*=
+### acpi_fan /sys/class/hwmon/hwmon2
+temp*=
+### acpitz /sys/class/hwmon/hwmon3
+temp1=32000
+### BAT1 /sys/class/hwmon/hwmon4
+temp*=
+### nvme /sys/class/hwmon/hwmon5
+/sys/class/hwmon/hwmon5/temp1_label	Composite
+/sys/class/hwmon/hwmon5/temp2_label	Sensor 1
+/sys/class/hwmon/hwmon5/temp3_label	Sensor 2
+Composite=15850
+Sensor 1=22850
+Sensor 2=23850
+### panasonic_ec /sys/class/hwmon/hwmon6
+/sys/class/hwmon/hwmon6/temp1_label	memory
+/sys/class/hwmon/hwmon6/temp2_label	skin1
+/sys/class/hwmon/hwmon6/temp3_label	skin2
+/sys/class/hwmon/hwmon6/temp4_label	vr
+/sys/class/hwmon/hwmon6/temp5_label	charger1
+memory=26750
+skin1=25250
+skin2=24250
+vr=29150
+charger1=25250
+### coretemp /sys/class/hwmon/hwmon7
+/sys/class/hwmon/hwmon7/temp1_label	Package id 0
+/sys/class/hwmon/hwmon7/temp2_label	Core 0
+/sys/class/hwmon/hwmon7/temp3_label	Core 1
+/sys/class/hwmon/hwmon7/temp4_label	Core 2
+/sys/class/hwmon/hwmon7/temp5_label	Core 3
+Package id 0=34000
+Core 0=33000
+Core 1=30000
+Core 2=28000
+Core 3=29000
+### iwlwifi_1 /sys/class/hwmon/hwmon8
+temp1=28000
+== config ==
+8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126  /etc/sv/config.toml
+644 root:root /etc/sv/config.toml
+== doctor ==
+check secure_boot: ok
+kernel: 7.0.0-56-generic
+secure_boot: disabled
+setup_mode: true
+ppd_maybe: false
+== state ==
+config:
+[sv]
+version = 1
+firmware_handback = false
+
+[governor]
+tier = "auto"
+
+[fan]
+mode = "pi"
+
+[pl]
+mode = "auto"
+vendor_perf = true
+
+[turbo]
+mode = "auto"
+hwmon: /sys/devices/panasonic_ec/hwmon/hwmon6
+temps_c: {"hwmon":"/sys/devices/panasonic_ec/hwmon/hwmon6","temps_c":[26.75,25.25,24.25,29.15,25.25],"skin_c":25.25,"vr_c":29.149999618530273,"die_c":37,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"ownership":"managed","heartbeat":1,"observed_curve":"quiet","observed_pl_uw":17000000,"observed_pl1_w":17,"observed_pl2_w":17,"observed_vendor_perf":false,"rapl_energy_uj":75323813945,"rapl_max_uj":262143328850,"on_battery":false,"battery_present":true,"ppd_maybe":false,"no_turbo":0}
+skin_c=Some(25.25) vr_c=Some(29.15) die_c=Some(37.0)
+ownership=Some("managed") ppd_maybe=false no_turbo=Some(0)
+state: {"schema_version":1,"timestamp":7490,"phase":"managed","tier":"auto","effective_tier":"balanced","fan":"auto:quiet","curve":"quiet","pl_w":17,"pl1_w":17,"pl2_w":17,"no_turbo":0,"heartbeat_ok":true,"ownership":"managed","temps_c":[26.75,25.25,24.25,29.15,25.25],"skin_c":25.25,"vr_c":29.149999618530273,"die_c":34,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"on_battery":false,"ppd_maybe":false,"drift_count":0}
+== doctor full ==
+25
+== doctor fails ==
+NO_FAILS
+== sv-diag ==
+inactive
+Unit sv-diag.service could not be found.
+== dpkg/apt locks ==
+-rw-r----- 1 root root 0 Dec 20 23:12 /var/cache/apt/archives/lock
+-rw-r----- 1 root root 0 Dec 14 23:06 /var/lib/apt/lists/lock
+-rw-r----- 1 root root 0 Dec 24 17:33 /var/lib/dpkg/lock-frontend
+== ports ==
+no 8080/18080
+== uptime ==
+ 14:02:06 up 15:22,  2 users,  load average: 0.62, 0.27, 0.15

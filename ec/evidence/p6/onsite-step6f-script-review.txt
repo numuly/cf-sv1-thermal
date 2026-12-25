@@ -1,0 +1,13 @@
+# 6F script review/selftest summary
+- script: ec/evidence/p6/onsite-step6f-load.py (copied from ec/evidence/p6/onsite-step6e-cont2-load.py; header only tweaked to 6F name; no stopline/logic changes)
+- py_compile: PASS (`python3 -m py_compile ec/evidence/p6/onsite-step6f-load.py`)
+- dry-run: PASS (label selftest, expected_pid 106587, unit sv, bin /usr/bin/sv; shows ABSOLUTE={'skin':42.5,'vr':51.5,'die':89.0} HWCRIT={'skin':43.0,'vr':52.0,'die':90.0})
+- no-load minimal: PASS (3 samples, preflight ok, stop_reason=completed_duration, cleanup_ok=true)
+- self-load cleanup: PASS (1-core 2s + 1s settle; own pid/pgid spawned, CLEANUP term_pgid, alive_pids=[] pgid_alive=[] cleanup_ok=true, no residue)
+- key assertions (unchanged):
+  - ABSOLUTE stopline: skin>=42.5 or vr>=51.5 or die>=89.0 (temp_absolute)
+  - HWCRIT: skin>=43.0 or vr>=52.0 or die>=90.0
+  - vendor_perf baseline accepted in {off,on} (cont2 rule retained); vendor_perf_values recorded in RESULT and per-sample hwmon/diag
+  - per-sample records include pwm1/pwm1_enable, fan/curve, tier/effective_tier, pl1/pl2, power_w, no_turbo, temps skin/vr/die, errors/trips/watchdog/invalid_temp/last_reason, phase/ownership/heartbeat, AC/on_battery, doctor, service PID/cgroup/unit/NRestarts, config sha
+  - fail-closed on missing temp source / hwmon / service pid mismatch / config mismatch / external high CPU / errors / trips etc (script logic unchanged from cont2)
+- selftest evidence: ec/evidence/p6/onsite-step6f-load-selftest.txt, ec/evidence/p6/onsite-step6f-noload-selftest.raw, ec/evidence/p6/onsite-step6f-cleanup-selftest.raw

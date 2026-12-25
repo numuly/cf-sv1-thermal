@@ -1,0 +1,384 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running unittests src/lib.rs (target/debug/build/sv/885ef6891aab81b1/out/sv-885ef6891aab81b1)
+
+running 59 tests
+test fan::tests::a_dry_run_never_claims_the_fan ... ok
+test fan::tests::a_cool_first_tick_does_not_acquire_the_fan ... ok
+test fan::tests::a_hot_skin_forces_load_without_the_power_dwell ... ok
+test fan::tests::a_failed_fallback_keeps_the_release_pending ... ok
+test fan::tests::reconcile_claim_drops_only_a_stale_own_duty ... ok
+test fan::tests::an_unknown_power_reading_never_releases_the_fan ... ok
+test fan::tests::a_landed_release_clears_the_integral_and_does_not_reacquire_when_cold ... ok
+test fan::tests::the_boot_grace_shortens_both_dwells_to_five_seconds ... ok
+test fan::tests::the_first_valid_tick_is_idle_when_cool_and_idle ... ok
+test fan::tests::the_first_valid_tick_is_load_when_warm_busy_or_blind ... ok
+test fan::tests::the_gate_needs_a_dwell_on_both_edges_and_kicks_once ... ok
+test fan::tests::the_mid_band_is_load_for_the_first_gate_but_not_load_shaped_for_bootstrap ... ok
+test fan::tests::the_source_matrix_is_the_only_ownership_truth ... ok
+test skin_trust::tests::a_bursty_die_skip_still_trips_on_a_steady_hot_die ... ok
+test skin_trust::tests::a_bursty_die_skips_the_die_envelope_vote ... ok
+test skin_trust::tests::a_domain_reentry_with_a_lagged_die_does_not_trip_the_steady_state_votes ... ok
+test skin_trust::tests::a_fast_die_rise_is_not_a_stuck_skin ... ok
+test skin_trust::tests::a_fast_die_rise_at_load_onset_keeps_trust ... ok
+test skin_trust::tests::a_frozen_skin_while_the_die_moves_drops_trust ... ok
+test skin_trust::tests::a_fast_vr_rise_is_not_a_stuck_skin ... ok
+test skin_trust::tests::a_gap_restarts_the_settle_window ... ok
+test skin_trust::tests::a_frozen_skin_with_a_still_fan_still_drops_trust ... ok
+test skin_trust::tests::a_healthy_skin_reads_as_trusted ... ok
+test skin_trust::tests::a_held_skin_below_the_vr_line_keeps_trust ... ok
+test skin_trust::tests::a_fan_move_older_than_the_freeze_window_does_not_excuse_a_freeze ... ok
+test skin_trust::tests::a_high_vr_stuck_skin_still_trips_on_the_die_envelope ... ok
+test skin_trust::tests::a_low_vr_stuck_skin_still_trips ... ok
+test skin_trust::tests::a_manual_marker_wins_over_a_duty_that_matches_the_governor ... ok
+test skin_trust::tests::a_missing_skin_reading_drops_trust_after_the_debounce ... ok
+test skin_trust::tests::a_moving_skin_below_the_vr_line_keeps_trust ... ok
+test skin_trust::tests::a_pair_divergence_under_fast_load_keeps_trust ... ok
+test skin_trust::tests::a_power_step_down_with_a_lagging_die_is_not_a_stuck_skin ... ok
+test skin_trust::tests::a_single_missing_duty_sample_keeps_the_range ... ok
+test skin_trust::tests::a_skin_above_the_vr_envelope_is_the_safe_direction ... ok
+test skin_trust::tests::a_short_spike_hidden_by_the_average_still_holds_off_the_steady_state_votes ... ok
+test skin_trust::tests::a_skin_below_the_die_envelope_drops_trust ... ok
+test skin_trust::tests::a_skin_below_the_vr_envelope_drops_trust_once_it_stops_moving ... ok
+test skin_trust::tests::a_skin_held_by_a_moving_fan_is_not_frozen ... ok
+test skin_trust::tests::a_source_change_clears_the_range ... ok
+test skin_trust::tests::a_stuck_low_skin_still_drops_trust_under_the_allowance ... ok
+test skin_trust::tests::a_spike_reentry_past_one_tau_still_does_not_trip_on_a_lagged_die ... ok
+test skin_trust::tests::a_transient_failure_does_not_drop_trust ... ok
+test skin_trust::tests::a_steady_15w_skin_inside_the_32c_envelope_keeps_trust ... ok
+test skin_trust::tests::an_out_of_range_skin_drops_trust ... ok
+test skin_trust::tests::an_idle_die_wander_does_not_look_frozen ... ok
+test skin_trust::tests::die_vote_counts_need_both_lags ... ok
+test skin_trust::tests::die_vote_coverage_counts_only_eligible_ticks ... ok
+test skin_trust::tests::nothing_is_judged_during_the_settle_window ... ok
+test skin_trust::tests::losing_the_duty_source_clears_the_range ... ok
+test skin_trust::tests::the_die_envelope_vote_is_skipped_while_the_fan_is_released_at_idle ... ok
+test skin_trust::tests::the_domain_power_never_fabricates_a_peak ... ok
+test skin_trust::tests::the_die_envelope_vote_is_skipped_outside_its_power_domain ... ok
+test skin_trust::tests::the_envelopes_are_monotone_and_interpolate ... ok
+test skin_trust::tests::the_r227_shape_skips_the_vr_vote_outside_its_validity ... ok
+test skin_trust::tests::the_r234a_domain_shape_skips_the_vr_vote_outside_its_validity ... ok
+test skin_trust::tests::the_source_rules_keep_the_old_classification_without_the_marker ... ok
+test skin_trust::tests::the_steady_state_die_edge_is_not_a_fault ... ok
+test skin_trust::tests::the_upper_bound_is_above_the_lower_bound ... ok
+test skin_trust::tests::trust_returns_only_after_the_recover_window ... ok
+
+test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/sv/85e2b6fe09c995ee/out/sv-85e2b6fe09c995ee)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core_behavior.rs (target/debug/build/sv/8ca3ab2f0f772de5/out/core_behavior-8ca3ab2f0f772de5)
+
+running 10 tests
+test auto_tier_corpus_and_holds ... ok
+test effective_tier_and_battery_failsafe ... ok
+test curve_skin_red_line_corpus_and_vr_safety ... ok
+test fan_plan_and_turbo_guard_corpus ... ok
+test model_enum_parse_strings_and_curve_bytes ... ok
+test json_escaping_nesting_order_and_helpers ... ok
+test pl_envelope_step_and_skin_backstop_corpus ... ok
+test config_atomic_write_and_load ... ok
+test config_default_roundtrip_and_comments ... ok
+test config_rejects_unknown_retired_duplicate_and_bad_values ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/io_cli_daemon.rs (target/debug/build/sv/8f3fa5c96bc31e9f/out/io_cli_daemon-8f3fa5c96bc31e9f)
+
+running 21 tests
+test cpu_proc_stat_delta_and_rapl_parse ... ok
+test atomic_writes_set_0644_permissions ... ok
+test cli_doctor_unhealthy_with_ppd_reported ... ok
+test daemon_start_errors_state_only_and_cpu_busy_auto_tier ... ok
+test daemon_start_tick_reload_drift_and_sensor_loss ... ok
+test daemon_dynamic_pl_room_interval_hysteresis ... ok
+test cli_json_status_doctor_writes_dry_run_and_errors ... ok
+test drift_reapplies_manual_fan_and_pl_with_single_drift ... ok
+test daemon_handback_start_sensor_loss_failure_and_shutdown ... ok
+test json_parser_roundtrip_escapes_and_errors ... ok
+test daemon_dynamic_pl_envelope_backstop_floor_manual_and_failure ... ok
+test fs_backend_tempdir_and_state_read_missing ... ok
+test sysfs_writers_validate_and_manual_fan_order ... ok
+test explicit_sighup_acknowledges_historical_errors_and_changes_hold ... ok
+test telemetry_parses_all_sources_and_missing_sensors ... ok
+test state_write_failure_triggers_handback ... ok
+test missing_skin_sensor_loss_holds_tier_releases_manual_and_recovers ... ok
+test no_turbo_write_failure_fails_safe_and_shutdown_preserves_tick_error ... ok
+test explicit_sighup_rejects_unsafe_temps_degraded_and_unknown ... ok
+test doctor_error_fields_and_reason_matrix ... ok
+test daemon_start_safety_gate_and_handback_idempotence ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/p2_config.rs (target/debug/build/sv/1f853f5acb3d55bf/out/p2_config-1f853f5acb3d55bf)
+
+running 4 tests
+test default_toml_matches_shipped_and_new_defaults_omitted ... ok
+test full_new_schema_parses_and_roundtrips ... ok
+test schema_rejects_invalid_new_values_and_unknown_keys ... ok
+test cli_preserves_new_config_fields_on_write_and_reports_json ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p2_daemon.rs (target/debug/build/sv/d3c3f4d1d905e1fb/out/p2_daemon-d3c3f4d1d905e1fb)
+
+running 16 tests
+test daemon_tick_constant_is_5s_with_heartbeat_margin_and_schedule ... ok
+test manual_marker_blocks_vendor_staging ... ok
+test invalid_intent_files_surface_additive_policy_errors_without_last_error ... ok
+test skin_trust_skill_and_missing_sensor_with_safety_gate ... ok
+test pi_fan_daemon_acquires_releases_and_missing_skin_max ... ok
+test external_vendor_on_with_manual_marker_leaves_off_enable_pwm_and_retries ... ok
+test daemon_auto_pl_duty_stability_gate_nonfar_vs_far ... ok
+test manual_marker_drives_fan_in_auto_and_pi_and_restores ... ok
+test bootstrap_45_180_resume_short_suspend_and_drift_reassert ... ok
+test intent_files_merge_into_daemon_and_ac_edge_writes_defaults ... ok
+test vendor_daemon_startup_observed_on_leaves_before_controls_and_off_failure_pending ... ok
+test vendor_daemon_staging_trip_suppression_and_off_failure ... ok
+test vendor_leave_manual_order_and_off_failure_retry ... ok
+test vendor_staging_requires_actual_duty_and_idle_never_prespin ... ok
+test reload_restarts_skin_settle_before_trust_votes_again ... ok
+test skin_trust_untrusted_fail_safe_cool_envelope_and_recovery ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/p2_epp.rs (target/debug/build/sv/754118de9bb76469/out/p2_epp-754118de9bb76469)
+
+running 7 tests
+test ac_edge_defaults_state_machine ... ok
+test desired_lever_and_lever_check ... ok
+test epp_for_table_system_sv_battery_manual_guard ... ok
+test epp_path_discovery_cpu_digits_only_and_diff_only_writes ... ok
+test daemon_writes_epp_nodes_and_failure_failsafe ... ok
+test daemon_system_mode_transition_epp_once_and_sv_resumes_correction ... ok
+test daemon_mode_file_overrides_handback_on_start_reload_and_epp_failure ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p2_fan.rs (target/debug/build/sv/05565091d032f89e/out/p2_fan-05565091d032f89e)
+
+running 6 tests
+test pi_constants_and_formula_basics ... ok
+test pi_duty_zero_release_only_once_and_integral_cleared ... ok
+test pi_hard_until_floor_latch_and_applied_reassert ... ok
+test pi_rejection_rolls_back_integral_and_backs_off_60s ... ok
+test pi_tuning_defaults_and_targets ... ok
+test pi_three_refusals_fall_back_cool_and_failed_fallback_pending ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p2_intent.rs (target/debug/build/sv/507eaf2be78880f6/out/p2_intent-507eaf2be78880f6)
+
+running 7 tests
+test classify_mode_missing_derives_from_firmware_handback_invalid_safe_system ... ok
+test classify_tier_valid_missing_invalid ... ok
+test classify_turbo_missing_config_invalid_off ... ok
+test manual_fan_marker_truth_table ... ok
+test merge_valid_overrides_missing_uses_config_invalid_conservative_with_error ... ok
+test manual_fan_marker_all_rules ... ok
+test policy_read_three_states_empty_and_io_errors ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p2_migrate.rs (target/debug/build/sv/9bc4d00bdb1d62f2/out/p2_migrate-9bc4d00bdb1d62f2)
+
+running 8 tests
+test plan_fan_continuous_false_keeps_auto_and_warns_tuning ... ok
+test plan_defaultish_output_roundtrips_and_keeps_systemd_config_compat ... ok
+test explicit_vendor_false_preserved_and_missing_defaults_true ... ok
+test old_machine_fixture_migrates_to_new_default ... ok
+test plan_maps_full_old_ini_and_warns_retired_unknown ... ok
+test plan_timers_bootstrap_skin_gate_and_roundtrip ... ok
+test migrate_apply_dry_run_backup_target_and_failure_semantics ... ok
+test plan_pl_modes_conflicts_and_invalid_fail_closed ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p2_pl.rs (target/debug/build/sv/ec81f9e57acc651a/out/p2_pl-ec81f9e57acc651a)
+
+running 8 tests
+test applied_pl_limits_examples_and_battery_cap ... ok
+test pl_duty_stability_constants_and_helper_boundaries ... ok
+test write_pair_order_validation_and_legacy_writer ... ok
+test daemon_legacy_fallback_uses_power1_cap_17_for_17_20 ... ok
+test manual_pl_keeps_symmetric_pair_and_failure_failsafe ... ok
+test daemon_dual_pl_17_20_battery_and_drift ... ok
+test daemon_pl_step_interval_and_manual_pl_reassert_timers ... ok
+test daemon_bootstrap_config_empty_custom_and_reload_points ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p2_reassert.rs (target/debug/build/sv/cf6b1443563c835c/out/p2_reassert-cf6b1443563c835c)
+
+running 7 tests
+test bootstrap_failure_backoff_60s_success_not_armed_and_resume_clears ... ok
+test constants_and_bootstrap_45_180_once_in_order ... ok
+test gap_reset_30_strict_and_short_suspend_boottime_monotonic ... ok
+test reassert_failure_backoff_60s_only_failure_and_resume_clears_forces ... ok
+test gap_tracker_short_suspend_and_long_gap ... ok
+test resume_force_failure_backs_off_60s_and_success_does_not_repeat ... ok
+test reassert_period_cool_quiet_low_boundary_and_skin_missing ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p2_vendor.rs (target/debug/build/sv/ea3b6acadcf3a4f5/out/p2_vendor-ea3b6acadcf3a4f5)
+
+running 12 tests
+test default_config_vendor_gate_and_turbo_auto ... ok
+test vendor_constants_and_wants_rule ... ok
+test staging_ready_needs_90_duty_x5_and_vr_le_48_then_enters_vendor ... ok
+test staging_ready_uses_actual_duty_and_resets_on_low_or_unknown_duty ... ok
+test staging_busy_gate_needs_two_ticks_and_zero_disables_gate ... ok
+test vendor_truth_decision_table_helpers ... ok
+test vendor_refused_on_write_backs_off_60s ... ok
+test staging_timeout_90s_blocks_retry_300s_and_survives_reset ... ok
+test startup_external_vendor_on_leaves_and_external_off_reconciles ... ok
+test manual_priority_leave_order_and_off_failure_never_writes_manual ... ok
+test vendor_trip_boundaries_and_off_failure_pending_backoff ... ok
+test vendor_vr_exit_49_blocks_restage_but_other_reasons_do_not ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p3_cli_read.rs (target/debug/build/sv/57e1424b7bef8004/out/p3_cli_read-57e1424b7bef8004)
+
+running 6 tests
+test probe_readonly_healthy_ec_and_missing_paths ... ok
+test config_migrate_temp_paths_dry_run_and_conflicts ... ok
+test help_version_completions_and_unknown_suggestions ... ok
+test fan_profile_and_fan_speed_marker_roundtrip ... ok
+test pl_read_reset_clear_dual_arg_dry_run_and_kv ... ok
+test status_sensors_overview_policy_config_read_and_kv ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p3_cli_write.rs (target/debug/build/sv/1549ad5bcbf1f0e8/out/p3_cli_write-1549ad5bcbf1f0e8)
+
+running 3 tests
+test tier_config_write_failure_falls_back_to_intent_success ... ok
+test preset_and_restore_dry_run_and_reload ... ok
+test tier_mode_turbo_dual_write_aliases_dry_run_and_invalid_config ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p3_doctor.rs (target/debug/build/sv/8502d8500657d6b4/out/p3_doctor-8502d8500657d6b4)
+
+running 3 tests
+test doctor_has_25_checks_healthy_base_all_and_kv ... ok
+test doctor_pl_and_vendor_read_errors_are_unhealthy ... ok
+test doctor_new_checks_failures_and_missing_paths ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/p3_fixes.rs (target/debug/build/sv/d4703b9b9269771b/out/p3_fixes-d4703b9b9269771b)
+
+running 3 tests
+test fs_backend_atomic_write_intent_and_marker ... ok
+test fs_backend_atomic_write_unique_temp_and_retry ... ok
+test command_scoped_flags_rejected_when_misplaced ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p3_follow_static.rs (target/debug/build/sv/00c5fc6c6c1aa7a9/out/p3_follow_static-00c5fc6c6c1aa7a9)
+
+running 2 tests
+test overview_follow_injected_clock_output_and_frames ... ok
+test static_single_systemctl_command_and_default_config ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/p3_menu.rs (target/debug/build/sv/dfa001d282e8f7cb/out/p3_menu-dfa001d282e8f7cb)
+
+running 4 tests
+test menu_listed_in_help_completions_and_unknown_does_not_panic ... ok
+test menu_fan_speed_marker_and_release ... ok
+test menu_dry_run_zero_writes_and_eof_noop ... ok
+test menu_main_path_operations_invalid_input_and_quit ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p3_service.rs (target/debug/build/sv/b400fbe0e98b2d5b/out/p3_service-b400fbe0e98b2d5b)
+
+running 1 test
+test off_on_autostart_mock_runner_steps_dry_run_and_failures ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p6_cli.rs (target/debug/build/sv/4d638f1f5dd686f7/out/p6_cli-4d638f1f5dd686f7)
+
+running 8 tests
+test a5_menu_confirmation_gate_blocks_bare_service_commands ... ok
+test a5_menu_dry_run_zero_service_calls_zero_writes_and_eof ... ok
+test a1_tier_turbo_firmware_status_reads_config_intent_json_kv_and_invalid ... ok
+test a6_ctl_prefix_and_legacy_read_json_top_level_aliases ... ok
+test a3_config_parse_validation_policy_and_cli_manual_vendor_perf ... ok
+test a4_pl_reset_vs_clear_marker_dryrun_reload_and_invalid ... ok
+test a2_mode_firmware_four_aliases_status_dryrun_and_fallback ... ok
+test a5_menu_new_entries_reads_writes_and_autostart_status ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p6_daemon.rs (target/debug/build/sv/9e8a58373cf27718/out/p6_daemon-9e8a58373cf27718)
+
+running 3 tests
+test a3_daemon_legacy_module_fallback_writes_min_pair_with_battery_floor ... ok
+test a4_state_exposes_fan_gate_power_diagnostics_without_decision_changes ... ok
+test a3_daemon_asymmetric_pair_battery_restore_resend_and_write_failure ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p6_fan_floor.rs (target/debug/build/sv/3508cf5a3f22c935/out/p6_fan_floor-3508cf5a3f22c935)
+
+running 5 tests
+test fan_duty_floor_is_lower_bound_including_kick_tick ... ok
+test staging_floor_100_wins_over_load_floor ... ok
+test load_gate_floor_tracks_vr_thresholds ... ok
+test idle_gate_has_no_duty_floor ... ok
+test load_gate_holds_duty_floor_and_does_not_bleed_to_zero ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/p6_menu_rich.rs (target/debug/build/sv/67aab91e38c62078/out/p6_menu_rich-67aab91e38c62078)
+
+running 15 tests
+test first_frame_uses_esc7_has_fixed_menu_height_and_trailing_newline ... ok
+test linear_menu_injected_nonroot_root_gate_no_writes ... ok
+test details_page_has_dynamic_tracked_height_and_d_returns_to_menu ... ok
+test help_unknown_and_case_insensitive_keys ... ok
+test narrow_terminal_falls_back_to_readonly_overview_without_escape ... ok
+test unchanged_timeout_writes_nothing_and_changed_timeout_rewrites_only_changed_row ... ok
+test linear_menu_keeps_d_as_doctor_and_has_no_ansi ... ok
+test widths_heights_and_ansi_constants_match_contract ... ok
+test width_change_repaints_full_page_and_plain_non_tty_has_no_escapes ... ok
+test root_only_commands_print_needs_root_without_writes_while_user_intents_work ... ok
+test dangerous_commands_need_confirm_and_dry_run_never_calls_runner ... ok
+test keys_1_to_4_f_r_d_t_q_and_details_actions ... ok
+test read_only_commands_never_write_or_reload ... ok
+test wait_event_line_timeout_and_eof_are_mapped ... ok
+test idle_60_ticks_resets_on_any_line_and_q_or_eof_wins ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/p6_upgrade_doctor.rs (target/debug/build/sv/4b51fce080616282/out/p6_upgrade_doctor-4b51fce080616282)
+
+running 9 tests
+test unit_has_no_execstartpre_and_daemon_precheck_runs_before_daemon_start ... ok
+test unit_precheck_flag_is_doctor_only ... ok
+test doctor_hwmon_missing_unit_precheck_exit2_and_doctor_hint ... ok
+test daemon_precheck_healthy_and_missing_module_or_hwmon_exit2_with_hints ... ok
+test doctor_new_checks_json_kv_text_and_unit_precheck_healthy ... ok
+test doctor_module_loaded_and_unit_precheck_exit2_with_hints ... ok
+test doctor_secure_boot_states_and_mok_guidance ... ok
+test doctor_stale_dkms_detection_ignores_other_packages_and_kernel_links ... ok
+test doctor_new_module_metadata_checks_fail_with_repair_hints ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests sv
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

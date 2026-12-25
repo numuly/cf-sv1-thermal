@@ -1,0 +1,8 @@
+DRY-RUN plan (no system writes, no load spawned):
+  label=selftest cores=[0] duration=5.0s settle=15.0s no_load=False soak=False expected_pid=106587 hwmon=/sys/devices/panasonic_ec/hwmon/hwmon6
+  stoplines ABSOLUTE={'skin': 42.5, 'vr': 51.5, 'die': 89.0} HWCRIT={'skin': 43.0, 'vr': 52.0, 'die': 90.0} (no rise10/conservative/near-pause/strict)
+  state=managed/balanced, errors clean, vendor off, no_turbo=0, pwm1_enable in 1/2, config_sha=8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126 size=150 mode=0o644
+  expected_unit=sv daemon_bin=/usr/bin/sv baseline daemon_pids=[106587] doctor={'ok': True, 'healthy': True, 'passed': 25, 'total': 25, 'hints': {}, 'rc': 0} config={'sha': '8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126', 'size': 150, 'mode': '0o644', 'uid': 0, 'gid': 0} dmesg_err_base=0
+RC:0
+NOLOAD_RC:0
+CLEANUP_RC:0

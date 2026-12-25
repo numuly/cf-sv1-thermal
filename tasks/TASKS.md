@@ -2,7 +2,21 @@
 
 > 持久化时间：2026-12-23（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
 
-## 本轮（P6-ONSITE 步骤 6E：6D 根因最小修复——Load/VR 持压 duty floor + 真机分级验证 2c60s → 4c120s → 8c300s → 条件 30min soak；L2 代码+真机负载；不改阈值/gate/PI 公式/安全线/旧证据；不物理操作/不重启/不装内核/不联网装包/不 kill 外部）
+## 本轮（P6-ONSITE 步骤 6F：vendor_perf=on VR 失控根因修复 + 分级真机验证；L2 代码+真机负载）
+
+> **用户指令/授权**：用户 2026-12-25 “开始干活，等什么”“安排下一步”（根因已定位，不盲调参数）+ `docs/authorization.md §1–4/§5` 长期授权 + 本契约；先于代码/服务/负载操作已 append-only 记录授权（0 deletions，旧行不改）。L2 需独立 verifier。
+> **根因（已证实）**：6E-cont-2 idx46 `vendor_perf=on` 后 hwmon `pwm1=0/pwm1_enable=2`（EC auto），state 仍显示 `manual:100`；daemon 在 `vendor_on` 时跳过整段 fan/curve/PL 控制（`userspace/src/daemon.rs` ~838 `if !vendor_on`），vendor.rs VendorPerf 仅在 `vr>=vendor_vr_fallback_c(默认55)`/die>=92/skin>=43/!want 才退出；VR 42.35→51.75°C（82s）触绝对线 51.5，errors/trips=0；6E floor 修复在 vendor_on 路径被绕过。
+> **目标**：vendor_on 期间 VR 不得无控制爬到 51.5；不放宽 43/52/90 或绝对线；保持 idle 安静/反振荡。
+> **最小修复**：`vendor.rs` 新增 `VENDOR_VR_EXIT_C: f32 = 49.0`（<51.5）；VendorPerf VR trip 改为 `vr >= min(vr_fallback_c as f32, VENDOR_VR_EXIT_C)`（配置更低可用，更高不超 49）；保留 die>=92/skin>=43/!want/manual 退出。VR 原因离开 vendor 后设 `staging_blocked_until = now + 120s`（明确短冷却常量）防立即 re-stage；正常 want=false 离开不强制长冷却。`daemon.rs` vendor_on 时最小 VR 守门：`tel.vr_c >= effective_vr_exit` 且 vendor 未退出则请求 leave（复用现有 off_pending/vendor step 路径，不与 EC 抢写 fan）；离开后下一 tick 恢复 fan/curve/PL 控制。`model.rs/config.rs` 仅必要最小常量/接线（优先常量，不扩配置面）。
+> **测试**：VR>=49 触发 exit（48.9 不退/49.0 退边界按实现）、VR 退后冷却阻止立即 re-stage、die/skin/manual/!want 不回归、daemon/vendor_on 守门不在低 VR 误退；`cargo fmt --check` + `cargo test --offline --locked` + clippy + build。
+> **验证（先只读预检）**：预检 AC 在线、无外部高负载/8080/18080/残留/锁、温度冷基线、doctor 25/25/config `8648d4a9...`/PID 服务健康；异常 BLOCKED。构建 target/release 临时二进制（不覆盖 `/usr/bin/sv`）；受控临时替换 sv.service（记录/恢复原服务）。分级 2c60s → 4c120s → 8c300s，每级完整稳定才下一级；8c300s 稳定且余量足（skin<=38/VR<=47/die<=85 且末段不升）再评估 30min soak。绝对停止线不放宽（skin>=42.5/VR>=51.5/die>=89.0，硬线 43/52/90），触线立即停载清理记录。单独验证 vendor 0xFF 路径：VR 接近 49°C 主动退出、恢复 manual PI 控制、无振荡/无错误；非 VR 原因不误退（证据/受控观察，不做危险注入）。记录 gate/power/duty/pwm/temps/tier/pl/vendor/no_turbo。证据 `ec/evidence/p6/onsite-step6f-*`。
+> **收尾**：恢复原 `sv.service` 0.2.0-9，确认 baseline/doctor 25/25/config 不变/无残留。代码单独 commit，证据/docs 单独 commit（含 authorization.md append-only 结果段 + 原样 tasks/TASKS.md），非 force push。
+> **不做/红线**：不改 `/root/sv1/sv`/旧证据/旧包/旧仓库/隔离 clone；不做物理操作/RTC/拔插电/重启/装内核/联网/装包；不 kill 外部进程；不放宽 43/52/90 或绝对 stopline；不盲调无证据参数；不写 EC/sysfs/config/`platform_profile`/acpi_call/裸端口/任意 AML；不覆盖 `/usr/bin/sv`；负载仅自有 PGID；异常保持固件安全不自动重启/rmmod/循环重试。
+> **状态**：6F 执行中（lead 已派 executor）；L2 独立 verifier 待返回后派发；不宣称 verifier PASS/P6/P5 全量/M0–M6/旧 waivers 关闭。
+
+## P6-ONSITE 步骤 6E（历史本轮，已执行/续跑记录）
+
+> **用户指令/授权**：用户 2026-12-25 确认“让你安排下一步”，基于 6D 根因（gate 能进 Load、RAPL 可读；但 load 期 skin<28°C 时 PI 负误差>deadband，按 `rate_pct=5` 每 tick 泄放 duty 30→0，VR 先撞 51.5 绝对线）进入**最小修复阶段**并要求“现在就执行，不只分析”。授权来源：用户本轮明确指令 + `docs/authorization.md §1–4/§5` 长期授权 + 本契约；先 append-only 追加 6E 授权/范围记录（0 deletions，保留历史/旧 `ESC[1J]` 行），旧行不改。L2 需独立 verifier 复核（本轮返回后由 lead 派 verifier）。
 
 > **用户指令/授权**：用户 2026-12-25 确认“让你安排下一步”，基于 6D 根因（gate 能进 Load、RAPL 可读；但 load 期 skin<28°C 时 PI 负误差>deadband，按 `rate_pct=5` 每 tick 泄放 duty 30→0，VR 先撞 51.5 绝对线）进入**最小修复阶段**并要求“现在就执行，不只分析”。授权来源：用户本轮明确指令 + `docs/authorization.md §1–4/§5` 长期授权 + 本契约；先 append-only 追加 6E 授权/范围记录（0 deletions，保留历史/旧 `ESC[1J]` 行），旧行不改。L2 需独立 verifier 复核（本轮返回后由 lead 派 verifier）。
 > **硬约束**：不改 `/root/sv1/sv`；不放宽 43/52/90 或绝对 stopline（skin≥42.5/VR≥51.5/die≥89.0，硬线 43/52/90）；不改旧证据/raw/旧 sha 清单/旧包/旧仓库/隔离 clone/`/root/sv1/sv`；不做物理操作/RTC/拔插电/重启关机/装内核/联网/装包；不 kill 外部进程；保持 idle 安静与反振荡（gate dwell 不改）；不改阈值/安全线/PL/thermal 兜底；不写 `platform_profile`/EC/acpi_call/`/proc/acpi/call`/裸端口/任意 AML；不手工写 sysfs/config/服务/模块；不改 `/usr/bin/sv` 包文件（临时二进制仅 target/）；不 `cargo install`；负载仅自有 PGID。

@@ -1,0 +1,81 @@
+== pre ==
+2026-12-25T14:07:06+08:00
+active
+ActiveState=active
+SubState=running
+MainPID=106587
+Result=success
+NRestarts=0
+sv_bin_sha=8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f
+config_sha=8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126
+phase None ownership None hb None tier None trips None last_reason None
+== stop sv ==
+active=inactive
+pids=121310 /bin/bash -c cd /root/sv-next && {   set -e   out=ec/evidence/p6/onsite-step6f-service-ops.txt   exec > >(tee "$out") 2>&1   echo "== pre =="   date -Is   systemctl is-active sv.service   systemctl show sv.service -p MainPID -p NRestarts -p Result -p ActiveState -p SubState   echo "sv_bin_sha=$(sha256sum /usr/bin/sv | awk '{print $1}')"   echo "config_sha=$(sha256sum /etc/sv/config.toml | awk '{print $1}')"   /usr/bin/sv status --json | python3 -c 'import sys,json; d=json.load(sys.stdin); s=d.get("state",{}); print("phase",s.get("phase"),"ownership",s.get("ownership"),"hb",s.get("heartbeat_ok"),"tier",s.get("effective_tier"),"trips",s.get("errors",{}).get("thermal_trips"),"last_reason",s.get("errors",{}).get("last_reason"))'   echo "== stop sv =="   systemctl stop sv.service   sleep 1   echo "active=$(systemctl is-active sv.service || true)"   echo "pids=$(pgrep -af '/usr/bin/sv daemon|/root/sv-next/userspace/target/release/sv daemon' || true)"   echo "== hwmon after stop =="   H=/sys/devices/panasonic_ec/hwmon/hwmon6   for k in panasonic_ownership panasonic_heartbeat pwm1 pwm1_enable panasonic_vendor_perf panasonic_curve panasonic_errors; do echo "$k=$(cat $H/$k 2>/dev/null)"; done   echo "== start sv-diag =="   systemd-run --unit=sv-diag --collect \     --property=Type=simple \     --property=Restart=no \     --property=WorkingDirectory=/root/sv-next \     /root/sv-next/userspace/target/release/sv daemon   sleep 2   echo "diag_active=$(systemctl is-active sv-diag.service || true)"   echo "diag_pid=$(systemctl show sv-diag.service -p MainPID --value)"   echo "diag_cgroup=$(systemctl show sv-diag.service -p ControlGroup --value)"   echo "diag_bin=$(readlink -f /proc/$(systemctl show sv-diag.service -p MainPID --value)/exe)"   echo "diag_bin_sha=$(sha256sum $(readlink -f /proc/$(systemctl show sv-diag.service -p MainPID --value)/exe) | awk '{print $1}')"   echo "== before SIGHUP (expect safety_hold/resume) =="   /usr/bin/sv --help >/dev/null 2>&1 || true   curl -s --unix-socket /run/sv/sv.sock http://localhost/status 2>/dev/null | python3 -c 'import sys,json try:  d=json.load(sys.stdin); s=d.get("state",{}); print("phase",s.get("phase"),"ownership",s.get("ownership"),"reason",s.get("errors",{}).get("last_reason"),"hb",s.get("heartbeat_ok")) except Exception as e:  print("status_err",e)' || true   echo "== SIGHUP =="   kill -HUP $(systemctl show sv-diag.service -p MainPID --value)   sleep 2   echo "== after SIGHUP =="   curl -s --unix-socket /run/sv/sv.sock http://localhost/status 2>/dev/null | python3 -c 'import sys,json d=json.load(sys.stdin); s=d.get("state",{}); t=d.get("telemetry",{}) print("phase",s.get("phase"),"ownership",s.get("ownership"),"hb",s.get("heartbeat_ok"),"tier",s.get("effective_tier"),"trips",s.get("errors",{}).get("thermal_trips"),"last_reason",s.get("errors",{}).get("last_reason")) print("skin",t.get("skin_c"),"vr",t.get("vr_c"),"die",t.get("die_c"),"ac",t.get("on_battery"))'    echo "== doctor (temp) =="   /root/sv-next/userspace/target/release/sv doctor 2>&1 | tail -5   echo "== doctor_count =="   /root/sv-next/userspace/target/release/sv doctor 2>&1 | grep -c "^check "   echo "== hwmon =="   for k in panasonic_ownership panasonic_heartbeat pwm1 pwm1_enable panasonic_vendor_perf panasonic_curve panasonic_errors; do echo "$k=$(cat $H/$k 2>/dev/null)"; done }
+121336 /bin/bash -c cd /root/sv-next && {   set -e   out=ec/evidence/p6/onsite-step6f-service-ops.txt   exec > >(tee "$out") 2>&1   echo "== pre =="   date -Is   systemctl is-active sv.service   systemctl show sv.service -p MainPID -p NRestarts -p Result -p ActiveState -p SubState   echo "sv_bin_sha=$(sha256sum /usr/bin/sv | awk '{print $1}')"   echo "config_sha=$(sha256sum /etc/sv/config.toml | awk '{print $1}')"   /usr/bin/sv status --json | python3 -c 'import sys,json; d=json.load(sys.stdin); s=d.get("state",{}); print("phase",s.get("phase"),"ownership",s.get("ownership"),"hb",s.get("heartbeat_ok"),"tier",s.get("effective_tier"),"trips",s.get("errors",{}).get("thermal_trips"),"last_reason",s.get("errors",{}).get("last_reason"))'   echo "== stop sv =="   systemctl stop sv.service   sleep 1   echo "active=$(systemctl is-active sv.service || true)"   echo "pids=$(pgrep -af '/usr/bin/sv daemon|/root/sv-next/userspace/target/release/sv daemon' || true)"   echo "== hwmon after stop =="   H=/sys/devices/panasonic_ec/hwmon/hwmon6   for k in panasonic_ownership panasonic_heartbeat pwm1 pwm1_enable panasonic_vendor_perf panasonic_curve panasonic_errors; do echo "$k=$(cat $H/$k 2>/dev/null)"; done   echo "== start sv-diag =="   systemd-run --unit=sv-diag --collect \     --property=Type=simple \     --property=Restart=no \     --property=WorkingDirectory=/root/sv-next \     /root/sv-next/userspace/target/release/sv daemon   sleep 2   echo "diag_active=$(systemctl is-active sv-diag.service || true)"   echo "diag_pid=$(systemctl show sv-diag.service -p MainPID --value)"   echo "diag_cgroup=$(systemctl show sv-diag.service -p ControlGroup --value)"   echo "diag_bin=$(readlink -f /proc/$(systemctl show sv-diag.service -p MainPID --value)/exe)"   echo "diag_bin_sha=$(sha256sum $(readlink -f /proc/$(systemctl show sv-diag.service -p MainPID --value)/exe) | awk '{print $1}')"   echo "== before SIGHUP (expect safety_hold/resume) =="   /usr/bin/sv --help >/dev/null 2>&1 || true   curl -s --unix-socket /run/sv/sv.sock http://localhost/status 2>/dev/null | python3 -c 'import sys,json try:  d=json.load(sys.stdin); s=d.get("state",{}); print("phase",s.get("phase"),"ownership",s.get("ownership"),"reason",s.get("errors",{}).get("last_reason"),"hb",s.get("heartbeat_ok")) except Exception as e:  print("status_err",e)' || true   echo "== SIGHUP =="   kill -HUP $(systemctl show sv-diag.service -p MainPID --value)   sleep 2   echo "== after SIGHUP =="   curl -s --unix-socket /run/sv/sv.sock http://localhost/status 2>/dev/null | python3 -c 'import sys,json d=json.load(sys.stdin); s=d.get("state",{}); t=d.get("telemetry",{}) print("phase",s.get("phase"),"ownership",s.get("ownership"),"hb",s.get("heartbeat_ok"),"tier",s.get("effective_tier"),"trips",s.get("errors",{}).get("thermal_trips"),"last_reason",s.get("errors",{}).get("last_reason")) print("skin",t.get("skin_c"),"vr",t.get("vr_c"),"die",t.get("die_c"),"ac",t.get("on_battery"))'    echo "== doctor (temp) =="   /root/sv-next/userspace/target/release/sv doctor 2>&1 | tail -5   echo "== doctor_count =="   /root/sv-next/userspace/target/release/sv doctor 2>&1 | grep -c "^check "   echo "== hwmon =="   for k in panasonic_ownership panasonic_heartbeat pwm1 pwm1_enable panasonic_vendor_perf panasonic_curve panasonic_errors; do echo "$k=$(cat $H/$k 2>/dev/null)"; done }
+== hwmon after stop ==
+panasonic_ownership=firmware
+panasonic_heartbeat=0
+pwm1=0
+pwm1_enable=3
+panasonic_vendor_perf=off
+panasonic_curve=cool
+panasonic_errors=acpi_errors=0
+invalid_temp=0
+watchdog_timeouts=0
+thermal_trips=0
+die_source=ok
+last_reason=resume
+== start sv-diag ==
+Running as unit: sv-diag.service; invocation ID: 93e5f8ca7563453bbaf36752b5a80d4c
+diag_active=active
+diag_pid=121353
+diag_cgroup=/system.slice/sv-diag.service
+diag_bin=/root/sv-next/userspace/target/release/sv
+diag_bin_sha=f67dd772cd7d5dde3c1043ec05fa8618a8bb240b350b6d92ae54e94b5e2b8c17
+== before SIGHUP (expect safety_hold/resume) ==
+status_err Expecting value: line 1 column 1 (char 0)
+== SIGHUP ==
+== after SIGHUP ==
+Traceback (most recent call last):
+  File "<string>", line 2, in <module>
+    d=json.load(sys.stdin); s=d.get("state",{}); t=d.get("telemetry",{})
+  File "/usr/lib/python3.14/json/__init__.py", line 298, in load
+    return loads(fp.read(),
+        cls=cls, object_hook=object_hook,
+        parse_float=parse_float, parse_int=parse_int,
+        parse_constant=parse_constant, object_pairs_hook=object_pairs_hook, **kw)
+  File "/usr/lib/python3.14/json/__init__.py", line 352, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+== diag status fixup ==
+2026-12-25T14:07:38+08:00
+diag_active=active
+diag_pid=121353
+diag_cgroup=/system.slice/sv-diag.service
+diag_bin_sha=f67dd772cd7d5dde3c1043ec05fa8618a8bb240b350b6d92ae54e94b5e2b8c17
+phase managed ownership managed hb True tier balanced trips 0 last_reason resume
+skin 25.25 vr 28.149999618530273 die 33 on_battery False
+no_turbo 0 fan auto:quiet pl1 17 pl2 17 vendor False
+== doctor ==
+setup_mode: true
+ppd_maybe: false
+doctor_count=25
+panasonic_ownership=managed
+panasonic_heartbeat=1
+pwm1=0
+pwm1_enable=2
+panasonic_vendor_perf=off
+panasonic_curve=quiet
+panasonic_errors=acpi_errors=0
+invalid_temp=0
+watchdog_timeouts=0
+thermal_trips=0
+die_source=ok
+last_reason=resume
