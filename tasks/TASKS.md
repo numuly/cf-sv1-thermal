@@ -35,6 +35,7 @@
 > 6. 逐项 1–16 证据文件齐全；未验证项（真实 `rpmbuild`/`makepkg`/包安装、真机 EC/sysfs/服务、udev/systemd live 行为等）明确列出，不虚报。
 > **已知阻塞/风险（前期准备评估）**：① 基线 `cargo fmt --check` 既有失败（`menu.rs:595,602`），必须格式修复；② `rpmbuild`/`rpm`/`makepkg`/`namcap`/`shellcheck` 缺失 → RPM/Arch 真实构建/安装/脚本 shellcheck 无法离线完成，只能做语法/静态/私有 mount namespace 模拟与渲染一致性验证，须如实记录；③ 真机/系统行为（systemd udev race、真实包安装、真实 service preset/reboot、EC/ACPI）不在本任务范围，仅离线单测/模拟；④ 第 3/9 项改变只读/写命令语义，需同步 docs/cli-compat、docs/cli.md、docs/daemon.md 与既有测试预期（所有测试变更须与新安全语义一致）；⑤ 第 7 项生产接线涉及 main 1s 采样、时钟与 SkinTrust 行为，需避免误触发/性能回归并保留既有阈值；⑥ 第 14 项模板化需保证 deb 16 payload/控制脚本路径与 p6 测试提取逻辑兼容，旧渲染脚本/门禁需同步更新；⑦ 工作区在 prep commit 后应 clean；后续实现若触碰 systemd/udev 或 kernel 必须先在 tasks 记录理由/验收。
 > **状态**：前期准备（本段 + `docs/authorization.md` append-only 授权记录 + prep 只读证据）；**未开始代码/测试/打包/systemd 修改**，等待下一轮“开始执行”。
+> **2026-12-26 用户硬性要求/进展备注**：用户 2026-12-26 明确要求“不能有任何未检查项目，持续推进直到 未检查：无；只要不关机重启可给最高权限；不要反问”。当前仍在推进项：Fedora/Arch VM 真实构建安装验证回收、VM 用后关闭、shellcheck/onsite-preflight 结果已落盘待收口。
 
 ## 本轮（P6-ONSITE 步骤 6H 收尾：0.2.0-11 RAPL 修复验证 + 30min soak；L2 verifier PASS）
 
