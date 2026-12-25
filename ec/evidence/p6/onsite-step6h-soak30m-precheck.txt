@@ -1,0 +1,112 @@
+=== STEP6H SOAK30M PRECHECK ===
+date: 2026-12-25T18:47:20+08:00
+host: mint
+pwd: /root/sv-next
+git_head: 6fe28bd3bce7a326b990c732f3c7ab5d15a4c65b
+git_status:
+== AC ==
+ac_online_path=/sys/class/power_supply/AC/online
+ac_online=1
+== LOAD/PROCS ==
+uptime:  18:47:20 up 20:08,  2 users,  load average: 0.04, 0.18, 0.87
+loadavg: 0.04 0.18 0.87 1/795 158271
+top_cpu_procs:
+    PID    PPID %CPU %MEM STAT COMMAND
+     80       2  4.1  0.0 S    [irq/9-acpi]
+   3233    3198  2.1  4.5 Ssl  /root/.opencode/bin/opencode serve --service
+   1731    1386  1.2  1.5 Sl   /usr/bin/cinnamon --replace
+   3198    3133  0.4  1.0 Sl+  opencode
+   3218       1  0.1  0.4 Sl   mintreport-tray
+ 154885       1  0.1  0.0 Ss   /usr/bin/sv daemon
+   1055       1  0.1  0.3 Ssl  /usr/sbin/tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock --port=41641
+   2573       1  0.1  0.3 Sl   /usr/bin/python3 /usr/bin/blueman-tray
+    880       1  0.1  0.0 Ssl  /usr/sbin/thermald --systemd --dbus-enable --adaptive
+ 155931       2  0.0  0.0 I    [kworker/4:0-events]
+ 156555       2  0.0  0.0 I    [kworker/5:2-events]
+ 157662       2  0.0  0.0 I    [kworker/7:2-events]
+ 156588       2  0.0  0.0 I    [kworker/3:1-events]
+    511       2  0.0  0.0 S    [irq/182-iwlwifi:default_queue]
+== LISTENERS ==
+NO_8080_18080_LISTENERS
+== RESIDUALS ==
+NO_RESIDUAL_LOAD_PROCS
+NO_RESIDUAL_UNITS
+sentinel:
+total 0
+drwxrwsr-x  2 sv   sv-ctl   40 Dec 24 22:39 .
+drwxr-xr-x 47 root root   1140 Dec 24 23:28 ..
+== TEMPS (cold baseline) ==
+--- AC (/sys/class/hwmon/hwmon0) ---
+--- acpi_fan (/sys/class/hwmon/hwmon1) ---
+--- acpi_fan (/sys/class/hwmon/hwmon2) ---
+--- acpitz (/sys/class/hwmon/hwmon3) ---
+/sys/class/hwmon/hwmon3/temp1_input:29400
+--- BAT1 (/sys/class/hwmon/hwmon4) ---
+--- nvme (/sys/class/hwmon/hwmon5) ---
+/sys/class/hwmon/hwmon5/temp1_label:Composite
+/sys/class/hwmon/hwmon5/temp2_label:Sensor 1
+/sys/class/hwmon/hwmon5/temp3_label:Sensor 2
+/sys/class/hwmon/hwmon5/temp1_input:15850
+/sys/class/hwmon/hwmon5/temp2_input:22850
+/sys/class/hwmon/hwmon5/temp3_input:23850
+--- panasonic_ec (/sys/class/hwmon/hwmon6) ---
+/sys/class/hwmon/hwmon6/temp1_label:memory
+/sys/class/hwmon/hwmon6/temp2_label:skin1
+/sys/class/hwmon/hwmon6/temp3_label:skin2
+/sys/class/hwmon/hwmon6/temp4_label:vr
+/sys/class/hwmon/hwmon6/temp5_label:charger1
+/sys/class/hwmon/hwmon6/temp1_input:26250
+/sys/class/hwmon/hwmon6/temp2_input:25250
+/sys/class/hwmon/hwmon6/temp3_input:24750
+/sys/class/hwmon/hwmon6/temp4_input:27750
+/sys/class/hwmon/hwmon6/temp5_input:24750
+--- coretemp (/sys/class/hwmon/hwmon7) ---
+/sys/class/hwmon/hwmon7/temp1_label:Package id 0
+/sys/class/hwmon/hwmon7/temp2_label:Core 0
+/sys/class/hwmon/hwmon7/temp3_label:Core 1
+/sys/class/hwmon/hwmon7/temp4_label:Core 2
+/sys/class/hwmon/hwmon7/temp5_label:Core 3
+/sys/class/hwmon/hwmon7/temp1_input:32000
+/sys/class/hwmon/hwmon7/temp2_input:32000
+/sys/class/hwmon/hwmon7/temp3_input:28000
+/sys/class/hwmon/hwmon7/temp4_input:28000
+/sys/class/hwmon/hwmon7/temp5_input:25000
+--- iwlwifi_1 (/sys/class/hwmon/hwmon8) ---
+/sys/class/hwmon/hwmon8/temp1_input:30000
+== SV DOCTOR ==
+{"schema_version":1,"ok":true,"command":"doctor","data":{"healthy":true,"checks":{"config":true,"hwmon":true,"ownership":true,"errors":true,"watchdog_timeouts":true,"thermal_trips":true,"die_source":true,"last_reason":true,"state":true,"rapl":true,"no_turbo":true,"heartbeat":true,"temps":true,"curve":true,"pl":true,"vendor_perf":true,"intent":true,"epp":true,"module_loaded":true,"module_file":true,"kernel_headers":true,"dkms":true,"postinst_hook":true,"dkms_stale":true,"secure_boot":true},"hints":{},"kernel":"7.0.0-56-generic","secure_boot":"disabled","setup_mode":true,"ppd_maybe":false,"config":{"version":1,"firmware_handback":false,"tier":"auto","skin_trust":true,"fan":{"mode":"pi"},"pl":{"mode":"auto","vendor_perf":true},"turbo":"auto"},"state":{"schema_version":1,"timestamp":2144,"phase":"managed","tier":"auto","effective_tier":"balanced","fan":"auto:quiet","curve":"quiet","pl_w":17,"pl1_w":17,"pl2_w":17,"no_turbo":0,"heartbeat_ok":true,"ownership":"managed","temps_c":[26.25,25.25,24.75,27.75,24.75],"skin_c":25.25,"vr_c":27.75,"die_c":32,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"on_battery":false,"ppd_maybe":false,"drift_count":0,"power_w":1.2580046,"rapl_read_error":null,"fan_gate":"idle","fan_target_c":34,"fan_gate_kick_pct":null,"fan_duty_pct":0,"fan_integral_centi":0,"fan_gate_initialized":true}}}
+doctor_exit=0
+== SV STATUS (summary) ==
+{"schema_version":1,"ok":true,"command":"status","data":{"config":{"version":1,"firmware_handback":false,"tier":"auto","skin_trust":true,"fan":{"mode":"pi"},"pl":{"mode":"auto","vendor_perf":true},"turbo":"auto"},"telemetry":{"hwmon":"/sys/devices/panasonic_ec/hwmon/hwmon6","temps_c":[26.25,25.25,24.75,27.75,24.75],"skin_c":25.25,"vr_c":27.75,"die_c":35,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"ownership":"managed","heartbeat":1,"observed_curve":"quiet","observed_pl_uw":17000000,"observed_pl1_w":17,"observed_pl2_w":17,"observed_vendor_perf":false,"rapl_energy_uj":113569371126,"rapl_max_uj":262143328850,"rapl_read_error":null,"on_battery":false,"battery_present":true,"ppd_maybe":false,"no_turbo":0},"state":{"schema_version":1,"timestamp":2144,"phase":"managed","tier":"auto","effective_tier":"balanced","fan":"auto:quiet","curve":"quiet","pl_w":17,"pl1_w":17,"pl2_w":17,"no_turbo":0,"heartbeat_ok":true,"ownership":"managed","temps_c":[26.25,25.25,24.75,27.75,24.75],"skin_c":25.25,"vr_c":27.75,"die_c":32,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"on_battery":false,"ppd_maybe":false,"drift_count":0,"power_w":1.2580046,"rapl_read_error":null,"fan_gate":"idle","fan_target_c":34,"fan_gate_kick_pct":null,"fan_duty_pct":0,"fan_integral_centi":0,"fan_gate_initialized":true}}}
+== SERVICE ==
+active
+enabled
+LoadState=loaded
+ActiveState=active
+SubState=running
+FragmentPath=/usr/lib/systemd/system/sv.service
+UnitFileState=enabled
+MainPID=154885
+ExecMainStatus=0
+== CONFIG ==
+8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126  /etc/sv/config.toml
+expected=8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126
+8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126  /etc/sv/config.toml.bak
+CONFIG_BAK_CMP=rc0_MATCH
+== PACKAGE/BINARY ==
+Status: install ok installed
+Architecture: amd64
+Version: 0.2.0-11
+sv 0.2.0
+e48a722f9cb70be2767d5897670cddae11885102c8da5bd5ebcfb7e9db6ca5e2  /usr/bin/sv
+installed_pkg_deb_sha_ref=e48a722f (0.2.0-11 binary; see install evidence)
+/usr/bin/sv
+== GIT ==
+baseline_expected=6fe28bd
+6fe28bd step6h: record 0.2.0-11 RAPL fix onsite validation result
+== PRECHECK VERDICT ==
+ac=1 doctor_healthy=yes config_sha=8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126 bak_match=yes version=sv 0.2.0 pkg=0.2.0-11 service=active
+listeners_8080_18080=none
+max_temp_millic=32000 (raw max across all hwmon inputs; see per-sensor above)
+temp_gate=TEMPS_OK (expect cool baseline << 42.5/51.5/89)
+PRECHECK=PASS

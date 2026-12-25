@@ -1,0 +1,13 @@
+STEP6H SOAK30M FINAL STATE (2026-12-25)
+Post-soak minimal recovery: `systemctl reload sv` rc=0 at 2026-12-25T19:19:04+08:00 (no stopline, no safety hold; state was managed/performance/load while cooling after load stop). Natural settle then observed.
+
+Final check (after settle):
+- sv service: active/enabled, running managed
+- sv status: phase=managed effective_tier=balanced tier=auto fan=manual:26 (PI winding down) fan_gate=idle fan_duty_pct=26 power_w=~1.12W rapl_read_error=null ownership=managed heartbeat_ok=true drift_count=0 no_turbo=0 pl1=17 pl2=17 skin=26.25C vr=30.65C die=32C errors all zero (acpi_errors=0 invalid_temp=0 watchdog_timeouts=0 thermal_trips=0 die_source=ok last_reason=resume)
+- sv doctor: ok=true healthy=true checks_fail=[] (25/25 healthy)
+- config: /etc/sv/config.toml sha256 8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126 unchanged; cmp with /etc/sv/config.toml.bak rc0 MATCH
+- residuals: no stress-ng/sv-diag/onsite-step6h-soak30m-load processes; no 8080/18080 listeners; no temporary sv-diag/step6 units
+- /usr/bin/sv: 0.2.0-11 (sv 0.2.0) sha256 e48a722f9cb70be2767d5897670cddae11885102c8da5bd5ebcfb7e9db6ca5e2 unchanged
+- dpkg: sv 0.2.0-11 install ok installed
+
+Conclusion: soak COMPLETED 1800s, no stopline, cleanup_ok, baseline restored (managed/balanced/idle/clean, doctor 25/25, config unchanged).

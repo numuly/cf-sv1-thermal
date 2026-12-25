@@ -1,0 +1,20 @@
+== git diff --check ==
+OK
+== git status --short ==
+M  docs/authorization.md
+A  ec/evidence/p6/onsite-step6h-soak30m-analysis.json
+A  ec/evidence/p6/onsite-step6h-soak30m-final.txt
+A  ec/evidence/p6/onsite-step6h-soak30m-precheck.txt
+A  ec/evidence/p6/onsite-step6h-soak30m-raw.txt
+A  ec/evidence/p6/onsite-step6h-soak30m-sha256sum.txt
+A  ec/evidence/p6/onsite-step6h-soak30m-stdout.log
+A  ec/evidence/p6/onsite-step6h-soak30m-summary.txt
+== staged files ==
+docs/authorization.md
+ec/evidence/p6/onsite-step6h-soak30m-analysis.json
+ec/evidence/p6/onsite-step6h-soak30m-final.txt
+ec/evidence/p6/onsite-step6h-soak30m-precheck.txt
+ec/evidence/p6/onsite-step6h-soak30m-raw.txt
+ec/evidence/p6/onsite-step6h-soak30m-sha256sum.txt
+ec/evidence/p6/onsite-step6h-soak30m-stdout.log
+ec/evidence/p6/onsite-step6h-soak30m-summary.txt

@@ -1,0 +1,24 @@
+STEP6H SOAK30M SUMMARY (2026-12-25, L2 onsite)  baseline=6fe28bd (master, origin synced)
+Goal: 8-core 30min (1800s) soak on installed sv 0.2.0-11 (RAPL fix) with 1s sampling and absolute stoplines; user explicitly requested soak despite VR margin threshold not satisfied (6H 8c300 VR peak 50.35C > 47C). Absolute stoplines NOT relaxed (skin>=42.5 / VR>=51.5 / die>=89.0; hard 43/52/90).
+
+Precheck (onsite-step6h-soak30m-precheck.txt): PASS. AC=1; no 8080/18080; no residual load procs/units; load low (0.08); temps cold (skin 25.25 / VR 27.75 / die 32C); sv doctor 25/25 healthy exit 0; config 8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126 matches /etc/sv/config.toml.bak (cmp rc0); dpkg sv 0.2.0-11 installed; /usr/bin/sv sha e48a722f9cb70be2767d5897670cddae11885102c8da5bd5ebcfb7e9db6ca5e2 ("sv 0.2.0"); sv active/enabled/running managed clean.
+
+Auth: docs/authorization.md appended before load (status 执行中) citing "继续，不要停/最高权限/超越旧 sv" + §1-§4; margin-threshold-not-satisfied soak explicitly requested; stoplines not relaxed.
+
+Load (onsite-step6h-soak30m-raw.txt, onsite-step6h-soak30m-stdout.log): python3 ec/evidence/p6/onsite-step6h-load-script.py --workers 8 --seconds 1800 --out ec/evidence/p6/onsite-step6h-soak30m-raw.txt --tag soak30m-8c1800s (script reused as-is; stopline/logic unchanged). own PGID 158462 (script-reported), cleanup_ok=true, pgid_alive=false.
+
+Result: COMPLETED 1800s (last elapsed 1800.39s). samples=1655 (1s sampling, 2026-12-25T18:48:16+08:00 -> 19:18:16+08:00). stop_reason=null, hard=false. NO stopline triggered.
+  max skin = 32.95C (<42.5)
+  max VR   = 50.85C (<51.5; >47C margin threshold as known)  [peak below absolute stopline, no trigger]
+  max die  = 83.0C  (<89.0)
+  power_w: non-null 1655/1655, null 0, max 26.64W (all samples non-null)
+  gate: idle->load observed (gate_values ['idle','load'])
+  duty: max 100
+  tiers: ['balanced','performance']
+  vendor_perf seen: ['False','True'] (21 transitions; 10 True->False exits observed)
+  rapl_read_error: ['None'] (no errors)
+  settle (script, post-cleanup): t=2026-12-25T19:18:28 skin=29.15C vr=43.75C die=55C gate=load power_w=17.18W phase=managed duty=81
+
+Vendor exit observation (from raw samples; no pwm1_enable field in script): around 10 True->False exits, next samples show duty 100/100/100/100/(95...) with no duty drop to 0 (fan strings auto:quiet then manual:95 as PI re-took control). No duty=0 empty window observed in samples. Limitation: pwm1_enable not sampled by this script, so "no pwm1=0/en2 empty window" is NOT proven by this soak (duty continuity only).
+
+Recovery: no stopline/no safety hold. After soak settle state was managed/performance/load (cooling). Per contract performed minimal recovery `systemctl reload sv` (rc=0) once, then natural settle observed; final state reached balanced/idle/clean.
