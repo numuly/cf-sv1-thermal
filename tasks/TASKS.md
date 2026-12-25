@@ -2,6 +2,34 @@
 
 > 持久化时间：2026-12-23（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
 
+## 本轮（P6-ONSITE 步骤 6E：6D 根因最小修复——Load/VR 持压 duty floor + 真机分级验证 2c60s → 4c120s → 8c300s → 条件 30min soak；L2 代码+真机负载；不改阈值/gate/PI 公式/安全线/旧证据；不物理操作/不重启/不装内核/不联网装包/不 kill 外部）
+
+> **用户指令/授权**：用户 2026-12-25 确认“让你安排下一步”，基于 6D 根因（gate 能进 Load、RAPL 可读；但 load 期 skin<28°C 时 PI 负误差>deadband，按 `rate_pct=5` 每 tick 泄放 duty 30→0，VR 先撞 51.5 绝对线）进入**最小修复阶段**并要求“现在就执行，不只分析”。授权来源：用户本轮明确指令 + `docs/authorization.md §1–4/§5` 长期授权 + 本契约；先 append-only 追加 6E 授权/范围记录（0 deletions，保留历史/旧 `ESC[1J]` 行），旧行不改。L2 需独立 verifier 复核（本轮返回后由 lead 派 verifier）。
+> **硬约束**：不改 `/root/sv1/sv`；不放宽 43/52/90 或绝对 stopline（skin≥42.5/VR≥51.5/die≥89.0，硬线 43/52/90）；不改旧证据/raw/旧 sha 清单/旧包/旧仓库/隔离 clone/`/root/sv1/sv`；不做物理操作/RTC/拔插电/重启关机/装内核/联网/装包；不 kill 外部进程；保持 idle 安静与反振荡（gate dwell 不改）；不改阈值/安全线/PL/thermal 兜底；不写 `platform_profile`/EC/acpi_call/`/proc/acpi/call`/裸端口/任意 AML；不手工写 sysfs/config/服务/模块；不改 `/usr/bin/sv` 包文件（临时二进制仅 target/）；不 `cargo install`；负载仅自有 PGID。
+> **最小修复（实现本方案，除非发现明确阻断）**：
+> 1. **Load 持压 floor（核心）**：在 `userspace/src/daemon.rs` 构造 `FanInput` 时，当 `gate_step.gate == Gate::Load` 设置 duty floor（不在 Idle 设置）。基础 floor = `gate_cfg.kick_pct`（默认 30）。VR-aware 加强：`vr_c >= 48.0 => floor>=70`，`vr_c >= 45.0 => floor>=45`（阈值保守、可解释；不放宽安全线）。与现有 `staging_floor` 取 max（staging floor 仍 100）。PI 仍可在 floor 之上上调，但不会泄到 0；gate 回 Idle 后 floor 撤销，正常回落。floor 对 kick tick 也应为真实下限（处理方式最小且可解释，不改 kick 语义）。
+> 2. **不改** gate/PI 公式/阈值常量/安全线/`kick` 语义/idle gate 进入条件；必要时仅加极小注释。
+> 3. **测试**：新增/更新单测覆盖（a）Load gate 时 floor 生效、duty 不泄到 0；（b）Idle gate 无 floor；（c）VR>=45/48 提升 floor；（d）staging floor 与 load floor 取 max；（e）既有 gate/PI 行为不回归。跑 `cd /root/sv-next/userspace && cargo test --offline --locked`（记录 passed 数）。
+> **执行**：
+> 1. `docs/authorization.md` 文末 append-only 记录 6E 授权（用户“安排下一步/最小修复”原文/范围/红线和结果段；0 deletions）与 `tasks/TASKS.md` 契约（lead 维护、executor 不编辑仅原样纳入最终提交）。
+> 2. 实现+测试+**单独 commit**（消息 `fix: hold fan duty floor under load/vr pressure`，仅代码+测试；不 amend）。构建 release 二进制到 `userspace/target/release/sv`（不覆盖 `/usr/bin/sv`；记录构建 exit/日志/sha256）。
+> 3. 按 6D 同样受控方式临时切换：记录原 `sv.service` 状态/PID（当前基线 PID 75800，实测为准）、`/usr/bin/sv` sha `8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f`/`sv 0.2.0`/包 `sv 0.2.0-9`、config sha `8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126`/150B/0644、doctor 25/25/errors clean → `systemctl stop sv`（确认 inactive/dead/无 daemon/固件状态）→ 临时运行修复二进制（如 6D 经 `systemd-run` 独立临时 unit 或等价受控方式，记录 unit/PID/cgroup/二进制 sha；同 config）→ `SIGHUP` 进入 managed → 跑分级负载验证 → 停止临时进程/unit → 恢复原 `sv.service` → 确认 baseline/doctor 25/25/config 不变/无残留。全程记录；异常保持固件安全。
+> 4. **分级验证**（绝对安全线不放宽，触线即停载清理记录）：**2c60s → 4c120s → 8c300s**；每级完整且稳定才下一级（未执行写 NOT_EXECUTED+理由）。脚本可基于/复制 `ec/evidence/p6/onsite-step6d-diag.py` 为 `ec/evidence/p6/onsite-step6e-load.py`（不改旧脚本/旧证据）；保留同一绝对停止线（skin≥42.5/VR≥51.5/die≥89.0；硬线 43/52/90）、errors/trips/watchdog/invalid_temp/last_reason/phase/ownership/heartbeat/服务 PID/配置/AC/dmesg/journal/外部高 CPU/缺失温度 fail-closed，**无 rise10/保守脚本额外停止线**；验证 temp daemon 用 `--expected-pid`/`--expected-unit`/`--daemon-bin`/config sha 正确识别。每 1s 采样记录 gate/power_w/duty/pwm/temps/tier/pl/vendor/no_turbo/VR。自检（py_compile/dry-run/no-load 最小/自有负载清理）通过。若 **8c300s** 稳定完成且温度余量足够（skin<=38/VR<=47/die<=85 且末段不升）再评估并执行 **30min soak（8c 1800s，同一绝对停止线）**；余量不足或趋势不佳则 NOT_EXECUTED+理由，不强行跑。触线即停载、清理自有 PGID、记录原始样本/stop reason/时间、settle；异常保持固件安全，不自动重启/rmmod/循环重试。
+> 5. 证据 `ec/evidence/p6/onsite-step6e-*`：precheck、load.py、script-review/selftest、service-ops、stage1/2/3 raw+summary、stop（如触发）、soak30m（如执行/NOT_EXECUTED）、final-state、git-check、sha256sum、test/build/fix-diff 日志等；不改旧证据。`onsite-step6e-sha256sum.txt` 覆盖本轮证据+config+关键资产/旧等（不含自身），从 repo root `sha256sum -c --quiet` rc0；旧 sha 清单按实际校验并记录预期 docs/tasks 变化（不改旧 raw/manifest）。
+> 6. 恢复原 `sv.service`（`0.2.0-9`，仍原 `/usr/bin/sv`/config `8648d4a9...`）并确认 baseline/doctor 25/25/errors clean/无残留；最终 live 健康。`docs/authorization.md` append-only 追加 6E 结果（0 deletions；记录修复 diff、测试、各阶段温度/风扇/gate/power 数据、是否触线、基线与边界）；commit（代码 fix 独立 commit；docs/authorization.md + tasks/TASKS.md 单独 commit；不 amend）+ 非 force push；HEAD=origin=remote、clean；返回修复 diff 摘要、测试结果、各阶段温度/风扇/gate/power 数据、是否触线、commit/HEAD，交独立 verifier。
+> **不做/红线**：不改阈值/gate/PI 公式/安全线/PL/thermal/kick 语义/idle 进入条件/内核/打包/systemd/scripts/旧证据/旧仓库/隔离 clone；不物理操作/RTC/拔插电/重启/关机/装内核/联网/装包；不 kill 外部进程；不写 EC/sysfs/config/`platform_profile`；不覆盖 `/usr/bin/sv` 或不装包；不冒充 verifier PASS/P6/P5 全量/M0–M6/旧 waivers 关闭。
+> **允许修改**：`userspace/src/daemon.rs`/`userspace/src/fan.rs`（仅最小 floor 修复与必要 helper）、`userspace/tests/**`（新增/更新测试）、`docs/authorization.md`（仅文末 append）、`tasks/TASKS.md`（lead 维修改，executor 不编辑仅原样纳入）、`ec/evidence/p6/onsite-step6e-*`（新证据）、`/tmp/step6e-*`（临时自清理）。**不改**其他代码/文档/打包/内核/systemd/脚本/旧证据/旧包/旧仓库/隔离 clone/系统服务配置；`/usr/bin/sv` 与 `/etc/sv/config.toml` 保持。
+> **验收判据（命令 + 期望结果）**：
+> 1. `cd /root/sv-next/userspace && cargo test --offline --locked` → 全部 passed（含新增覆盖 a–e，记录数量）；`cargo build --release --offline --locked` → rc0，target/release/sv 新 sha 记录，`/usr/bin/sv` sha 仍 `8b95d0d8...`。
+> 2. `git -C /root/sv-next show --stat <fix-commit>` → 仅 `userspace/src/daemon.rs`/`userspace/src/fan.rs`/`userspace/tests/**`（代码+tests）；`git diff` 确认无阈值/gate/PI 公式/安全线/kick 常量改动，`floor` 逻辑符合 Load-only + kick_pct 基础 + VR>=45→45/48→70 + staging max，Idle 无 floor。
+> 3. 真机各阶段证据：2c60s 完整 60s 无停止线（记录 data），若通过跑 4c120s 完整 120s 无停止线（记录），若通过跑 8c300s 完整 300s 无停止线（记录）→ 每级 raw 含 1s 采样 gate/power_w/duty/pwm/temps/tier/pl/vendor/no_turbo/VR；条件满足才 30min soak 或 NOT_EXECUTED+理由；触线则 stop 证据/清理/settle 完整；结束无自有负载/脚本/临时 unit/`/tmp/step6e-*`/pycache 残留。
+> 4. 最终 live 恢复原 `sv.service` `0.2.0-9`：`/usr/bin/sv` 原 sha、config `8648d4a9...`/150B/0644 未变、doctor 25/25 healthy、state managed/balanced/17/17/clean/trips=0/hb true、温度安全、无 acpi_call/EBUSY/外部高负载/临时 daemon/残留；`ec/evidence/p6/onsite-step6e-*` 完整且 `onsite-step6e-sha256sum.txt` verify rc0；旧证据/旧包/旧仓库/隔离 clone 未变。
+> 5. 提交：代码 fix commit + docs commit（含 authorization.md append-only 相对 `3dba230` 0 deletions 且 insertions 增加 + tasks/TASKS.md 原样）；`git status` clean、HEAD=origin/master=remote、`git diff --check` rc0；不改旧证据 raw。
+> **证据路径**：`/root/sv-next/ec/evidence/p6/onsite-step6e-*`
+> **状态（lead 预写）**：P6-ONSITE 步骤 6E 执行中；用户已确认安排下一步/最小修复；L2 独立 verifier 待本轮返回后派发；不宣称 verifier PASS/P6/P5 全量/M0–M6/旧 waivers 关闭。
+
+---
+
 ## 本轮（P6-ONSITE 步骤 6D：4 核负载 fan gate/power_w 观测取证——最小插桩（只增观测不改决策）+ 构建临时二进制受控替换 sv.service + 4 核 120s 诊断负载 + 恢复原服务；不改阈值/gate/PI/PL/安全线/内核/旧证据/旧包/旧仓库/隔离 clone/`/root/sv1/sv`；不物理操作/不重启系统/不装内核/不联网装包/不 kill 外部）
 
 > **用户指令/授权**：用户 2026-12-25 明确要求“**让他跑起来，不要只做分析/方案，立刻进入实际取证执行**”；目标确认 6C rerun 中 4 核负载时风扇没拉起的根因（重点验证 idle/load gate 是否因 power_w/皮肤阈值卡在 Idle，导致 target=34C、duty=0、VR 先撞线）。授权/“随意，你自己安排”+`docs/authorization.md §1–4/§5`+本契约适用；**先 append-only 追加授权/契约记录（0 deletions，保留历史/旧 `ESC[1J]` 行）**。
