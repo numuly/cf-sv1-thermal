@@ -1,0 +1,33 @@
+# 6G preflight unblock: restore /etc/sv/config.toml.bak (L1 controlled op)
+# Date: 2026-12-25T16:41:41+08:00
+# Operator: subagent (lead-authorized, L1 highest-privilege preflight unblock only)
+# Scope: create missing backup only. No install, no load, no service restart, no original file change.
+
+## 1) Read-only confirm live config sha256 (before)
+$ sha256sum /etc/sv/config.toml
+8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126  /etc/sv/config.toml
+
+Expected: 8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126
+Result: MATCH
+
+## 2) Confirm bak missing, then create backup (no change to original)
+$ test ! -e /etc/sv/config.toml.bak && echo "bak_missing=yes"
+bak_missing=yes
+
+$ cp -a /etc/sv/config.toml /etc/sv/config.toml.bak
+(exit 0)
+
+## 3) Verify backup consistency
+$ cmp /etc/sv/config.toml /etc/sv/config.toml.bak && echo "CMP_OK"
+CMP_OK
+
+$ sha256sum /etc/sv/config.toml /etc/sv/config.toml.bak
+8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126  /etc/sv/config.toml
+8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126  /etc/sv/config.toml.bak
+
+Result: CMP_OK, both sha256 identical to expected.
+
+## Outcome
+PASS - preflight blocker (/etc/sv/config.toml.bak missing) resolved.
+Original /etc/sv/config.toml unchanged (cp -a source, sha256 unchanged).
+No install/load/service restart performed.

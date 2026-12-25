@@ -1,2 +1,13 @@
-7c0e037cb3befa207e4df61e340f0dc64ba932d620a4db57137c9688a3583243  ec/evidence/p6/onsite-step6g-validate-precheck.txt
-1f33668f1feae529542942ef8bb9213ce57a734fa51925fec241fa747931206c  ec/evidence/p6/onsite-step6g-validate-git-check.txt
+47f4b84d6b738a52c7b91a8473a0030ef68e59e83ea64d67538717d646375f76  ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb
+5f95c865c1eea09c2c0c89a646a4bb4aa53f3ca683f4f908421e09a1e1e53872  ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb
+7a60717437614297de78bb055992e0487f7fb5872918acab993f4f8ba2578a73  ec/evidence/p6/onsite-step6g-validate-precheck.txt
+c77d6670e40888e2728ea6d7c519d5b915f254b513186c489a011673a37bfeab  ec/evidence/p6/onsite-step6g-validate-install.txt
+56153766e4498686d2854c9526dfefe8da70a8961aedee8cfd74fc12aca7ba91  ec/evidence/p6/onsite-step6g-validate-load.py
+9fddb87716dc4f51ac9aa134412572bf0659686246f500e38b00665a80b422e6  ec/evidence/p6/onsite-step6g-validate-stage-2c60-raw.txt
+329d598a2b67fe833d4a31f4eec0b29c9e7d38bc26d493270d81d3cdadf116ab  ec/evidence/p6/onsite-step6g-validate-stage-2c60-rerun-raw.txt
+8029ec7cd989325635912e5b45e8519fd70d08ee927c88655a26a9f3d11646ec  ec/evidence/p6/onsite-step6g-validate-stage-4c120-raw.txt
+9af89718613692e40373a3a05b27fe792615da38623f18d98e8700303db9fa3c  ec/evidence/p6/onsite-step6g-validate-stage-8c300.txt
+2e8385d39a5021c3f038062555f13e390dba269f4d9615ebc0f7a79e4450ee1d  ec/evidence/p6/onsite-step6g-validate-soak30m.txt
+cccf16c94cf2b5e8ac4162b1b72be2e81cf45017b7824c72a57c2fc19cda09d9  ec/evidence/p6/onsite-step6g-validate-final-state.txt
+daef9823d0fc5ece686df4984a1dc40cbbaced77dc446a0419b7de5b1fe244ac  ec/evidence/p6/onsite-step6g-validate-rollback.txt
+15cdccc196f0abab06b38bc6a43d273deee6f0ace10057e7ce49bc529c1a8a48  ec/evidence/p6/onsite-step6g-validate-bak-fix.txt

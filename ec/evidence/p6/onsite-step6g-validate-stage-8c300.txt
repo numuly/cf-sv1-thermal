@@ -1,0 +1,6 @@
+# onsite-step6g-validate-stage-8c300
+status=NOT_EXECUTED
+reason=Stage 2 (4c120) hit absolute VR stopline (skin=34.85C / VR=51.75C >= 51.5C / die=74.0C) at 52 load samples; contract forbids continuing to next stage after stopline.
+blocked_by=onsite-step6g-validate-stage-4c120-raw.txt
+key_finding=gate=idle power_w=null duty_pct=0 pwm1=0 pwm1_enable=2 vendor_perf=off (fan not engaging / gate not entering load) while VR climbed to 51.75C.
+vendor_exit_manual_reengage_observation=NOT_VERIFIED (vendor stayed off during 2c60 rerun and 4c120).

@@ -1,0 +1,146 @@
+# onsite-step6g-validate-final-state (PRE-ROLLBACK, post-stage2-stopline)
+ts=2026-12-25T16:59:48+0800
+context: stage2 4c120 hit absolute VR stopline (51.75>=51.5) with gate=idle power_w=null duty=0 pwm1=0 enable=2 vendor=off; no stage3/soak run; system cooling, no load running
+
+$ date -Is
+exit=0
+2026-12-25T16:59:48+08:00
+
+$ uptime
+exit=0
+16:59:48 up 18:20,  2 users,  load average: 0.09, 0.67, 0.54
+
+$ cat /proc/loadavg
+exit=0
+0.09 0.67 0.54 2/799 142780
+
+$ dpkg -s sv | egrep "^(Package|Version|Status):"
+exit=0
+Package: sv
+Status: install ok installed
+Version: 0.2.0-10
+
+$ /usr/bin/sv --version
+exit=0
+sv 0.2.0
+
+$ sha256sum /usr/bin/sv
+exit=0
+e8736b2a382c0edcb1d0fb2f1134f4694b1aafac8134b0112382a3eeba94e112  /usr/bin/sv
+
+$ systemctl is-active sv
+exit=0
+active
+
+$ systemctl show sv --property=MainPID,NRestarts,ActiveState,SubState,Result,FragmentPath,ExecMainStatus
+exit=0
+ActiveState=active
+SubState=running
+FragmentPath=/usr/lib/systemd/system/sv.service
+MainPID=140561
+Result=success
+NRestarts=0
+ExecMainStatus=0
+
+$ /usr/bin/sv doctor
+exit=0
+healthy: true
+check config: ok
+check hwmon: ok
+check ownership: ok
+check errors: ok
+check watchdog_timeouts: ok
+check thermal_trips: ok
+check die_source: ok
+check last_reason: ok
+check state: ok
+check rapl: ok
+check no_turbo: ok
+check heartbeat: ok
+check temps: ok
+check curve: ok
+check pl: ok
+check vendor_perf: ok
+check intent: ok
+check epp: ok
+check module_loaded: ok
+check module_file: ok
+check kernel_headers: ok
+check dkms: ok
+check postinst_hook: ok
+check dkms_stale: ok
+check secure_boot: ok
+kernel: 7.0.0-56-generic
+secure_boot: disabled
+setup_mode: true
+ppd_maybe: false
+
+$ /usr/bin/sv status 2>&1 | head -60
+exit=0
+config:
+[sv]
+version = 1
+firmware_handback = false
+
+[governor]
+tier = "auto"
+
+[fan]
+mode = "pi"
+
+[pl]
+mode = "auto"
+vendor_perf = true
+
+[turbo]
+mode = "auto"
+hwmon: /sys/devices/panasonic_ec/hwmon/hwmon6
+temps_c: {"hwmon":"/sys/devices/panasonic_ec/hwmon/hwmon6","temps_c":[31.55,30.65,30.65,33.45,28.65],"skin_c":30.649999618530273,"vr_c":33.45000076293945,"die_c":41,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"ownership":"managed","heartbeat":1,"observed_curve":"quiet","observed_pl_uw":17000000,"observed_pl1_w":17,"observed_pl2_w":17,"observed_vendor_perf":false,"rapl_energy_uj":98200531626,"rapl_max_uj":262143328850,"on_battery":false,"battery_present":true,"ppd_maybe":false,"no_turbo":0}
+skin_c=Some(30.65) vr_c=Some(33.45) die_c=Some(41.0)
+ownership=Some("managed") ppd_maybe=false no_turbo=Some(0)
+state: {"schema_version":1,"timestamp":680,"phase":"managed","tier":"auto","effective_tier":"balanced","fan":"auto:quiet","curve":"quiet","pl_w":17,"pl1_w":17,"pl2_w":17,"no_turbo":0,"heartbeat_ok":true,"ownership":"managed","temps_c":[31.55,30.65,30.65,33.45,28.65],"skin_c":30.649999618530273,"vr_c":33.45000076293945,"die_c":38,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"on_battery":false,"ppd_maybe":false,"drift_count":0,"power_w":null,"fan_gate":"idle","fan_target_c":34,"fan_gate_kick_pct":null,"fan_duty_pct":0,"fan_integral_centi":0,"fan_gate_initialized":true}
+
+$ sha256sum /etc/sv/config.toml
+exit=0
+8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126  /etc/sv/config.toml
+
+$ sha256sum /etc/sv/config.toml.bak
+exit=0
+8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126  /etc/sv/config.toml.bak
+
+$ cmp -s /etc/sv/config.toml /etc/sv/config.toml.bak; echo cmp_exit:$?
+exit=0
+cmp_exit:0
+
+$ ls -la /etc/sv/config.toml /etc/sv/config.toml.bak
+exit=0
+-rw-r--r-- 1 root root 150 Dec 24 18:35 /etc/sv/config.toml
+-rw-r--r-- 1 root root 150 Dec 24 18:35 /etc/sv/config.toml.bak
+
+$ pgrep -af "stress-ng|sv-diag|menu-sv" || echo NO_RESIDUAL_LOAD_PROCS
+exit=0
+142768 /bin/bash -c cd /root/sv-next && python3 - <<'PY' import subprocess, os, hashlib, time, glob, json def run(cmd):     r=subprocess.run(cmd,shell=True,capture_output=True,text=True)     return r.returncode, ((r.stdout or '') + (('\n[stderr]'+r.stderr) if r.stderr else '')).strip() def sha256(p):     try:         h=hashlib.sha256()         with open(p,'rb') as f:             for b in iter(lambda:f.read(65536),b''): h.update(b)         return h.hexdigest()     except Exception as e: return f'ERROR:{e}' lines=[]; w=lines.append w('# onsite-step6g-validate-final-state (PRE-ROLLBACK, post-stage2-stopline)') w(f'ts={time.strftime("%Y-%m-%dT%H:%M:%S%z")}') w('context: stage2 4c120 hit absolute VR stopline (51.75>=51.5) with gate=idle power_w=null duty=0 pwm1=0 enable=2 vendor=off; no stage3/soak run; system cooling, no load running') w('') for cmd in [     'date -Is','uptime','cat /proc/loadavg',     'dpkg -s sv | egrep "^(Package|Version|Status):"',     '/usr/bin/sv --version','sha256sum /usr/bin/sv',     'systemctl is-active sv',     'systemctl show sv --property=MainPID,NRestarts,ActiveState,SubState,Result,FragmentPath,ExecMainStatus',     '/usr/bin/sv doctor',     '/usr/bin/sv status 2>&1 | head -60',     'sha256sum /etc/sv/config.toml','sha256sum /etc/sv/config.toml.bak',     'cmp -s /etc/sv/config.toml /etc/sv/config.toml.bak; echo cmp_exit:$?',     'ls -la /etc/sv/config.toml /etc/sv/config.toml.bak',     'pgrep -af "stress-ng|sv-diag|menu-sv" || echo NO_RESIDUAL_LOAD_PROCS',     'ps -eo pid,pcpu,pmem,comm,args --sort=-pcpu | head -10', ]:     rc,o=run(cmd); w(f'$ {cmd}\nexit={rc}\n{o}\n') # temps for p in sorted(glob.glob('/sys/devices/panasonic_ec/hwmon/hwmon*/temp*_input')):     rc,o=run(f'cat {p}'); w(f'{p}={o}') rc,o=run('cat /run/sv/state.json'); w(f'\n$ cat /run/sv/state.json\nexit={rc}\n{o}\n') open('/root/sv-next/ec/evidence/p6/onsite-step6g-validate-final-state.txt','w').write('\n'.join(lines)+'\n') print('ok') PY
+142805 /bin/sh -c pgrep -af "stress-ng|sv-diag|menu-sv" || echo NO_RESIDUAL_LOAD_PROCS
+
+$ ps -eo pid,pcpu,pmem,comm,args --sort=-pcpu | head -10
+exit=0
+PID %CPU %MEM COMMAND         COMMAND
+     80  4.1  0.0 irq/9-acpi      [irq/9-acpi]
+ 142772  4.0  0.1 python3         python3 -
+   3233  2.1  4.4 opencode        /root/.opencode/bin/opencode serve --service
+   1731  1.2  1.5 cinnamon        /usr/bin/cinnamon --replace
+   3198  0.4  1.0 opencode        opencode
+ 140687  0.2  0.1 flatpak-system- /usr/libexec/flatpak-system-helper
+   3218  0.1  0.4 mintreport-tray mintreport-tray
+ 140561  0.1  0.0 sv              /usr/bin/sv daemon
+   2573  0.1  0.3 blueman-tray    /usr/bin/python3 /usr/bin/blueman-tray
+
+/sys/devices/panasonic_ec/hwmon/hwmon6/temp1_input=31550
+/sys/devices/panasonic_ec/hwmon/hwmon6/temp2_input=30650
+/sys/devices/panasonic_ec/hwmon/hwmon6/temp3_input=30650
+/sys/devices/panasonic_ec/hwmon/hwmon6/temp4_input=33450
+/sys/devices/panasonic_ec/hwmon/hwmon6/temp5_input=28650
+
+$ cat /run/sv/state.json
+exit=0
+{"schema_version":1,"timestamp":680,"phase":"managed","tier":"auto","effective_tier":"balanced","fan":"auto:quiet","curve":"quiet","pl_w":17,"pl1_w":17,"pl2_w":17,"no_turbo":0,"heartbeat_ok":true,"ownership":"managed","temps_c":[31.55,30.65,30.65,33.45,28.65],"skin_c":30.649999618530273,"vr_c":33.45000076293945,"die_c":38,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"on_battery":false,"ppd_maybe":false,"drift_count":0,"power_w":null,"fan_gate":"idle","fan_target_c":34,"fan_gate_kick_pct":null,"fan_duty_pct":0,"fan_integral_centi":0,"fan_gate_initialized":true}

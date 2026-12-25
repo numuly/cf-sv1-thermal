@@ -1,0 +1,156 @@
+# onsite-step6g-validate-rollback
+ts_start=2026-12-25T17:00:22+0800
+reason: stage2 4c120 absolute VR stopline (51.75>=51.5) with gate=idle power_w=null duty=0 pwm1=0 enable=2 vendor=off (fan not engaging). Lead decision: rollback to 0.2.0-9.
+rollback package: /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb
+rollback_deb_sha256=5f95c865c1eea09c2c0c89a646a4bb4aa53f3ca683f4f908421e09a1e1e53872
+
+$ dpkg -s sv | egrep "^(Package|Version|Status):"
+exit=0
+Package: sv
+Status: install ok installed
+Version: 0.2.0-10
+
+$ sha256sum /usr/bin/sv
+exit=0
+e8736b2a382c0edcb1d0fb2f1134f4694b1aafac8134b0112382a3eeba94e112  /usr/bin/sv
+
+$ systemctl is-active sv
+exit=0
+active
+
+=== ROLLBACK INSTALL ===
+$ DEBIAN_FRONTEND=noninteractive dpkg --force-confold -i /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb
+exit=0
+(正在读取数据库 ... 系统当前共安装有 335505 个文件和目录。)
+准备解压 .../p6/menu-sv_0.2.0-9_amd64.deb  ...
+正在解压 sv (0.2.0-9) 并覆盖 (0.2.0-10) ...
+正在设置 sv (0.2.0-9) ...
+
+[stderr]dpkg: 警告: downgrading sv (0.2.0-10) to (0.2.0-9)
+sv postinst: upgrade try-restart of active sv.service completed (module srcversion 7B7E06B9BE1E882C9734FB3 matches); verify with 'sv doctor'
+sv postinst: note: add desktop user(s) to group sv-ctl to write intents/manual-fan, e.g. usermod -aG sv-ctl <user>
+
+post-install systemctl is-active sv: exit=0 out=active
+post-install status head: config:
+[sv]
+version = 1
+firmware_handback = false
+$ systemctl reload sv
+reload_exit:0
+
+=== POST-ROLLBACK ===
+$ date -Is
+exit=0
+2026-12-25T17:00:30+08:00
+
+$ dpkg -s sv | egrep "^(Package|Version|Status):"
+exit=0
+Package: sv
+Status: install ok installed
+Version: 0.2.0-9
+
+$ /usr/bin/sv --version
+exit=0
+sv 0.2.0
+
+$ sha256sum /usr/bin/sv
+exit=0
+8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f  /usr/bin/sv
+
+$ systemctl is-active sv
+exit=0
+active
+
+$ systemctl show sv --property=MainPID,NRestarts,ActiveState,SubState,Result,FragmentPath
+exit=0
+ActiveState=active
+SubState=running
+FragmentPath=/usr/lib/systemd/system/sv.service
+MainPID=143844
+Result=success
+NRestarts=0
+
+$ /usr/bin/sv doctor
+exit=0
+healthy: true
+check config: ok
+check hwmon: ok
+check ownership: ok
+check errors: ok
+check watchdog_timeouts: ok
+check thermal_trips: ok
+check die_source: ok
+check last_reason: ok
+check state: ok
+check rapl: ok
+check no_turbo: ok
+check heartbeat: ok
+check temps: ok
+check curve: ok
+check pl: ok
+check vendor_perf: ok
+check intent: ok
+check epp: ok
+check module_loaded: ok
+check module_file: ok
+check kernel_headers: ok
+check dkms: ok
+check postinst_hook: ok
+check dkms_stale: ok
+check secure_boot: ok
+kernel: 7.0.0-56-generic
+secure_boot: disabled
+setup_mode: true
+ppd_maybe: false
+
+$ /usr/bin/sv status 2>&1 | head -40
+exit=0
+config:
+[sv]
+version = 1
+firmware_handback = false
+
+[governor]
+tier = "auto"
+
+[fan]
+mode = "pi"
+
+[pl]
+mode = "auto"
+vendor_perf = true
+
+[turbo]
+mode = "auto"
+hwmon: /sys/devices/panasonic_ec/hwmon/hwmon6
+temps_c: {"hwmon":"/sys/devices/panasonic_ec/hwmon/hwmon6","temps_c":[31.05,30.15,29.65,33.45,28.65],"skin_c":30.149999618530273,"vr_c":33.45000076293945,"die_c":40,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"ownership":"managed","heartbeat":1,"observed_curve":"quiet","observed_pl_uw":17000000,"observed_pl1_w":17,"observed_pl2_w":17,"observed_vendor_perf":false,"rapl_energy_uj":98289359828,"rapl_max_uj":262143328850,"on_battery":false,"battery_present":true,"ppd_maybe":false,"no_turbo":0}
+skin_c=Some(30.15) vr_c=Some(33.45) die_c=Some(40.0)
+ownership=Some("managed") ppd_maybe=false no_turbo=Some(0)
+state: {"schema_version":1,"timestamp":2,"phase":"managed","tier":"auto","effective_tier":"balanced","fan":"auto:quiet","curve":"quiet","pl_w":17,"pl1_w":17,"pl2_w":17,"no_turbo":0,"heartbeat_ok":true,"ownership":"managed","temps_c":[31.05,30.15,29.65,33.45,28.65],"skin_c":30.149999618530273,"vr_c":33.45000076293945,"die_c":41,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"on_battery":false,"ppd_maybe":false,"drift_count":0}
+
+$ sha256sum /etc/sv/config.toml
+exit=0
+8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126  /etc/sv/config.toml
+
+$ sha256sum /etc/sv/config.toml.bak
+exit=0
+8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126  /etc/sv/config.toml.bak
+
+$ cmp -s /etc/sv/config.toml /etc/sv/config.toml.bak; echo cmp_exit:$?
+exit=0
+cmp_exit:0
+
+$ pgrep -af "stress-ng|sv-diag|menu-sv" || echo NO_RESIDUAL_LOAD_PROCS
+exit=0
+142850 /bin/bash -c cd /root/sv-next && python3 - <<'PY' import subprocess, os, hashlib, time def run(cmd):     r=subprocess.run(cmd,shell=True,capture_output=True,text=True)     return r.returncode, ((r.stdout or '') + (('\n[stderr]'+r.stderr) if r.stderr else '')).strip() def sha256(p):     try:         h=hashlib.sha256()         with open(p,'rb') as f:             for b in iter(lambda:f.read(65536),b''): h.update(b)         return h.hexdigest()     except Exception as e: return f'ERROR:{e}' lines=[]; w=lines.append w('# onsite-step6g-validate-rollback') w(f'ts_start={time.strftime("%Y-%m-%dT%H:%M:%S%z")}') w('reason: stage2 4c120 absolute VR stopline (51.75>=51.5) with gate=idle power_w=null duty=0 pwm1=0 enable=2 vendor=off (fan not engaging). Lead decision: rollback to 0.2.0-9.') w('rollback package: /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb') w(f'rollback_deb_sha256={sha256("/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb")}') w('') # pre for cmd in ['dpkg -s sv | egrep "^(Package|Version|Status):"','sha256sum /usr/bin/sv','systemctl is-active sv']:     rc,o=run(cmd); w(f'$ {cmd}\nexit={rc}\n{o}\n') w('=== ROLLBACK INSTALL ===') cmd='DEBIAN_FRONTEND=noninteractive dpkg --force-confold -i /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb' rc,o=run(cmd); w(f'$ {cmd}\nexit={rc}\n{o}\n') install_rc=rc time.sleep(2) # if service not managed/active properly, reload rc1,o1=run('systemctl is-active sv') w(f'post-install systemctl is-active sv: exit={rc1} out={o1}') # check if needs reload (safety hold / resume) rc2,o2=run('/usr/bin/sv status 2>&1 | head -5') w(f'post-install status head: {o2[:300]}') # do reload to ensure managed (SIGHUP) - safe, recorded rc3,o3=run('systemctl reload sv 2>&1; echo reload_exit:$?') w(f'$ systemctl reload sv\n{o3}\n') time.sleep(2) w('=== POST-ROLLBACK ===') for cmd in [     'date -Is',     'dpkg -s sv | egrep "^(Package|Version|Status):"',     '/usr/bin/sv --version','sha256sum /usr/bin/sv',     'systemctl is-active sv',     'systemctl show sv --property=MainPID,NRestarts,ActiveState,SubState,Result,FragmentPath',     '/usr/bin/sv doctor',     '/usr/bin/sv status 2>&1 | head -40',     'sha256sum /etc/sv/config.toml','sha256sum /etc/sv/config.toml.bak',     'cmp -s /etc/sv/config.toml /etc/sv/config.toml.bak; echo cmp_exit:$?',     'pgrep -af "stress-ng|sv-diag|menu-sv" || echo NO_RESIDUAL_LOAD_PROCS', ]:     rc,o=run(cmd); w(f'$ {cmd}\nexit={rc}\n{o}\n') sv_sha=sha256('/usr/bin/sv') cfg_sha=sha256('/etc/sv/config.toml') bak_sha=sha256('/etc/sv/config.toml.bak') doctor_rc,doctor_out=run('/usr/bin/sv doctor') healthy=('healthy: true' in doctor_out.lower()) ok_lines=[l for l in doctor_out.splitlines() if ': ok' in l] ver=run('/usr/bin/sv --version')[1].strip() dpkg_ver=run("dpkg -s sv | grep '^Version:'")[1].strip() svc=run('systemctl is-active sv')[1].strip() cmp_rc=run('cmp -s /etc/sv/config.toml /etc/sv/config.toml.bak; echo $?')[1].strip() w('=== CHECKS ===') checks=[  ('rollback_dpkg_exit_0', install_rc==0, f'exit={install_rc}'),  ('dpkg_version_0.2.0-9', '0.2.0-9' in dpkg_ver, dpkg_ver),  ('sv_binary_sha_8b95d0d8...', sv_sha=='8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f', sv_sha),  ('doctor_25/25_healthy', healthy and len(ok_lines)==25 and doctor_rc==0, f'healthy={healthy} ok={len(ok_lines)} rc={doctor_rc}'),  ('service_active', svc=='active', svc),  ('config_sha_8648d4a9...', cfg_sha=='8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126', cfg_sha),  ('config_matches_bak_cmp0', cmp_rc=='0', f'cmp={cmp_rc} bak={bak_sha}'), ] all_ok=True for name,ok,detail in checks:     w(f'[{"PASS" if ok else "FAIL"}] {name}: {detail}')     if not ok: all_ok=False w(f'OVERALL={"PASS" if all_ok else "FAIL"}') open('/root/sv-next/ec/evidence/p6/onsite-step6g-validate-rollback.txt','w').write('\n'.join(lines)+'\n') print('OVERALL=' + ('PASS' if all_ok else 'FAIL')) for n,ok,d in checks:     if not ok: print('BAD',n,d) PY
+143878 /bin/sh -c pgrep -af "stress-ng|sv-diag|menu-sv" || echo NO_RESIDUAL_LOAD_PROCS
+
+=== CHECKS ===
+[PASS] rollback_dpkg_exit_0: exit=0
+[PASS] dpkg_version_0.2.0-9: Version: 0.2.0-9
+[PASS] sv_binary_sha_8b95d0d8...: 8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f
+[PASS] doctor_25/25_healthy: healthy=True ok=25 rc=0
+[PASS] service_active: active
+[PASS] config_sha_8648d4a9...: 8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126
+[PASS] config_matches_bak_cmp0: cmp=0 bak=8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126
+OVERALL=PASS

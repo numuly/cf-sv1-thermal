@@ -4,18 +4,19 @@
 
 ## 本轮（P6-ONSITE 步骤 6G：0.2.0-10 受控安装 + 分级验证/条件性 soak；L2 真机部署+负载）
 
-> **用户指令/授权**：用户 2026-12-25 “拍板/最高权限/继续推进，目标超越旧 sv”。按 `docs/authorization.md §1–4/§5` 长期授权 + 本契约执行；executor 先于真机操作在 `docs/authorization.md` 末尾 append-only 记录本轮授权（引用本条指令），0 deletions、旧行不改。L2 独立 verifier（本轮不替代）。
-> **基线**：`8912cb9`（HEAD）；已安装 `/usr/bin/sv` 预期 `0.2.0-9` sha `8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f`；config `8648d4a9...`；回滚包 `ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`；目标包 `ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb`（sha `47f4b84d...`，executor 核实记录）。
+> **用户指令/授权**：用户 2026-12-25 “拍板/最高权限/继续推进，目标超越旧 sv”；rerun 指令“bak 阻断已修复...立即重跑 P6-ONSITE 6G 安装+验证（同契约，预检应通过）...立即执行。”。按 `docs/authorization.md §1–4/§5` 长期授权 + 本契约执行；executor 先于真机操作 append-only 记录授权（0 deletions）。L2 独立 verifier（本轮不替代）。
+> **基线**：合同基线 `8912cb9`（HEAD 当时）；实际执行时 HEAD=`d2e34c4`（=8912cb9 + 前次 6G BLOCKED docs 提交 1961f4f/d2e34c4，无其他漂移）。已安装 `/usr/bin/sv` 0.2.0-9 sha `8b95d0d8...`；config `8648d4a9...`；回滚包 `ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`；目标包 `ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb` sha `47f4b84d...`。
 > **硬约束**：不改 `/root/sv1/sv`/旧证据 raw；不放宽 43/52/90 或绝对 stopline；不做物理操作/RTC/拔插电/重启/装内核/联网/装包外部源；不 kill 外部进程；单 EC 写者；异常保持固件安全不自动重启/rmmod/循环重试。
-> **执行**：
-> 1. 只读预检（AC 在线、无外部高负载/8080/18080/残留/锁、温度冷基线、doctor 25/25、config 8648d4a9... 与备份一致、`/usr/bin/sv` 0.2.0-9 sha 8b95d0d8...、deb sha 核实）→ `ec/evidence/p6/onsite-step6g-validate-precheck.txt`；任一不满足 BLOCKED 不继续。
-> 2. 受控安装本地 deb `menu-sv_0.2.0-10_amd64.deb`（记录 dpkg 输出/版本/sha/doctor/status；不重启机器）。安装后确认版本/sha/doctor 25/25/daemon managed+clean/config 未变；异常按回滚步骤恢复 0.2.0-9。
-> 3. 分级验证优先用已安装 0.2.0-10 真实路径（记录实际二进制/sha）：2c60s → 4c120s → 8c300s。每级 1s 采样 gate/power/duty/pwm/temps/tier/pl/vendor/no_turbo/errors。绝对停止线 42.5/51.5/89（硬线 43/52/90），触线即停载清理 settle 记录，不继续。重点：vendor 退出后下一采样是否立即 PI/manual 接管（无 pwm1=0/en2 空窗）；VR 不贴 51.5。
-> 4. 仅当 8c300s 完整且余量满足（skin<=38/VR<=47/die<=85 且末段不升）才跑 30min soak；否则 NOT_EXECUTED+理由。
-> 5. 收尾：恢复 managed/balanced baseline、确认 doctor 25/25/config 不变/无残留/无临时 unit。若验证失败但系统异常，回滚 0.2.0-9。
-> 6. 证据 `ec/evidence/p6/onsite-step6g-validate-*`，sha256，docs/authorization.md + tasks/TASKS.md append-only，commit+push。
-> **回滚**：`dpkg -i ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`（本地），恢复后确认 sha/doctor/config/baseline；异常守 FIRMWARE/记录。
-> **结果（2026-12-25）**：**BLOCKED（预检未通过，未安装/未负载/未改系统状态）**。通过项：AC=1（实际 `/sys/class/power_supply/AC/online`，contract 写 ACAD）、无 8080/18080、无 sv-diag/stress-ng 残留进程、load1=0.26、temps 冷基线 max 27.25°C、doctor 25/25 healthy、config sha `8648d4a9...` 符合、`/usr/bin/sv` 0.2.0-9 sha `8b95d0d8...` 符合、deb10 sha `47f4b84d6b738a52c7b91a8473a0030ef68e59e83ea64d67538717d646375f76`（匹配前缀）、deb9 sha `5f95c865...` 存在、git 基线 8912cb9、service active/managed clean。阻断：`/etc/sv/config.toml.bak` 缺失，无法满足“与备份 cmp rc0”前置。证据：`ec/evidence/p6/onsite-step6g-validate-precheck.txt`。需补齐备份或 lead 调整契约后再派发。
+> **结果（2026-12-25 rerun，BLOCKED_BY_STOPLINE；已回滚 0.2.0-9）**：
+> - 预检 PASS（rerun）：`ec/evidence/p6/onsite-step6g-validate-precheck.txt`。bak 已修复（cmp rc0）；AC=1；无 8080/18080；无实际残留负载进程；max hwmon 27250 mC；doctor 25/25；config 8648d4a9.../bak 一致；/usr/bin/sv 0.2.0-9 sha 8b95d0d8...；deb10 sha 47f4b84d...；deb9 sha 5f95c865...。
+> - 安装 0.2.0-10：`dpkg --force-confold -i ...menu-sv_0.2.0-10_amd64.deb` exit 0（`onsite-step6g-validate-install.txt`）；dpkg 0.2.0-10；/usr/bin/sv sha `e8736b2a382c0edcb1d0fb2f1134f4694b1aafac8134b0112382a3eeba94e112`；`sv --version`="sv 0.2.0"；doctor 25/25；config 不变。因 last_reason=resume 安全保持后 `systemctl reload sv` 恢复 managed。
+> - Stage1 2c60 rerun：completed 60/60 样本（首次尝试被外部 flatpak CPU 尖峰触发脚本 external_load 停线，非热，清理后单次重跑）。max skin 30.65 / VR 45.65 / die 71.0°C；vendor off；gate idle；pwm1 0/0 enable=2；duty 0；power_w null(0 samples)。无热 stopline。
+> - **Stage2 4c120：ABSOLUTE STOPLINE**（`onsite-step6g-validate-stage-4c120-raw.txt`）52 样本触发 `VR=51.75>=51.5`（skin 34.85 / die 74.0，硬线 52 未触）。cleanup_ok=true。观测：gate=idle 全程、fan_target=34、kick 无、duty=0、pwm1=0/enable=2、fan=auto:quiet、vendor=off 全程、tier=balanced、power_w=null（0 samples）——风扇未介入/门控未进 load。vendor 未进入，故“vendor 退出后下一采样立即 PI/manual 接管（无 pwm1=0/en2 空窗）”**NOT_VERIFIED**。
+> - Stage3 8c300：NOT_EXECUTED（stopline 后禁止继续）。
+> - 30min soak：NOT_EXECUTED。
+> - **回滚**：`dpkg --force-confold -i ...menu-sv_0.2.0-9_amd64.deb` exit 0 + reload（`onsite-step6g-validate-rollback.txt`）。恢复确认：0.2.0-9，sha `8b95d0d8...`，doctor 25/25 healthy，service active managed/balanced clean，config 8648d4a9... cmp bak rc0，无残留负载。
+> - **结论**：0.2.0-10 未通过 6G 分级验证（4c VR 触 51.5 绝对线，风扇未介入；疑似 power_w=null 导致 gate 不进 load）。已回滚 0.2.0-9。未声称 PASS/P6/P5 全量/M0–M6/旧 waivers 关闭。
+> - 证据：`ec/evidence/p6/onsite-step6g-validate-{precheck,install,load.py,stage-2c60-raw,stage-2c60-rerun-raw,stage-4c120-raw,stage-8c300.txt,soak30m.txt,final-state,rollback,git-check,sha256sum}.txt`
 
 ## 本轮（P6-ONSITE 步骤 6F：vendor_perf=on VR 失控根因修复 + 分级真机验证；L2 代码+真机负载）
 

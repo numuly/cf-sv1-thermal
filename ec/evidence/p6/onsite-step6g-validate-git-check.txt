@@ -1,36 +1,25 @@
 # onsite-step6g-validate-git-check
-ts=2026-12-25T16:38:39+0800
+ts=2026-12-25T17:03:00+08:00
+branch=master
+head=d2e34c4d112c052029d38d0ea84cd96f1ece50ef
+origin_master=d2e34c4d112c052029d38d0ea84cd96f1ece50ef
 
-$ cd /root/sv-next && git rev-parse HEAD
-exit=0
-1961f4f47769e1a6460539ddd08a8d2c92728a22
+## git status --short
+ M docs/authorization.md
+ M ec/evidence/p6/onsite-step6g-validate-git-check.txt
+ M ec/evidence/p6/onsite-step6g-validate-precheck.txt
+ M ec/evidence/p6/onsite-step6g-validate-sha256sum.txt
+ M tasks/TASKS.md
 
-$ cd /root/sv-next && git rev-parse --short HEAD
-exit=0
-1961f4f
+## git diff --check
+rc=0
 
-$ cd /root/sv-next && git status --short
-exit=0
+## staged plan
+will add: docs/authorization.md tasks/TASKS.md ec/evidence/p6/onsite-step6g-validate-* (specific files, -f for ignored evidence paths)
 
-
-$ cd /root/sv-next && git diff --check && echo DIFF_CHECK_OK
-exit=0
-DIFF_CHECK_OK
-
-$ cd /root/sv-next && git log --oneline -3
-exit=0
+## recent log
+d2e34c4 docs: add 6G precheck git-check evidence
 1961f4f docs: record P6-ONSITE 6G precheck BLOCKED (no install/load)
 8912cb9 docs: record P6-ONSITE 6G package evidence
 edb9955 chore: bump version to 0.2.0-10
-
-=== COMMIT ===
-1961f4f docs: record P6-ONSITE 6G precheck BLOCKED (no install/load)
-files: docs/authorization.md, tasks/TASKS.md, ec/evidence/p6/onsite-step6g-validate-precheck.txt, ec/evidence/p6/onsite-step6g-validate-sha256sum.txt
-
-=== PUSH ===
-To http://192.168.31.223:3000/mint/sv-next.git
-   0e33f37..1961f4f  master -> master
-exit=0 (non-force)
-
-=== NOTE ===
-Precheck BLOCKED: /etc/sv/config.toml.bak missing (cannot satisfy cmp rc0 requirement). No install/load executed. No system state changed.
+183a9f0 fix: reassert fan after vendor leave

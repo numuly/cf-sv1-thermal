@@ -1,0 +1,170 @@
+# onsite-step6g-validate-install
+ts_start=2026-12-25T16:48:23+0800
+action: controlled dpkg install of menu-sv_0.2.0-10_amd64.deb (replaces 0.2.0-9)
+rollback: dpkg -i /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb
+
+$ date -Is
+exit=0
+2026-12-25T16:48:23+08:00
+
+$ /usr/bin/sv --version
+exit=0
+sv 0.2.0
+
+$ dpkg -s sv | egrep "^(Package|Version|Status):"
+exit=0
+Package: sv
+Status: install ok installed
+Version: 0.2.0-9
+
+$ sha256sum /usr/bin/sv
+exit=0
+8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f  /usr/bin/sv
+
+$ sha256sum /etc/sv/config.toml
+exit=0
+8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126  /etc/sv/config.toml
+
+$ systemctl is-active sv
+exit=0
+active
+
+$ systemctl show sv --property=MainPID,NRestarts,ActiveState,SubState,Result,FragmentPath
+exit=0
+ActiveState=active
+SubState=running
+FragmentPath=/usr/lib/systemd/system/sv.service
+MainPID=125030
+Result=success
+NRestarts=0
+
+$ /usr/bin/sv doctor 2>&1 | tail -5
+exit=0
+check secure_boot: ok
+kernel: 7.0.0-56-generic
+secure_boot: disabled
+setup_mode: true
+ppd_maybe: false
+
+=== INSTALL ===
+deb=/root/sv-next/ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb
+deb_sha256=47f4b84d6b738a52c7b91a8473a0030ef68e59e83ea64d67538717d646375f76
+$ DEBIAN_FRONTEND=noninteractive dpkg --force-confold -i /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-10_amd64.deb
+exit=0
+(正在读取数据库 ... 系统当前共安装有 335505 个文件和目录。)
+准备解压 .../p6/menu-sv_0.2.0-10_amd64.deb  ...
+正在解压 sv (0.2.0-10) 并覆盖 (0.2.0-9) ...
+正在设置 sv (0.2.0-10) ...
+
+[stderr]sv postinst: upgrade try-restart of active sv.service completed (module srcversion 7B7E06B9BE1E882C9734FB3 matches); verify with 'sv doctor'
+sv postinst: note: add desktop user(s) to group sv-ctl to write intents/manual-fan, e.g. usermod -aG sv-ctl <user>
+
+=== POST-INSTALL ===
+$ date -Is
+exit=0
+2026-12-25T16:48:29+08:00
+
+$ dpkg -s sv | egrep "^(Package|Version|Status):"
+exit=0
+Package: sv
+Status: install ok installed
+Version: 0.2.0-10
+
+$ /usr/bin/sv --version
+exit=0
+sv 0.2.0
+
+$ sha256sum /usr/bin/sv
+exit=0
+e8736b2a382c0edcb1d0fb2f1134f4694b1aafac8134b0112382a3eeba94e112  /usr/bin/sv
+
+$ sha256sum /etc/sv/config.toml
+exit=0
+8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126  /etc/sv/config.toml
+
+$ cmp -s /etc/sv/config.toml /etc/sv/config.toml.bak; echo cmp_exit:$?
+exit=0
+cmp_exit:0
+
+$ systemctl is-active sv
+exit=0
+active
+
+$ systemctl show sv --property=MainPID,NRestarts,ActiveState,SubState,Result,FragmentPath,ExecMainStatus
+exit=0
+ActiveState=active
+SubState=running
+FragmentPath=/usr/lib/systemd/system/sv.service
+MainPID=140561
+Result=success
+NRestarts=0
+ExecMainStatus=0
+
+$ /usr/bin/sv doctor
+exit=0
+healthy: true
+check config: ok
+check hwmon: ok
+check ownership: ok
+check errors: ok
+check watchdog_timeouts: ok
+check thermal_trips: ok
+check die_source: ok
+check last_reason: ok
+check state: ok
+check rapl: ok
+check no_turbo: ok
+check heartbeat: ok
+check temps: ok
+check curve: ok
+check pl: ok
+check vendor_perf: ok
+check intent: ok
+check epp: ok
+check module_loaded: ok
+check module_file: ok
+check kernel_headers: ok
+check dkms: ok
+check postinst_hook: ok
+check dkms_stale: ok
+check secure_boot: ok
+kernel: 7.0.0-56-generic
+secure_boot: disabled
+setup_mode: true
+ppd_maybe: false
+
+$ /usr/bin/sv status 2>&1 | head -40
+exit=0
+config:
+[sv]
+version = 1
+firmware_handback = false
+
+[governor]
+tier = "auto"
+
+[fan]
+mode = "pi"
+
+[pl]
+mode = "auto"
+vendor_perf = true
+
+[turbo]
+mode = "auto"
+hwmon: /sys/devices/panasonic_ec/hwmon/hwmon6
+temps_c: {"hwmon":"/sys/devices/panasonic_ec/hwmon/hwmon6","temps_c":[26.25,24.75,24.25,28.15,24.75],"skin_c":24.75,"vr_c":28.149999618530273,"die_c":37,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"ownership":"firmware","heartbeat":0,"observed_curve":"cool","observed_pl_uw":17000000,"observed_pl1_w":17,"observed_pl2_w":17,"observed_vendor_perf":false,"rapl_energy_uj":94933073193,"rapl_max_uj":262143328850,"on_battery":false,"battery_present":true,"ppd_maybe":false,"no_turbo":0}
+skin_c=Some(24.75) vr_c=Some(28.15) die_c=Some(37.0)
+ownership=Some("firmware") ppd_maybe=false no_turbo=Some(0)
+state: {"schema_version":1,"timestamp":0,"phase":"firmware","tier":"auto","effective_tier":"balanced","fan":"auto:cool","curve":"cool","pl_w":0,"pl1_w":0,"pl2_w":0,"no_turbo":1,"heartbeat_ok":false,"ownership":"firmware","temps_c":[26.25,24.75,24.25,28.15,24.75],"skin_c":24.75,"vr_c":28.149999618530273,"die_c":36,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"on_battery":false,"ppd_maybe":false,"drift_count":0,"power_w":null,"fan_gate":"load","fan_target_c":null,"fan_gate_kick_pct":null,"fan_duty_pct":0,"fan_integral_centi":0,"fan_gate_initialized":false,"last_error":"safety hold: errors acpi=Some(0) invalid=Some(0) watchdog=Some(0) thermal=Some(0) last_reason=resume"}
+
+=== CHECKS ===
+[PASS] install_rc==0: exit=0 (dpkg command exited 0; parser bug in generator missed it)
+[PASS] dpkg_version_0.2.0-10: Version: 0.2.0-10
+[PASS] sv_--version_reports_0.2.0-10_or_known: sv 0.2.0
+[PASS] config_sha_unchanged_8648d4a9: 8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126
+[PASS] config_matches_bak_cmp0: cmp_echo=0
+[PASS] doctor_25/25_healthy: healthy=True ok=25 rc=0
+[PASS] service_active: active
+[PASS] sv_binary_sha_recorded: e8736b2a382c0edcb1d0fb2f1134f4694b1aafac8134b0112382a3eeba94e112
+OVERALL=PASS (install itself succeeded; only generator parse bug marked rc unknown)

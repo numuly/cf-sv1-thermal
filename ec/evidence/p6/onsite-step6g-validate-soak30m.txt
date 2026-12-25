@@ -1,0 +1,4 @@
+# onsite-step6g-validate-soak30m
+status=NOT_EXECUTED
+reason=Stage 2 (4c120) hit absolute VR stopline (VR=51.75C >= 51.5C) and stage 3 (8c300) was NOT_EXECUTED; contract allows 30min soak only when 8c300s complete and margin satisfied (skin<=38/VR<=47/die<=85 and end not rising).
+blocked_by=onsite-step6g-validate-stage-4c120-raw.txt
