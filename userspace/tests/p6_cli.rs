@@ -489,7 +489,8 @@ fn a2_mode_firmware_four_aliases_status_dryrun_and_fallback() {
     }
     cleanup(&dir);
 
-    // Config write failure fallback: intent still written, config not updated, no reload.
+    // Config write failure (item 3): firmware/mode is safety-critical, so config write
+    // failure returns error and must not write intent / reload.
     let (dir2, paths2) = tmp_paths("p6-a2-fb");
     let (mut backend2, state2) = mock_base();
     let cfg = Config::default();
@@ -505,22 +506,12 @@ fn a2_mode_firmware_four_aliases_status_dryrun_and_fallback() {
         &paths2,
         &mut reload2,
     );
-    let out = ok_json(&r);
-    let data = get(&out, "data");
-    assert!(as_bool(get(data, "intent_written")));
-    assert!(!as_bool(get(data, "config_updated")));
-    assert_eq!(as_str(get(data, "firmware")), "on");
-    assert_eq!(as_str(get(data, "mode")), "system");
+    assert_eq!(r.exit_code, 3, "stderr={} stdout={}", r.stderr, r.stdout);
+    let out = Json::parse(&r.stdout).expect("json");
+    assert_eq!(as_str(get(get(&out, "error"), "code")), "io_error");
+    assert!(as_str(get(get(&out, "error"), "message")).contains("config write failed"));
     assert_eq!(reloads2.get(), 0);
-    assert_eq!(
-        state2
-            .borrow()
-            .files
-            .get(&paths2.mode_file)
-            .cloned()
-            .as_deref(),
-        Some("system\n")
-    );
+    assert_eq!(state2.borrow().files.get(&paths2.mode_file), None, "intent must not be written on config failure");
     cleanup(&dir2);
 }
 

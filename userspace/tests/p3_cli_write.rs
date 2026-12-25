@@ -278,6 +278,11 @@ fn preset_and_restore_dry_run_and_reload() {
     assert!(cfg.vendor_perf);
     assert_eq!(cfg.pl, PlMode::Auto);
     assert_eq!(count.get(), 1);
+    assert_eq!(
+        fs::read_to_string(&paths.tier_file).expect("tier intent"),
+        "balanced\n"
+    );
+    assert!(!PathBuf::from(&paths.manual_fan_file).exists());
 
     let before = fs::read_to_string(&paths.config).expect("cfg");
     let r = execute(
@@ -292,6 +297,10 @@ fn preset_and_restore_dry_run_and_reload() {
     assert_eq!(as_str(get(get(data, "config"), "tier")), "performance");
     assert_eq!(count.get(), 1);
     assert_eq!(fs::read_to_string(&paths.config).expect("cfg"), before);
+    assert_eq!(
+        fs::read_to_string(&paths.tier_file).expect("tier intent unchanged"),
+        "balanced\n"
+    );
     let r = execute(
         &args(&["preset", "loud"]),
         &mut backend,
@@ -315,7 +324,10 @@ fn preset_and_restore_dry_run_and_reload() {
     assert_eq!(count.get(), 1);
     assert_eq!(fs::read_to_string(&paths.config).expect("cfg"), before);
     assert!(!paths.tier_file.is_empty());
-    assert!(!PathBuf::from(&paths.tier_file).exists());
+    assert_eq!(
+        fs::read_to_string(&paths.tier_file).expect("tier unchanged by dry-run"),
+        "balanced\n"
+    );
     assert!(PathBuf::from(&paths.manual_fan_file).exists());
 
     let r = execute(
@@ -355,5 +367,78 @@ fn preset_and_restore_dry_run_and_reload() {
         &mut reload,
     );
     assert_eq!(r.exit_code, 2);
+    cleanup(&dir);
+}
+
+#[test]
+fn firmware_mode_config_write_failure_is_error_and_leaves_intent() {
+    let (dir, paths) = tmp_paths("p3-fw-fail");
+    let (mut backend, state) = MockBackend::new();
+    install_config(&state, &paths, &Config::default());
+    state
+        .borrow_mut()
+        .files
+        .insert(paths.mode_file.clone(), "sv\n".into());
+    // Make real config path unwritable so Config::write_atomic fails (config-first strict path).
+    fs::remove_file(&paths.config).ok();
+    fs::create_dir(&paths.config).expect("config dir blocks atomic write");
+    let count = Rc::new(Cell::new(0usize));
+    let c = count.clone();
+    let mut reload = move || -> Result<(), String> {
+        c.set(c.get() + 1);
+        Ok(())
+    };
+
+    let r = execute(
+        &args(&["firmware", "on", "--json"]),
+        &mut backend,
+        &paths,
+        &mut reload,
+    );
+    assert_eq!(r.exit_code, 3, "stderr={} stdout={}", r.stderr, r.stdout);
+    let out = Json::parse(&r.stdout).expect("json");
+    let err = get(&out, "error");
+    assert_eq!(as_str(get(err, "code")), "io_error");
+    assert!(
+        as_str(get(err, "message")).contains("root"),
+        "stderr={} stdout={}",
+        r.stderr,
+        r.stdout
+    );
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&paths.mode_file)
+            .map(String::as_str),
+        Some("sv\n")
+    );
+    assert_eq!(count.get(), 0);
+
+    let r = execute(
+        &args(&["mode", "system", "--json"]),
+        &mut backend,
+        &paths,
+        &mut reload,
+    );
+    assert_eq!(r.exit_code, 3, "stderr={} stdout={}", r.stderr, r.stdout);
+    let out = Json::parse(&r.stdout).expect("json");
+    let err = get(&out, "error");
+    assert_eq!(as_str(get(err, "code")), "io_error");
+    assert!(
+        as_str(get(err, "message")).contains("root"),
+        "stderr={} stdout={}",
+        r.stderr,
+        r.stdout
+    );
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&paths.mode_file)
+            .map(String::as_str),
+        Some("sv\n")
+    );
+    assert_eq!(count.get(), 0);
     cleanup(&dir);
 }

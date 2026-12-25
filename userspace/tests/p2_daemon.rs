@@ -79,8 +79,8 @@ fn pi_fan_daemon_acquires_releases_and_missing_skin_max() {
     );
     let _ = fs::remove_dir_all(&dir);
 
-    // Missing skin after takeover -> duty_max (100) fail-safe in PI (startup missing skin is
-    // held by the existing safety gate, covered in io_cli_daemon).
+    // Missing skin after takeover -> sensor_loss fail-safe: force Cool, release manual override,
+    // no normal PI dangerous control (item 1).
     let mut cfg2 = Config::default();
     cfg2.set_fan(FanMode::Pi).unwrap();
     let (dir2, paths2, backend2, state2) = daemon_fixture("p2-pi-missing-skin", &cfg2);
@@ -88,12 +88,17 @@ fn pi_fan_daemon_acquires_releases_and_missing_skin_max() {
     state2.borrow_mut().files.remove(&hw("temp2_input"));
     state2.borrow_mut().files.remove(&hw("temp3_input"));
     d2.tick_at(1).expect("missing skin tick");
-    assert_eq!(d2.fan_duty(), 100);
+    assert_eq!(d2.fan_duty(), 0, "sensor_loss must not keep PI duty");
     assert!(state2
         .borrow()
         .writes
         .iter()
-        .any(|(p, v)| p == &hw("pwm1") && v == "100\n"));
+        .any(|(p, v)| p == &hw("pwm1") && v == "0\n"), "release fan on sensor_loss");
+    assert!(state2
+        .borrow()
+        .writes
+        .iter()
+        .any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n"), "force cool curve on sensor_loss");
     let _ = fs::remove_dir_all(&dir2);
 }
 
@@ -1044,7 +1049,7 @@ fn intent_files_merge_into_daemon_and_ac_edge_writes_defaults() {
         "balanced"
     );
     assert_eq!(state.borrow().files.get(NO_TURBO).unwrap(), "0\n");
-    // System mode forces balanced regardless of manual performance tier.
+    // System mode: live handback to firmware ownership (item 3 safety).
     state
         .borrow_mut()
         .files
@@ -1057,25 +1062,21 @@ fn intent_files_merge_into_daemon_and_ac_edge_writes_defaults() {
         .borrow_mut()
         .files
         .insert(PROC_STAT.into(), proc_text(2));
-    d.tick_at(2).expect("system tick");
-    assert_eq!(
-        as_str(get(&state_json(&paths), "effective_tier")),
-        "balanced"
-    );
-    // Invalid mode file -> System safe.
-    state
-        .borrow_mut()
-        .files
-        .insert(paths.mode_file.clone(), "bogus\n".into());
-    state
-        .borrow_mut()
-        .files
-        .insert(PROC_STAT.into(), proc_text(3));
-    d.tick_at(3).expect("invalid mode tick");
-    assert_eq!(
-        as_str(get(&state_json(&paths), "effective_tier")),
-        "balanced"
-    );
+    let handback = d.tick_at(2).expect("system handback tick");
+    assert_eq!(as_str(get(&handback, "phase")), "firmware");
+    assert_eq!(as_str(get(&handback, "ownership")), "firmware");
+    let _ = fs::remove_dir_all(&dir);
+
+    // Invalid mode file -> conservative System handback (item 3 safety).
+    let (dir1b, paths1b, backend1b, state1b) = daemon_fixture("p2-intent-daemon-invalid-mode", &Config::default());
+    state1b.borrow_mut().files.insert(paths1b.tier_file.clone(), "performance\n".into());
+    let mut d1b = Daemon::start(backend1b, paths1b.clone(), 0).expect("start intent invalid mode");
+    state1b.borrow_mut().files.insert(paths1b.mode_file.clone(), "bogus\n".into());
+    state1b.borrow_mut().files.insert(PROC_STAT.into(), proc_text(1));
+    let handback = d1b.tick_at(1).expect("invalid mode handback tick");
+    assert_eq!(as_str(get(&handback, "phase")), "firmware");
+    assert_eq!(as_str(get(&handback, "ownership")), "firmware");
+    let _ = fs::remove_dir_all(&dir1b);
     let _ = fs::remove_dir_all(&dir);
 
     // AC edge writes /var/lib/sv/{tier,turbo} only on a real edge in sv+manual.
@@ -1543,39 +1544,33 @@ fn invalid_intent_files_surface_additive_policy_errors_without_last_error() {
         !st.to_string().contains("last_error"),
         "policy errors must not overwrite last_error"
     );
-    // Invalid mode file also carries an error while running and stays System safe.
+    // Invalid mode file is conservative System: daemon hands back to firmware (item 3 safety).
     state
         .borrow_mut()
         .files
         .insert(paths.mode_file.clone(), "s v\n".into());
-    d.tick_at(1).expect("invalid mode tick");
-    let st = state_json(&paths);
-    let errs = match get(&st, "policy_errors") {
+    let handback = d.tick_at(1).expect("invalid mode handback tick");
+    assert_eq!(as_str(get(&handback, "phase")), "firmware");
+    assert_eq!(as_str(get(&handback, "ownership")), "firmware");
+    let errs = match get(&handback, "policy_errors") {
         sv::json::Json::Arr(items) => items.clone(),
         other => panic!("policy_errors not array: {other}"),
     };
-    assert_eq!(errs.len(), 3);
     assert!(errs.iter().any(|e| as_str(e).contains("mode file invalid")));
-    assert_eq!(as_str(get(&st, "effective_tier")), "balanced");
-    // Valid files clear the additive field entirely.
-    state
-        .borrow_mut()
-        .files
-        .insert(paths.tier_file.clone(), "balanced\n".into());
-    state
-        .borrow_mut()
-        .files
-        .insert(paths.mode_file.clone(), "sv\n".into());
-    state
-        .borrow_mut()
-        .files
-        .insert(paths.turbo_file.clone(), "auto\n".into());
-    d.tick_at(2).expect("valid policy tick");
+    let _ = fs::remove_dir_all(&dir);
+
+    // Valid files clear the additive field entirely on a fresh managed daemon.
+    let (dir1c, paths1c, backend1c, state1c) = daemon_fixture("p2-policy-errors-valid", &Config::default());
+    state1c.borrow_mut().files.insert(paths1c.tier_file.clone(), "balanced\n".into());
+    state1c.borrow_mut().files.insert(paths1c.mode_file.clone(), "sv\n".into());
+    state1c.borrow_mut().files.insert(paths1c.turbo_file.clone(), "auto\n".into());
+    let mut d1c = Daemon::start(backend1c, paths1c.clone(), 0).expect("start valid intents");
+    d1c.tick_at(1).expect("valid policy tick");
     assert!(
-        !state_json(&paths).to_string().contains("policy_errors"),
+        !state_json(&paths1c).to_string().contains("policy_errors"),
         "valid/missing intents omit policy_errors"
     );
-    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&dir1c);
 
     // Default/missing files never emit policy_errors.
     let (dir2, paths2, backend2, _state2) =

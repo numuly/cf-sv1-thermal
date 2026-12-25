@@ -465,7 +465,8 @@ fn daemon_system_mode_transition_epp_once_and_sv_resumes_correction() {
     let w = epp_writes(&state);
     assert_eq!(w.len(), 3, "sv performance writes all differing nodes");
     assert!(w.iter().all(|(_, v)| v == "performance\n"));
-    // Simulate PPD/other change then mode=system: write neutral once.
+    // Simulate PPD/other change then mode=system: daemon writes neutral EPP then hands back
+    // to firmware ownership (item 3 safety). Recovery is explicit reload/start after fix.
     for name in ["cpu0", "cpu1", "cpu10"] {
         state.borrow_mut().files.insert(
             format!("{CPU_ROOT}/{name}/cpufreq/energy_performance_preference"),
@@ -477,11 +478,12 @@ fn daemon_system_mode_transition_epp_once_and_sv_resumes_correction() {
         .files
         .insert(paths.mode_file.clone(), "system\n".into());
     state.borrow_mut().clear_writes();
-    d.tick_at(1).expect("system transition tick");
+    let handback = d.tick_at(1).expect("system handback tick");
+    assert_eq!(as_str(get(&handback, "phase")), "firmware");
     let w = epp_writes(&state);
-    assert_eq!(w.len(), 3, "system transition writes neutral once");
-    assert!(w.iter().all(|(_, v)| v == "balance_performance\n"));
-    // PPD changes again: system mode must not fight over EPP.
+    assert!(w.iter().any(|(_, v)| v == "balance_performance\n"), "neutral EPP written before handback");
+    assert_eq!(d.phase(), Phase::Firmware);
+    // After handback daemon is not managed; PPD changes are not fought by sv.
     for name in ["cpu0", "cpu1", "cpu10"] {
         state.borrow_mut().files.insert(
             format!("{CPU_ROOT}/{name}/cpufreq/energy_performance_preference"),
@@ -489,67 +491,11 @@ fn daemon_system_mode_transition_epp_once_and_sv_resumes_correction() {
         );
     }
     state.borrow_mut().clear_writes();
-    d.tick_at(2).expect("system steady tick");
-    assert!(
-        epp_writes(&state).is_empty(),
-        "system mode must not rewrite EPP"
-    );
-    for name in ["cpu0", "cpu1", "cpu10"] {
-        assert_eq!(
-            state
-                .borrow()
-                .files
-                .get(&format!(
-                    "{CPU_ROOT}/{name}/cpufreq/energy_performance_preference"
-                ))
-                .unwrap(),
-            "power\n"
-        );
-    }
-    // Sv mode re-applies its desired lever from the same nodes.
-    state
-        .borrow_mut()
-        .files
-        .insert(paths.mode_file.clone(), "sv\n".into());
-    state.borrow_mut().clear_writes();
-    d.tick_at(3).expect("sv tick");
-    let w = epp_writes(&state);
-    assert_eq!(w.len(), 3, "all three power nodes corrected to performance");
-    assert!(w.iter().all(|(_, v)| v == "performance\n"));
-    // Sv mode corrects subsequent PPD/other drift.
-    state.borrow_mut().files.insert(
-        format!("{CPU_ROOT}/cpu0/cpufreq/energy_performance_preference"),
-        "power\n".into(),
-    );
-    state.borrow_mut().clear_writes();
-    d.tick_at(4).expect("sv correction tick");
-    let w = epp_writes(&state);
-    assert_eq!(w.len(), 1, "only drifted cpu0 rewritten in sv mode");
-    assert_eq!(
-        w[0].0,
-        format!("{CPU_ROOT}/cpu0/cpufreq/energy_performance_preference")
-    );
-    assert_eq!(w[0].1, "performance\n");
-    // Back to system: transition writes neutral balance_performance once again.
-    state
-        .borrow_mut()
-        .files
-        .insert(paths.mode_file.clone(), "system\n".into());
-    state.borrow_mut().clear_writes();
-    d.tick_at(5).expect("sv to system tick");
-    let w = epp_writes(&state);
-    assert_eq!(w.len(), 3);
-    assert!(w.iter().all(|(_, v)| v == "balance_performance\n"));
-    state.borrow_mut().files.insert(
-        format!("{CPU_ROOT}/cpu0/cpufreq/energy_performance_preference"),
-        "power\n".into(),
-    );
-    state.borrow_mut().clear_writes();
-    d.tick_at(6).expect("system steady tick 2");
-    assert!(epp_writes(&state).is_empty());
+    assert!(d.tick_at(2).is_err(), "daemon not managed after handback");
+    assert!(epp_writes(&state).is_empty(), "no EPP fight after handback");
     let _ = fs::remove_dir_all(&dir);
 
-    // No cpuN nodes: managed system transition is a silent skip (no error/no write).
+    // No cpuN nodes: system transition still performs safe handback (no EPP write needed).
     let (dir2, paths2, backend2, state2) = daemon_fixture("p2-epp-system-nonodes", &cfg);
     let mut d2 = Daemon::start(backend2, paths2.clone(), 0).expect("start no nodes");
     state2
@@ -557,9 +503,9 @@ fn daemon_system_mode_transition_epp_once_and_sv_resumes_correction() {
         .files
         .insert(paths2.mode_file.clone(), "system\n".into());
     state2.borrow_mut().clear_writes();
-    d2.tick_at(1).expect("no nodes tick");
-    assert!(epp_writes(&state2).is_empty());
-    assert_eq!(d2.phase(), Phase::Managed);
+    let hb = d2.tick_at(1).expect("no nodes system handback");
+    assert_eq!(as_str(get(&hb, "phase")), "firmware");
+    assert_eq!(d2.phase(), Phase::Firmware);
     let _ = fs::remove_dir_all(&dir2);
 }
 
