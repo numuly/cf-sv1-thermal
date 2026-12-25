@@ -22,7 +22,7 @@ use crate::state::{write_state_atomic, STATE_SCHEMA_VERSION};
 use crate::sysfs::{
     cpu_busy_delta, discover_hwmon, read_proc_stat, read_telemetry, release_fan, write_curve,
     write_heartbeat, write_manual_fan, write_no_turbo, write_ownership, write_pl_pair,
-    write_pl_watts, CpuBusy, CpuSample, ErrorInfo, Telemetry,
+    write_pl_watts, CpuBusy, CpuSample, ErrorInfo, Telemetry, RAPL_ENERGY, RAPL_MAX,
 };
 use crate::vendor::{wants_vendor_perf, VendorController, VendorInput};
 use std::fmt;
@@ -261,6 +261,8 @@ pub struct Daemon<B: Backend> {
     ac_edge: AcEdgeState,
     boot_origin: u64,
     last_rapl: Option<(u64, u64)>,
+    rapl_peak_w: Option<f64>,
+    rapl_last_sample: Option<(u64, u64)>,
     last_power_w: Option<f64>,
     fan_target_c: Option<i32>,
     fan_gate_kick_pct: Option<u8>,
@@ -329,6 +331,8 @@ impl<B: Backend> Daemon<B> {
             ac_edge: AcEdgeState::new(),
             boot_origin: now,
             last_rapl: None,
+            rapl_peak_w: None,
+            rapl_last_sample: None,
             last_power_w: None,
             fan_target_c: None,
             fan_gate_kick_pct: None,
@@ -537,18 +541,24 @@ impl<B: Backend> Daemon<B> {
         on_battery: Option<bool>,
         tel: &Telemetry,
         current_duty: Option<u8>,
+        sensor_loss: bool,
     ) -> u8 {
         if self.config.pl.is_manual() {
             return effective_pl_w(self.config.pl, tier, on_battery);
         }
         let ceiling = effective_pl_w(PlMode::Auto, tier, on_battery);
         let Some(mut cur) = self.pl_cur else {
-            self.pl_cur = Some(ceiling);
+            let init = if sensor_loss {
+                PL_MIN_W.min(ceiling)
+            } else {
+                ceiling
+            };
+            self.pl_cur = Some(init);
             self.pl_ceiling = Some(ceiling);
             self.pl_last_step = Some(now);
             self.pl_last_up = Some(now);
             self.pl_hyst = false;
-            return ceiling;
+            return init;
         };
         let prev_ceiling = self.pl_ceiling.unwrap_or(ceiling);
         if ceiling != prev_ceiling {
@@ -558,6 +568,9 @@ impl<B: Backend> Daemon<B> {
                     self.pl_hyst = true;
                 }
                 cur = next;
+            } else if sensor_loss {
+                // sensor loss: never step up on ceiling increase
+                cur = cur.min(ceiling);
             } else {
                 cur = ceiling;
                 self.pl_hyst = false;
@@ -574,7 +587,7 @@ impl<B: Backend> Daemon<B> {
                 .pl_last_up
                 .is_none_or(|t| now.saturating_sub(t) >= up_interval);
             let duty_stable = pl_duty_stable(self.last_pl_duty, current_duty);
-            let up_allowed = rate_ok && (duty_stable || far);
+            let up_allowed = !sensor_loss && rate_ok && (duty_stable || far);
             let stepped = pl_envelope_step(
                 ceiling,
                 cur,
@@ -585,6 +598,7 @@ impl<B: Backend> Daemon<B> {
                 self.pl_hyst,
             );
             let next = pl_skin_backstop(stepped, tel.skin_c, PL_MIN_W);
+            let next = if sensor_loss { next.min(cur) } else { next };
             if next > cur {
                 self.pl_hyst = false;
                 self.pl_last_up = Some(now);
@@ -598,6 +612,36 @@ impl<B: Backend> Daemon<B> {
         cur = cur.clamp(PL_MIN_W, ceiling);
         self.pl_cur = Some(cur);
         cur
+    }
+    /// 1s RAPL sample: tracks interval peak power (fails silently).
+    pub fn sample_power_at(&mut self, now: u64) {
+        let energy = match self.backend.read(RAPL_ENERGY) {
+            Ok(v) => v.trim().parse::<u64>().ok(),
+            Err(_) => None,
+        };
+        let Some(energy) = energy else {
+            return;
+        };
+        let Some((prev_e, prev_t)) = self.rapl_last_sample.replace((energy, now)) else {
+            return;
+        };
+        let dt = now.saturating_sub(prev_t);
+        if dt == 0 {
+            return;
+        }
+        let delta = if energy >= prev_e {
+            energy - prev_e
+        } else {
+            let max = self
+                .backend
+                .read(RAPL_MAX)
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            max.saturating_sub(prev_e).saturating_add(energy)
+        };
+        let w = delta as f64 / 1_000_000.0 / dt as f64;
+        self.rapl_peak_w = Some(self.rapl_peak_w.map_or(w, |p| p.max(w)));
     }
     fn observe_power(&mut self, tel: &Telemetry, now: u64) -> Option<f64> {
         let energy = tel.rapl_energy_uj?;
@@ -702,6 +746,26 @@ impl<B: Backend> Daemon<B> {
             turbo_read,
         );
         self.policy_errors = merged.errors.clone();
+        if mode_is_handback(
+            &mut self.backend,
+            &self.paths.mode_file,
+            self.config.firmware_handback,
+        ) {
+            if let Err(e) = epp::write_epp_desired(&mut self.backend, CPU_ROOT, epp::EPP_BALANCE) {
+                let msg = self.abort(now, format!("neutral handback write failed: {e}"));
+                return Err(msg.into());
+            }
+            if tel.ownership.as_deref() != Some("firmware") {
+                let r = write_ownership(&mut self.backend, &self.hwmon, "firmware");
+                self.chk(now, r)?;
+            }
+            self.ownership = Some("firmware".into());
+            self.safety_ack = None;
+            self.phase = Phase::Firmware;
+            self.heartbeat_ok = false;
+            self.last_error = None;
+            return self.persist(now);
+        }
         let manual_path = self.paths.manual_fan_file.clone();
         let (marker_now, current_boot_id) = read_marker_clock(&mut self.backend, boot);
         let manual_state = read_manual_fan(
@@ -746,21 +810,39 @@ impl<B: Backend> Daemon<B> {
         );
         let eff_tier = effective_tier(manual, auto_out.tier, tel.on_battery, mode_system);
         let power_w = self.observe_power(&tel, now);
+        let rapl_peak_w = self.rapl_peak_w.take();
         self.last_power_w = power_w;
+        let power_peak_for_skin = match (power_w, rapl_peak_w) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
         self.fan_gate_kick_pct = None;
         let skin1 = tel.temps_mc[1].map(|mc| (mc as f32 / 1000.0).round() as i32);
         let skin2 = tel.temps_mc[2].map(|mc| (mc as f32 / 1000.0).round() as i32);
         let die_i = tel.die_c.map(|d| d.round() as i32);
         let vr_i = tel.vr_c.map(|v| v.round() as i32);
+        let fan_continuous = self.config.fan == FanMode::Pi;
+        let claim = if manual_active {
+            "manual".to_string()
+        } else if fan_continuous && self.fan.duty() > 0 && !self.vendor.vendor_on() {
+            format!("override:{}", self.fan.duty())
+        } else if self.last_fan == Some(FanPlan::Manual(0)) {
+            "override:0".to_string()
+        } else {
+            "auto".to_string()
+        };
+        let fan_source = Some(self.fan.source(fan_continuous, &claim, manual_active));
         let skin_sample = SkinSample {
             skin1,
             skin2,
             die_c: die_i,
             vr_c: vr_i,
             power_w,
-            power_peak_w: None,
+            power_peak_w: power_peak_for_skin,
             fan_duty_pct: (self.config.fan == FanMode::Pi).then(|| f64::from(self.fan.duty())),
-            fan_source: None,
+            fan_source,
             idle_released: self.config.fan == FanMode::Pi && self.fan.duty() == 0,
         };
         let trusted = if self.config.skin_trust {
@@ -770,7 +852,7 @@ impl<B: Backend> Daemon<B> {
         };
         let untrusted = self.config.skin_trust && !trusted;
         let gate_c = self.config.skin_gate_c.map(|v| v as f32);
-        let desired_curve = if untrusted {
+        let desired_curve = if untrusted || sensor_loss {
             Curve::Cool
         } else {
             curve_desired_cfg(
@@ -787,6 +869,10 @@ impl<B: Backend> Daemon<B> {
         // VR guard: vendor_on bypasses fan/curve/PL; force leave before hard stopline.
         let vr_exit_c = crate::vendor::vendor_vr_exit_c(self.config.vendor_vr_fallback_c);
         if self.vendor.vendor_on() && tel.vr_c.is_some_and(|v| v >= vr_exit_c) {
+            want_vendor = false;
+        }
+        // Sensor loss: refuse vendor staging/on and force leave 0xFF.
+        if sensor_loss {
             want_vendor = false;
         }
         let applied_duty = if self.config.fan == FanMode::Pi {
@@ -814,6 +900,19 @@ impl<B: Backend> Daemon<B> {
             Ok(o) => o,
             Err(e) => return Err(self.abort(now, e).into()),
         };
+        if !vout.warnings.is_empty() {
+            match &self.last_error {
+                Some(e) if e.starts_with("manual-fan marker invalid") || e == epp::AC_EDGE_WARN => {
+                }
+                _ => self.last_error = Some(vout.warnings.join("; ")),
+            }
+        } else if self
+            .last_error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("vendor perf:"))
+        {
+            self.last_error = None;
+        }
         let vendor_on = vout.vendor_on;
         if vout.off_pending || vout.left_vendor || vout.entered_vendor {
             if vout.left_vendor && !vout.off_pending {
@@ -845,9 +944,27 @@ impl<B: Backend> Daemon<B> {
             && power_w.is_some_and(|w| w >= self.config.fan_tuning.load_power_w);
         // Curve / fan block.
         let mut curve_applied = false;
-        let _ = desired_curve;
         if !vendor_on {
-            if let Some(speed) = manual_speed {
+            if sensor_loss {
+                // Fail-safe: any sensor missing => cool curve, release override, no manual/PI control.
+                let mismatch = tel.observed_curve.is_some_and(|o| o != Curve::Cool);
+                if self.last_curve != Some(Curve::Cool) || mismatch || force {
+                    let r = write_curve(&mut self.backend, &self.hwmon, Curve::Cool);
+                    self.chk(now, r)?;
+                }
+                let had_manual =
+                    manual_speed.is_some() || matches!(self.last_fan, Some(FanPlan::Manual(_)));
+                if had_manual || self.fan.duty() > 0 || self.fan.release_pending() {
+                    let r = release_fan(&mut self.backend, &self.hwmon);
+                    self.chk(now, r)?;
+                }
+                if had_manual || self.fan.duty() > 0 {
+                    self.fan.on_system_release(true);
+                }
+                self.curve = Curve::Cool;
+                self.last_curve = Some(Curve::Cool);
+                self.last_fan = Some(FanPlan::AutoCurve(Curve::Cool));
+            } else if let Some(speed) = manual_speed {
                 if self.last_fan != Some(FanPlan::Manual(speed)) || force {
                     let r = write_manual_fan(&mut self.backend, &self.hwmon, speed);
                     self.chk(now, r)?;
@@ -950,11 +1067,47 @@ impl<B: Backend> Daemon<B> {
                 if outcome.step == FanStep::FallbackCool {
                     let ok = write_curve(&mut self.backend, &self.hwmon, Curve::Cool);
                     let fallback_notes = self.fan.note_fallback(ok.is_ok());
-                    let _ = fallback_notes;
                     if ok.is_ok() {
                         self.curve = Curve::Cool;
                         self.last_curve = Some(Curve::Cool);
+                        if !fallback_notes.is_empty() {
+                            match &self.last_error {
+                                Some(e)
+                                    if e.starts_with("manual-fan marker invalid")
+                                        || e == epp::AC_EDGE_WARN => {}
+                                _ => self.last_error = Some(fallback_notes.join("; ")),
+                            }
+                        } else if self
+                            .last_error
+                            .as_deref()
+                            .is_some_and(|e| e.starts_with("fan:"))
+                        {
+                            self.last_error = None;
+                        }
+                    } else {
+                        let msg = if fallback_notes.is_empty() {
+                            "fan: cool fallback curve write failed".to_string()
+                        } else {
+                            format!(
+                                "fan: cool fallback curve write failed: {}",
+                                fallback_notes.join("; ")
+                            )
+                        };
+                        return Err(self.abort(now, msg).into());
                     }
+                } else if !outcome.warnings.is_empty() {
+                    match &self.last_error {
+                        Some(e)
+                            if e.starts_with("manual-fan marker invalid")
+                                || e == epp::AC_EDGE_WARN => {}
+                        _ => self.last_error = Some(outcome.warnings.join("; ")),
+                    }
+                } else if self
+                    .last_error
+                    .as_deref()
+                    .is_some_and(|e| e.starts_with("fan:"))
+                {
+                    self.last_error = None;
                 }
                 if self.fan.duty() > 0 {
                     self.last_fan = Some(FanPlan::Manual(self.fan.duty()));
@@ -1015,7 +1168,14 @@ impl<B: Backend> Daemon<B> {
                 if let Some(limits) = manual_mode_limits(self.config.pl, tel.on_battery) {
                     limits
                 } else {
-                    let w = self.desired_pl(now, eff_tier, tel.on_battery, &tel, applied_duty);
+                    let w = self.desired_pl(
+                        now,
+                        eff_tier,
+                        tel.on_battery,
+                        &tel,
+                        applied_duty,
+                        sensor_loss,
+                    );
                     applied_pl_limits(w, tel.on_battery)
                 };
             let hwmon_pl1 = format!("{}/panasonic_pl1_w", self.hwmon);

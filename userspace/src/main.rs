@@ -4,6 +4,25 @@ use std::time::{Duration, Instant};
 use sv::backend::{FsBackend, Paths};
 use sv::cli;
 use sv::daemon::{tick_due, Daemon, Phase};
+
+const START_RETRY_ATTEMPTS: usize = 10;
+const START_RETRY_DELAY_MS: u64 = 500;
+
+pub fn is_permission_error_msg(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    m.contains("permission denied") || m.contains("os error 13") || m.contains("eacces")
+}
+
+fn read_boottime_secs() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/uptime").ok()?;
+    let s = text.split_whitespace().next()?;
+    let v: f64 = s.parse().ok()?;
+    if v.is_finite() && v >= 0.0 {
+        Some(v.floor() as u64)
+    } else {
+        None
+    }
+}
 static RELOAD: AtomicBool = AtomicBool::new(false);
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 const SIGHUP: i32 = 1;
@@ -29,27 +48,85 @@ fn install_signals() {
 fn run_daemon(paths: Paths) -> i32 {
     // Read-only module/hwmon precheck in the main process before any EC or
     // state write; missing module/hwmon exits 2 (stderr repair hints) which
-    // RestartPreventExitStatus=2 stops from restart-looping.
-    let mut backend = FsBackend::new();
-    if let Err((code, msg)) = cli::daemon_precheck(&mut backend, &paths) {
-        eprintln!("{msg}");
-        return code;
+    // RestartPreventExitStatus=2 stops from restart-looping. Transient permission
+    // races (udev/group) retry briefly; permanent missing hardware does not.
+    let mut precheck_ok = false;
+    let mut last_precheck_err: Option<(i32, String)> = None;
+    for attempt in 0..START_RETRY_ATTEMPTS {
+        let mut backend = FsBackend::new();
+        match cli::daemon_precheck(&mut backend, &paths) {
+            Ok(_) => {
+                precheck_ok = true;
+                break;
+            }
+            Err((code, msg)) => {
+                let perm = is_permission_error_msg(&msg);
+                last_precheck_err = Some((code, msg.clone()));
+                if perm && attempt + 1 < START_RETRY_ATTEMPTS {
+                    eprintln!(
+                        "sv daemon: precheck permission denied, retrying ({}/{}): {msg}",
+                        attempt + 1,
+                        START_RETRY_ATTEMPTS
+                    );
+                    thread::sleep(Duration::from_millis(START_RETRY_DELAY_MS));
+                    continue;
+                }
+                eprintln!("{msg}");
+                return code;
+            }
+        }
+    }
+    if !precheck_ok {
+        if let Some((code, msg)) = last_precheck_err {
+            eprintln!("{msg}");
+            return code;
+        }
     }
     install_signals();
-    let mut daemon = match Daemon::start(FsBackend::new(), paths, 0) {
-        Ok(d) => d,
-        Err(e) => {
-            eprintln!("sv daemon: {e}");
-            return 2;
+    let mut daemon = {
+        let mut started = None;
+        for attempt in 0..START_RETRY_ATTEMPTS {
+            match Daemon::start(
+                FsBackend::new(),
+                paths.clone(),
+                read_boottime_secs().unwrap_or(0),
+            ) {
+                Ok(d) => {
+                    started = Some(d);
+                    break;
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    if is_permission_error_msg(&msg) && attempt + 1 < START_RETRY_ATTEMPTS {
+                        eprintln!(
+                            "sv daemon: permission denied during start, retrying ({}/{}): {msg}",
+                            attempt + 1,
+                            START_RETRY_ATTEMPTS
+                        );
+                        thread::sleep(Duration::from_millis(START_RETRY_DELAY_MS));
+                        continue;
+                    }
+                    eprintln!("sv daemon: {msg}");
+                    return 2;
+                }
+            }
+        }
+        match started {
+            Some(d) => d,
+            None => {
+                eprintln!("sv daemon: start failed after retries");
+                return 2;
+            }
         }
     };
     let started = Instant::now();
     let mut last_tick = 0u64;
     loop {
         thread::sleep(Duration::from_secs(1));
-        let now = started.elapsed().as_secs();
+        let mono = started.elapsed().as_secs();
+        let boot = read_boottime_secs().unwrap_or(mono);
         if SHUTDOWN.swap(false, Ordering::SeqCst) {
-            return match daemon.shutdown(now) {
+            return match daemon.shutdown(mono) {
                 Ok(()) => 0,
                 Err(e) => {
                     eprintln!("sv daemon shutdown: {e}");
@@ -58,19 +135,22 @@ fn run_daemon(paths: Paths) -> i32 {
             };
         }
         if RELOAD.swap(false, Ordering::SeqCst) {
-            if let Err(e) = daemon.reload_at(now) {
+            if let Err(e) = daemon.reload_at(mono) {
                 eprintln!("sv daemon reload failed: {e}");
             }
         }
+        if daemon.phase() == Phase::Managed {
+            daemon.sample_power_at(mono);
+        }
         // 1 s polls keep SIGHUP/SIGTERM/SIGINT responsive; control ticks stay on the
         // 5 s calibration cadence (heartbeat every 5 s vs default 15 s watchdog).
-        if daemon.phase() == Phase::Managed && tick_due(last_tick, now) {
-            if let Err(e) = daemon.tick_at(now) {
+        if daemon.phase() == Phase::Managed && tick_due(last_tick, mono) {
+            if let Err(e) = daemon.tick_clock_at(mono, boot, Some(mono)) {
                 eprintln!("sv daemon tick failed: {e}");
-                let _ = daemon.shutdown(now);
+                let _ = daemon.shutdown(mono);
                 return 2;
             }
-            last_tick = now;
+            last_tick = mono;
         }
     }
 }
