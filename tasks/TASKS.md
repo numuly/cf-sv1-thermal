@@ -2,6 +2,21 @@
 
 > 持久化时间：2026-12-23（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
 
+## 本轮（P6-ONSITE 步骤 6D：4 核负载 fan gate/power_w 观测取证——最小插桩（只增观测不改决策）+ 构建临时二进制受控替换 sv.service + 4 核 120s 诊断负载 + 恢复原服务；不改阈值/gate/PI/PL/安全线/内核/旧证据/旧包/旧仓库/隔离 clone/`/root/sv1/sv`；不物理操作/不重启系统/不装内核/不联网装包/不 kill 外部）
+
+> **用户指令/授权**：用户 2026-12-25 明确要求“**让他跑起来，不要只做分析/方案，立刻进入实际取证执行**”；目标确认 6C rerun 中 4 核负载时风扇没拉起的根因（重点验证 idle/load gate 是否因 power_w/皮肤阈值卡在 Idle，导致 target=34C、duty=0、VR 先撞线）。授权/“随意，你自己安排”+`docs/authorization.md §1–4/§5`+本契约适用；**先 append-only 追加授权/契约记录（0 deletions，保留历史/旧 `ESC[1J]` 行）**。
+> **硬约束**：不改控制阈值/不改 gate/PI/PL/vendor/thermal 安全决策逻辑；不放宽 43/52/90 和绝对 stopline（skin≥42.5/VR≥51.5/die≥89.0，硬线 43/52/90）；不改旧证据/raw/旧包/旧仓库/隔离 clone/`/root/sv1/sv`；不做物理操作/RTC/拔插电/重启系统/装内核/联网/装包；不 kill 外部进程；不写 EC/sysfs/config 内容；不 `cargo install`/不改 `/usr/bin/sv` 包文件；负载仅自有 PGID。
+> **临时服务替换（最小可回滚）**：构建 workspace 二进制到 target/；记录原 `sv.service` 状态/PID 870/版本；`systemctl stop sv`（记录）；以前台/临时受控方式运行新二进制（同 config `/etc/sv/config.toml`），确认新观测字段可见；跑 4 核 120s 诊断；停止临时进程；`systemctl start sv` 恢复原服务；确认 baseline 恢复（doctor 25/25、config `8648d4a9...`、managed/balanced/clean、无残留）。异常保持固件安全并报告，不自动 rmmod/重启/循环重试。
+> **观测插桩（单独 commit，不改决策）**：在 state/status 暴露 `power_w`、`fan_gate`(idle/load)、`fan_target_c`、`fan_gate_kick_pct`(可空)、`fan_duty_pct`/`fan_integral_centi`/`fan_gate_initialized`（最小必要）；JSON 向后兼容；补单测；`cargo test` 相关通过。
+> **取证脚本**：复制 `ec/evidence/p6/onsite-step6c-load.py` 为 `ec/evidence/p6/onsite-step6d-diag.py`（不改旧脚本/旧证据）；保留相同绝对安全线/清理/PGID；每 1s 额外记录 status --json/state 中 power_w/fan_gate/fan_target_c/fan_gate_kick_pct/fan duty/integral、pwm1/pwm1_enable、skin/vr/die、tier、pl1/pl2、vendor_perf、no_turbo、rapl_energy_uj；`py_compile`+dry-run+最小自检。
+> **只读预检**：AC=1、无外部高负载/8080/18080/残留/锁、温度冷基线、PID 870/doctor 25/25/config `8648d4a9...`/managed balanced clean、RAPL sysfs 可读（记录实际）；异常则 BLOCKED。
+> **实际取证复跑**：4 核 120s（绝对安全线不放宽，触线停载清理）；采集 gate/power_w 时间线、是否卡 Idle、target 是否 34C、duty 是否 0、RAPL 是否可用；给出根因结论（证实/否定 gate-idle 假设）+ 最小修复建议（不实施）。
+> **证据**：`ec/evidence/p6/onsite-step6d-{precheck,diag-script,selftest,run-4c120s,run-4c120s-raw,final-state,git-check,sha256sum}.txt`（按实际命名）。
+> **提交**：插桩单独 commit（不 amend）“obs: expose fan gate/power diagnostics for 6D”；证据/docs commit 单独；不 force push。
+> **状态（lead 更新）**：P6-ONSITE 步骤 6D 取证完成。插桩 commit `5a50cd9`（仅观测字段，不改决策）；临时 daemon 取证后已恢复原 `sv.service`（PID 75800、doctor 25/25、config `8648d4a9...`、managed/balanced/clean、无残留）。4c120 在 101.000s 触发绝对 VR 51.75°C 安全线停载清理（cleanup_ok=true）；根因：gate 未卡 Idle（RAPL 可读、~9s 进 load+kick duty30），但 skin<28°C 使 PI 泄放 duty 至 0（~39s）期间 VR 持续升至 44°C+，skin 过 28°C 后 PI 仅 5%/tick 重夺，101s 时 duty 31% 仍不足阻止 VR 撞线；最小修复建议已记录（未实施）。证据 `ec/evidence/p6/onsite-step6d-*`。**需独立 verifier**；不宣称 P6/P5 全量/M0–M6/旧 waivers 关闭。
+
+---
+
 ## 本轮（P6-ONSITE 步骤 6C：按用户 2026-12-25 明确新指令“直接跑，交给你了，不能在测试上面老是摔跟头。”执行脚本审阅修正 + 实际分级负载 2 核 60s → 4 核 120s → 8 核 300s（若 8 核 300s 完整稳定且温度余量足够可继续 30min soak）；**移除旧 rise10/保守脚本停止线，仅保留用户指定绝对安全线（skin≥42.5 / VR≥51.5 / die≥89.0°C；硬线 43/52/90）+ 异常检查 + 内核/daemon 安全兜底**；用户在场；不物理操作/不 suspend/RTC/不拔插 AC/不电池冷启动/不重启关机/不装内核/联网装包/不 kill 外部/不写 EC/sysfs/config/服务/模块/代码/旧证据 raw/旧包/旧仓库/隔离 clone/`/root/sv1/sv`）
 
 > **授权来源/前置**：用户 2026-12-25 现场明确指令“**直接跑，交给你了，不能在测试上面老是摔跟头。**”+ 既有现场/“随意，你自己安排”/“请放心大胆的测试！”授权 + `docs/authorization.md §1–4/§5` 长期授权；用户明确要求**不要再用 `rise10_die` 之类脚本级假停止线卡住闭环验证**——旧 sv 兜底是内核/治理器 safety fallback（热硬线/thermal trip 交还固件、PI/vendor fallback、哨兵式 cool handback 语义已由新栈内核+daemon 覆盖），测试脚本只保留真实安全线/异常；用户已在 `/tmp/direct_load.py` 放未运行草稿（1s 采样、默认分级 `2:60,4:120,8:300`、自动清理自有 load 进程、无 rise10、绝对停止线 skin>=42.5 / VR>=51.5 / die>=89.0°C（硬线 43/52/90 也停）、errors/trips/watchdog/invalid_temp/last_reason 异常、phase/ownership/heartbeat 非 managed、service PID/NRestarts/状态异常、缺失温度、外部高 CPU；不改配置/不写 sysfs/不碰 daemon；用户刚修过 service_info 解析 bug 仍需复核）。当前 live baseline（2026-12-25 08:35 CST）：`sv 0.2.0-9`、PID 870、managed/balanced/17/17/auto:quiet/curve quiet/vendor off/no_turbo=0/errors clean/thermal_trips=0/last_reason=resume/hb ok、AC=1、temps skin 23.15/VR 26.25/die 33°C、负载空闲；HEAD `1977987...`=origin/remote/clean。**先 append-only 追加授权（0 deletions；保留历史/旧 `ESC[1J]` 行）**。
