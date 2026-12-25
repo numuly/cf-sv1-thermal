@@ -1,0 +1,805 @@
+=== P6 ONSITE STEP 6H-1 READONLY EVIDENCE ===
+ts: 2026-12-25T17:38:45+08:00
+host: mint
+
+## 1) Code diff review
+$ git log --oneline --decorate -8
+ba99df3 (HEAD -> master, origin/master, origin/HEAD) docs: P6-ONSITE 6G rerun stopped at 4c VR line; rollback to 0.2.0-9
+d2e34c4 docs: add 6G precheck git-check evidence
+1961f4f docs: record P6-ONSITE 6G precheck BLOCKED (no install/load)
+8912cb9 docs: record P6-ONSITE 6G package evidence
+edb9955 chore: bump version to 0.2.0-10
+183a9f0 fix: reassert fan after vendor leave
+0e33f37 chore: inherit parent model for sv subagents
+9616b6d docs: record 6F verifier PASS and package assess (no install)
+
+$ git diff --name-only 3d64845..183a9f0
+.opencode/agents/sv-executor.md
+.opencode/agents/sv-lead.md
+.opencode/agents/sv-verifier.md
+docs/authorization.md
+ec/evidence/p6/onsite-step6f-build.log
+ec/evidence/p6/onsite-step6f-cargo-test.log
+ec/evidence/p6/onsite-step6f-cleanup-selftest.raw
+ec/evidence/p6/onsite-step6f-clippy.log
+ec/evidence/p6/onsite-step6f-final-state.txt
+ec/evidence/p6/onsite-step6f-git-check.txt
+ec/evidence/p6/onsite-step6f-load-selftest.txt
+ec/evidence/p6/onsite-step6f-load.py
+ec/evidence/p6/onsite-step6f-noload-selftest.raw
+ec/evidence/p6/onsite-step6f-package-assess.txt
+ec/evidence/p6/onsite-step6f-precheck.txt
+ec/evidence/p6/onsite-step6f-script-review.txt
+ec/evidence/p6/onsite-step6f-service-ops.txt
+ec/evidence/p6/onsite-step6f-sha256sum.txt
+ec/evidence/p6/onsite-step6f-soak30m.txt
+ec/evidence/p6/onsite-step6f-stage1-2c-60s.raw
+ec/evidence/p6/onsite-step6f-stage1-2c-60s.txt
+ec/evidence/p6/onsite-step6f-stage2-4c-120s.raw
+ec/evidence/p6/onsite-step6f-stage2-4c-120s.txt
+ec/evidence/p6/onsite-step6f-stage3-8c-300s.raw
+ec/evidence/p6/onsite-step6f-stage3-8c-300s.txt
+ec/evidence/p6/onsite-step6f-stop.txt
+ec/evidence/p6/onsite-step6f-vendor-path-observation.txt
+ec/evidence/p6/onsite-step6f-verifier-pass.txt
+tasks/TASKS.md
+userspace/src/daemon.rs
+userspace/src/fan.rs
+
+$ git diff --name-only 3d64845..HEAD
+.opencode/agents/sv-executor.md
+.opencode/agents/sv-lead.md
+.opencode/agents/sv-verifier.md
+docs/authorization.md
+ec/evidence/p6/onsite-step6f-build.log
+ec/evidence/p6/onsite-step6f-cargo-test.log
+ec/evidence/p6/onsite-step6f-cleanup-selftest.raw
+ec/evidence/p6/onsite-step6f-clippy.log
+ec/evidence/p6/onsite-step6f-final-state.txt
+ec/evidence/p6/onsite-step6f-git-check.txt
+ec/evidence/p6/onsite-step6f-load-selftest.txt
+ec/evidence/p6/onsite-step6f-load.py
+ec/evidence/p6/onsite-step6f-noload-selftest.raw
+ec/evidence/p6/onsite-step6f-package-assess.txt
+ec/evidence/p6/onsite-step6f-precheck.txt
+ec/evidence/p6/onsite-step6f-script-review.txt
+ec/evidence/p6/onsite-step6f-service-ops.txt
+ec/evidence/p6/onsite-step6f-sha256sum.txt
+ec/evidence/p6/onsite-step6f-soak30m.txt
+ec/evidence/p6/onsite-step6f-stage1-2c-60s.raw
+ec/evidence/p6/onsite-step6f-stage1-2c-60s.txt
+ec/evidence/p6/onsite-step6f-stage2-4c-120s.raw
+ec/evidence/p6/onsite-step6f-stage2-4c-120s.txt
+ec/evidence/p6/onsite-step6f-stage3-8c-300s.raw
+ec/evidence/p6/onsite-step6f-stage3-8c-300s.txt
+ec/evidence/p6/onsite-step6f-stop.txt
+ec/evidence/p6/onsite-step6f-vendor-path-observation.txt
+ec/evidence/p6/onsite-step6f-verifier-pass.txt
+ec/evidence/p6/onsite-step6g-package.txt
+ec/evidence/p6/onsite-step6g-validate-bak-fix.txt
+ec/evidence/p6/onsite-step6g-validate-final-state.txt
+ec/evidence/p6/onsite-step6g-validate-git-check.txt
+ec/evidence/p6/onsite-step6g-validate-install.txt
+ec/evidence/p6/onsite-step6g-validate-load.py
+ec/evidence/p6/onsite-step6g-validate-precheck.txt
+ec/evidence/p6/onsite-step6g-validate-rollback.txt
+ec/evidence/p6/onsite-step6g-validate-sha256sum.txt
+ec/evidence/p6/onsite-step6g-validate-soak30m.txt
+ec/evidence/p6/onsite-step6g-validate-stage-2c60-raw.txt
+ec/evidence/p6/onsite-step6g-validate-stage-2c60-rerun-raw.txt
+ec/evidence/p6/onsite-step6g-validate-stage-4c120-raw.txt
+ec/evidence/p6/onsite-step6g-validate-stage-8c300.txt
+packaging/arch/PKGBUILD
+packaging/rpm/sv.spec
+packaging/version.env
+scripts/m4-offline-check.sh
+tasks/TASKS.md
+userspace/src/daemon.rs
+userspace/src/fan.rs
+
+$ git show --unified=5 183a9f0 -- userspace/src/daemon.rs userspace/src/fan.rs userspace/tests
+commit 183a9f00a18d724086648357015def572b5feffd
+Author: sv-next <sv-next@localhost>
+Date:   Fri Dec 25 16:22:48 2026 +0800
+
+    fix: reassert fan after vendor leave
+
+diff --git a/userspace/src/daemon.rs b/userspace/src/daemon.rs
+index d311c22..f4cfc7d 100644
+--- a/userspace/src/daemon.rs
++++ b/userspace/src/daemon.rs
+@@ -817,10 +817,15 @@ impl<B: Backend> Daemon<B> {
+         if vout.off_pending || vout.left_vendor || vout.entered_vendor {
+             if vout.left_vendor && !vout.off_pending {
+                 if let Some(speed) = vout.manual_written.filter(|s| Some(*s) == manual_speed) {
+                     self.fan.note_manual_retake(speed);
+                     self.last_fan = Some(FanPlan::Manual(speed));
++                } else {
++                    // Vendor released fan to EC auto; force next tick to reassert manual duty.
++                    self.fan.on_resume();
++                    self.fan.note_claim_change();
++                    self.last_fan = None;
+                 }
+             }
+             self.effective_tier = eff_tier;
+             self.heartbeat_ok = true;
+             return self.persist(now);
+diff --git a/userspace/src/fan.rs b/userspace/src/fan.rs
+index 7c2ee62..c8129e3 100644
+--- a/userspace/src/fan.rs
++++ b/userspace/src/fan.rs
+@@ -1050,6 +1050,50 @@ mod tests {
+         }
+         assert_eq!(fan.duty(), 0);
+         tick(&mut fan, 26.0, 32, 34);
+         assert_eq!(fan.duty(), 0);
+     }
++
++    /// Vendor VR leave: EC dropped to auto but controller still owned duty=100;
++    /// force reassert (on_resume + note_claim_change) must rewrite pwm on next step.
++    #[test]
++    fn vendor_leave_reasserts_same_duty_after_ec_auto() {
++        let cfg = mkcfg();
++        let mut fan = owned(100);
++        fan.on_resume();
++        fan.note_claim_change();
++        assert!(fan.release_pending());
++        assert!(fan.claim_refresh_pending());
++
++        let writes = Arc::new(Mutex::new(Vec::<u8>::new()));
++        let writes2 = writes.clone();
++        let mut fi = input(&cfg, 10);
++        fi.skin = Some(50.0); // >= SKIN_HARD_LINE_C => desired duty 100
++        fi.die = 70;
++        let out = fan.step(fi, &mut |d| {
++            writes2.lock().unwrap().push(d);
++            Ok(())
++        });
++
++        assert_eq!(*writes.lock().unwrap(), vec![100]);
++        assert_eq!(fan.duty(), 100);
++        assert!(!fan.release_pending());
++        assert!(!fan.claim_refresh_pending());
++        assert!(out.events.iter().any(|e| e.contains("fan duty")));
++    }
++
++    /// manual_after_leave retake keeps controller state aligned with written speed.
++    #[test]
++    fn manual_retake_after_vendor_leave_sets_state() {
++        let mut fan = owned(100);
++        fan.on_resume();
++        fan.note_claim_change();
++        fan.note_manual_retake(60);
++
++        assert_eq!(fan.duty(), 60);
++        assert!(!fan.release_pending());
++        assert!(!fan.claim_refresh_pending());
++        assert_eq!(fan.integral(), 0);
++        assert_eq!(fan.refused(), 0);
++        assert_eq!(fan.fallback_until(), None);
++    }
+ }
+
+$ git show --unified=5 edb9955 --
+commit edb99555c4d7e96f2d627a014fc0ce94f0379e32
+Author: sv-next <sv-next@localhost>
+Date:   Fri Dec 25 16:23:49 2026 +0800
+
+    chore: bump version to 0.2.0-10
+
+diff --git a/packaging/arch/PKGBUILD b/packaging/arch/PKGBUILD
+index 0deb466..5094582 100644
+--- a/packaging/arch/PKGBUILD
++++ b/packaging/arch/PKGBUILD
+@@ -1,11 +1,11 @@
+ # Arch packaging skeleton (bash -n and static checks only in the offline gate;
+ # makepkg is not installed). Stage the listed artifacts in $srcdir before a
+ # real package build. post_install/post_upgrade/post_remove live in sv.install.
+ pkgname=sv
+ pkgver=0.2.0
+-pkgrel=9
++pkgrel=10
+ pkgdesc="Panasonic CF-SV1 thermal and power governor"
+ arch=('x86_64')
+ license=('GPL-2.0-only')
+ depends=('systemd' 'dkms')
+ optdepends=('linux-headers: build the panasonic-ec kernel module via DKMS' 'mokutil: inspect Secure Boot and enroll MOK')
+diff --git a/packaging/rpm/sv.spec b/packaging/rpm/sv.spec
+index 3a465d6..4e3c8ca 100644
+--- a/packaging/rpm/sv.spec
++++ b/packaging/rpm/sv.spec
+@@ -3,11 +3,11 @@
+ %global debug_package %{nil}
+ %global kver %(uname -r)
+ 
+ Name:           sv
+ Version:        0.2.0
+-Release:        9%{?dist}
++Release:        10%{?dist}
+ Summary:        Panasonic CF-SV1 thermal and power governor
+ License:        GPL-2.0-only
+ BuildArch:      x86_64
+ Requires:       systemd
+ Requires:       dkms
+diff --git a/packaging/version.env b/packaging/version.env
+index ba7331a..6e2c66c 100644
+--- a/packaging/version.env
++++ b/packaging/version.env
+@@ -1,6 +1,6 @@
+ # Single package version source for sv-next packaging.
+ # scripts/check-versions.sh verifies Cargo/Cargo.lock/VERSION_LINE/dkms.conf,
+ # Debian control/build output, RPM Version/Release, Arch pkgver/pkgrel and the
+ # offline gate expectations against these values.
+ VERSION=0.2.0
+-REVISION=9
++REVISION=10
+diff --git a/scripts/m4-offline-check.sh b/scripts/m4-offline-check.sh
+index 52c0ef3..d205e0e 100755
+--- a/scripts/m4-offline-check.sh
++++ b/scripts/m4-offline-check.sh
+@@ -8,11 +8,11 @@ export CARGO_NET_OFFLINE=true
+ TMP="$(mktemp -d)"
+ trap 'rm -rf "$TMP"' EXIT HUP INT TERM
+ EXPECTED_C_SHA="83a990d803aad3d3985d5aec5f421c605df5f9d1ded7eb8d493324ac81f27084"
+ EXPECTED_H_SHA="835b55b3dd9fd82c282a04e20c38a27edd9fe90c9da414a47de41c9398cf432b"
+ EXPECTED_INPLACE_KO_SHA="0ae1473cd145062a0766c30e27b6c2c71c18afbd3d760cc6fc217e92e8c11bb1"
+-EXPECTED_DEB_VERSION="0.2.0-9"
++EXPECTED_DEB_VERSION="0.2.0-10"
+ fail() {
+   echo "M4 OFFLINE CHECK: FAILED: $*" >&2
+   exit 1
+ }
+ echo "== M4 offline check =="
+
+$ git diff --unified=5 3d64845..HEAD -- userspace/src/daemon.rs userspace/src/fan.rs
+diff --git a/userspace/src/daemon.rs b/userspace/src/daemon.rs
+index d311c22..f4cfc7d 100644
+--- a/userspace/src/daemon.rs
++++ b/userspace/src/daemon.rs
+@@ -817,10 +817,15 @@ impl<B: Backend> Daemon<B> {
+         if vout.off_pending || vout.left_vendor || vout.entered_vendor {
+             if vout.left_vendor && !vout.off_pending {
+                 if let Some(speed) = vout.manual_written.filter(|s| Some(*s) == manual_speed) {
+                     self.fan.note_manual_retake(speed);
+                     self.last_fan = Some(FanPlan::Manual(speed));
++                } else {
++                    // Vendor released fan to EC auto; force next tick to reassert manual duty.
++                    self.fan.on_resume();
++                    self.fan.note_claim_change();
++                    self.last_fan = None;
+                 }
+             }
+             self.effective_tier = eff_tier;
+             self.heartbeat_ok = true;
+             return self.persist(now);
+diff --git a/userspace/src/fan.rs b/userspace/src/fan.rs
+index 7c2ee62..c8129e3 100644
+--- a/userspace/src/fan.rs
++++ b/userspace/src/fan.rs
+@@ -1050,6 +1050,50 @@ mod tests {
+         }
+         assert_eq!(fan.duty(), 0);
+         tick(&mut fan, 26.0, 32, 34);
+         assert_eq!(fan.duty(), 0);
+     }
++
++    /// Vendor VR leave: EC dropped to auto but controller still owned duty=100;
++    /// force reassert (on_resume + note_claim_change) must rewrite pwm on next step.
++    #[test]
++    fn vendor_leave_reasserts_same_duty_after_ec_auto() {
++        let cfg = mkcfg();
++        let mut fan = owned(100);
++        fan.on_resume();
++        fan.note_claim_change();
++        assert!(fan.release_pending());
++        assert!(fan.claim_refresh_pending());
++
++        let writes = Arc::new(Mutex::new(Vec::<u8>::new()));
++        let writes2 = writes.clone();
++        let mut fi = input(&cfg, 10);
++        fi.skin = Some(50.0); // >= SKIN_HARD_LINE_C => desired duty 100
++        fi.die = 70;
++        let out = fan.step(fi, &mut |d| {
++            writes2.lock().unwrap().push(d);
++            Ok(())
++        });
++
++        assert_eq!(*writes.lock().unwrap(), vec![100]);
++        assert_eq!(fan.duty(), 100);
++        assert!(!fan.release_pending());
++        assert!(!fan.claim_refresh_pending());
++        assert!(out.events.iter().any(|e| e.contains("fan duty")));
++    }
++
++    /// manual_after_leave retake keeps controller state aligned with written speed.
++    #[test]
++    fn manual_retake_after_vendor_leave_sets_state() {
++        let mut fan = owned(100);
++        fan.on_resume();
++        fan.note_claim_change();
++        fan.note_manual_retake(60);
++
++        assert_eq!(fan.duty(), 60);
++        assert!(!fan.release_pending());
++        assert!(!fan.claim_refresh_pending());
++        assert_eq!(fan.integral(), 0);
++        assert_eq!(fan.refused(), 0);
++        assert_eq!(fan.fallback_until(), None);
++    }
+ }
+
+$ rg -n "observe_power|rapl|power_w|last_rapl|gate_step|IdleGateCfg|load_power_w|idle_power_w" userspace/src/daemon.rs userspace/src/fan.rs userspace/src/config.rs userspace/src/sysfs.rs
+userspace/src/fan.rs:60:pub struct IdleGateCfg {
+userspace/src/fan.rs:63:    pub idle_power_w: f64,
+userspace/src/fan.rs:64:    pub load_power_w: f64,
+userspace/src/fan.rs:71:impl IdleGateCfg {
+userspace/src/fan.rs:76:            idle_power_w: IDLE_POWER_W,
+userspace/src/fan.rs:77:            load_power_w: LOAD_POWER_W,
+userspace/src/fan.rs:169:    power_w: Option<f64>,
+userspace/src/fan.rs:173:    load_power_w: f64,
+userspace/src/fan.rs:177:        || power_w.is_some_and(|watts| watts >= load_power_w)
+userspace/src/fan.rs:182:    power_w: Option<f64>,
+userspace/src/fan.rs:187:    idle_power_w: f64,
+userspace/src/fan.rs:191:        && power_w.is_none_or(|watts| watts < idle_power_w);
+userspace/src/fan.rs:328:    pub fn gate_step(
+userspace/src/fan.rs:330:        power_w: Option<f64>,
+userspace/src/fan.rs:334:        cfg: &IdleGateCfg,
+userspace/src/fan.rs:340:                    power_w,
+userspace/src/fan.rs:345:                    cfg.idle_power_w,
+userspace/src/fan.rs:353:        let desired = match power_w {
+userspace/src/fan.rs:358:                if power >= cfg.load_power_w || hot {
+userspace/src/fan.rs:360:                } else if power < cfg.idle_power_w && cold {
+userspace/src/fan.rs:632:    fn gate_cfg() -> IdleGateCfg {
+userspace/src/fan.rs:633:        IdleGateCfg {
+userspace/src/fan.rs:636:            idle_power_w: 5.0,
+userspace/src/fan.rs:637:            load_power_w: 10.0,
+userspace/src/fan.rs:692:        let first = fan.gate_step(Some(12.0), Some(30), 42, BootTime(900), &cfg);
+userspace/src/fan.rs:696:            fan.gate_step(Some(3.0), Some(30), 42, BootTime(1000), &cfg)
+userspace/src/fan.rs:700:        fan.gate_step(Some(3.0), Some(30), 42, BootTime(1059), &cfg);
+userspace/src/fan.rs:702:        let step = fan.gate_step(Some(3.0), Some(30), 42, BootTime(1060), &cfg);
+userspace/src/fan.rs:707:        fan.gate_step(Some(12.0), Some(30), 42, BootTime(1100), &cfg);
+userspace/src/fan.rs:708:        fan.gate_step(Some(12.0), Some(30), 42, BootTime(1109), &cfg);
+userspace/src/fan.rs:710:        let step = fan.gate_step(Some(12.0), Some(30), 42, BootTime(1110), &cfg);
+userspace/src/fan.rs:716:            fan.gate_step(Some(12.0), Some(30), 42, BootTime(1115), &cfg)
+userspace/src/fan.rs:728:            let step = fan.gate_step(power, Some(30), 42, BootTime(5), &cfg);
+userspace/src/fan.rs:747:            let step = fan.gate_step(power, skin, die, BootTime(5), &cfg);
+userspace/src/fan.rs:753:        let step = blind.gate_step(Some(3.0), None, 42, BootTime(5), &cfg);
+userspace/src/fan.rs:756:        let step = blind.gate_step(Some(3.0), Some(30), 42, BootTime(10), &cfg);
+userspace/src/fan.rs:766:        let step = fan.gate_step(Some(8.0), Some(34), 42, BootTime(5), &cfg);
+userspace/src/fan.rs:775:            cfg.load_power_w
+userspace/src/fan.rs:778:        shipped.idle_power_w = 7.0;
+userspace/src/fan.rs:781:            cool.gate_step(Some(6.9), Some(33), 42, BootTime(5), &shipped)
+userspace/src/fan.rs:790:            cfg.load_power_w
+userspace/src/fan.rs:797:            cfg.load_power_w
+userspace/src/fan.rs:807:        fan.gate_step(Some(12.0), Some(30), 42, BootTime(0), &cfg);
+userspace/src/fan.rs:808:        fan.gate_step(Some(3.0), Some(30), 42, BootTime(10), &cfg);
+userspace/src/fan.rs:810:        let step = fan.gate_step(Some(3.0), Some(30), 42, BootTime(15), &cfg);
+userspace/src/fan.rs:812:        fan.gate_step(Some(12.0), Some(30), 42, BootTime(20), &cfg);
+userspace/src/fan.rs:814:        let step = fan.gate_step(Some(12.0), Some(30), 42, BootTime(25), &cfg);
+userspace/src/fan.rs:818:        steady.gate_step(Some(12.0), Some(30), 42, BootTime(0), &cfg);
+userspace/src/fan.rs:822:        steady.gate_step(Some(3.0), Some(30), 42, BootTime(100), &steady_cfg);
+userspace/src/fan.rs:823:        steady.gate_step(Some(3.0), Some(30), 42, BootTime(129), &steady_cfg);
+userspace/src/fan.rs:827:                .gate_step(Some(3.0), Some(30), 42, BootTime(130), &steady_cfg)
+userspace/src/fan.rs:838:        fan.gate_step(Some(3.0), Some(30), 42, BootTime(1000), &cfg);
+userspace/src/fan.rs:840:        let step = fan.gate_step(Some(3.0), Some(37), 42, BootTime(2000), &cfg);
+userspace/src/fan.rs:843:        let step = fan.gate_step(Some(3.0), Some(37), 42, BootTime(2010), &cfg);
+userspace/src/fan.rs:853:        fan.gate_step(None, Some(30), 42, BootTime(1000), &cfg);
+userspace/src/fan.rs:855:        let step = fan.gate_step(None, Some(30), 42, BootTime(5000), &cfg);
+userspace/src/fan.rs:860:        load.gate_step(Some(12.0), Some(29), 42, BootTime(900), &cfg);
+userspace/src/fan.rs:862:            load.gate_step(None, Some(29), 42, BootTime(1000), &cfg)
+userspace/src/fan.rs:879:        let step = fan.gate_step(Some(3.0), Some(30), 42, BootTime(5), &gate);
+userspace/src/fan.rs:903:        fan.gate_step(Some(15.0), Some(30), 42, BootTime(10), &gate);
+userspace/src/fan.rs:904:        let step = fan.gate_step(Some(15.0), Some(30), 42, BootTime(15), &gate);
+userspace/src/fan.rs:922:        fan.gate_step(Some(3.0), Some(30), 42, BootTime(20), &gate);
+userspace/src/fan.rs:923:        let step = fan.gate_step(Some(3.0), Some(30), 42, BootTime(25), &gate);
+userspace/src/sysfs.rs:7:pub const RAPL_ENERGY: &str = "/sys/class/powercap/intel-rapl:0/energy_uj";
+userspace/src/sysfs.rs:8:pub const RAPL_MAX: &str = "/sys/class/powercap/intel-rapl:0/max_energy_range_uj";
+userspace/src/sysfs.rs:37:    pub rapl_energy_uj: Option<u64>,
+userspace/src/sysfs.rs:38:    pub rapl_max_uj: Option<u64>,
+userspace/src/sysfs.rs:162:    t.rapl_energy_uj = read_trimmed(backend, RAPL_ENERGY).and_then(|s| parse_num::<u64>(&s));
+userspace/src/sysfs.rs:163:    t.rapl_max_uj = read_trimmed(backend, RAPL_MAX).and_then(|s| parse_num::<u64>(&s));
+userspace/src/config.rs:376:                    "idle_power_w",
+userspace/src/config.rs:377:                    "load_power_w",
+userspace/src/config.rs:467:            if let Some(v) = get_f64(fan, "idle_power_w", "fan")? {
+userspace/src/config.rs:469:                    return Err(ConfigError::new("idle_power_w must be non-negative"));
+userspace/src/config.rs:471:                t.idle_power_w = v;
+userspace/src/config.rs:473:            if let Some(v) = get_f64(fan, "load_power_w", "fan")? {
+userspace/src/config.rs:475:                    return Err(ConfigError::new("load_power_w must be non-negative"));
+userspace/src/config.rs:477:                t.load_power_w = v;
+userspace/src/config.rs:705:                "idle_power_w",
+userspace/src/config.rs:706:                t.idle_power_w != d.idle_power_w,
+userspace/src/config.rs:707:                format!("{}", t.idle_power_w),
+userspace/src/config.rs:710:                "load_power_w",
+userspace/src/config.rs:711:                t.load_power_w != d.load_power_w,
+userspace/src/config.rs:712:                format!("{}", t.load_power_w),
+userspace/src/daemon.rs:5:use crate::fan::{self, FanController, FanInput, FanStep, Gate, IdleGateCfg};
+userspace/src/daemon.rs:263:    last_rapl: Option<(u64, u64)>,
+userspace/src/daemon.rs:264:    last_power_w: Option<f64>,
+userspace/src/daemon.rs:331:            last_rapl: None,
+userspace/src/daemon.rs:332:            last_power_w: None,
+userspace/src/daemon.rs:450:            ("power_w", self.last_power_w.map_or(Json::Null, Json::Float)),
+userspace/src/daemon.rs:601:    fn observe_power(&mut self, tel: &Telemetry, now: u64) -> Option<f64> {
+userspace/src/daemon.rs:602:        let energy = tel.rapl_energy_uj?;
+userspace/src/daemon.rs:603:        let prev = self.last_rapl.replace((energy, now));
+userspace/src/daemon.rs:612:            let max = tel.rapl_max_uj.unwrap_or(0);
+userspace/src/daemon.rs:747:        let power_w = self.observe_power(&tel, now);
+userspace/src/daemon.rs:748:        self.last_power_w = power_w;
+userspace/src/daemon.rs:759:            power_w,
+userspace/src/daemon.rs:844:            && power_w.is_some_and(|w| w >= self.config.fan_tuning.load_power_w);
+userspace/src/daemon.rs:875:                    die_i.map(|d| skin_hi_c(d, power_w) as f32)
+userspace/src/daemon.rs:882:                let gate_cfg = IdleGateCfg {
+userspace/src/daemon.rs:885:                    idle_power_w: self.config.fan_tuning.idle_power_w,
+userspace/src/daemon.rs:886:                    load_power_w: self.config.fan_tuning.load_power_w,
+userspace/src/daemon.rs:893:                let gate_step = self.fan.gate_step(
+userspace/src/daemon.rs:894:                    power_w,
+userspace/src/daemon.rs:901:                let mut duty_floor = match gate_step.gate {
+userspace/src/daemon.rs:918:                self.fan_target_c = Some(gate_step.target_c);
+userspace/src/daemon.rs:919:                self.fan_gate_kick_pct = gate_step.kick;
+userspace/src/daemon.rs:920:                self.fan_gate_initialized |= gate_step.initialized;
+userspace/src/daemon.rs:921:                cfg.target_c = gate_step.target_c;
+userspace/src/daemon.rs:936:                    kick: gate_step.kick,
+
+## 2) RAPL sysfs readability + change (read-only)
+$ ls -la /sys/class/powercap/intel-rapl:0/ /sys/class/powercap/intel-rapl:0*/ 2>&1 | head -60
+/sys/class/powercap/intel-rapl:0/:
+total 0
+drwxr-xr-x 5 root root    0 Dec 25 10:17 .
+drwxr-xr-x 5 root root    0 Dec 25 10:17 ..
+-r--r--r-- 1 root root 4096 Dec 24 22:39 constraint_0_max_power_uw
+-r--r--r-- 1 root root 4096 Dec 24 22:39 constraint_0_name
+-rw-r--r-- 1 root root 4096 Dec 24 22:39 constraint_0_power_limit_uw
+-rw-r--r-- 1 root root 4096 Dec 24 22:39 constraint_0_time_window_us
+-r--r--r-- 1 root root 4096 Dec 24 22:39 constraint_1_max_power_uw
+-r--r--r-- 1 root root 4096 Dec 24 22:39 constraint_1_name
+-rw-r--r-- 1 root root 4096 Dec 24 22:39 constraint_1_power_limit_uw
+-rw-r--r-- 1 root root 4096 Dec 24 22:39 constraint_1_time_window_us
+-r--r--r-- 1 root root 4096 Dec 24 22:39 constraint_2_max_power_uw
+-r--r--r-- 1 root root 4096 Dec 24 22:39 constraint_2_name
+-rw-r--r-- 1 root root 4096 Dec 24 22:39 constraint_2_power_limit_uw
+-rw-r--r-- 1 root root 4096 Dec 24 22:39 constraint_2_time_window_us
+lrwxrwxrwx 1 root root    0 Dec 24 22:39 device -> ../../intel-rapl
+-rw-r--r-- 1 root root 4096 Dec 24 22:39 enabled
+-r-------- 1 root root 4096 Dec 24 22:39 energy_uj
+drwxr-xr-x 3 root root    0 Dec 25 10:17 intel-rapl:0:0
+drwxr-xr-x 3 root root    0 Dec 25 10:17 intel-rapl:0:1
+-r--r--r-- 1 root root 4096 Dec 24 22:39 max_energy_range_uj
+-r--r--r-- 1 root root 4096 Dec 24 22:39 name
+drwxr-xr-x 2 root root    0 Dec 24 22:39 power
+lrwxrwxrwx 1 root root    0 Dec 24 22:39 subsystem -> ../../../../../class/powercap
+-rw-r--r-- 1 root root 4096 Dec 24 22:39 uevent
+
+/sys/class/powercap/intel-rapl:0/:
+total 0
+drwxr-xr-x 5 root root    0 Dec 25 10:17 .
+drwxr-xr-x 5 root root    0 Dec 25 10:17 ..
+-r--r--r-- 1 root root 4096 Dec 25  2026 constraint_0_max_power_uw
+-r--r--r-- 1 root root 4096 Dec 25  2026 constraint_0_name
+-rw-r--r-- 1 root root 4096 Dec 25  2026 constraint_0_power_limit_uw
+-rw-r--r-- 1 root root 4096 Dec 25  2026 constraint_0_time_window_us
+-r--r--r-- 1 root root 4096 Dec 25  2026 constraint_1_max_power_uw
+-r--r--r-- 1 root root 4096 Dec 25  2026 constraint_1_name
+-rw-r--r-- 1 root root 4096 Dec 25  2026 constraint_1_power_limit_uw
+-rw-r--r-- 1 root root 4096 Dec 25  2026 constraint_1_time_window_us
+-r--r--r-- 1 root root 4096 Dec 25  2026 constraint_2_max_power_uw
+-r--r--r-- 1 root root 4096 Dec 25  2026 constraint_2_name
+-rw-r--r-- 1 root root 4096 Dec 25  2026 constraint_2_power_limit_uw
+-rw-r--r-- 1 root root 4096 Dec 25  2026 constraint_2_time_window_us
+lrwxrwxrwx 1 root root    0 Dec 24 22:39 device -> ../../intel-rapl
+-rw-r--r-- 1 root root 4096 Dec 25  2026 enabled
+-r-------- 1 root root 4096 Dec 25  2026 energy_uj
+drwxr-xr-x 3 root root    0 Dec 25 10:17 intel-rapl:0:0
+drwxr-xr-x 3 root root    0 Dec 25 10:17 intel-rapl:0:1
+-r--r--r-- 1 root root 4096 Dec 25  2026 max_energy_range_uj
+-r--r--r-- 1 root root 4096 Dec 25  2026 name
+drwxr-xr-x 2 root root    0 Dec 25  2026 power
+lrwxrwxrwx 1 root root    0 Dec 24 22:39 subsystem -> ../../../../../class/powercap
+-rw-r--r-- 1 root root 4096 Dec 25  2026 uevent
+
+/sys/class/powercap/intel-rapl:0:0/:
+total 0
+drwxr-xr-x 3 root root    0 Dec 25 10:17 .
+drwxr-xr-x 5 root root    0 Dec 25 10:17 ..
+-r--r--r-- 1 root root 4096 Dec 25  2026 constraint_0_max_power_uw
+-r--r--r-- 1 root root 4096 Dec 25  2026 constraint_0_name
+
+== /sys/class/powercap/intel-rapl:0/energy_uj
+100973526663
+
+== /sys/class/powercap/intel-rapl:0/max_energy_range_uj
+262143328850
+
+== /sys/class/powercap/intel-rapl:0/name
+package-0
+
+$ 1s sample x6 (ts_ms energy_uj)
+1798191532611
+100973605337
+1798191533626
+100974768298
+1798191534643
+100976008346
+1798191535662
+100977123394
+1798191536673
+100978380044
+1798191537690
+100980027073
+
+$ namei -l /sys/class/powercap/intel-rapl:0/energy_uj
+f: /sys/class/powercap/intel-rapl:0/energy_uj
+drwxr-xr-x root root /
+dr-xr-xr-x root root sys
+drwxr-xr-x root root class
+drwxr-xr-x root root powercap
+lrwxrwxrwx root root intel-rapl:0 -> ../../devices/virtual/powercap/intel-rapl/intel-rapl:0
+drwxr-xr-x root root   ..
+dr-xr-xr-x root root   ..
+drwxr-xr-x root root   devices
+drwxr-xr-x root root   virtual
+drwxr-xr-x root root   powercap
+drwxr-xr-x root root   intel-rapl
+drwxr-xr-x root root   intel-rapl:0
+-r-------- root root energy_uj
+
+### RAPL sample deltas (computed)
+sample 1: ts=1798191544738 energy_uj=100993613526 (base)
+sample 2: ts=1798191545750 energy_uj=100995122311 dt_ms=1012 delta_uj=1508785
+sample 3: ts=1798191546764 energy_uj=100996378533 dt_ms=1014 delta_uj=1256222
+sample 4: ts=1798191547778 energy_uj=100998048145 dt_ms=1014 delta_uj=1669612
+sample 5: ts=1798191548799 energy_uj=100999360520 dt_ms=1021 delta_uj=1312375
+sample 6: ts=1798191549813 energy_uj=101000610578 dt_ms=1014 delta_uj=1250058
+
+## 3) sv.service runtime identity/sandbox (read-only)
+$ systemctl show sv.service -p MainPID,User,Group,ExecStart,NoNewPrivileges,PrivateDevices,PrivateTmp,ProtectSystem,ProtectHome,ReadWritePaths,ReadOnlyPaths,DeviceAllow,DevicePolicy,SupplementaryGroups,CapabilityBoundingSet,AmbientCapabilities,DynamicUser,RestrictAddressFamilies,ProtectKernelTunables
+MainPID=143844
+ExecStart={ path=/usr/bin/sv ; argv[]=/usr/bin/sv daemon ; ignore_errors=no ; start_time=[Fri 2026-12-25 17:00:26 CST] ; stop_time=[n/a] ; pid=143844 ; code=(null) ; status=0/0 }
+DevicePolicy=auto
+CapabilityBoundingSet=
+AmbientCapabilities=
+User=sv
+Group=sv
+DynamicUser=no
+SupplementaryGroups=
+ReadWritePaths=/run/sv /var/lib/sv
+ReadOnlyPaths=
+PrivateTmp=yes
+PrivateDevices=no
+ProtectKernelTunables=no
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+RestrictAddressFamilies=~
+
+$ ps -o pid,user,group,args -p $(systemctl show -p MainPID --value sv.service)
+    PID USER     GROUP    COMMAND
+ 143844 sv       sv       /usr/bin/sv daemon
+
+$ grep -n "NoNewPrivileges|Protect|Device|User|Group|Read|Restrict" systemd/sv.service
+
+### RAPL path readability vs sandbox
+note: /sys is sysfs; ProtectKernelTunables affects /proc/sys,/sys (some). ReadOnlyPaths/ProtectSystem do not block /sys reads unless ProtectKernelTunables=yes makes /sys read-only in specific ways; but energy_uj is under /sys/class/powercap (sysfs), generally readable. Service shows ProtectKernelTunables=no and no ReadOnlyPaths blocking /sys.
+
+## 4) Current daemon reported power_w (read-only)
+$ sv status --json | head -c 1200; echo
+{"schema_version":1,"ok":true,"command":"status","data":{"config":{"version":1,"firmware_handback":false,"tier":"auto","skin_trust":true,"fan":{"mode":"pi"},"pl":{"mode":"auto","vendor_perf":true},"turbo":"auto"},"telemetry":{"hwmon":"/sys/devices/panasonic_ec/hwmon/hwmon6","temps_c":[25.75,24.75,24.25,27.25,24.75],"skin_c":24.75,"vr_c":27.25,"die_c":32,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"ownership":"managed","heartbeat":1,"observed_curve":"quiet","observed_pl_uw":17000000,"observed_pl1_w":17,"observed_pl2_w":17,"observed_vendor_perf":false,"rapl_energy_uj":101022408801,"rapl_max_uj":262143328850,"on_battery":false,"battery_present":true,"ppd_maybe":false,"no_turbo":0},"state":{"schema_version":1,"timestamp":2335,"phase":"managed","tier":"auto","effective_tier":"balanced","fan":"auto:quiet","curve":"quiet","pl_w":17,"pl1_w":17,"pl2_w":17,"no_turbo":0,"heartbeat_ok":true,"ownership":"managed","temps_c":[25.75,24.75,24.25,27.25,24.75],"skin_c":24.75,"vr_c":27.25,"die_c":31,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"}
+
+$ sv sensors 2>&1 | head -80
+hwmon=/sys/devices/panasonic_ec/hwmon/hwmon6
+degraded=false
+skin_c=Some(24.75) vr_c=Some(27.25) die_c=Some(34.0)
+ownership=Some("managed") heartbeat=Some(1)
+observed_curve=Some("quiet")
+observed_pl1_w=Some(17) observed_pl2_w=Some(17) observed_pl_uw=Some(17000000) observed_vendor_perf=Some(false)
+acpi_errors=Some(0) invalid_temp=Some(0) watchdog_timeouts=Some(0) thermal_trips=Some(0) die_source=Some("ok") last_reason=Some("resume")
+rapl_energy_uj=Some(101023066514) rapl_max_uj=Some(262143328850)
+no_turbo=Some(0) on_battery=Some(false) battery_present=true
+ppd_maybe=false
+
+$ journalctl -u sv.service -n 120 --no-pager | tail -80
+12月 24 18:34:56 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 18:34:57 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 24 18:34:57 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 18:34:59 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 24 18:34:59 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 18:35:07 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 24 18:35:07 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 18:35:09 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 24 18:35:09 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 18:35:09 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 24 18:35:09 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 18:35:16 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 24 18:35:16 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 18:35:17 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 24 18:35:17 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 18:35:28 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 24 18:35:28 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 18:35:29 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 24 18:35:29 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 21:22:19 mint systemd[1]: Stopping sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 24 21:22:19 mint systemd[1]: sv.service: Deactivated successfully.
+12月 24 21:22:19 mint systemd[1]: Stopped sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 21:22:19 mint systemd[1]: sv.service: Consumed 11.907s CPU time over 3h 7min 42.559s wall clock time, 5.6M memory peak.
+12月 24 21:22:53 mint systemd[1]: Started sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 21:54:14 mint sv[55027]: sv daemon tick failed: /sys/devices/panasonic_ec/hwmon/hwmon6/panasonic_curve: Operation not permitted (os error 1)
+12月 24 21:54:14 mint systemd[1]: sv.service: Main process exited, code=exited, status=2/INVALIDARGUMENT
+12月 24 21:54:14 mint systemd[1]: sv.service: Failed with result 'exit-code'.
+12月 24 21:54:14 mint systemd[1]: sv.service: Consumed 2.766s CPU time over 31min 21.165s wall clock time, 2.2M memory peak.
+12月 24 22:32:10 mint systemd[1]: Started sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 22:38:15 mint systemd[1]: Stopping sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 24 22:38:16 mint systemd[1]: sv.service: Deactivated successfully.
+12月 24 22:38:16 mint systemd[1]: Stopped sv.service - Panasonic CF-SV1 thermal and power governor.
+-- Boot f559f128cc044b36b021154a1373f3af --
+12月 24 22:39:24 mint systemd[1]: Started sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 24 23:29:48 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 24 23:29:48 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 10:20:48 mint systemd[1]: Stopping sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 10:20:48 mint systemd[1]: sv.service: Deactivated successfully.
+12月 25 10:20:48 mint systemd[1]: Stopped sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 10:20:48 mint systemd[1]: sv.service: Consumed 59.338s CPU time over 11h 40min 3.984s wall clock time, 4.1M memory peak.
+12月 25 10:23:50 mint systemd[1]: Started sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 10:23:52 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 10:23:53 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 11:38:56 mint systemd[1]: Stopping sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 11:38:57 mint systemd[1]: sv.service: Deactivated successfully.
+12月 25 11:38:57 mint systemd[1]: Stopped sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 11:38:57 mint systemd[1]: sv.service: Consumed 6.476s CPU time over 1h 15min 6.612s wall clock time, 2.7M memory peak.
+12月 25 11:44:31 mint systemd[1]: Started sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 11:44:38 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 11:44:38 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 11:49:11 mint systemd[1]: Stopping sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 11:49:12 mint systemd[1]: sv.service: Deactivated successfully.
+12月 25 11:49:12 mint systemd[1]: Stopped sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 11:50:59 mint systemd[1]: Started sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 11:51:01 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 11:51:01 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 11:54:24 mint systemd[1]: Stopping sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 11:54:24 mint systemd[1]: sv.service: Deactivated successfully.
+12月 25 11:54:24 mint systemd[1]: Stopped sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 11:56:50 mint systemd[1]: Started sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 11:56:51 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 11:56:51 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 14:07:06 mint systemd[1]: Stopping sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 14:07:06 mint systemd[1]: sv.service: Deactivated successfully.
+12月 25 14:07:06 mint systemd[1]: Stopped sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 14:07:06 mint systemd[1]: sv.service: Consumed 11.230s CPU time over 2h 10min 16.367s wall clock time, 3M memory peak.
+12月 25 14:19:29 mint systemd[1]: Started sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 16:48:26 mint systemd[1]: Stopping sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 16:48:27 mint systemd[1]: sv.service: Deactivated successfully.
+12月 25 16:48:27 mint systemd[1]: Stopped sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 16:48:27 mint systemd[1]: sv.service: Consumed 12.725s CPU time over 2h 28min 58.214s wall clock time, 2.2M memory peak.
+12月 25 16:48:27 mint systemd[1]: Started sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 16:50:22 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 16:50:22 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 17:00:25 mint systemd[1]: Stopping sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 17:00:26 mint systemd[1]: sv.service: Deactivated successfully.
+12月 25 17:00:26 mint systemd[1]: Stopped sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 17:00:26 mint systemd[1]: Started sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 17:00:28 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 17:00:28 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+
+## 4b) More status/journal detail (read-only)
+$ sv status --json (full, first 2500 chars)
+{"schema_version":1,"ok":true,"command":"status","data":{"config":{"version":1,"firmware_handback":false,"tier":"auto","skin_trust":true,"fan":{"mode":"pi"},"pl":{"mode":"auto","vendor_perf":true},"turbo":"auto"},"telemetry":{"hwmon":"/sys/devices/panasonic_ec/hwmon/hwmon6","temps_c":[25.75,24.75,24.25,27.25,24.75],"skin_c":24.75,"vr_c":27.25,"die_c":32,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"ownership":"managed","heartbeat":1,"observed_curve":"quiet","observed_pl_uw":17000000,"observed_pl1_w":17,"observed_pl2_w":17,"observed_vendor_perf":false,"rapl_energy_uj":101159157230,"rapl_max_uj":262143328850,"on_battery":false,"battery_present":true,"ppd_maybe":false,"no_turbo":0},"state":{"schema_version":1,"timestamp":2445,"phase":"managed","tier":"auto","effective_tier":"balanced","fan":"auto:quiet","curve":"quiet","pl_w":17,"pl1_w":17,"pl2_w":17,"no_turbo":0,"heartbeat_ok":true,"ownership":"managed","temps_c":[25.75,24.75,24.25,27.25,24.75],"skin_c":24.75,"vr_c":27.25,"die_c":32,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"on_battery":false,"ppd_maybe":false,"drift_count":0}}}
+
+
+$ journalctl -u sv.service --since "2026-12-25 16:50:00" --no-pager | tail -60
+12月 25 16:50:22 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 16:50:22 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 17:00:25 mint systemd[1]: Stopping sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 17:00:26 mint systemd[1]: sv.service: Deactivated successfully.
+12月 25 17:00:26 mint systemd[1]: Stopped sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 17:00:26 mint systemd[1]: Started sv.service - Panasonic CF-SV1 thermal and power governor.
+12月 25 17:00:28 mint systemd[1]: Reloading sv.service - Panasonic CF-SV1 thermal and power governor...
+12月 25 17:00:28 mint systemd[1]: Reloaded sv.service - Panasonic CF-SV1 thermal and power governor.
+
+$ systemctl show sv.service -p ExecMainStartTimestamp,ActiveState,SubState,FragmentPath,DropInPaths,User,Group
+ActiveState=active
+SubState=running
+FragmentPath=/usr/lib/systemd/system/sv.service
+DropInPaths=
+ExecMainStartTimestamp=Fri 2026-12-25 17:00:26 CST
+User=sv
+Group=sv
+
+$ ls -la /run/sv /var/lib/sv 2>&1 | head -20
+/run/sv:
+total 4
+drwxr-xr-x  2 sv   sv     60 Dec 25 17:41 .
+drwxr-xr-x 47 root root 1140 Dec 24 23:28 ..
+-rw-r--r--  1 sv   sv    479 Dec 25 17:41 state.json
+
+/var/lib/sv:
+total 8
+drwxrwsr-x  2 sv   sv-ctl 4096 Dec 24 18:35 .
+drwxr-xr-x 77 root root   4096 Dec 24 07:20 ..
+
+$ stat -c "%a %U %G %n" /sys/class/powercap/intel-rapl:0/energy_uj /sys/class/powercap/intel-rapl:0/max_energy_range_uj
+400 root root /sys/class/powercap/intel-rapl:0/energy_uj
+444 root root /sys/class/powercap/intel-rapl:0/max_energy_range_uj
+
+$ id sv 2>&1
+uid=974(sv) gid=974(sv) groups=974(sv)
+
+$ grep -n "^User=\|^Group=\|^SupplementaryGroups=\|^CapabilityBoundingSet=\|^AmbientCapabilities=\|^DeviceAllow=" systemd/sv.service
+21:User=sv
+22:Group=sv
+32:CapabilityBoundingSet=
+33:AmbientCapabilities=
+
+## 5) Conclusion (readonly analysis)
+### What the code diff proves (EXCLUDED as cause)
+- 3d64845..183a9f0 changes ONLY:
+  - userspace/src/daemon.rs: vendor-leave branch adds on_resume()+note_claim_change()+last_fan=None when no manual retake speed (no power/RAPL/gate logic).
+  - userspace/src/fan.rs: 2 unit tests for vendor-leave reassert/manual_retake.
+  - .opencode agent docs + 6F evidence + tasks/docs (no runtime effect).
+- edb9955 changes ONLY packaging/version strings (0.2.0-9 -> 0.2.0-10) and m4-offline-check expected version.
+- 3d64845..HEAD (daemon.rs/fan.rs) == 3d64845..183a9f0 for those two files; no other src changes.
+- rg confirms observe_power/rapl/power_w/gate logic exists in daemon.rs/fan.rs/config.rs/sysfs.rs but NONE touched by these commits.
+=> Code regression in power/RAPL/gate path is EXCLUDED.
+
+### What current system evidence shows
+- RAPL sysfs exists and is healthy now:
+  - /sys/class/powercap/intel-rapl:0/energy_uj = 0400 root:root, readable by root, value monotonic.
+  - 6-sample 1s probe: delta_uj ~1,250,058..1,669,612 per ~1.014s (~1.23..1.65W idle) => RAPL counter is advancing.
+  - max_energy_range_uj=262143328850, name=package-0.
+- sv.service runtime identity (current, post-rollback):
+  - MainPID=143844 User=sv Group=sv DynamicUser=no NoNewPrivileges=yes
+  - ProtectSystem=strict ProtectHome=yes PrivateDevices=no ProtectKernelTunables=no
+  - ReadWritePaths=/run/sv /var/lib/sv ReadOnlyPaths=(empty) RestrictAddressFamilies=~
+  - No CapabilityBoundingSet/AmbientCapabilities/SupplementaryGroups/DeviceAllow.
+  - systemd/sv.service sets User=sv Group=sv (lines 21-22).
+- RAPL permission vs daemon user:
+  - energy_uj and max_energy_range_uj are mode 0400 root:root (stat confirmed).
+  - Daemon runs as sv (non-root) => cannot read energy_uj/max_energy_range_uj (DAC denies).
+  - /sys readability/sandbox is NOT the blocker; ProtectKernelTunables=no, no ReadOnlyPaths on /sys.
+- Current daemon observation (read-only):
+  - `sv status --json` telemetry shows rapl_energy_uj/max_energy_range_uj (root CLI read) but state has no power_w field in 0.2.0-9 schema; cannot confirm daemon-internal power_w from status alone.
+  - `sv sensors` (root CLI) shows rapl_energy_uj/max_energy_range_uj as Some.
+  - journal since 16:50 shows only stop/start/reload, no daemon error lines.
+
+### Can this explain 6G 51-sample power_w=null?
+YES (most plausible, evidence-consistent):
+- observe_power() (daemon.rs:601-621) does: `let energy = tel.rapl_energy_uj?;` then needs a previous sample; if energy is None it returns None and NEVER updates last_rapl. Therefore a persistent RAPL read failure yields power_w=None on every tick, forever.
+- read_telemetry() (sysfs.rs:162-163) reads RAPL via backend.read_trimmed(RAPL_ENERGY/MAX); permission denied => read_trimmed returns None => tel.rapl_energy_uj=None.
+- With power_w=None: gate_step() (fan.rs:353-356) sets `desired = self.gate` (no power-driven transition). first_gate() (fan.rs:182-195) treats None as `is_none_or(true)` so cold/low-die initializes to Idle. Result: gate stays Idle, duty stays 0, no load entry — exactly matches 6G symptoms (power_w=null, fan_gate=idle, duty=0, pwm1=0/en2, vendor=off, skin<=34.45C).
+- 6G ran as installed sv.service (User=sv) per 6G precheck (MainPID 125030, sv.service active). 6F passed power_w because 6F validation ran under sv-diag transient systemd-run (root, no User= override) per onsite-step6f-service-ops.txt command; root can read 0400 energy_uj. So 6F/6G difference is execution context (root diag vs sv.service user), NOT code.
+
+### Excluded / not supported
+- EXCLUDED: RAPL counter missing/frozen on hardware (counter advances now; name/package-0 present).
+- EXCLUDED: code change broke observe_power/gate/config/sysfs (diff proves no touch).
+- EXCLUDED: ProtectKernelTunables/ProtectSystem sandbox blocking /sys (ProtectKernelTunables=no; /sys readable; issue is file mode 0400).
+- NOT PROVEN by this readonly pass: the exact 6G daemon process user (6G evidence shows sv.service active but not `systemctl show User` captured); inference is strong from service file + current service config.
+- NOT PROVEN: 0.2.0-9 running now would compute power_w as sv user (it cannot, same DAC). 0.2.0-9 state schema also lacks power_w field, so status cannot confirm.
+
+### Minimal next diagnostic patch (no behavior change) — record these fields
+Add to daemon status/state (and/or a one-shot debug log line) so the next onsite can distinguish causes without guessing:
+1. `rapl_energy_uj_raw: Option<u64>` / `rapl_max_uj_raw: Option<u64>` and `rapl_read_error` (distinguish None-from-read-fail vs None-from-not-sampled). Today read_trimmed collapses errors to None.
+2. `power_w: Option<f64>` (already in 0.2.0-10 state; keep) plus `power_w_prev_energy_uj`/`power_w_prev_at_s`/`power_w_dt_s`/`power_w_delta_uj` or a `power_observe_reason` enum: `no_energy|no_prev|dt_zero|ok`.
+3. `daemon_uid/euid` or `running_as_root` and `rapl_energy_path` actually used (confirms execution context).
+4. On observe_power failure path, emit a rate-limited warning with the underlying read error (permission denied vs not found) — but keep it low-noise.
+5. Gate context already present (`fan_gate`, `gate_skin_c`, `gate_power_w`/power_w) is useful; add `gate_reason` for "power_none_kept_gate".
+No policy change needed; this is observability only. Also consider packaging/service fix separately: allow sv user to read RAPL (supplementary group / udev rule / AmbientCapabilities not needed for read, but file is 0400 root; safest is a udev rule giving root:sv or mode 0440/g+ r for powercap energy_uj) — but that is a behavior/packaging decision, not this readonly proof.
+
+## 4c) Supporting context (repo evidence, read-only)
+$ grep -o "\"power_w\":[^,}]*" ec/evidence/p6/onsite-step6f-stage3-8c-300s.raw | head -5
+"power_w":1.3945764
+"power_w":1.3945764
+"power_w":true
+"power_w":true
+"power_w":1.3945764
+
+$ grep -n "sv-diag|systemd-run|WorkingDirectory" ec/evidence/p6/onsite-step6f-service-ops.txt | head -5
+14:pids=121310 /bin/bash -c cd /root/sv-next && {   set -e   out=ec/evidence/p6/onsite-step6f-service-ops.txt   exec > >(tee "$out") 2>&1   echo "== pre =="   date -Is   systemctl is-active sv.service   systemctl show sv.service -p MainPID -p NRestarts -p Result -p ActiveState -p SubState   echo "sv_bin_sha=$(sha256sum /usr/bin/sv | awk '{print $1}')"   echo "config_sha=$(sha256sum /etc/sv/config.toml | awk '{print $1}')"   /usr/bin/sv status --json | python3 -c 'import sys,json; d=json.load(sys.stdin); s=d.get("state",{}); print("phase",s.get("phase"),"ownership",s.get("ownership"),"hb",s.get("heartbeat_ok"),"tier",s.get("effective_tier"),"trips",s.get("errors",{}).get("thermal_trips"),"last_reason",s.get("errors",{}).get("last_reason"))'   echo "== stop sv =="   systemctl stop sv.service   sleep 1   echo "active=$(systemctl is-active sv.service || true)"   echo "pids=$(pgrep -af '/usr/bin/sv daemon|/root/sv-next/userspace/target/release/sv daemon' || true)"   echo "== hwmon after stop =="   H=/sys/devices/panasonic_ec/hwmon/hwmon6   for k in panasonic_ownership panasonic_heartbeat pwm1 pwm1_enable panasonic_vendor_perf panasonic_curve panasonic_errors; do echo "$k=$(cat $H/$k 2>/dev/null)"; done   echo "== start sv-diag =="   systemd-run --unit=sv-diag --collect \     --property=Type=simple \     --property=Restart=no \     --property=WorkingDirectory=/root/sv-next \     /root/sv-next/userspace/target/release/sv daemon   sleep 2   echo "diag_active=$(systemctl is-active sv-diag.service || true)"   echo "diag_pid=$(systemctl show sv-diag.service -p MainPID --value)"   echo "diag_cgroup=$(systemctl show sv-diag.service -p ControlGroup --value)"   echo "diag_bin=$(readlink -f /proc/$(systemctl show sv-diag.service -p MainPID --value)/exe)"   echo "diag_bin_sha=$(sha256sum $(readlink -f /proc/$(systemctl show sv-diag.service -p MainPID --value)/exe) | awk '{print $1}')"   echo "== before SIGHUP (expect safety_hold/resume) =="   /usr/bin/sv --help >/dev/null 2>&1 || true   curl -s --unix-socket /run/sv/sv.sock http://localhost/status 2>/dev/null | python3 -c 'import sys,json try:  d=json.load(sys.stdin); s=d.get("state",{}); print("phase",s.get("phase"),"ownership",s.get("ownership"),"reason",s.get("errors",{}).get("last_reason"),"hb",s.get("heartbeat_ok")) except Exception as e:  print("status_err",e)' || true   echo "== SIGHUP =="   kill -HUP $(systemctl show sv-diag.service -p MainPID --value)   sleep 2   echo "== after SIGHUP =="   curl -s --unix-socket /run/sv/sv.sock http://localhost/status 2>/dev/null | python3 -c 'import sys,json d=json.load(sys.stdin); s=d.get("state",{}); t=d.get("telemetry",{}) print("phase",s.get("phase"),"ownership",s.get("ownership"),"hb",s.get("heartbeat_ok"),"tier",s.get("effective_tier"),"trips",s.get("errors",{}).get("thermal_trips"),"last_reason",s.get("errors",{}).get("last_reason")) print("skin",t.get("skin_c"),"vr",t.get("vr_c"),"die",t.get("die_c"),"ac",t.get("on_battery"))'    echo "== doctor (temp) =="   /root/sv-next/userspace/target/release/sv doctor 2>&1 | tail -5   echo "== doctor_count =="   /root/sv-next/userspace/target/release/sv doctor 2>&1 | grep -c "^check "   echo "== hwmon =="   for k in panasonic_ownership panasonic_heartbeat pwm1 pwm1_enable panasonic_vendor_perf panasonic_curve panasonic_errors; do echo "$k=$(cat $H/$k 2>/dev/null)"; done }
+15:121336 /bin/bash -c cd /root/sv-next && {   set -e   out=ec/evidence/p6/onsite-step6f-service-ops.txt   exec > >(tee "$out") 2>&1   echo "== pre =="   date -Is   systemctl is-active sv.service   systemctl show sv.service -p MainPID -p NRestarts -p Result -p ActiveState -p SubState   echo "sv_bin_sha=$(sha256sum /usr/bin/sv | awk '{print $1}')"   echo "config_sha=$(sha256sum /etc/sv/config.toml | awk '{print $1}')"   /usr/bin/sv status --json | python3 -c 'import sys,json; d=json.load(sys.stdin); s=d.get("state",{}); print("phase",s.get("phase"),"ownership",s.get("ownership"),"hb",s.get("heartbeat_ok"),"tier",s.get("effective_tier"),"trips",s.get("errors",{}).get("thermal_trips"),"last_reason",s.get("errors",{}).get("last_reason"))'   echo "== stop sv =="   systemctl stop sv.service   sleep 1   echo "active=$(systemctl is-active sv.service || true)"   echo "pids=$(pgrep -af '/usr/bin/sv daemon|/root/sv-next/userspace/target/release/sv daemon' || true)"   echo "== hwmon after stop =="   H=/sys/devices/panasonic_ec/hwmon/hwmon6   for k in panasonic_ownership panasonic_heartbeat pwm1 pwm1_enable panasonic_vendor_perf panasonic_curve panasonic_errors; do echo "$k=$(cat $H/$k 2>/dev/null)"; done   echo "== start sv-diag =="   systemd-run --unit=sv-diag --collect \     --property=Type=simple \     --property=Restart=no \     --property=WorkingDirectory=/root/sv-next \     /root/sv-next/userspace/target/release/sv daemon   sleep 2   echo "diag_active=$(systemctl is-active sv-diag.service || true)"   echo "diag_pid=$(systemctl show sv-diag.service -p MainPID --value)"   echo "diag_cgroup=$(systemctl show sv-diag.service -p ControlGroup --value)"   echo "diag_bin=$(readlink -f /proc/$(systemctl show sv-diag.service -p MainPID --value)/exe)"   echo "diag_bin_sha=$(sha256sum $(readlink -f /proc/$(systemctl show sv-diag.service -p MainPID --value)/exe) | awk '{print $1}')"   echo "== before SIGHUP (expect safety_hold/resume) =="   /usr/bin/sv --help >/dev/null 2>&1 || true   curl -s --unix-socket /run/sv/sv.sock http://localhost/status 2>/dev/null | python3 -c 'import sys,json try:  d=json.load(sys.stdin); s=d.get("state",{}); print("phase",s.get("phase"),"ownership",s.get("ownership"),"reason",s.get("errors",{}).get("last_reason"),"hb",s.get("heartbeat_ok")) except Exception as e:  print("status_err",e)' || true   echo "== SIGHUP =="   kill -HUP $(systemctl show sv-diag.service -p MainPID --value)   sleep 2   echo "== after SIGHUP =="   curl -s --unix-socket /run/sv/sv.sock http://localhost/status 2>/dev/null | python3 -c 'import sys,json d=json.load(sys.stdin); s=d.get("state",{}); t=d.get("telemetry",{}) print("phase",s.get("phase"),"ownership",s.get("ownership"),"hb",s.get("heartbeat_ok"),"tier",s.get("effective_tier"),"trips",s.get("errors",{}).get("thermal_trips"),"last_reason",s.get("errors",{}).get("last_reason")) print("skin",t.get("skin_c"),"vr",t.get("vr_c"),"die",t.get("die_c"),"ac",t.get("on_battery"))'    echo "== doctor (temp) =="   /root/sv-next/userspace/target/release/sv doctor 2>&1 | tail -5   echo "== doctor_count =="   /root/sv-next/userspace/target/release/sv doctor 2>&1 | grep -c "^check "   echo "== hwmon =="   for k in panasonic_ownership panasonic_heartbeat pwm1 pwm1_enable panasonic_vendor_perf panasonic_curve panasonic_errors; do echo "$k=$(cat $H/$k 2>/dev/null)"; done }
+29:== start sv-diag ==
+30:Running as unit: sv-diag.service; invocation ID: 93e5f8ca7563453bbaf36752b5a80d4c
+33:diag_cgroup=/system.slice/sv-diag.service
+
+$ grep -n "MainPID|ActiveState|sv-diag|systemd-run" ec/evidence/p6/onsite-step6g-validate-precheck.txt | head -10
+67:$ ps grep stress-ng/sv-diag/menu-sv (no self-match)
+104:$ systemctl show sv --property=MainPID,NRestarts,Result,ActiveState,SubState,FragmentPath
+106:ActiveState=active
+109:MainPID=125030
+122:ActiveState=active
+125:MainPID=125030
+175:[PASS] no_actual_stress-ng/sv-diag/menu-sv_processes (self-match excluded): ''
