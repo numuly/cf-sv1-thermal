@@ -237,14 +237,6 @@ pub fn skin_hi_c(die_c: i32, power_w: Option<f64>) -> i32 {
     (f64::from(die_c) - delta_lo_c(p) + f64::from(SKIN_HI_MARGIN_C)).round() as i32
 }
 
-/// The lowest surface reading still consistent with `die`; below it the skin vote fails.
-/// Test-only: no production path reads it (§7.1 #15).
-#[cfg(test)]
-fn skin_lo_c(die_c: i32, power_w: Option<f64>) -> i32 {
-    let p = power_w.unwrap_or(DELTA_HI[0].0);
-    (f64::from(die_c) - delta_hi_c(p)).round() as i32
-}
-
 /// Where the fan's speed comes from this tick, as a read-only observation (2026-11-07 R2).
 ///
 /// The executor only reports a claim (`auto:*` / `override:<n>`), which cannot tell a
@@ -1475,15 +1467,6 @@ mod tests {
             "a vr rise that outruns the lagging skin is physics, not a fault: {}",
             tr.reason()
         );
-    }
-
-    #[test]
-    fn the_upper_bound_is_above_the_lower_bound() {
-        for die in [30, 45, 60, 75] {
-            for p in [5.0, 10.0, 20.0, 40.0] {
-                assert!(skin_hi_c(die, Some(p)) >= skin_lo_c(die, Some(p)));
-            }
-        }
     }
 
     #[test]

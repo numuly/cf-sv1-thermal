@@ -1,10 +1,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use sv::fan::{
-    boot_load_shaped, fan_duty, first_gate, FanController, FanDutyCfg, FanInput, FanStep, Gate,
-    IdleGateCfg, BOOT_GRACE_IDLE_DWELL_S, BOOT_GRACE_S, DIE_TARGET_C, DUTY_MAX, DUTY_MIN,
-    IDLE_DWELL_S, INTEGRAL_ERR_CLAMP_C, KI_CENTI_PCT_C, KP_PCT_C, LOAD_DWELL_S, LOAD_KICK_PCT,
-    RATE_PCT, RELEASE_BLEED_CENTI_PCT, TARGET_C,
+    fan_duty, first_gate, FanController, FanDutyCfg, FanInput, FanStep, Gate, IdleGateCfg,
+    BOOT_GRACE_IDLE_DWELL_S, BOOT_GRACE_S, DIE_TARGET_C, DUTY_MAX, DUTY_MIN, IDLE_DWELL_S,
+    INTEGRAL_ERR_CLAMP_C, KI_CENTI_PCT_C, KP_PCT_C, LOAD_DWELL_S, LOAD_KICK_PCT, RATE_PCT,
+    RELEASE_BLEED_CENTI_PCT, TARGET_C,
 };
 use sv::model::{BootTime, FanTuning};
 
@@ -113,9 +113,6 @@ fn pi_tuning_defaults_and_targets() {
     assert_eq!(t.die_scale, 5);
     assert_eq!(first_gate(Some(3.0), Some(33), 42, 34, 1, 7.0), Gate::Idle);
     assert_eq!(first_gate(Some(7.0), Some(33), 42, 34, 1, 7.0), Gate::Load);
-    assert!(boot_load_shaped(Some(10.0), Some(30), 42, 34, 10.0));
-    assert!(boot_load_shaped(Some(8.0), None, 42, 34, 10.0));
-    assert!(!boot_load_shaped(Some(9.9), Some(34), 42, 34, 10.0));
     let g = IdleGateCfg::shipped(28);
     assert_eq!((g.idle_target_c, g.load_target_c), (34, 28));
     assert_eq!(

@@ -6,7 +6,7 @@ use sv::daemon::{Daemon, Phase};
 use sv::model::{
     Limits1P2, PlMode, Tier, PL_DUTY_STABLE_PCT, PL_FAR_VR_C, PL_ROOM_C, PL_ROOM_HYST_C,
 };
-use sv::policy::{applied_pl_fallback_w, applied_pl_limits, manual_pl_limits, pl_duty_stable};
+use sv::policy::{applied_pl_fallback_w, applied_pl_limits, pl_duty_stable};
 use sv::sysfs::{write_pl_pair, write_pl_watts, NO_TURBO, POWER_SUPPLY_ROOT};
 
 #[test]
@@ -22,13 +22,6 @@ fn applied_pl_limits_examples_and_battery_cap() {
     assert_eq!(applied_pl_limits(255, Some(false)), Limits1P2::new(17, 20));
     assert_eq!(applied_pl_limits(0, Some(false)), Limits1P2::new(3, 3));
 
-    assert_eq!(manual_pl_limits(20, Some(false)), Limits1P2::new(20, 20));
-    assert_eq!(manual_pl_limits(20, Some(true)), Limits1P2::new(10, 10));
-    assert_eq!(manual_pl_limits(17, Some(true)), Limits1P2::new(10, 10));
-    assert_eq!(manual_pl_limits(12, None), Limits1P2::new(10, 10));
-    assert_eq!(manual_pl_limits(3, Some(false)), Limits1P2::new(3, 3));
-    assert_eq!(manual_pl_limits(1, Some(false)), Limits1P2::new(3, 3));
-    assert_eq!(manual_pl_limits(255, Some(false)), Limits1P2::new(20, 20));
     assert_eq!(applied_pl_fallback_w(Limits1P2::new(17, 20)), 17);
     assert_eq!(applied_pl_fallback_w(Limits1P2::new(10, 10)), 10);
 }

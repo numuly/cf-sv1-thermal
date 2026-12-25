@@ -4,77 +4,11 @@ use std::fs;
 use sv::config::Config;
 use sv::daemon::{Daemon, Phase};
 use sv::epp::{
-    cpu_index, desired_lever, discover_epp_nodes, epp_for, lever_check, write_epp_desired,
-    AcEdgeState, CPU_ROOT, EPP_BALANCE, EPP_PERFORMANCE, EPP_POWER, EPP_REL,
+    cpu_index, desired_lever, discover_epp_nodes, write_epp_desired, AcEdgeState, CPU_ROOT,
+    EPP_BALANCE, EPP_PERFORMANCE, EPP_POWER, EPP_REL,
 };
 use sv::intent::{ControlMode as EppControl, PolicySource};
 use sv::model::{Tier, TierIntent, TurboMode};
-
-#[test]
-fn epp_for_table_system_sv_battery_manual_guard() {
-    // System: no_turbo Off->1, On/Auto AC->0 battery->1; epp balance_performance.
-    assert_eq!(
-        epp_for(EppControl::System, Tier::Performance, true, TurboMode::Off),
-        (1, EPP_BALANCE)
-    );
-    assert_eq!(
-        epp_for(EppControl::System, Tier::Performance, true, TurboMode::On),
-        (0, EPP_BALANCE)
-    );
-    assert_eq!(
-        epp_for(EppControl::System, Tier::Performance, true, TurboMode::Auto),
-        (0, EPP_BALANCE)
-    );
-    assert_eq!(
-        epp_for(
-            EppControl::System,
-            Tier::Performance,
-            false,
-            TurboMode::Auto
-        ),
-        (1, EPP_BALANCE)
-    );
-    // Sv AC: per-tier epp, turbo on/off/auto.
-    assert_eq!(
-        epp_for(EppControl::Sv, Tier::Performance, true, TurboMode::Auto),
-        (0, EPP_PERFORMANCE)
-    );
-    assert_eq!(
-        epp_for(EppControl::Sv, Tier::Balanced, true, TurboMode::Auto),
-        (0, EPP_BALANCE)
-    );
-    assert_eq!(
-        epp_for(EppControl::Sv, Tier::PowerSaver, true, TurboMode::Auto),
-        (1, EPP_POWER)
-    );
-    assert_eq!(
-        epp_for(EppControl::Sv, Tier::Balanced, true, TurboMode::On),
-        (0, EPP_BALANCE)
-    );
-    assert_eq!(
-        epp_for(EppControl::Sv, Tier::Performance, true, TurboMode::Off),
-        (1, EPP_PERFORMANCE)
-    );
-    // Sv battery/unknown: epp power; no_turbo only manual tier + turbo On -> 0.
-    assert_eq!(
-        epp_for(EppControl::Sv, Tier::Performance, false, TurboMode::Auto),
-        (1, EPP_POWER)
-    );
-    assert_eq!(
-        epp_for(EppControl::Sv, Tier::Performance, false, TurboMode::On),
-        (1, EPP_POWER)
-    );
-    assert_eq!(
-        sv::epp::epp_for_tier_choice(
-            EppControl::Sv,
-            Tier::Performance,
-            false,
-            TurboMode::On,
-            true
-        ),
-        (0, EPP_POWER)
-    );
-}
 
 #[test]
 fn desired_lever_and_lever_check() {
@@ -128,32 +62,6 @@ fn desired_lever_and_lever_check() {
             PolicySource::File
         ),
         (0, EPP_POWER)
-    );
-    // lever_check: system checks no_turbo only; sv checks epp too.
-    let nt = lever_check(EppControl::Sv, (1, EPP_BALANCE), Some(1), Some(EPP_BALANCE));
-    assert_eq!(nt.dirty, None);
-    assert_eq!(
-        lever_check(EppControl::Sv, (1, EPP_BALANCE), Some(0), Some(EPP_BALANCE)).dirty,
-        Some("no_turbo")
-    );
-    assert_eq!(
-        lever_check(EppControl::Sv, (1, EPP_BALANCE), Some(1), Some(EPP_POWER)).dirty,
-        Some("epp")
-    );
-    assert_eq!(
-        lever_check(EppControl::Sv, (1, EPP_BALANCE), Some(1), None).dirty,
-        Some("epp")
-    );
-    assert_eq!(
-        lever_check(
-            EppControl::System,
-            (1, EPP_BALANCE),
-            Some(1),
-            Some(EPP_POWER)
-        )
-        .dirty,
-        None,
-        "system mode only checks no_turbo"
     );
     assert_eq!(
         desired_lever(

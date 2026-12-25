@@ -230,16 +230,6 @@ impl VendorController {
     pub fn fan_floor(&self) -> Option<u8> {
         (self.mode == PlModeInternal::Staging && !self.off_pending).then_some(100)
     }
-    pub fn reset_to_envelope(&mut self) {
-        self.mode = PlModeInternal::TierEnvelope;
-        self.staging_gate_ticks = 0;
-        self.staging_ready_ticks = 0;
-        self.staging_since = None;
-        self.off_pending = false;
-        self.manual_after_leave = None;
-        self.last_off_attempt = None;
-        self.last_on_attempt = None;
-    }
     fn note_timeout(&mut self, now: u64) {
         self.staging_blocked_until = Some(now.saturating_add(STAGING_RETRY_BLOCK_S));
         self.mode = PlModeInternal::TierEnvelope;

@@ -1,7 +1,5 @@
 //! Startup/resume re-assert timing (pure, injected clock).
-use crate::model::{
-    BootTime, GAP_RESET_S, REASSERT_COOL_S, REASSERT_QUIET_S, RETRY_BACKOFF_S, SKIN_LOW_C,
-};
+use crate::model::RETRY_BACKOFF_S;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,16 +188,4 @@ impl ReassertSchedule {
     pub fn last_ok(&self) -> Option<u64> {
         self.last_ok
     }
-}
-#[allow(dead_code)]
-pub const DEFAULT_LOW_C: f32 = SKIN_LOW_C;
-#[allow(dead_code)]
-pub const DEFAULT_GAP_RESET_S: u64 = GAP_RESET_S;
-#[allow(dead_code)]
-pub const DEFAULT_REASSERT_COOL_S: u64 = REASSERT_COOL_S;
-#[allow(dead_code)]
-pub const DEFAULT_REASSERT_QUIET_S: u64 = REASSERT_QUIET_S;
-#[allow(dead_code)]
-pub fn _boot(t: u64) -> BootTime {
-    BootTime(t)
 }

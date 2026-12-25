@@ -165,19 +165,6 @@ pub struct FanOutput {
     pub integral_centi: i32,
 }
 #[must_use]
-pub fn boot_load_shaped(
-    power_w: Option<f64>,
-    skin_c: Option<i32>,
-    die_c: i32,
-    idle_target_c: i32,
-    load_power_w: f64,
-) -> bool {
-    skin_c.is_none()
-        || die_c >= 85
-        || power_w.is_some_and(|watts| watts >= load_power_w)
-        || skin_c.is_some_and(|skin| skin > idle_target_c + 2)
-}
-#[must_use]
 pub fn first_gate(
     power_w: Option<f64>,
     skin_c: Option<i32>,
@@ -277,7 +264,6 @@ pub struct FanController {
     gate_initialized: bool,
     gate_candidate: Option<(Gate, BootTime)>,
     claim_refresh_pending: bool,
-    last_write: Option<(BootTime, u8)>,
 }
 impl Default for FanController {
     fn default() -> Self {
@@ -293,7 +279,6 @@ impl Default for FanController {
             gate_initialized: false,
             gate_candidate: None,
             claim_refresh_pending: false,
-            last_write: None,
         }
     }
 }
@@ -404,9 +389,6 @@ impl FanController {
     fn fallback_active(&self, now: BootTime) -> bool {
         self.fallback_until.is_some_and(|until| now < until)
     }
-    pub fn own_duty(&self, fan_continuous: bool, claim: &str, manual: bool) -> bool {
-        fan_continuous && !manual && self.duty > 0 && claim == format!("override:{}", self.duty)
-    }
     pub fn source(&self, fan_continuous: bool, claim: &str, manual: bool) -> FanSource {
         classify_fan_source(
             fan_continuous,
@@ -415,26 +397,6 @@ impl FanController {
             claim,
             manual,
         )
-    }
-    pub fn reconcile_claim(&mut self, fan_continuous: bool, claim: &str, manual: bool) -> bool {
-        if !fan_continuous
-            || manual
-            || self.duty == 0
-            || self.refused > 0
-            || self.claim_refresh_pending
-        {
-            return false;
-        }
-        if self.own_duty(true, claim, manual) {
-            return false;
-        }
-        self.release_pending = true;
-        self.duty = 0;
-        self.integral = 0;
-        true
-    }
-    pub fn last_write(&self) -> Option<(BootTime, u8)> {
-        self.last_write
     }
     pub fn note_claim_change(&mut self) {
         self.claim_refresh_pending = true;
@@ -588,7 +550,6 @@ impl FanController {
                     self.duty, input.skin, input.die, input.trusted
                 ));
                 self.duty = duty;
-                self.last_write = Some((input.now, duty));
                 self.release_pending = false;
                 self.refused = 0;
                 self.fallback_until = None;
@@ -767,13 +728,6 @@ mod tests {
         assert!(step.initialized);
         assert_eq!(step.gate, Gate::Load);
         assert_eq!(step.target_c, 28);
-        assert!(!boot_load_shaped(
-            Some(8.0),
-            Some(34),
-            42,
-            cfg.idle_target_c,
-            cfg.load_power_w
-        ));
         let mut shipped = cfg;
         shipped.idle_power_w = 7.0;
         let mut cool = FanController::default();
@@ -782,20 +736,6 @@ mod tests {
                 .gate,
             Gate::Idle
         );
-        assert!(boot_load_shaped(
-            Some(10.0),
-            Some(34),
-            42,
-            cfg.idle_target_c,
-            cfg.load_power_w
-        ));
-        assert!(boot_load_shaped(
-            Some(8.0),
-            Some(37),
-            42,
-            cfg.idle_target_c,
-            cfg.load_power_w
-        ));
     }
 
     /// Mapping old test 5.
@@ -988,20 +928,6 @@ mod tests {
         assert_eq!(fan.source(true, "auto:cool", true), FanSource::Manual);
         assert_eq!(fan.source(false, "auto:cool", false), FanSource::Ec);
         assert_eq!(fan.source(false, "override:70", false), FanSource::Manual);
-    }
-
-    /// Mapping old test 11: reconcile drops only stale own duty.
-    #[test]
-    fn reconcile_claim_drops_only_a_stale_own_duty() {
-        let mut fan = owned(40);
-        assert!(!fan.reconcile_claim(true, "override:40", false));
-        assert_eq!(fan.duty, 40);
-        assert!(fan.reconcile_claim(true, "auto:cool", false));
-        assert_eq!(fan.duty, 0);
-        assert!(fan.release_pending);
-        let mut refused = owned(40);
-        refused.refused = 1;
-        assert!(!refused.reconcile_claim(true, "auto:cool", false));
     }
 
     /// Mapping old test 12: failed fallback keeps release pending.

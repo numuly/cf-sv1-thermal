@@ -10,15 +10,6 @@ pub const EPP_BALANCE: &str = "balance_performance";
 pub const EPP_POWER: &str = "power";
 pub const AC_EDGE_WARN: &str = "AC edge defaults not written (retrying)";
 
-/// `(no_turbo, epp)` for the effective tier / AC state / turbo policy.
-pub fn epp_for(
-    control: ControlMode,
-    tier: Tier,
-    on_ac: bool,
-    turbo: TurboMode,
-) -> (u8, &'static str) {
-    epp_for_tier_choice(control, tier, on_ac, turbo, false)
-}
 pub fn epp_for_tier_choice(
     control: ControlMode,
     tier: Tier,
@@ -81,32 +72,6 @@ pub fn desired_lever(
     };
     let manual_tier = intent != TierIntent::Auto;
     epp_for_tier_choice(control, tier, on_ac, turbo, manual_tier)
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LeverCheck {
-    pub desired_no_turbo: u8,
-    pub desired_epp: &'static str,
-    pub dirty: Option<&'static str>,
-}
-pub fn lever_check(
-    control: ControlMode,
-    desired: (u8, &'static str),
-    actual_no_turbo: Option<u8>,
-    actual_epp: Option<&str>,
-) -> LeverCheck {
-    let (no_turbo, epp) = desired;
-    let dirty = if actual_no_turbo != Some(no_turbo) {
-        Some("no_turbo")
-    } else if control == ControlMode::Sv && actual_epp.is_none_or(|actual| actual != epp) {
-        Some("epp")
-    } else {
-        None
-    };
-    LeverCheck {
-        desired_no_turbo: no_turbo,
-        desired_epp: epp,
-        dirty,
-    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AcEdgeWrite {

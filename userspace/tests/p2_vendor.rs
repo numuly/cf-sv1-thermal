@@ -367,8 +367,6 @@ fn staging_timeout_90s_blocks_retry_300s_and_survives_reset() {
     assert!(c.staging_blocked(95));
     assert!(c.staging_blocked(394));
     assert!(!c.staging_blocked(395));
-    // Block survives reset_to_envelope.
-    c.reset_to_envelope();
     assert!(c.staging_blocked(200));
     // Within block want=true does not stage even with busy.
     let mut saw_stage = false;

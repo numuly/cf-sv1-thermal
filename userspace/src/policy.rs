@@ -202,9 +202,6 @@ pub fn manual_mode_limits(mode: PlMode, on_battery: Option<bool>) -> Option<Limi
     }
 }
 /// Fixed manual PL keeps the legacy symmetric pair (w,w), capped at 10 W on battery.
-pub fn manual_pl_limits(w: u8, on_battery: Option<bool>) -> Limits1P2 {
-    manual_pair_limits(w, w, on_battery)
-}
 /// Legacy single continuous watts helper used by the `power1_cap` fallback path.
 pub fn applied_pl_fallback_w(limits: Limits1P2) -> u8 {
     limits.pl1_w.min(limits.pl2_w).clamp(PL_MIN_W, PL_MAX_W)

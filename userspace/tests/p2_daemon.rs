@@ -1610,18 +1610,30 @@ fn invalid_intent_files_surface_additive_policy_errors_without_last_error() {
 fn sensor_loss_matrix_forces_cool_and_blocks_manual_pi_vendor() {
     // Missing sensor x {Pi, manual-marker, vendor-request}: fail-safe Cool, no manual duty,
     // no vendor entry/staging.
-    for (name, remove) in [
-        ("skin", vec!["temp2_input", "temp3_input"]),
-        ("vr", vec!["temp4_input"]),
-        ("skin+vr", vec!["temp2_input", "temp3_input", "temp4_input"]),
+    for (name, remove_hwmon, remove_paths) in [
+        ("skin", vec!["temp2_input", "temp3_input"], vec![]),
+        ("vr", vec!["temp4_input"], vec![]),
+        (
+            "die",
+            vec![],
+            vec!["/sys/class/thermal/thermal_zone0/temp".to_string()],
+        ),
+        (
+            "skin+vr",
+            vec!["temp2_input", "temp3_input", "temp4_input"],
+            vec![],
+        ),
     ] {
         // Pi mode: missing sensor releases duty and forces cool.
         let mut cfg = Config::default();
         cfg.set_fan(FanMode::Pi).unwrap();
         let (dir, paths, backend, state) = daemon_fixture(&format!("p2-loss-pi-{name}"), &cfg);
         let mut d = Daemon::start(backend, paths.clone(), 0).expect("start pi");
-        for r in &remove {
+        for r in &remove_hwmon {
             state.borrow_mut().files.remove(&hw(r));
+        }
+        for p in &remove_paths {
+            state.borrow_mut().files.remove(p);
         }
         d.tick_at(1).expect("sensor loss pi tick");
         assert_eq!(d.fan_duty(), 0, "{name}: pi duty must be released");
@@ -1638,8 +1650,11 @@ fn sensor_loss_matrix_forces_cool_and_blocks_manual_pi_vendor() {
             .files
             .insert(paths.manual_fan_file.clone(), marker_text(0, 55));
         let mut d = Daemon::start(backend, paths.clone(), 0).expect("start manual");
-        for r in &remove {
+        for r in &remove_hwmon {
             state.borrow_mut().files.remove(&hw(r));
+        }
+        for p in &remove_paths {
+            state.borrow_mut().files.remove(p);
         }
         state.borrow_mut().clear_writes();
         d.tick_at(1).expect("sensor loss manual tick");
@@ -1683,8 +1698,11 @@ fn sensor_loss_matrix_forces_cool_and_blocks_manual_pi_vendor() {
         let mut d = Daemon::start(backend, paths.clone(), 0).expect("start vendor");
         // stable perf ticks
         d.tick_at(5).ok();
-        for r in &remove {
+        for r in &remove_hwmon {
             state.borrow_mut().files.remove(&hw(r));
+        }
+        for p in &remove_paths {
+            state.borrow_mut().files.remove(p);
         }
         d.tick_at(10).expect("sensor loss vendor tick");
         let st = state_json(&paths);
