@@ -511,7 +511,11 @@ fn a2_mode_firmware_four_aliases_status_dryrun_and_fallback() {
     assert_eq!(as_str(get(get(&out, "error"), "code")), "io_error");
     assert!(as_str(get(get(&out, "error"), "message")).contains("config write failed"));
     assert_eq!(reloads2.get(), 0);
-    assert_eq!(state2.borrow().files.get(&paths2.mode_file), None, "intent must not be written on config failure");
+    assert_eq!(
+        state2.borrow().files.get(&paths2.mode_file),
+        None,
+        "intent must not be written on config failure"
+    );
     cleanup(&dir2);
 }
 

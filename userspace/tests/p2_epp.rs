@@ -481,7 +481,10 @@ fn daemon_system_mode_transition_epp_once_and_sv_resumes_correction() {
     let handback = d.tick_at(1).expect("system handback tick");
     assert_eq!(as_str(get(&handback, "phase")), "firmware");
     let w = epp_writes(&state);
-    assert!(w.iter().any(|(_, v)| v == "balance_performance\n"), "neutral EPP written before handback");
+    assert!(
+        w.iter().any(|(_, v)| v == "balance_performance\n"),
+        "neutral EPP written before handback"
+    );
     assert_eq!(d.phase(), Phase::Firmware);
     // After handback daemon is not managed; PPD changes are not fought by sv.
     for name in ["cpu0", "cpu1", "cpu10"] {

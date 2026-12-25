@@ -81,16 +81,17 @@ out_has '"config_updated":false'
 [ "$(cat /var/lib/sv/tier)" = "performance" ] || fail "tier intent content"
 config_unchanged tier
 
-run_user firmware-intent 0 firmware off --json
-out_has '"intent_written":true'
-out_has '"config_updated":false'
-[ "$(cat /var/lib/sv/mode)" = "sv" ] || fail "mode intent content: $(cat /var/lib/sv/mode)"
+# firmware/mode are safety-critical: non-root config write failure must error (no intent write, no reload).
+run_user firmware-intent 3 firmware off --json
+out_has '"code":"io_error"'
+out_has 'root'
+[ ! -e /var/lib/sv/mode ] || fail "mode intent must not be written on config failure: $(cat /var/lib/sv/mode)"
 config_unchanged firmware
 
-run_user firmware-on-intent 0 firmware on --json
-out_has '"intent_written":true'
-out_has '"config_updated":false'
-[ "$(cat /var/lib/sv/mode)" = "system" ] || fail "mode intent content: $(cat /var/lib/sv/mode)"
+run_user firmware-on-intent 3 firmware on --json
+out_has '"code":"io_error"'
+out_has 'root'
+[ ! -e /var/lib/sv/mode ] || fail "mode intent must not be written on config failure: $(cat /var/lib/sv/mode)"
 config_unchanged firmware-on
 
 run_user turbo-intent 0 turbo off --json
@@ -135,9 +136,13 @@ check_rootonly pl pl 12 15
 check_rootonly fan fan percent 40
 check_rootonly preset preset quiet
 tier_before="$(cat /var/lib/sv/tier)"
+mode_before=""
+[ -f /var/lib/sv/mode ] && mode_before="$(cat /var/lib/sv/mode)"
 check_rootonly restore restore
 [ "$(cat /var/lib/sv/tier)" = "$tier_before" ] || fail "restore changed intent files before config failure"
-[ "$(cat /var/lib/sv/mode)" = "system" ] || fail "restore changed mode intent before config failure"
+mode_after=""
+[ -f /var/lib/sv/mode ] && mode_after="$(cat /var/lib/sv/mode)"
+[ "$mode_after" = "$mode_before" ] || fail "restore changed mode intent before config failure"
 echo "PASS root-only commands rejected for ordinary user (rc=3, config unchanged, no side effects)"
 
 echo "DRIVER: all permission scenarios passed"

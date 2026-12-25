@@ -89,16 +89,22 @@ fn pi_fan_daemon_acquires_releases_and_missing_skin_max() {
     state2.borrow_mut().files.remove(&hw("temp3_input"));
     d2.tick_at(1).expect("missing skin tick");
     assert_eq!(d2.fan_duty(), 0, "sensor_loss must not keep PI duty");
-    assert!(state2
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("pwm1") && v == "0\n"), "release fan on sensor_loss");
-    assert!(state2
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n"), "force cool curve on sensor_loss");
+    assert!(
+        state2
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("pwm1") && v == "0\n"),
+        "release fan on sensor_loss"
+    );
+    assert!(
+        state2
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n"),
+        "force cool curve on sensor_loss"
+    );
     let _ = fs::remove_dir_all(&dir2);
 }
 
@@ -1068,11 +1074,21 @@ fn intent_files_merge_into_daemon_and_ac_edge_writes_defaults() {
     let _ = fs::remove_dir_all(&dir);
 
     // Invalid mode file -> conservative System handback (item 3 safety).
-    let (dir1b, paths1b, backend1b, state1b) = daemon_fixture("p2-intent-daemon-invalid-mode", &Config::default());
-    state1b.borrow_mut().files.insert(paths1b.tier_file.clone(), "performance\n".into());
+    let (dir1b, paths1b, backend1b, state1b) =
+        daemon_fixture("p2-intent-daemon-invalid-mode", &Config::default());
+    state1b
+        .borrow_mut()
+        .files
+        .insert(paths1b.tier_file.clone(), "performance\n".into());
     let mut d1b = Daemon::start(backend1b, paths1b.clone(), 0).expect("start intent invalid mode");
-    state1b.borrow_mut().files.insert(paths1b.mode_file.clone(), "bogus\n".into());
-    state1b.borrow_mut().files.insert(PROC_STAT.into(), proc_text(1));
+    state1b
+        .borrow_mut()
+        .files
+        .insert(paths1b.mode_file.clone(), "bogus\n".into());
+    state1b
+        .borrow_mut()
+        .files
+        .insert(PROC_STAT.into(), proc_text(1));
     let handback = d1b.tick_at(1).expect("invalid mode handback tick");
     assert_eq!(as_str(get(&handback, "phase")), "firmware");
     assert_eq!(as_str(get(&handback, "ownership")), "firmware");
@@ -1560,10 +1576,20 @@ fn invalid_intent_files_surface_additive_policy_errors_without_last_error() {
     let _ = fs::remove_dir_all(&dir);
 
     // Valid files clear the additive field entirely on a fresh managed daemon.
-    let (dir1c, paths1c, backend1c, state1c) = daemon_fixture("p2-policy-errors-valid", &Config::default());
-    state1c.borrow_mut().files.insert(paths1c.tier_file.clone(), "balanced\n".into());
-    state1c.borrow_mut().files.insert(paths1c.mode_file.clone(), "sv\n".into());
-    state1c.borrow_mut().files.insert(paths1c.turbo_file.clone(), "auto\n".into());
+    let (dir1c, paths1c, backend1c, state1c) =
+        daemon_fixture("p2-policy-errors-valid", &Config::default());
+    state1c
+        .borrow_mut()
+        .files
+        .insert(paths1c.tier_file.clone(), "balanced\n".into());
+    state1c
+        .borrow_mut()
+        .files
+        .insert(paths1c.mode_file.clone(), "sv\n".into());
+    state1c
+        .borrow_mut()
+        .files
+        .insert(paths1c.turbo_file.clone(), "auto\n".into());
     let mut d1c = Daemon::start(backend1c, paths1c.clone(), 0).expect("start valid intents");
     d1c.tick_at(1).expect("valid policy tick");
     assert!(
@@ -1578,4 +1604,105 @@ fn invalid_intent_files_surface_additive_policy_errors_without_last_error() {
     let _d2 = Daemon::start(backend2, paths2.clone(), 0).expect("start clean intents");
     assert!(!state_json(&paths2).to_string().contains("policy_errors"));
     let _ = fs::remove_dir_all(&dir2);
+}
+
+#[test]
+fn sensor_loss_matrix_forces_cool_and_blocks_manual_pi_vendor() {
+    // Missing sensor x {Pi, manual-marker, vendor-request}: fail-safe Cool, no manual duty,
+    // no vendor entry/staging.
+    for (name, remove) in [
+        ("skin", vec!["temp2_input", "temp3_input"]),
+        ("vr", vec!["temp4_input"]),
+        ("skin+vr", vec!["temp2_input", "temp3_input", "temp4_input"]),
+    ] {
+        // Pi mode: missing sensor releases duty and forces cool.
+        let mut cfg = Config::default();
+        cfg.set_fan(FanMode::Pi).unwrap();
+        let (dir, paths, backend, state) = daemon_fixture(&format!("p2-loss-pi-{name}"), &cfg);
+        let mut d = Daemon::start(backend, paths.clone(), 0).expect("start pi");
+        for r in &remove {
+            state.borrow_mut().files.remove(&hw(r));
+        }
+        d.tick_at(1).expect("sensor loss pi tick");
+        assert_eq!(d.fan_duty(), 0, "{name}: pi duty must be released");
+        let st = state_json(&paths);
+        assert_eq!(as_str(get(&st, "curve")), "cool", "{name}: curve cool");
+        let _ = fs::remove_dir_all(&dir);
+
+        // Manual-marker mode: marker preserved but manual duty not applied; cool forced.
+        let mut cfgm = Config::default();
+        cfgm.set_fan(FanMode::Pi).unwrap();
+        let (dir, paths, backend, state) = daemon_fixture(&format!("p2-loss-manual-{name}"), &cfgm);
+        state
+            .borrow_mut()
+            .files
+            .insert(paths.manual_fan_file.clone(), marker_text(0, 55));
+        let mut d = Daemon::start(backend, paths.clone(), 0).expect("start manual");
+        for r in &remove {
+            state.borrow_mut().files.remove(&hw(r));
+        }
+        state.borrow_mut().clear_writes();
+        d.tick_at(1).expect("sensor loss manual tick");
+        assert_eq!(
+            d.fan_duty(),
+            0,
+            "{name}: manual duty must not be kept on sensor loss"
+        );
+        let w = state.borrow().writes.clone();
+        assert!(
+            !w.iter().any(|(p, v)| p == &hw("pwm1") && v == "55\n"),
+            "{name}: must not write manual 55%"
+        );
+        assert!(
+            state.borrow().files.contains_key(&paths.manual_fan_file),
+            "{name}: marker preserved"
+        );
+        assert_eq!(
+            as_str(get(&state_json(&paths), "curve")),
+            "cool",
+            "{name}: cool forced"
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        // Vendor requested: sensor loss must not enter/stage vendor perf.
+        let cfgv = Config {
+            vendor_perf: true,
+            tier: TierIntent::Fixed(sv::model::Tier::Performance),
+            ..Config::default()
+        };
+        let (dir, paths, backend, state) = daemon_fixture(&format!("p2-loss-vendor-{name}"), &cfgv);
+        // make vendor conditions tempting: AC, high load/power
+        state
+            .borrow_mut()
+            .files
+            .insert(format!("{POWER_SUPPLY_ROOT}/AC/online"), "1\n".into());
+        state.borrow_mut().files.insert(
+            RAPL_ENERGY.into(),
+            (RAPL_BASE + 20_000_000).to_string() + "\n",
+        );
+        let mut d = Daemon::start(backend, paths.clone(), 0).expect("start vendor");
+        // stable perf ticks
+        d.tick_at(5).ok();
+        for r in &remove {
+            state.borrow_mut().files.remove(&hw(r));
+        }
+        d.tick_at(10).expect("sensor loss vendor tick");
+        let st = state_json(&paths);
+        assert_eq!(
+            as_str(get(&st, "curve")),
+            "cool",
+            "{name}: vendor path cool forced"
+        );
+        // must not have vendor on
+        assert_ne!(
+            state
+                .borrow()
+                .files
+                .get(&hw("panasonic_vendor_perf"))
+                .map(|s| s.as_str()),
+            Some("on\n"),
+            "{name}: vendor must not be on during sensor loss"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
