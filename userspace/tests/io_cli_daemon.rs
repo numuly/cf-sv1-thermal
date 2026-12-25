@@ -1298,7 +1298,7 @@ fn daemon_start_safety_gate_and_handback_idempotence() {
         .any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n"));
     cleanup(&dir);
 
-    let cases: [(&str, String, &str); 10] = [
+    let cases: [(&str, String, &str); 7] = [
         (
             "thermal_trips",
             error_text(0, 0, 0, 1, "ok", Some("none")),
@@ -1314,21 +1314,6 @@ fn daemon_start_safety_gate_and_handback_idempotence() {
             "acpi_fail",
             error_text(0, 1, 0, 0, "ok", Some("acpi_fail")),
             "acpi_fail",
-        ),
-        (
-            "suspend",
-            error_text(0, 0, 0, 0, "ok", Some("suspend")),
-            "suspend",
-        ),
-        (
-            "resume",
-            error_text(0, 0, 0, 0, "ok", Some("resume")),
-            "resume",
-        ),
-        (
-            "reboot",
-            error_text(0, 0, 0, 0, "ok", Some("reboot")),
-            "reboot",
         ),
         (
             "unknown",
@@ -1365,6 +1350,22 @@ fn daemon_start_safety_gate_and_handback_idempotence() {
             "{tag}: {}",
             as_str(get(&st, "last_error"))
         );
+        cleanup(&dir);
+    }
+    // Clean lifecycle markers (counters 0, die ok) are auto-recoverable.
+    for (tag, reason) in [
+        ("suspend", "suspend"),
+        ("resume", "resume"),
+        ("reboot", "reboot"),
+    ] {
+        let (dir, paths, backend, state) =
+            daemon_fixture(&format!("safe-clean-{tag}"), &Config::default());
+        set_errors(&state, &error_text(0, 0, 0, 0, "ok", Some(reason)));
+        let d = Daemon::start(backend, paths.clone(), 0).expect("start clean lifecycle");
+        assert_eq!(d.phase(), Phase::Managed, "{tag}");
+        let st = state_file_json(&paths);
+        assert_eq!(as_str(get(&st, "phase")), "managed", "{tag}");
+        assert!(as_bool(get(&st, "heartbeat_ok")), "{tag}");
         cleanup(&dir);
     }
     for (tag, setup) in [

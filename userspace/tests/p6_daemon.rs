@@ -3,6 +3,7 @@ use common::*;
 use std::fs;
 use sv::config::Config;
 use sv::daemon::{Daemon, Phase};
+use sv::json::Json;
 use sv::model::PlMode;
 use sv::sysfs::POWER_SUPPLY_ROOT;
 
@@ -269,5 +270,131 @@ fn a4_state_exposes_fan_gate_power_diagnostics_without_decision_changes() {
             assert_eq!(as_i64(get(&st, "fan_duty_pct")), i64::from(d.fan_duty()));
         }
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn resume_clean_errors(state: &std::rc::Rc<std::cell::RefCell<MockState>>, reason: &str) {
+    state.borrow_mut().files.insert(
+        hw("panasonic_errors"),
+        format!(
+            "acpi_errors=0\ninvalid_temp=0\nwatchdog_timeouts=0\nthermal_trips=0\ndie_source=ok\nlast_reason={reason}\n"
+        ),
+    );
+}
+
+#[test]
+fn resume_last_reason_auto_recovers_on_start() {
+    let (dir, paths, backend, state) = daemon_fixture("p6-resume-start", &Config::default());
+    resume_clean_errors(&state, "resume");
+    let d = Daemon::start(backend, paths.clone(), 0).expect("start on clean resume");
+    assert_eq!(d.phase(), Phase::Managed);
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "managed");
+    assert_eq!(as_str(get(&st, "ownership")), "managed");
+    assert!(as_bool(get(&st, "heartbeat_ok")));
+    assert!(match &st {
+        Json::Obj(entries) => !entries.iter().any(|(k, _)| k == "last_error"),
+        _ => false,
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resume_last_reason_auto_recovers_on_tick() {
+    let (dir, paths, backend, state) = daemon_fixture("p6-resume-tick", &Config::default());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    assert_eq!(d.phase(), Phase::Managed);
+
+    // Kernel reports a clean suspend/resume lifecycle marker.
+    resume_clean_errors(&state, "resume");
+    d.tick_at(5).expect("tick on clean resume");
+    assert_eq!(d.phase(), Phase::Managed);
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "managed");
+    assert_eq!(as_str(get(&st, "ownership")), "managed");
+    assert!(as_bool(get(&st, "heartbeat_ok")));
+    assert!(match &st {
+        Json::Obj(entries) => !entries.iter().any(|(k, _)| k == "last_error"),
+        _ => false,
+    });
+
+    // suspend/reboot are also clean lifecycle markers (counters 0).
+    resume_clean_errors(&state, "suspend");
+    d.tick_at(10).expect("tick on clean suspend");
+    assert_eq!(d.phase(), Phase::Managed);
+    resume_clean_errors(&state, "reboot");
+    d.tick_at(15).expect("tick on clean reboot");
+    assert_eq!(d.phase(), Phase::Managed);
+    let st = state_json(&paths);
+    assert!(match &st {
+        Json::Obj(entries) => !entries.iter().any(|(k, _)| k == "last_error"),
+        _ => false,
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resume_last_reason_with_thermal_counter_still_holds() {
+    let (dir, paths, backend, state) = daemon_fixture("p6-resume-thermal", &Config::default());
+    state.borrow_mut().files.insert(
+        hw("panasonic_errors"),
+        "acpi_errors=0\ninvalid_temp=0\nwatchdog_timeouts=0\nthermal_trips=1\ndie_source=ok\nlast_reason=resume\n"
+            .into(),
+    );
+    let d = Daemon::start(backend, paths.clone(), 0).expect("start holds but does not error");
+    assert_eq!(d.phase(), Phase::Firmware);
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "firmware");
+    assert_eq!(as_str(get(&st, "ownership")), "firmware");
+    assert!(!as_bool(get(&st, "heartbeat_ok")));
+    let err = as_str(get(&st, "last_error"));
+    assert!(err.contains("safety hold"), "{err}");
+    assert!(err.contains("thermal=Some(1)"), "{err}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resume_last_reason_with_unsafe_temp_still_holds() {
+    let (dir, paths, backend, state) = daemon_fixture("p6-resume-hot", &Config::default());
+    resume_clean_errors(&state, "resume");
+    // Die over SAFETY_DIE_MAX_C (100C): 101000 mC.
+    state.borrow_mut().files.insert(
+        format!("{}/thermal_zone0/temp", sv::sysfs::THERMAL_ROOT),
+        "101000\n".into(),
+    );
+    let d = Daemon::start(backend, paths.clone(), 0).expect("start holds but does not error");
+    assert_eq!(d.phase(), Phase::Firmware);
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "firmware");
+    let err = as_str(get(&st, "last_error"));
+    assert!(err.contains("safety hold"), "{err}");
+    assert!(err.contains("temperatures"), "{err}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reload_clean_resume_recovers_to_managed() {
+    let (dir, paths, backend, state) = daemon_fixture("p6-resume-reload", &Config::default());
+    // Start in a held non-clean state so reload is the recovery path.
+    state.borrow_mut().files.insert(
+        hw("panasonic_errors"),
+        "acpi_errors=0\ninvalid_temp=0\nwatchdog_timeouts=0\nthermal_trips=1\ndie_source=ok\nlast_reason=thermal\n"
+            .into(),
+    );
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start holds");
+    assert_eq!(d.phase(), Phase::Firmware);
+
+    // After suspend/resume the kernel reports clean resume; explicit reload recovers.
+    resume_clean_errors(&state, "resume");
+    d.reload_at(10).expect("reload on clean resume");
+    assert_eq!(d.phase(), Phase::Managed);
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "managed");
+    assert_eq!(as_str(get(&st, "ownership")), "managed");
+    assert!(as_bool(get(&st, "heartbeat_ok")));
+    assert!(match &st {
+        Json::Obj(entries) => !entries.iter().any(|(k, _)| k == "last_error"),
+        _ => false,
+    });
     let _ = fs::remove_dir_all(&dir);
 }

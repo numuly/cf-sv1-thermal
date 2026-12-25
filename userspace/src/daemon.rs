@@ -123,13 +123,19 @@ fn known_reason(e: &ErrorInfo) -> bool {
     )
 }
 fn auto_clean_errors(e: &ErrorInfo) -> bool {
+    // Lifecycle markers (resume/suspend/reboot) are auto-clean when counters
+    // are zero and die source is ok: they do not indicate a thermal/watchdog
+    // fault, only a power-state transition already survived by the kernel.
     errors_complete(e)
         && e.acpi_errors == Some(0)
         && e.invalid_temp == Some(0)
         && e.watchdog_timeouts == Some(0)
         && e.thermal_trips == Some(0)
         && e.die_source.as_deref() == Some("ok")
-        && matches!(e.last_reason.as_deref(), Some("none" | "exit"))
+        && matches!(
+            e.last_reason.as_deref(),
+            Some("none" | "exit" | "resume" | "suspend" | "reboot")
+        )
 }
 fn temps_safe(t: &Telemetry) -> bool {
     matches!(
@@ -161,7 +167,10 @@ fn safety_reason(t: &Telemetry) -> String {
         || e.invalid_temp != Some(0)
         || e.watchdog_timeouts != Some(0)
         || e.thermal_trips != Some(0)
-        || !matches!(e.last_reason.as_deref(), Some("none" | "exit"))
+        || !matches!(
+            e.last_reason.as_deref(),
+            Some("none" | "exit" | "resume" | "suspend" | "reboot")
+        )
     {
         return format!(
             "safety hold: errors acpi={:?} invalid={:?} watchdog={:?} thermal={:?} last_reason={}",
@@ -714,11 +723,18 @@ impl<B: Backend> Daemon<B> {
         } else {
             let errors_ok = match &self.safety_ack {
                 Some(ack) => {
-                    errors_complete(&tel.errors) && &tel.errors == ack && known_reason(&tel.errors)
+                    // A clean snapshot is always safe; otherwise require the exact acked snapshot.
+                    auto_clean_errors(&tel.errors)
+                        || (errors_complete(&tel.errors)
+                            && &tel.errors == ack
+                            && known_reason(&tel.errors))
                 }
                 None => auto_clean_errors(&tel.errors),
             };
-            let changed = prev_complete && prev_errors != tel.errors;
+            // Clean lifecycle transitions (none/exit/resume/suspend/reboot, counters 0)
+            // are not dangerous; only changes to a non-clean snapshot force a hold.
+            let changed =
+                prev_complete && prev_errors != tel.errors && !auto_clean_errors(&tel.errors);
             if !errors_ok || changed {
                 let reason = if !errors_ok {
                     safety_reason(&tel)
@@ -728,6 +744,9 @@ impl<B: Backend> Daemon<B> {
                 let own = tel.ownership.clone();
                 self.telemetry = tel;
                 return Ok(self.safety_hold(now, own.as_deref(), reason));
+            }
+            if auto_clean_errors(&tel.errors) {
+                self.safety_ack = None;
             }
             self.ownership = Some("managed".into());
         }
