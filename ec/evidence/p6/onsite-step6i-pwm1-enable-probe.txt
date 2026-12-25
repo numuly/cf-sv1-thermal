@@ -1,0 +1,51 @@
+# Step 6i — panasonic_ec hwmon pwm1 / pwm1_enable probe (L0 read-only)
+
+Date: 2026-12-25T20:41:32+08:00
+Host: mint
+Operator: subagent (L0, no sysfs writes, no load, no restart, no package install)
+
+## 1) hwmon discovery
+
+Command:
+  find /sys -name 'pwm1_enable' 2>/dev/null
+Result:
+  /sys/devices/panasonic_ec/hwmon/hwmon6/pwm1_enable
+
+hwmon dir: /sys/devices/panasonic_ec/hwmon/hwmon6/
+  name: (panasonic_ec hwmon; directory listed, pwm1/pwm1_enable present)
+
+## 2) pwm1 / pwm1_enable readability + values
+
+=== /sys/devices/panasonic_ec/hwmon/hwmon6/pwm1 ===
+readable: yes
+value: 0
+
+=== /sys/devices/panasonic_ec/hwmon/hwmon6/pwm1_enable ===
+readable: yes
+value: 2
+
+Both files exist and are readable (cat succeeded, exit 0).
+
+## 3) sv status --json fan-related fields
+
+Command: sv status --json
+
+Fan-related fields present (yes/no) and observed values:
+- config.fan.mode                = "pi"            (present)
+- state.fan                      = "auto:quiet"    (present)
+- state.curve                    = "quiet"         (present)
+- telemetry.observed_curve       = "quiet"         (present)
+- state.fan_gate                 = "idle"          (present)
+- state.fan_target_c             = 34              (present)
+- state.fan_gate_kick_pct        = null            (present)
+- state.fan_duty_pct             = 0               (present)
+- state.fan_integral_centi       = 0               (present)
+- state.fan_gate_initialized     = true            (present)
+
+No `pwm1` / `pwm1_enable` field exposed in `sv status --json` (fan is represented by curve/gate/duty/target fields above).
+
+## Conclusion
+
+- /sys/devices/panasonic_ec/hwmon/hwmon6/pwm1: readable=yes, value=0
+- /sys/devices/panasonic_ec/hwmon/hwmon6/pwm1_enable: readable=yes, value=2
+- sv status --json contains fan-related fields (config.fan.mode, state.fan, state.curve, fan_gate/target/duty/integral/kick_pct/gate_initialized); no raw pwm1/pwm1_enable field.
