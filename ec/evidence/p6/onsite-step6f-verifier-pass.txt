@@ -1,0 +1,25 @@
+P6-ONSITE step 6F independent L2 verifier PASS record (2026-12-25)
+Mode: L1 doc/evidence/package-assess only (no code change, no load, no install, no service/reboot).
+
+Verdict: PASS (independent L2 verifier, 2026-12-25). Lead status updated in tasks/TASKS.md (not edited by this round).
+
+What passed (6F summary, from verifier + evidence):
+- Fix: vendor.rs VENDOR_VR_EXIT_C=49.0 (effective=min(vr_fallback_c,49.0), 55->49 default); VR trip >= effective exit (48.9 no-exit / 49.0 exit); VR-exit sets staging_blocked_until=now+120s (PI/floor takes over, no immediate re-stage); die/skin/manual/!want do not set VR cooldown. daemon.rs: vendor_on && vr_c>=effective exit forces want_vendor=false via existing vendor.step leave path (no fan write in vendor_on branch), next tick restores fan/curve/PL control.
+- Offline: cargo fmt --check (post-fix) PASS; cargo test --offline --locked EXIT:0 (full suite; p2_vendor 12 passed incl. vendor_vr_exit_49_blocks_restage_but_other_reasons_do_not boundary/cooldown cases); clippy -D warnings EXIT:0; release build EXIT:0. temp binary sha256 f67dd772cd7d5dde3c1043ec05fa8618a8bb240b350b6d92ae54e94b5e2b8c17 (userspace/target/release/sv); installed /usr/bin/sv unchanged 8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f.
+- Controlled replacement (temp binary, sv-diag --collect, not /usr/bin/sv): precheck PASS (AC=1, no ext load/8080/18080/residue/lock, cool baseline, doctor 25/25, config 8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126, PID 106587 healthy). sv.service stopped -> sv-diag PID 121353 (sha f67dd772...) -> SIGHUP managed/balanced/quiet/vendor off/clean/trips=0/hb true/doctor 25/25.
+- Stage1 2c60s (60 samples): max skin 27.25 / VR 41.85 / die 60.0C, pwm1 0->30, gate idle->load, power max 15.19W, balanced, vendor off, errors/trips=0, cleanup_ok=true, no stopline.
+- Stage2 4c120s (120 samples): max skin 31.55 / VR 48.95 / die 63.0C, duty 15->70 (VR floor), pwm1 max 70, balanced, vendor off, errors/trips=0, cleanup_ok=true, no stopline.
+- Stage3 8c300s (300 samples): max skin 32.05 / VR 50.35 / die 85.0C, pwm1 0->100, balanced->performance, errors/trips/watchdog/invalid_temp=0, last_reason=resume, cleanup_ok=true, no stopline.
+- Vendor 0xFF path (stage3 raw observation): vendor on twice idx45->69 (~24s, VR 43.75->49.85C) and idx219->235 (~16s, VR 47.45->49.85C); both exited next sample after VR>=49C (vendor=off idx69/235); VR peak 50.35C (idx70/236-242, thermal inertia +1s overshoot, < 51.5 absolute / < 52 hard; 6E-cont-2 hit 51.75C). No error/trip, no immediate re-entry (150s / 65s+ gap >=120s cooldown). During vendor_on pwm1=0/en2; after exit ~5 samples PI re-took control to pwm1=95/en1 then VR fell. No non-VR mis-exit observed.
+- Soak: NOT_EXECUTED (8c300s VR max 50.35C > 47C margin condition; skin 32.05<=38, die 85<=85 but VR not satisfied). Not forced.
+- Recovery/final live: sv-diag stopped (inactive/not-found, no daemon, hwmon firmware hb=0 pwm1=0 enable=3 vendor=off) -> original sv.service started PID 125030 active/enabled Result=success NRestarts=0 -> SIGHUP managed. Baseline: /usr/bin/sv sha 8b95d0d8..., sv 0.2.0-9, config 8648d4a9... unchanged, doctor 25/25, managed/balanced/auto:quiet/clean/trips=0/hb true/last_reason=resume/on_battery=false, temps safe, no sv-diag/own load//tmp/step6f-* residue.
+
+Risks / residual (medium):
+- 8c vendor exit leaves ~5-sample control gap (hwmon pwm1=0/en2 while state still manual:100, then PI re-takes); VR peak 50.35C (<51.5 absolute / <52 hard) shows 49C exit + 120s re-stage block prevents 51.5 hit but thermal inertia still ~0.5C overshoot. Needs follow-up only if longer/hotter workload shows higher overshoot.
+
+Not verified / boundaries:
+- 30min soak NOT_EXECUTED (VR>47 margin condition not met). No longer/hotter workload, no physical/RTC/reboot/kernel swap.
+- 6F fix is NOT in installed /usr/bin/sv 0.2.0-9 (sha 8b95d0d8... != target f67dd772...); version not bumped (still 0.2.0-9) => packaging/release decision needed before publish/install.
+- Not installed, not pushed. No P6/P5 full/M0-M6/old waivers closed claim.
+
+Evidence index reference: ec/evidence/p6/onsite-step6f-sha256sum.txt (and onsite-step6f-* files listed there).

@@ -12,7 +12,7 @@
 > **验证（先只读预检）**：预检 AC 在线、无外部高负载/8080/18080/残留/锁、温度冷基线、doctor 25/25/config `8648d4a9...`/PID 服务健康；异常 BLOCKED。构建 target/release 临时二进制（不覆盖 `/usr/bin/sv`）；受控临时替换 sv.service（记录/恢复原服务）。分级 2c60s → 4c120s → 8c300s，每级完整稳定才下一级；8c300s 稳定且余量足（skin<=38/VR<=47/die<=85 且末段不升）再评估 30min soak。绝对停止线不放宽（skin>=42.5/VR>=51.5/die>=89.0，硬线 43/52/90），触线立即停载清理记录。单独验证 vendor 0xFF 路径：VR 接近 49°C 主动退出、恢复 manual PI 控制、无振荡/无错误；非 VR 原因不误退（证据/受控观察，不做危险注入）。记录 gate/power/duty/pwm/temps/tier/pl/vendor/no_turbo。证据 `ec/evidence/p6/onsite-step6f-*`。
 > **收尾**：恢复原 `sv.service` 0.2.0-9，确认 baseline/doctor 25/25/config 不变/无残留。代码单独 commit，证据/docs 单独 commit（含 authorization.md append-only 结果段 + 原样 tasks/TASKS.md），非 force push。
 > **不做/红线**：不改 `/root/sv1/sv`/旧证据/旧包/旧仓库/隔离 clone；不做物理操作/RTC/拔插电/重启/装内核/联网/装包；不 kill 外部进程；不放宽 43/52/90 或绝对 stopline；不盲调无证据参数；不写 EC/sysfs/config/`platform_profile`/acpi_call/裸端口/任意 AML；不覆盖 `/usr/bin/sv`；负载仅自有 PGID；异常保持固件安全不自动重启/rmmod/循环重试。
-> **状态**：6F 执行中（lead 已派 executor）；L2 独立 verifier 待返回后派发；不宣称 verifier PASS/P6/P5 全量/M0–M6/旧 waivers 关闭。
+> **状态**：6F 独立 L2 verifier **PASS**（2026-12-25；见 `ec/evidence/p6/onsite-step6f-verifier-pass.txt`）；待发布/打包验证（6F 修复未进已安装 `/usr/bin/sv` 0.2.0-9）。中风险残留：8c vendor 退出后 ~5 样本控制空窗（hwmon pwm1=0/en2、state 仍 manual:100 后 PI 重接管，VR 峰 50.35°C < 51.5）；soak NOT_EXECUTED（VR>47 余量条件不满足）。非阻断：提示基线哈希笔误、无独立 fmt log、工作区非干净。**`.opencode/agents/sv-{executor,lead,verifier}.md` 脏改为本轮早先既有有意配置变更（去掉子代理固定 model），与 6F 无关，单独处理不混入 6F 证据/代码提交。** 未装包/未 push；不宣称 P6/P5 全量/M0–M6/旧 waivers 关闭。
 
 ## P6-ONSITE 步骤 6E（历史本轮，已执行/续跑记录）
 

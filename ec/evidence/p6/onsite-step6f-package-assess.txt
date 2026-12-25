@@ -1,0 +1,44 @@
+P6-ONSITE step 6F packaging/publish-readiness assessment (2026-12-25)
+Mode: L1 read-only/offline assessment only. NO dpkg -i / NO install / NO systemctl / NO reboot / NO network.
+
+== Version / consistency (read-only) ==
+$ cd /root/sv-next && bash scripts/check-versions.sh
+  check-versions: OK (0.2.0-9)
+  EXIT:0
+
+Source of truth: packaging/version.env -> VERSION=0.2.0 REVISION=9
+Cross-check (static, by check-versions.sh): userspace/Cargo.toml + Cargo.lock package version, userspace/src/main.rs VERSION_LINE, packaging/dkms/dkms.conf, packaging/deb/control.in (@VERSION@-@REVISION@), packaging/rpm/sv.spec Version/Release, packaging/arch/PKGBUILD pkgver/pkgrel, packaging/arch/sv.install CURRENT — all consistent 0.2.0-9.
+
+Installed package (read-only): dpkg -l sv -> ii sv 0.2.0-9 amd64; /usr/bin/sv --version -> sv 0.2.0; sha256 8b95d0d8d04f23ebe554e54a5b1a21de8c405504a68e57b9c61cbe0b5c81204f.
+6F fixed workspace target (not installed): userspace/target/release/sv sha256 f67dd772cd7d5dde3c1043ec05fa8618a8bb240b350b6d92ae54e94b5e2b8c17 (from 6F evidence index). DIFFERENT from installed binary => 6F fix is NOT in installed package.
+
+== Offline render check (safe, no root/install/network) ==
+$ cd /root/sv-next && rm -rf /tmp/step6f-deb-render /tmp/step6f-pkg && bash packaging/deb/build-deb.sh --render-dir /tmp/step6f-deb-render
+  EXIT:0
+Rendered: /tmp/step6f-deb-render/{control,preinst,postinst,prerm,postrm}
+Control rendered as Version: 0.2.0-9, Package: sv, Architecture: amd64, Depends: systemd, dkms (matches control.in template substitution).
+Maintainer scripts modes: 0755 (preinst/postinst/prerm/postrm); control 0644. OK.
+
+== Offline .deb build (safe, no root/install/network; cargo --offline --locked, dpkg-deb pack only) ==
+$ cd /root/sv-next && mkdir -p /tmp/step6f-pkg && bash packaging/deb/build-deb.sh /tmp/step6f-pkg/sv_0.2.0-9_amd64.deb
+  ...
+  Finished `release` profile [optimized] target(s) in 0.00s
+  dpkg-deb: 正在 '/tmp/step6f-pkg/sv_0.2.0-9_amd64.deb' 中构建软件包 'sv'。
+  EXIT:0
+Artifact: /tmp/step6f-pkg/sv_0.2.0-9_amd64.deb (509K).
+dpkg-deb -I control: Package sv Version 0.2.0-9 Architecture amd64 Depends systemd, dkms. OK.
+dpkg-deb -c (36 entries) includes expected payload: /usr/bin/sv (1406952, 0755), /etc/sv/config.toml (0644, conffile path), /etc/default/sv, /usr/lib/systemd/system/sv.service, systemd-preset/sysusers/tmpfiles, /usr/lib/udev/rules.d/70-panasonic-ec.rules, /usr/lib/modules-load.d/panasonic-ec.conf, /usr/src/panasonic-ec-0.2.0/{Makefile,panasonic-ec.c,panasonic-ec-core.h,dkms.conf,source.sha256}, /usr/share/doc/sv/{README.md,config.toml.default}. OK.
+No dpkg -i / no install / no systemctl / no reboot performed.
+
+== Other packaging surfaces (static/read-only review) ==
+- RPM spec (packaging/rpm/sv.spec): Version 0.2.0 Release 9, same file/perm layout, %config(noreplace) for /etc/default/sv and /etc/sv/config.toml, DKMS pre-clean script present. Not built (rpmbuild not invoked; no need). Static consistency OK.
+- Arch (packaging/arch/PKGBUILD + sv.install): pkgver=0.2.0 pkgrel=9, backup=('/etc/sv/config.toml' '/etc/default/sv'), install=sv.install, same payload layout. sv.install CURRENT=0.2.0 with DKMS cleanup helpers. Not built (makepkg not invoked). Static consistency OK.
+- DKMS (packaging/dkms/dkms.conf): PACKAGE_VERSION="0.2.0", autoinstall=yes, kernel build/clean commands standard. OK.
+
+== Assessment / release blocker ==
+- Buildable offline: YES (deb rendered+built successfully; no network/root/install needed). RPM/Arch static-consistent but not runtime-built here (tools not invoked / not required).
+- Installable-as-built (packaging mechanics): looks mechanically consistent (control/scripts/conffiles/paths/modes/DKMS source+dkms.conf+source.sha256 present). NOT actually installed/verified on host (and must not be per contract).
+- PUBLISH BLOCKER (versioning): 6F fix is only in workspace target (f67dd772...), NOT in installed /usr/bin/sv 0.2.0-9 (8b95d0d8...). Package version remains 0.2.0-9 (unchanged) so a rebuilt 0.2.0-9 package would be version-indistinguishable from the currently installed pre-6F package. Before any publish/install, bump REVISION (or version) per release decision, rebuild, and verify package contains the 6F-fixed binary; also decide push/release flow. Do not install without explicit authorization.
+- Residual runtime risk (from 6F): ~5-sample control gap after vendor exit (pwm1=0/en2 before PI re-take), VR peak 50.35C < 51.5; soak NOT_EXECUTED (VR>47 margin not met). Not a packaging defect but a release-readiness note.
+
+Temp build artifacts cleaned after evidence capture: /tmp/step6f-deb-render /tmp/step6f-pkg (to be removed).
