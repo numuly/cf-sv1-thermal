@@ -5,7 +5,7 @@
 
 Name:           sv
 Version:        0.2.0
-Release:        9%{?dist}
+Release:        10%{?dist}
 Summary:        Panasonic CF-SV1 thermal and power governor
 License:        GPL-2.0-only
 BuildArch:      x86_64
