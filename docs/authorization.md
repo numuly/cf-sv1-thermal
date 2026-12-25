@@ -1010,3 +1010,13 @@
   - **硬约束/不做**：不改 `/root/sv1/**`；不放宽 43/52/90 或绝对 stopline；不物理操作/RTC/拔插电/重启/装内核/联网/装外部源；不 kill 外部无关进程；不改 kernel EC 控制逻辑/策略阈值语义；不改 control policy（仅观测/诊断字段允许）；不做 cli-daemon 拆分等无关重构；不改 .opencode/agents/sv-orchestrator.md 等无关脏文件。
   - **回滚**：异常/空载 power_w 仍 null/触发停止线不可控时：停净本轮负载 -> `dpkg -i /root/sv-next/ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb` -> reload udev/必要时重启 sv 服务 -> 确认 doctor/config/managed clean/温度安全；记录。也记录 0.2.0-10 包状态（若存在）但本轮回滚目标为 0.2.0-9 基线。
   - **状态**：执行中（本记录先于安装/负载）；结果段稍后 append。
+
+- **P6-ONSITE 步骤 6H 结果（2026-12-25；本段为文末 append-only，不改旧行）**：
+  - **预检 PASS**：`ec/evidence/p6/onsite-step6h-precheck.txt`。AC=1；无 8080/18080；无残留；负载低；temps 冷（max 27.75C）；0.2.0-9 installed（sha 8b95d0d8...）doctor 25/25；config 8648d4a9... cmp bak rc0。根因现场确认：energy_uj 0400 root:root，runuser -u sv cat energy_uj => Permission denied；max_energy_range_uj 0444 root:root。workspace 0.2.0-11 probe as sv：rapl_read_error=permission_denied。
+  - **安装/udev/恢复**：`ec/evidence/p6/onsite-step6h-install.txt`。`DEBIAN_FRONTEND=noninteractive dpkg --force-confold -i ec/evidence/p6/onsite-sv_0.2.0-11_amd64.deb` rc=0（sha 8d16261d...）；postinst try-restart 完成。`udevadm control --reload-rules && udevadm trigger --subsystem-match=powercap` rc=0；energy_uj/max_energy_range_uj 均为 0440 root:sv，runuser -u sv cat 两者 OK。doctor 25/25；config 8648d4a9... 不变。post-install 因 last_reason=resume 进入 firmware safety-hold（同 6G），`systemctl reload sv.service` 后恢复 managed。
+  - **空载 30s 硬门禁 PASS**：`ec/evidence/p6/onsite-step6h-idle30-postreload.txt`（reload 前 firmware-hold 样本见 `onsite-step6h-idle30.txt`）。30/30 power_w 非 null（1.026–1.790W），rapl_read_error=null，gate=idle，phase=managed，errors/drift 不变。
+  - **分级验证 PASS（无 stopline）**：2c60（`onsite-step6h-2c60.txt`）max skin 25.75/VR 39.05/die 58C，gate idle->load，power_w 非 null max 17.89W，duty 0->30，vendor off。4c120（`onsite-step6h-4c120.txt`）max skin 30.15/VR 40.05/die 48C，gate idle->load，power_w 非 null max 10.12W。8c300（`onsite-step6h-8c300.txt`）max skin 32.95/VR 50.35/die 83C，gate idle->load，power_w 非 null max 26.47W，duty->100，balanced->performance，vendor False+True 观测到。全部 cleanup_ok，rapl_error None。
+  - **soak**：NOT_EXECUTED（VR max 50.35C > 47C 余量条件；skin 32.95<=38，die 83<=85）。
+  - **回滚**：未执行（无 stopline/无空载 null-power 门禁失败）。0.2.0-9 回滚包保留。
+  - **收尾**：`ec/evidence/p6/onsite-step6h-final.txt` + `onsite-step6h-summary.txt`。无残留/无 8080|18080；sv active managed，doctor 25/25，config 8648d4a9...；power_w=1.66W rapl_read_error=None gate=idle；temps 冷却中（vr 36.25 die 41）。0.2.0-11 保持安装。
+  - **未验证/风险**：30min soak 未跑（VR 余量门槛）；vendor 退出后“无 pwm=0/en=2 空窗”仅有样本连续性观察、无专用时序断言；4c power_w 低于 2c/8c（观测值，未根因）；更长/更热工况、重启/物理/RTC 未测。不宣称 P6/P5 全量/M0–M6/旧 waivers 关闭。
