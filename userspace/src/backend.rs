@@ -3,6 +3,62 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Atomic same-directory write: O_EXCL unpredictable temp + sync + rename.
+/// Never follows a pre-placed temp symlink; retries on rare name collisions.
+pub fn atomic_write_file(path: &Path, value: &[u8], mode: u32) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| format!("{}: no file name", path.display()))?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let pid = std::process::id();
+    let mut last_exists = false;
+    for _ in 0..16 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let counter = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = parent.join(format!(".{name}.tmp.{pid}.{nanos}.{counter}"));
+        let mut file = match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_exists = true;
+                continue;
+            }
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let result = (|| -> std::io::Result<()> {
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+            file.write_all(value)?;
+            file.sync_all()
+        })();
+        drop(file);
+        let result = result.and_then(|()| fs::rename(&tmp, path));
+        if let Err(e) = result {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("{}: {e}", path.display()));
+        }
+        return Ok(());
+    }
+    Err(format!(
+        "{}: could not create unique temp file{}",
+        path.display(),
+        if last_exists {
+            " (name collisions)"
+        } else {
+            ""
+        }
+    ))
+}
 pub trait Backend {
     fn read(&mut self, path: &str) -> Result<String, String>;
     fn write(&mut self, path: &str, value: &str) -> Result<(), String>;
@@ -62,58 +118,7 @@ impl Backend for FsBackend {
         fs::write(path, value).map_err(|e| format!("{path}: {e}"))
     }
     fn write_atomic(&mut self, path: &str, value: &str) -> Result<(), String> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        use std::time::{SystemTime, UNIX_EPOCH};
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let target = Path::new(path);
-        let name = target
-            .file_name()
-            .and_then(|s| s.to_str())
-            .ok_or_else(|| format!("{path}: no file name"))?;
-        let parent = target
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let pid = std::process::id();
-        let mut last_exists = false;
-        for _ in 0..16 {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
-            // O_EXCL on an unpredictable same-directory name: never follows a
-            // pre-existing path and refuses to clobber a temp file collision.
-            let tmp = parent.join(format!(".{name}.tmp.{pid}.{nanos}.{counter}"));
-            let mut file = match OpenOptions::new().write(true).create_new(true).open(&tmp) {
-                Ok(file) => file,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    last_exists = true;
-                    continue;
-                }
-                Err(e) => return Err(format!("{path}: {e}")),
-            };
-            let result = (|| -> std::io::Result<()> {
-                file.set_permissions(fs::Permissions::from_mode(0o664))?;
-                file.write_all(value.as_bytes())?;
-                file.sync_all()
-            })();
-            drop(file);
-            let result = result.and_then(|_| fs::rename(&tmp, target));
-            if let Err(e) = result {
-                let _ = fs::remove_file(&tmp);
-                return Err(format!("{path}: {e}"));
-            }
-            return Ok(());
-        }
-        Err(format!(
-            "{path}: could not create unique temp file{}",
-            if last_exists {
-                " (name collisions)"
-            } else {
-                ""
-            }
-        ))
+        atomic_write_file(Path::new(path), value.as_bytes(), 0o664)
     }
     fn exists(&self, path: &str) -> bool {
         Path::new(path).exists()
@@ -135,5 +140,61 @@ impl Backend for FsBackend {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(format!("{path}: {e}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("sv-next-{name}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn atomic_write_file_does_not_follow_preplaced_symlink_and_sets_mode() {
+        let dir = temp_dir("atomic-symlink");
+        let victim = dir.join("victim");
+        let target = dir.join("config.toml");
+        fs::write(&victim, b"keep").unwrap();
+        fs::write(&target, b"old").unwrap();
+        // Old predictable temp name must not be followed even if planted.
+        let stale = dir.join(format!(".config.toml.tmp.{}", std::process::id()));
+        symlink(&victim, &stale).unwrap();
+
+        atomic_write_file(&target, b"new-content", 0o644).unwrap();
+
+        assert_eq!(fs::read(&victim).unwrap(), b"keep");
+        assert_eq!(fs::read(&target).unwrap(), b"new-content");
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        // stale symlink left alone (we didn't create/collide with it)
+        assert!(fs::symlink_metadata(&stale)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read(&victim).unwrap(), b"keep");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn atomic_write_file_replaces_existing_regular_file() {
+        let dir = temp_dir("atomic-replace");
+        let target = dir.join("state.json");
+        fs::write(&target, b"old\n").unwrap();
+        atomic_write_file(&target, b"{\"ok\":true}\n", 0o644).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"ok\":true}\n");
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        let _ = fs::remove_dir_all(dir);
     }
 }

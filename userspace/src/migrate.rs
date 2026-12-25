@@ -148,47 +148,116 @@ fn is_retired(key: &str) -> bool {
 }
 fn apply_fan_tuning(t: &mut FanTuning, key: &str, raw: &str) -> Result<(), String> {
     let short = key.strip_prefix("fan_").unwrap_or(key);
+    let as_i32 = |r: &str| -> Result<i32, String> {
+        i32::try_from(parse_i64(r)?).map_err(|_| "integer out of range".into())
+    };
+    let as_u8 = |r: &str| -> Result<u8, String> {
+        u8::try_from(parse_i64(r)?).map_err(|_| "integer out of range".into())
+    };
     match short {
         "duty_min" => {
-            t.duty_min = u8::try_from(parse_i64(raw)?).map_err(|_| "duty_min out of range")?;
+            let n = as_u8(raw)?;
+            if n > 100 {
+                return Err("duty_min out of range 0..=100".into());
+            }
+            t.duty_min = n;
         }
         "duty_max" => {
-            t.duty_max = u8::try_from(parse_i64(raw)?).map_err(|_| "duty_max out of range")?;
+            let n = as_u8(raw)?;
+            if n > 100 {
+                return Err("duty_max out of range 0..=100".into());
+            }
+            t.duty_max = n;
         }
-        "target_c" => t.target_c = parse_i64(raw)? as i32,
-        "target_c_balanced" => t.target_c_balanced = parse_i64(raw)? as i32,
-        "target_c_performance" => t.target_c_performance = parse_i64(raw)? as i32,
-        "target_idle_c" => t.target_idle_c = parse_i64(raw)? as i32,
+        "target_c"
+        | "target_c_balanced"
+        | "target_c_performance"
+        | "target_idle_c"
+        | "die_target_c" => {
+            let n = as_i32(raw)?;
+            if !(0..=120).contains(&n) {
+                return Err(format!("{short} out of range 0..=120"));
+            }
+            match short {
+                "target_c" => t.target_c = n,
+                "target_c_balanced" => t.target_c_balanced = n,
+                "target_c_performance" => t.target_c_performance = n,
+                "target_idle_c" => t.target_idle_c = n,
+                _ => t.die_target_c = n,
+            }
+        }
         "idle_power_w" => {
-            t.idle_power_w = raw
+            let v = raw
                 .trim()
                 .parse::<f64>()
                 .map_err(|_| format!("expected number, got {:?}", raw.trim()))?;
+            if !v.is_finite() || v < 0.0 || v > 500.0 {
+                return Err("idle_power_w out of range 0..=500".into());
+            }
+            t.idle_power_w = v;
         }
         "load_power_w" => {
-            t.load_power_w = raw
+            let v = raw
                 .trim()
                 .parse::<f64>()
                 .map_err(|_| format!("expected number, got {:?}", raw.trim()))?;
+            if !v.is_finite() || v < 0.0 || v > 500.0 {
+                return Err("load_power_w out of range 0..=500".into());
+            }
+            t.load_power_w = v;
         }
         "idle_dwell_s" => t.idle_dwell_s = parse_u64(raw)?,
         "load_dwell_s" => t.load_dwell_s = parse_u64(raw)?,
         "load_kick_pct" => {
-            t.load_kick_pct =
-                u8::try_from(parse_i64(raw)?).map_err(|_| "load_kick_pct out of range")?;
+            let n = as_u8(raw)?;
+            if n > 100 {
+                return Err("load_kick_pct out of range 0..=100".into());
+            }
+            t.load_kick_pct = n;
         }
-        "deadband_c" => t.deadband_c = parse_i64(raw)? as i32,
-        "kp_pct_c" => t.kp_pct_c = parse_i64(raw)? as i32,
-        "ki_centi_pct_c" => t.ki_centi_pct_c = parse_i64(raw)? as i32,
+        "deadband_c" => {
+            let n = as_i32(raw)?;
+            if !(0..=40).contains(&n) {
+                return Err("deadband_c out of range 0..=40".into());
+            }
+            t.deadband_c = n;
+        }
+        "kp_pct_c" => {
+            let n = as_i32(raw)?;
+            if !(0..=100).contains(&n) {
+                return Err("kp_pct_c out of range 0..=100".into());
+            }
+            t.kp_pct_c = n;
+        }
+        "ki_centi_pct_c" => {
+            let n = as_i32(raw)?;
+            if !(0..=10_000).contains(&n) {
+                return Err("ki_centi_pct_c out of range 0..=10000".into());
+            }
+            t.ki_centi_pct_c = n;
+        }
         "release_bleed_centi_pct" => {
-            t.release_bleed_centi_pct = u16::try_from(parse_i64(raw)?)
-                .map_err(|_| "release_bleed_centi_pct out of range")?;
+            let n =
+                u16::try_from(parse_i64(raw)?).map_err(|_| "integer out of range".to_string())?;
+            if n > 10_000 {
+                return Err("release_bleed_centi_pct out of range 0..=10000".into());
+            }
+            t.release_bleed_centi_pct = n;
         }
         "rate_pct" => {
-            t.rate_pct = u8::try_from(parse_i64(raw)?).map_err(|_| "rate_pct out of range")?;
+            let n = as_u8(raw)?;
+            if !(1..=100).contains(&n) {
+                return Err("rate_pct out of range 1..=100".into());
+            }
+            t.rate_pct = n;
         }
-        "die_target_c" => t.die_target_c = parse_i64(raw)? as i32,
-        "die_scale" => t.die_scale = parse_i64(raw)? as i32,
+        "die_scale" => {
+            let n = as_i32(raw)?;
+            if !(1..=100).contains(&n) {
+                return Err("die_scale out of range 1..=100".into());
+            }
+            t.die_scale = n;
+        }
         _ => return Err(format!("unknown fan tuning key {key}")),
     }
     Ok(())
@@ -228,8 +297,13 @@ pub fn plan_migration(old_text: &str, old_path: &Path) -> MigrationPlan {
             pl_watts = Some(None);
         } else {
             match parse_i64(trimmed) {
-                Ok(w) if (3..=20).contains(&w) => pl_watts = Some(Some(w as u8)),
-                _ => errors.push(format!(
+                Ok(w) => match u8::try_from(w) {
+                    Ok(n) if (3..=20).contains(&n) => pl_watts = Some(Some(n)),
+                    _ => errors.push(format!(
+                        "[governor] pl_watts={raw:?} invalid (expected integer 3..=20)"
+                    )),
+                },
+                Err(_) => errors.push(format!(
                     "[governor] pl_watts={raw:?} invalid (expected integer 3..=20)"
                 )),
             }
@@ -304,16 +378,26 @@ pub fn plan_migration(old_text: &str, old_path: &Path) -> MigrationPlan {
     }
     if let Some(raw) = gov_map.get("vendor_min_busy_pct") {
         match parse_i64(raw) {
-            Ok(v) if (0..=100).contains(&v) => cfg.vendor_min_busy_pct = v as u8,
-            _ => errors.push(format!(
+            Ok(v) => match u8::try_from(v) {
+                Ok(n) if (0..=100).contains(&n) => cfg.vendor_min_busy_pct = n,
+                _ => errors.push(format!(
+                    "[governor] vendor_min_busy_pct={raw:?} out of range 0..=100"
+                )),
+            },
+            Err(_) => errors.push(format!(
                 "[governor] vendor_min_busy_pct={raw:?} out of range 0..=100"
             )),
         }
     }
     if let Some(raw) = gov_map.get("vendor_vr_fallback_c") {
         match parse_i64(raw) {
-            Ok(v) if (1..=100).contains(&v) => cfg.vendor_vr_fallback_c = v as i32,
-            _ => errors.push(format!(
+            Ok(v) => match i32::try_from(v) {
+                Ok(n) if (1..=100).contains(&n) => cfg.vendor_vr_fallback_c = n,
+                _ => errors.push(format!(
+                    "[governor] vendor_vr_fallback_c={raw:?} out of range 1..=100"
+                )),
+            },
+            Err(_) => errors.push(format!(
                 "[governor] vendor_vr_fallback_c={raw:?} out of range 1..=100"
             )),
         }
@@ -338,15 +422,28 @@ pub fn plan_migration(old_text: &str, old_path: &Path) -> MigrationPlan {
         if let Some(raw) = gov_map.get(key) {
             match parse_i64(raw) {
                 Ok(v) => match apply {
-                    0 if (1..=60).contains(&v) => cfg.low = v as i32,
-                    1 if v > 0 => cfg.gap_reset = v as u64,
-                    2 if v > 0 => cfg.reassert_cool = v as u64,
-                    3 if v > 0 => cfg.reassert_quiet = v as u64,
-                    4 if v > 0 => cfg.pl_reassert = v as u64,
-                    5 if v > 0 => cfg.pl_step_interval = v as u64,
-                    6 if (0..=40).contains(&v) => cfg.skin_gate_hyst_c = v as i32,
-                    7 if (1..=100).contains(&v) => cfg.die_reflex_c = v as i32,
-                    _ => errors.push(format!("[governor] {key}={raw:?} out of range")),
+                    0 => match i32::try_from(v) {
+                        Ok(n) if (1..=60).contains(&n) => cfg.low = n,
+                        _ => errors.push(format!("[governor] {key}={raw:?} out of range")),
+                    },
+                    1..=5 => match u64::try_from(v) {
+                        Ok(n) if n > 0 => match apply {
+                            1 => cfg.gap_reset = n,
+                            2 => cfg.reassert_cool = n,
+                            3 => cfg.reassert_quiet = n,
+                            4 => cfg.pl_reassert = n,
+                            _ => cfg.pl_step_interval = n,
+                        },
+                        _ => errors.push(format!("[governor] {key}={raw:?} out of range")),
+                    },
+                    6 => match i32::try_from(v) {
+                        Ok(n) if (0..=40).contains(&n) => cfg.skin_gate_hyst_c = n,
+                        _ => errors.push(format!("[governor] {key}={raw:?} out of range")),
+                    },
+                    _ => match i32::try_from(v) {
+                        Ok(n) if (1..=100).contains(&n) => cfg.die_reflex_c = n,
+                        _ => errors.push(format!("[governor] {key}={raw:?} out of range")),
+                    },
                 },
                 Err(_) => errors.push(format!("[governor] {key}={raw:?} is not an integer")),
             }
@@ -389,8 +486,13 @@ pub fn plan_migration(old_text: &str, old_path: &Path) -> MigrationPlan {
             cfg.skin_gate_c = None;
         } else {
             match parse_i64(t) {
-                Ok(v) if (1..=60).contains(&v) => cfg.skin_gate_c = Some(v as i32),
-                _ => errors.push(format!(
+                Ok(v) => match i32::try_from(v) {
+                    Ok(n) if (1..=60).contains(&n) => cfg.skin_gate_c = Some(n),
+                    _ => errors.push(format!(
+                        "[governor] skin_gate_c={raw:?} invalid (integer 1..=60 or off)"
+                    )),
+                },
+                Err(_) => errors.push(format!(
                     "[governor] skin_gate_c={raw:?} invalid (integer 1..=60 or off)"
                 )),
             }
