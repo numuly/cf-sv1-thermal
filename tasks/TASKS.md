@@ -1712,3 +1712,6 @@
 - 默认 `allow_writes=0` 的只读兼容/无写能力有代码/静态/单测证据；M2 写路径/状态机/顺序/回退有 host/静态证据；无 M3 功能。
 - `git diff --check` exit 0；工作树干净；仅允许路径改动；旧仓库未变；`/proc/modules` 无 `panasonic_ec`、无 sysfs、未调用 ACPI/EC/旧栈/系统配置未变；证据齐全。
 - 文档 `docs/abi.md`/`docs/gates.md`/`docs/contract.md §9.2` 一致；M2 离线与真机写步骤 0–6 已通过并有证据，但 M2 完整门禁未全关（旧栈恢复演练未执行、suspend/resume 归 M3/未执行；旧栈恢复按长期授权+备份 README+安全门禁，不在本轮执行），不标 M2 全量通过；M1 不返工。
+
+---
+**2026-12-26 状态备注（append-only）**：已补 `ec/evidence/audit-2026-12-25/verifier-pass.txt`（审计/verifier 事后索引）与 `ec/evidence/audit-2026-12-26/gap-closure/version-sha-note.txt`（0.2.0-11 同版本多次重建 sha 说明）。未跑新门禁/烤机。
