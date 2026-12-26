@@ -2,6 +2,56 @@
 
 > 持久化时间：2026-12-23（lead）；长期授权单一来源：`/root/sv-next/docs/authorization.md`
 
+## 本轮（2026-12-27 阶段 A/C 冻结与交付分级 + 0.2.0-12 正式构建/文档基线；L2 发布前置·纯离线）
+
+> **授权/约束**：用户 2026-12-27 明确三阶段方向（停止追逐 vendor 0xFF：阶段 A 冻结现有设计；阶段 B 完成一次真正正式构建 `0.2.0-12`；阶段 C 划分 Core Release / Full Performance）+ 本文件契约 + `docs/authorization.md §1–4` 长期授权（真机部署/回滚；本回合为纯离线，不执行任何真机系统操作）。风险 **L2（发布/真机部署前置）**；保留 L2 独立 verifier（不得以 lead/executor 结论替代）；verifier 对本回合构建与文档 PASS 后才进入下一回合受控实机安装验证。`docs/authorization.md` 仅文末 append-only（0 deletions，不改旧行/旧历史）。
+> **基线/远端核实（启动时）**：工作区 clean；`HEAD`/`master`=`63d8a9a39ad36a8c382ef90b829668d6c886958c`（父 `70da8d2`）；本地 `origin/master`=`782a0229baf4f3476a63af0f4280e41d8166ac0b`（为本地祖先，落后 8 commit，可快进）；本地 `refs/remotes/github/master`=`63d8a9a`（reflog 2026-12-27 00:05:52 update by push；用户报告的 GitHub HEAD `70da8d2` 是更早时点，需按实际远端核对）。origin 可访问；github HTTPS 出站当前超时，需按下方非 force push 纪律尝试并如实记录，不 force/不改历史。
+> **启动只读基线（已核实，需在本轮证据复录）**：已安装 `sv 0.2.0-11`；`/usr/bin/sv` sha256 `d290b0f34a4ccf95edb0539c0d5042cccf24c7b5ec06004870f6b71b1fe535a4`；`/etc/sv/config.toml` sha256 `2131de59af6fae2642393121d1516f786a6a9d0d0b431c34b362176561c09d3e`（151 B，`vendor_perf = false`，其余默认）；`/run/sv/state.json` managed/balanced/auto:quiet/quiet/pl17/no_turbo0/heartbeat_ok/errors clean；DKMS `panasonic-ec/0.2.0, 7.0.0-56-generic, x86_64: installed`，module zst sha `a738f1a038d88cb2d9245d811d3158a0c786bca05cb7f5a9c40b95a8fac07494`，srcversion `7B7E06B9BE1E882C9734FB3`；kernel 源 hash `83a990d803aad3d3985d5aec5f421c605df5f9d1ded7eb8d493324ac81f27084`（c）/`835b55b3dd9fd82c282a04e20c38a27edd9fe90c9da414a47de41c9398cf432b`（h）；`userspace/src/vendor.rs` `VENDOR_VR_EXIT_C: f32 = 48.0`；c9fb7f7 / 964cca1 / cfe6735 均已证明为 `63d8a9a` 祖先（需在证据中复证）。
+> **默认值差异（本回合最小对齐）**：阶段 A 冻结要求 `vendor_perf=false` 默认值且 2026-12-26 决策本机已切 `false`，但仓库当前 `userspace/src/model.rs` `Config::default().vendor_perf=true` 且 `systemd/config.toml` `vendor_perf = true`。本回合将 shipped/default 改为 `vendor_perf=false`（`systemd/config.toml` 改后 sha256 应与本机 `2131de59...` 逐字一致），同步依赖默认值的测试/迁移测试/文档期望；显式 `vendor_perf=true` 实验路径、全部控制逻辑、阈值、曲线、PL、EC 写入逻辑保持不变。
+>
+> **阶段 A 冻结边界（决策；不改写历史里程碑状态）**：
+> - 冻结：`vendor_perf=false` 默认值；当前 PL 策略；当前风扇曲线；当前 VR 保护线（`VENDOR_VR_EXIT_C=48.0`，c9fb7f7）；51.5°C 停止线；964cca1 同拍风扇恢复；cfe6735 菜单对齐+去 tray stub（已是 master 祖先，随 0.2.0-12 纳入并在证据记录，无相反硬证据）。不再增加 EC 绕过路径（禁止裸 EC 端口/任意 AML/acpi_call/`/proc/acpi/call`）；不改 43/52/90°C 硬线与 42.5/51.5/89.0°C 停机线；不放宽 fail-safe/单 EC 写者/心跳/看门狗。
+> - vendor 0xFF 进入冻结（实验功能，不默认启用）：只有出现新的可证伪技术假设才允许下一轮实验。已有证据足以暂缓 vendor 长跑开发：6j（964cca1 干净 B，90min，max VR 50.35°C，退出空窗未再现）、6k（vendor_on 期间强写 manual 100% 返回 EPERM）、6l（B 组因残留 6k 二进制无效，A 组 vendor-off soak max 48.45°C）、6m A1–A3（vendor-off，soak max 44.65–48.45°C，3 次复测 PASS，仅同机同配置范围、不称 P95/群体保证；证据 `ec/evidence/p6/onsite-step6{j,k,l,m-*}/`）。
+>
+> **阶段 C 交付分级（决策）**：
+> - `sv-next Core Release`：vendor off（默认 `vendor_perf=false`）、日常控制、PL/RAPL、风扇、安全恢复、安装/升级/回滚、默认配置长时间稳定性。不要求解决 vendor 0xFF 的所有热问题。
+> - `sv-next Full Performance`：额外要求 vendor 0xFF、退出后的 VR 热惯性、47°C 实验门槛、vendor 期间 EC 风扇控制权冲突、长时间高负载。只有达到这些标准才宣称全面超越旧版。
+> - MOK 与真实新内核升级继续标记 `BLOCKED_BY_CONDITION`（当前 Secure Boot disabled/SetupMode=1；无真实新内核升级条件），不混入实现缺陷。
+>
+> **本回合允许修改路径/范围（阶段 B 正式构建 + 文档基线）**：
+> - 文档：`design.md`（新增简短章节记录阶段 A 冻结边界、阶段 C 交付分级、MOK/新内核 `BLOCKED_BY_CONDITION`；仅决策与边界，不改写历史里程碑状态、不声称未验证项通过）、`README.md`、`packaging/README.md`（当前版本源/当前说明更新为 `0.2.0-12`；修正默认 deb 输出路径、RPM Release、Arch pkgrel 等 current-vs-historical 漂移；历史段落保留并明确标注历史/SUPERSEDED；不误改历史记录/证据文件名/旧哈希）、`docs/authorization.md`（仅文末 append-only，先于构建记录本轮纯离线授权 + 下一轮受控安装预授权，0 deletions）、`tasks/TASKS.md`（lead 预写，executor 原样保留不改）。
+> - 版本/打包：`packaging/version.env` `REVISION=12`；`packaging/rpm/sv.spec`、`packaging/arch/PKGBUILD` 经既有 `scripts/render-packaging.sh` 按 `packaging/rpm/sv.spec.in`、`packaging/arch/PKGBUILD.in` 重新渲染并同步（Release/pkgrel=12）；`scripts/m4-offline-check.sh` `EXPECTED_DEB_VERSION="0.2.0-12"`；`scripts/check-versions.sh` 可增强当前版本漂移检查（仅锚定当前声明，不误伤历史段落）。Cargo/Cargo.lock/`VERSION_LINE` 保持 `0.2.0`/`sv 0.2.0`。
+> - 默认值对齐：`userspace/src/model.rs`（`vendor_perf: false`）、`systemd/config.toml`（`vendor_perf = false`）及依赖默认值的既有测试/注释（`userspace/tests/**` 最小相应调整；保持显式 true 路径/全部行为断言不弱化）。
+> - 禁止：任何真机系统操作（不安装/卸载/重建包、不启停服务、不改 `/etc`、`/sys`、`/run`、`/var`、不加载/卸载模块、不写 EC/ACPI/AML、不重启/挂起、不碰 `/root/sv1/**`/旧证据/旧 deb/内核/GRUB）；不新增依赖；不改 `kernel/panasonic-ec/**` C/header/Makefile；不改温控参数/阈值/曲线/PL/EC 写入逻辑；不重建 `0.2.0-11`；不做同版本号多内容重建；不 amend/force push/改历史；不提交 ignored 证据；不改其它历史文档正文。
+>
+> **执行顺序与固定 SHA 纪律**：
+> 1. 完成全部 tracked 修改（docs/packaging/scripts/default/tests/authorization 预记录），提交并记录 release source commit SHA（提交链不得 amend；构建前工作区 clean）；随后从该 clean commit 执行唯一一次 `0.2.0-12` 构建。构建后仅写 ignored 证据，不再修改 tracked 文件（若必须修改，停止并报告，不改同版本内容重建）。
+> 2. 证据落 `ec/evidence/release-0.2.0-12/`（新建目录；不提交 ignored 证据；不改旧证据）：每项记录命令+rc+输出摘要；记录固定 Git SHA、deb 路径+SHA256、`/usr/bin/sv` release binary SHA256、解包 payload 一致性、DKMS source（文件及 `source.sha256` manifest）SHA256、c9fb7f7/964cca1/cfe6735 包含证明、host 只读基线、最终 git/远端核实。
+>
+> **验收判据（命令 + 期望结果；实现轮全部执行并记录）**：
+> 1. `cd /root/sv-next/userspace && cargo fmt --check` → rc0
+> 2. `cargo test --offline --locked` → rc0（记录 passed/failed；无新增依赖，Cargo.lock 仅 sv）
+> 3. `cargo clippy --offline --locked --all-targets -- -D warnings` → rc0
+> 4. `cargo build --offline --locked --release` → rc0
+> 5. `bash scripts/check-versions.sh` → `check-versions: OK (0.2.0-12)`（含新增当前版本漂移检查；不误伤历史段落）
+> 6. `bash scripts/m3-offline-check.sh` → 末行 `M3 OFFLINE CHECK: OK`（kernel C/header hash 不变）
+> 7. `bash scripts/m4-offline-check.sh` → 末行 `M4 OFFLINE CHECK: OK`（临时 deb Version `0.2.0-12`、16 payload、静态/安全断言通过）
+> 8. 相关 `scripts/p6-*.sh`：`p6-try-restart-tests.sh`、`p6-version-cleanup-tests.sh`、`p6-fresh-install-tests.sh`、`p6-permission-tests.sh`、`p6-header-dkms-sim.sh`、`p6-menu-pty-tests.sh` → 全 rc0（root/私有 mount namespace 环境既有要求；记录末行/摘要）
+> 9. `bash scripts/check-public-hygiene.sh` → `PUBLIC HYGIENE OK`（新增文档不得引入私有标识/内网地址）；`git diff --check` → rc0
+> 10. 唯一构建：`bash packaging/deb/build-deb.sh ec/evidence/release-0.2.0-12/sv_0.2.0-12_amd64.deb` → rc0；`dpkg-deb -f` 验证 `Package: sv`/`Version: 0.2.0-12`/`Depends: systemd, dkms`/`Recommends: linux-headers-generic | linux-headers-amd64, mokutil`；`dpkg-deb -c` 16 payload；`dpkg-deb -x` 解包 `usr/bin/sv --version`=`sv 0.2.0`；解包 `/etc/sv/config.toml` 与仓库 `systemd/config.toml` 一致（`vendor_perf = false`，sha `2131de59...`）；解包 `/usr/share/doc/sv/README.md` 为更新后的 `packaging/README.md`（current `0.2.0-12`）；DKMS 源与 repo kernel hash 一致且 `sha256sum -c source.sha256` 通过；unit 无 `ExecStartPre` 且含 `ExecStart`/`RestartPreventExitStatus=2`；记录 deb SHA256、release binary SHA256（`userspace/target/release/sv` 与解包 payload 一致）、DKMS source SHA256。
+> 11. 固定 SHA 证明：`git merge-base --is-ancestor c9fb7f7 <release-sha>`、`git merge-base --is-ancestor 964cca1 <release-sha>`、`git merge-base --is-ancestor cfe6735 <release-sha>` 均 rc0；代码检查 `VENDOR_VR_EXIT_C: f32 = 48.0` 存在；`964cca1` 同拍 fan 重申代码保留；记录 `cfe6735` 纳入决定（菜单对齐+去 tray stub 已是祖先且无相反硬证据）。同时证明 0.2.0-11 旧包/旧证据未被修改/重建。
+> 12. 只读 host 核实（不写系统）：记录当前安装 `sv 0.2.0-11`、`/usr/bin/sv` sha `d290b0f3...`、config sha `2131de59...` 等；不得执行 dpkg/module/service/EC 写。
+> 13. 提交与推送：完成 tracked 修改后独立 commit（不 amend）；构建后无 tracked 变更；`git push origin master`（非 force；快进）→ `git ls-remote origin refs/heads/master` 等于本地 `git rev-parse HEAD`，并记录本地/远端 SHA；尝试非 force `GIT_TERMINAL_PROMPT=0 timeout 30 git push github master`（及 `ls-remote github`）核实 GitHub 一致性：成功则记录远端 SHA==本地；超时/不可达则如实记录网络限制与本地 tracking ref（不得 force/改写历史）；若远端分叉/无法快进则停止并如实报告。`git status --porcelain` clean（ignored 证据除外）。
+> 14. 证据文件至少含：`precheck.txt`、`docs-diff-check.txt`、`default-vendor-off.txt`、`sender-gates-*.txt`（各门禁命令+rc+摘要）、`build.txt`、`deb-inspect.txt`、`ancestry.txt`、`sha256sum.txt`（覆盖新 deb/证据，不含自身）、`git-check.txt`、`remote-check.txt`、`authorization-append.txt`；旧证据/旧包未变证明。
+>
+> **下一阶段受控实机安装验证（本回合预先写入契约，本回合禁止执行；须本轮独立 verifier PASS 后另回合执行）**：
+> - **授权来源**：`docs/authorization.md §1–4` 长期授权（真机安装/部署/回滚）+ `docs/authorization.md` 文末本轮 append-only 预记录 + 本契约；保留 L2 独立 verifier、单一 EC 写者、证据纪律。
+> - **目标/回滚**：目标包 `ec/evidence/release-0.2.0-12/sv_0.2.0-12_amd64.deb`（SHA 见 `release-0.2.0-12/sha256sum.txt`）；回滚包 `ec/evidence/audit-2026-12-25/resume-hold-fix/sv_0.2.0-11_amd64.deb`（sha256 `5434ad9f8f191c00c6827bfc21594332bafb045cf8025fddd02ed942b6860e6b`；执行前核实存在且 sha 一致，否则 BLOCKED）。
+> - **步骤**：① 只读预检：AC online=1、无外部高负载/残留负载/锁、温度冷且低于停止线、`sv 0.2.0-11` installed、`/usr/bin/sv` sha `d290b0f3...`、`sv.service` active/enabled、`sv doctor --json` 25/25 healthy、state managed/heartbeat_ok/errors clean、`/etc/sv/config.toml` sha `2131de59...`（151 B，`vendor_perf=false`）、无 `acpi_call`/旧 sv 服务/旧进程、DKMS `panasonic-ec/0.2.0` installed、目标与回滚包 sha 匹配、git 基线 clean；任一不符 BLOCKED。备份 `/etc/sv/config.toml` 与 `/etc/default/sv` 到 `ec/evidence/release-0.2.0-12/install/` 并记录 sha/`cmp` rc0。② 真实升级路径安装：`DEBIAN_FRONTEND=noninteractive dpkg --force-confold -i ec/evidence/release-0.2.0-12/sv_0.2.0-12_amd64.deb`（不手工 stop/rmmod/modprobe；期望 postinst 升级路径仅在 active+模块一致时一次 try-restart）；验证 rc0、`dpkg-query` 为 `sv 0.2.0-12`、`/usr/bin/sv --version`=`sv 0.2.0`、`/usr/bin/sv` sha=release binary sha、单 daemon `sv:sv` 无 CAP、无旧栈/无重复进程、config 前后 sha 不变（`2131de59...`，配置保留）、`/etc/default/sv` 保留、`/usr/src/panasonic-ec-0.2.0` 与 repo kernel hash/`source.sha256` 一致、DKMS `panasonic-ec/0.2.0` installed 且无旧版本残留。③ 只读健康检查：`sv doctor --json` healthy 25/25、service active/enabled、state managed/heartbeat_ok/errors clean/no_turbo、vendor_perf 未进入、hwmon 只读 `pwm1`/`pwm1_enable`/`panasonic_curve`/`panasonic_vendor_perf`/`power1_cap`/`panasonic_pl1_w`/`panasonic_pl2_w`。④ 风扇状态及恢复能力：记录 state `fan`/`curve` 与 hwmon 上述值；执行 `systemctl reload sv.service` rc0 后确认仍 managed/healthy/heartbeat_ok/errors clean；随后一次受控 `systemctl stop sv.service` rc0 → 确认 clean handback（daemon 退出、`ownership=firmware`、hwmon `pwm1_enable=3` 或等价交还）→ `systemctl start sv.service` rc0 → 确认恢复 managed/heartbeat_ok/doctor healthy（不 rmmod/modprobe、不手工写 EC/sysfs）；失败即停并回滚。⑤ 证据 `ec/evidence/release-0.2.0-12/install/{precheck,config-backup,install,post-install,doctor,dkms,fan-recovery,final-state,sha256sum}.txt`；不覆盖旧证据。
+> - **停止线/红线**：不跑 90 分钟烤机、不做新温控调参、不改任何阈值/曲线/PL/EC 写入逻辑/内核；绝对停止线 skin≥42.5°C / VR≥51.5°C / die≥89.0°C（硬线 43/52/90）不放宽；任何 doctor unhealthy/errors 增长/trips/watchdog/phase 非 managed/温度/服务异常立即停止后续操作并优先保护硬件；单 EC 写者；不 kill 外部无关进程、不重启/挂起/装内核/联网装包、不改 `/root/sv1/**`/旧证据/旧包。
+> - **回滚**：异常/失败时 `DEBIAN_FRONTEND=noninteractive dpkg --force-confold -i ec/evidence/audit-2026-12-25/resume-hold-fix/sv_0.2.0-11_amd64.deb`；若 `/etc/sv/config.toml` 丢失/变更则从备份恢复（root:root 0644）；按需 `systemctl daemon-reload`/`reload`/`start sv.service`；确认 `sv 0.2.0-11`、`/usr/bin/sv` sha `d290b0f3...`、doctor 25/25 healthy、service active/enabled managed/errors clean、config sha `2131de59...`；记录回滚命令与结果；无法恢复则保持固件安全姿态并立即报告。
+> - **本回合明确不执行上述真机操作**；只可做只读核实并记录。
+
 ## 本轮（2026-12-26 追平/超越旧 sv 差距闭环；L2 实机/VM/证据收口）
 
 > **授权/约束**：来源 = 用户 2026-12-26 “继续推进直到完全追平/超越旧 sv；不要停不要问；可重启；极致利用任务书和子代理” + `docs/authorization.md §1–4/§5` 长期授权。按 `design.md §6/§9`：M2+ 真机写入/模块加载/服务停启/部署回滚在契约写明授权来源、旧栈停用与回滚步骤、逐项测试与证据路径后直接执行；保留 L2 独立 verifier、安全复核与证据纪律；不改 `/root/sv1/**`、不改旧证据/raw/旧包、不放宽 43/52/90/绝对停止线；不无关破坏。

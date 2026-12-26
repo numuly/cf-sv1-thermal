@@ -213,3 +213,23 @@ sv-next/
 - 首个任务只做 **M0**。在 M0 验收前不创建写 EC 的代码路径，不加载任何会写 EC 的模块，不改动正在运行的旧 `sv` 服务。
 - M2 起的每个真机写入里程碑，任务契约必须写明：旧栈停用步骤、回滚步骤、操作者授权、证据路径；风险按旧项目定义属 L2，需独立 verifier 按原始证据复核。
 - 本项目 agent 不加载旧项目 skills（`sv-ops` / `sv-project-review` 等默认指向旧仓库）；一律以本文件与任务契约为准。旧项目资料只在契约指定的追溯点按需只读。
+
+## 10. 阶段 A/C 冻结与交付分级（2026-12-27）
+
+> 本节只记录 2026-12-27 决策与边界；不改写第 6 节既有里程碑历史状态，不声称任何未验证项通过。
+
+### 阶段 A：冻结边界
+
+- 默认 `vendor_perf=false`（`Config::default()` 与 `systemd/config.toml`）；显式 `vendor_perf=true` 仅作为实验功能保留，不默认启用。不再增加 EC 绕过路径（禁止裸 EC 端口、任意 AML、`acpi_call`、`/proc/acpi/call`）。
+- 冻结当前 PL 策略、风扇曲线、VR 保护线（`VENDOR_VR_EXIT_C = 48.0`，c9fb7f7）、51.5°C 停止线、964cca1 同拍风扇恢复；cfe6735（菜单对齐 + 去 tray stub）已为 master 祖先，随 `0.2.0-12` 纳入。
+- 不改 43/52/90°C 硬线与 42.5/51.5/89.0°C 停机线；不放宽 fail-safe、单 EC 写者、心跳/看门狗。
+- vendor 0xFF 冻结为实验功能：现有 6j–6m 证据足以暂缓 vendor 长跑开发（6j 干净 B 90min max VR 50.35°C、退出空窗未再现；6k vendor_on 期间强写 manual 100% 返回 EPERM；6l B 组因残留 6k 二进制无效、A 组 vendor-off soak max 48.45°C；6m A1–A3 vendor-off 3 次复测 max 44.65–48.45°C；均限同机/同配置/同负载，不称 P95/群体保证）。只有出现新的可证伪技术假设才允许下一轮 vendor 实验。
+
+### 阶段 C：交付分级
+
+- `sv-next Core Release`：vendor off（默认 `vendor_perf=false`）、日常控制、PL/RAPL、风扇、安全恢复、安装/升级/回滚、默认配置长时间稳定性；不要求解决 vendor 0xFF 的全部热问题。
+- `sv-next Full Performance`：额外要求 vendor 0xFF、退出后的 VR 热惯性、47°C 实验门槛、vendor 期间 EC 风扇控制权冲突、长时间高负载；只有达到这些标准才宣称全面超越旧版。
+
+### 阻塞条件
+
+- MOK 签名/注册流与真实新内核升级：`BLOCKED_BY_CONDITION`（当前机 Secure Boot disabled / SetupMode=1，无真实新内核升级条件）；不混入实现缺陷。
