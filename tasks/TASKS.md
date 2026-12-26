@@ -1723,3 +1723,22 @@
 
 ---
 **2026-12-26 状态备注（append-only）**：已补 `ec/evidence/audit-2026-12-25/verifier-pass.txt`（审计/verifier 事后索引）与 `ec/evidence/audit-2026-12-26/gap-closure/version-sha-note.txt`（0.2.0-11 同版本多次重建 sha 说明）。未跑新门禁/烤机。
+
+---
+## 2026-12-26 P6-6i A/B：`VENDOR_VR_EXIT_C 49.0->48.0`（c9fb7f7）单变量真机验证（L2，已执行+恢复）
+
+> 授权：`docs/authorization.md §1-§4` + 用户本轮明确“最高权限，已明确不要问/放心大胆地测不会炸的/继续继续”（按 ①/6F/6H 契约）。单一 EC 写者；不改代码/配置/阈值/stopline；不改 `/root/sv1`、旧证据、旧包、旧脚本；不覆盖 `/usr/bin/sv`；不 commit/push 旧约束外的代码变更（本条为 docs 记录单独提交）。
+
+- **基线**：HEAD `c9fb7f7db7b6410778eebc4c51764ae67d7144c6` clean；AC=1；无残留负载/临时 unit；doctor 25/25 healthy；config sha `8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126` 不变；已安装 `/usr/bin/sv` sha `d290b0f34a4ccf95edb0539c0d5042cccf24c7b5ec06004870f6b71b1fe535a4`（0.2.0-11，未覆盖）。冷基线 skin 32.95/VR 41.45/die 44 °C。
+- **构建**：`userspace/src/vendor.rs:12` 确认 `VENDOR_VR_EXIT_C=48.0`；target binary mtime 早于 commit，执行 `cargo build --release --offline --locked`（exit 0）；构建后 sha 不变 `d1e889cb...`（同源码）。证据 `ec/evidence/p6/onsite-step6i-vrexit48/build.txt`。
+- **临时受控运行（单写者）**：stop `sv.service` → 临时 `sv-vrexit48.service`（`/run/systemd/system/`，Restart=no，同硬化；因 ProtectHome+`/run` noexec 复制为 `/usr/local/bin/sv-vrexit48`，sha=d1e889cb）→ HUP managed；确认 MainPID 17268 exe=临时副本、managed/heartbeat ok/errors clean/doctor healthy。证据 `swap-*.txt`。
+- **分级负载**（脚本副本 `ec/evidence/p6/onsite-step6i-vrexit48/load-script.py`，原 `onsite-step6i-load-script.py` 未改；1s 采样；stopline 42.5/51.5/89 + hard 43/52/90）：
+  - 2c60：exit 0，stop_reason null，cleanup_ok true（pgid 17373）；peak skin 32.55 / **VR 49.85** / die 66；末段 VR 上升（46.05→49.85，settle 50.35）；max power 17.36W / duty 70 / gate idle->load / tier balanced / vendor False / pwm1_enable {1,2} / errors clean。
+  - 4c120：exit 0，stop_reason null，cleanup_ok true（pgid 23781）；peak skin 33.95 / **VR 50.35** / die 62；末段 VR **不升**（峰后降至 49.35，settle 49.35）；max power 17.41W / duty 70 / balanced / vendor False / pwm1_enable {1,2} / errors clean。
+  - 8c300：exit 0，stop_reason null，cleanup_ok true（pgid 26754）；peak skin 32.95 / **VR 50.35** / die 72；末段 VR **不升**（峰后降至 49.35，settle 49.35）；max power 26.34W / duty 100 / gate idle->load / tier balanced,performance / vendor False,True / pwm1_enable {1,2} / errors clean / rapl_read_error None。
+  - 8c300 vendor/pwm 窗口：vendor 两次进入/退出（i42->True,i46->False；i212->True,i221->False）；共 20 样本 `pwm1=0/pwm1_enable=2`（i42-49,i212-223，覆盖 vendor 活跃及退出后 3-4 样本）；duty 字段保持 100，但 hwmon 空窗仍存在（事实记录，未修复）。
+- **Soak 30min 未执行**（契约分支，非失败）：8c300 VR 峰值 50.35C > 47.0C 余量门槛（虽末段不升、无 stopline）；4c120 亦 50.35C。
+- **VR 余量结论**：相对 6H 30min soak 峰值 VR 50.85C，本轮 8c300/4c120 峰值 50.35C（仅低 ~0.5C，属噪声/工况长度量级），末段可回落至 49.35C 但峰值未拉开；距绝对线 51.5C 仅 ~1.15C。**`VENDOR_VR_EXIT_C 49->48` 单变量本轮未把 VR 拉出危险裕度，也未消除 vendor 退出后的 pwm1=0/en2 空窗。**
+- **恢复（已确认）**：临时 service 停止/daemon-reload/reset-failed，`/run/systemd/system/sv-vrexit48.service`、`/usr/local/bin/sv-vrexit48`、`/run/sv/sv-vrexit48` 已删除；无残留负载/进程。原 `sv.service` active/enabled，MainPID 33804 `/usr/bin/sv`（sha `d290b0f3...`），config sha `8648d4a9...` 不变，doctor 25/25 healthy，state managed/ownership=managed/errors clean。证据 `recovery.txt`、`final-state.txt`。
+- **证据**：`ec/evidence/p6/onsite-step6i-vrexit48/`（`precheck.txt build.txt swap-stop.txt swap-start.txt swap-hup-managed.txt stage-pre-2c60.txt 2c60.txt cooldown-after-2c60.txt stage-pre-4c120.txt 4c120.txt cooldown-after-4c120.txt stage-pre-8c300.txt 8c300.txt cooldown-after-8c300.txt recovery.txt final-state.txt load-script.py sha256sum.txt`）。
+- **未验证/风险**：未跑 30min soak（按门槛跳过）；8c300 仅 5min；2c60 settle 仍见 50.35C 热惯性；vendor-exit 后 pwm1=0/en2 空窗仍在（需后续策略/实现处理，非本轮变量）；测试用临时二进制副本已清理；未 commit 代码变更（c9fb7f7 已是 HEAD）。
