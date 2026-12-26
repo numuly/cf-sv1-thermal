@@ -4,7 +4,7 @@
 %global kver %(uname -r)
 
 Name:           sv
-Version:        2.2.0
+Version:        2.1.4
 Release:        1%{?dist}
 Summary:        Panasonic CF-SV1 thermal and power governor
 License:        GPL-2.0-only

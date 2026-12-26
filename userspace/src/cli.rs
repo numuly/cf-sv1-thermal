@@ -52,7 +52,7 @@ impl CliError {
     }
 }
 
-pub const VERSION_LINE: &str = "sv 2.2.0";
+pub const VERSION_LINE: &str = "sv 2.1.4";
 const PROC_UPTIME: &str = "/proc/uptime";
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 const PROC_OSRELEASE: &str = "/proc/sys/kernel/osrelease";

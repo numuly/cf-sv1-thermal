@@ -227,7 +227,7 @@ fn doctor_new_module_metadata_checks_fail_with_repair_hints() {
     assert!(hint(&out, "kernel_headers").contains("linux-headers-$(uname -r)"));
     // DKMS current module missing
     state.borrow_mut().files.remove(&format!(
-        "/var/lib/dkms/panasonic-ec/2.2.0/{KVER}/x86_64/module/panasonic-ec.ko.zst"
+        "/var/lib/dkms/panasonic-ec/2.1.4/{KVER}/x86_64/module/panasonic-ec.ko.zst"
     ));
     let (exit, out, _) = doctor_json(&mut backend, &paths, &[]);
     assert_eq!(exit, 1);
@@ -305,7 +305,7 @@ fn doctor_stale_dkms_detection_ignores_other_packages_and_kernel_links() {
     assert_eq!(exit, 1);
     assert!(!check_ok(&out, "dkms_stale"));
     assert!(hint(&out, "dkms_stale").contains("dkms remove"));
-    assert!(hint(&out, "dkms_stale").contains("2.2.0"));
+    assert!(hint(&out, "dkms_stale").contains("2.1.4"));
     // Remove that and add stale DKMS tree version instead.
     state
         .borrow_mut()
@@ -328,7 +328,7 @@ fn doctor_stale_dkms_detection_ignores_other_packages_and_kernel_links() {
         .dirs
         .get("/var/lib/dkms/panasonic-ec")
         .unwrap()
-        .contains(&"2.2.0".to_string()));
+        .contains(&"2.1.4".to_string()));
     assert_writes_empty(&state);
     fs::remove_dir_all(&dir).ok();
 }

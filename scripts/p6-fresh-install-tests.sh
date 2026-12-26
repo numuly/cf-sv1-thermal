@@ -293,9 +293,9 @@ reset_env() { # dmi auto(maybe nofile or raw:...) mode_content(absent|text) [pre
   mkdir -p "/lib/modules/$KVER/build" "/lib/modules/$KVER/updates/dkms"
   printf '# mock\n' > "/lib/modules/$KVER/build/Makefile"
   cp "$WORK/fixture-module.ko.zst" "/lib/modules/$KVER/updates/dkms/panasonic-ec.ko.zst"
-  mkdir -p /usr/src/panasonic-ec-2.2.0
+  mkdir -p /usr/src/panasonic-ec-2.1.4
   cp "$WORK/src/Makefile" "$WORK/src/panasonic-ec.c" "$WORK/src/panasonic-ec-core.h" \
-     "$WORK/src/dkms.conf" "$WORK/src/source.sha256" /usr/src/panasonic-ec-2.2.0/
+     "$WORK/src/dkms.conf" "$WORK/src/source.sha256" /usr/src/panasonic-ec-2.1.4/
   if [ "$mode_content" != "absent" ]; then
     printf '%s\n' "$mode_content" > /var/lib/sv/mode
     "$REAL_CHMOD" 0664 /var/lib/sv/mode
@@ -669,8 +669,8 @@ setup_upgrade_fixture() { # enabled(0|1) active(0|1) mode_content loaded_src
   if [ "$1" = 1 ]; then echo 1 > "$FAKE_STATE/enabled"; else rm -f "$FAKE_STATE/enabled"; fi
   mkdir -p /sys/module/panasonic_ec
   printf '%s\n' "$4" > /sys/module/panasonic_ec/srcversion
-  mkdir -p "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module"
-  cp "$WORK/fixture-module.ko.zst" "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
+  mkdir -p "/var/lib/dkms/panasonic-ec/2.1.4/$KVER/x86_64/module"
+  cp "$WORK/fixture-module.ko.zst" "/var/lib/dkms/panasonic-ec/2.1.4/$KVER/x86_64/module/panasonic-ec.ko.zst"
 }
 assert_upgrade_no_enable_start() {
   log_lacks 'systemctl preset sv.service'
@@ -698,7 +698,7 @@ assert_upgrade_no_enable_start
 [ ! -e /var/lib/sv/mode ] || fail "upgrade must not write /var/lib/sv/mode"
 [ "$(log_count 'systemctl try-restart sv.service')" = 1 ] || fail "active consistent upgrade must try-restart once"
 out_has 'upgrade try-restart of active sv.service completed'
-if ! ( cd /usr/src/panasonic-ec-2.2.0 && sha256sum -c --quiet source.sha256 ); then fail "source manifest does not match fixture kernel source"; fi
+if ! ( cd /usr/src/panasonic-ec-2.1.4 && sha256sum -c --quiet source.sha256 ); then fail "source manifest does not match fixture kernel source"; fi
 echo "PASS upgrade-mode-absent"
 
 # upgrade with existing mode marker: kept unchanged, active consistent try-restart
@@ -722,7 +722,7 @@ echo "PASS upgrade-src-mismatch"
 
 # upgrade DKMS source missing: skip try-restart + reboot required + rc0
 setup_upgrade_fixture 0 1 "sv" "DISKSRC"
-rm -rf /usr/src/panasonic-ec-2.2.0
+rm -rf /usr/src/panasonic-ec-2.1.4
 run_postinst upgrade-dkms-source-missing 0 upgrade MODINFO_SRC=DISKSRC
 assert_upgrade_no_enable_start
 [ "$(log_count 'systemctl try-restart sv.service')" = 0 ] || fail "source-missing upgrade must not try-restart"
