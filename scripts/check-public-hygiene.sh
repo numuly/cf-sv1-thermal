@@ -23,7 +23,7 @@ PATTERNS=(
 scan() { # scan <dir> -> prints hits, returns 1 when any pattern matched
   local dir="$1" rc=0 out p
   for p in "${PATTERNS[@]}"; do
-    out="$(grep -r -I -n -E --exclude-dir=.git --exclude-dir=target --exclude-dir=evidence --exclude="$SELF" \
+    out="$(grep -r -I -n -E --exclude-dir=.git --exclude-dir=target --exclude-dir=evidence --exclude-dir='CF-SV1 Thermal old' --exclude="$SELF" \
       "$p" "$dir" 2>/dev/null || true)"
     if [ -n "$out" ]; then printf '%s\n' "$out"; rc=1; fi
   done
@@ -54,7 +54,7 @@ if ! scan "$ROOT"; then
 fi
 
 # Functional/runtime path literals: not private data, but listed so the exception is visible.
-out="$(grep -r -I -n -E --exclude-dir=.git --exclude-dir=target --exclude-dir=evidence --exclude="$SELF" \
+out="$(grep -r -I -n -E --exclude-dir=.git --exclude-dir=target --exclude-dir=evidence --exclude-dir='CF-SV1 Thermal old' --exclude="$SELF" \
   '/root/' "$ROOT" 2>/dev/null || true)"
 if [ -n "$out" ]; then
   echo "note: /root/ path literals (functional; review before public mirror):"

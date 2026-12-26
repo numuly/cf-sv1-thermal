@@ -1,0 +1,12 @@
+# Toolchain selection (DESIGN.md §11.3(c)).
+#
+# NOTE: the owner decides the version; this file only requires stable >= 1.100.0
+# (cargo/rustc/clippy/rustfmt) instead of pinning an exact release. On a
+# non-rustup host the file is inert and the installed rustc plus Cargo.lock
+# (enforced by `--locked`) define the build.
+#
+# The MSRV is separate: `rust-version = 1.89` in Cargo.toml is the minimum
+# supported compiler and stays lower (r167 S2).
+[toolchain]
+channel = "stable"
+profile = "default"
