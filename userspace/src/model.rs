@@ -284,7 +284,7 @@ impl Default for Config {
             pl: PlMode::Auto,
             turbo: TurboMode::Auto,
             skin_trust: true,
-            vendor_perf: true,
+            vendor_perf: false,
             vendor_min_busy_pct: 50,
             vendor_vr_fallback_c: 55,
             low: 40,

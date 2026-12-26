@@ -10,7 +10,7 @@ mode = "pi"
 
 [pl]
 mode = "auto"
-vendor_perf = true
+vendor_perf = false
 
 [turbo]
 mode = "auto"

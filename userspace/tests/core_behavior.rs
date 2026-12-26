@@ -87,7 +87,7 @@ fn config_default_roundtrip_and_comments() {
     assert_eq!(cfg.fan, FanMode::Pi);
     assert_eq!(cfg.pl, PlMode::Auto);
     assert_eq!(cfg.turbo, TurboMode::Auto);
-    assert!(cfg.vendor_perf);
+    assert!(!cfg.vendor_perf);
     let toml = cfg.to_toml();
     assert_eq!(parse(&toml), cfg);
     assert_eq!(cfg.to_string(), toml);
@@ -194,6 +194,7 @@ fn config_rejects_unknown_retired_duplicate_and_bad_values() {
     cfg.set_fan(FanMode::Percent(40)).expect("fan");
     assert!(cfg.set_fan(FanMode::Percent(0)).is_err());
     assert!(cfg.set_fan(FanMode::Percent(101)).is_err());
+    cfg.vendor_perf = true;
     assert!(cfg.set_pl(PlMode::Manual(20)).is_err());
     cfg.vendor_perf = false;
     cfg.set_pl(PlMode::Manual(20)).expect("pl");

@@ -616,10 +616,14 @@ fn a3_config_parse_validation_policy_and_cli_manual_vendor_perf() {
         12
     );
 
-    // CLI with default vendor_perf=true: manual pair disables vendor_perf and reports it.
+    // CLI with explicit vendor_perf=true: manual pair disables vendor_perf and reports it.
     let (dir, paths) = tmp_paths("p6-a3-cli");
     let (mut backend, state) = mock_base();
-    install_config(&state, &paths, &Config::default());
+    let vendor_on = Config {
+        vendor_perf: true,
+        ..Config::default()
+    };
+    install_config(&state, &paths, &vendor_on);
     let (reloads, mut reload) = counting_reload(state.clone(), paths.clone());
     // Dry-run (JSON + text) previews the vendor_perf safety change with zero writes.
     let before_default = fs::read_to_string(&paths.config).expect("cfg");
@@ -826,7 +830,11 @@ fn a4_pl_reset_vs_clear_marker_dryrun_reload_and_invalid() {
     // --reset preserves vendor_perf=true; --clear disables it (with dry-run checks).
     let (dir2, paths2) = tmp_paths("p6-a4-vendor");
     let (mut backend2, state2) = mock_base();
-    install_config(&state2, &paths2, &Config::default());
+    let vendor_on = Config {
+        vendor_perf: true,
+        ..Config::default()
+    };
+    install_config(&state2, &paths2, &vendor_on);
     let (reloads2, mut reload2) = counting_reload(state2.clone(), paths2.clone());
     state2
         .borrow_mut()
@@ -850,7 +858,7 @@ fn a4_pl_reset_vs_clear_marker_dryrun_reload_and_invalid() {
     assert!(!state2.borrow().files.contains_key(&paths2.manual_fan_file));
 
     // --clear dry-run: zero write/reload/marker removal, config preview vendor off.
-    install_config(&state2, &paths2, &Config::default());
+    install_config(&state2, &paths2, &vendor_on);
     state2
         .borrow_mut()
         .files

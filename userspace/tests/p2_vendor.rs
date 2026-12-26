@@ -96,20 +96,34 @@ fn vendor_constants_and_wants_rule() {
 }
 
 #[test]
-fn default_config_vendor_gate_and_turbo_auto() {
+fn default_config_vendor_off_and_explicit_true_gate_and_turbo_auto() {
     let cfg = Config::default();
-    assert!(cfg.vendor_perf);
+    assert!(!cfg.vendor_perf, "stage A default is vendor_perf=false");
     assert_eq!(cfg.turbo, TurboMode::Auto);
     let ac = Some(false);
-    // AC balanced does not want vendor; battery/unknown never want it.
-    assert!(!wants_vendor_perf(cfg.vendor_perf, ac, Tier::Balanced));
-    assert!(wants_vendor_perf(cfg.vendor_perf, ac, Tier::Performance));
+    // Default off never wants vendor; explicit true uses the existing AC+performance gate.
+    assert!(!wants_vendor_perf(cfg.vendor_perf, ac, Tier::Performance));
+    let enabled = Config {
+        vendor_perf: true,
+        ..Config::default()
+    };
+    assert!(enabled.vendor_perf);
+    assert!(!wants_vendor_perf(enabled.vendor_perf, ac, Tier::Balanced));
+    assert!(wants_vendor_perf(
+        enabled.vendor_perf,
+        ac,
+        Tier::Performance
+    ));
     assert!(!wants_vendor_perf(
-        cfg.vendor_perf,
+        enabled.vendor_perf,
         Some(true),
         Tier::Performance
     ));
-    assert!(!wants_vendor_perf(cfg.vendor_perf, None, Tier::Performance));
+    assert!(!wants_vendor_perf(
+        enabled.vendor_perf,
+        None,
+        Tier::Performance
+    ));
     // Default turbo=auto keeps no_turbo=0 on AC balanced/performance only when guard allows.
     assert_eq!(desired_no_turbo(cfg.turbo, Tier::Balanced, ac, true), 0);
     assert_eq!(desired_no_turbo(cfg.turbo, Tier::Performance, ac, true), 0);
@@ -122,10 +136,10 @@ fn default_config_vendor_gate_and_turbo_auto() {
         desired_no_turbo(cfg.turbo, Tier::Performance, Some(true), true),
         1
     );
-    // Default config values reach staging under AC performance when busy gate holds.
+    // Explicit vendor_perf=true reaches staging under AC performance when busy gate holds.
     let (mut b, _state) = mock_base();
     let mut c = VendorController::new();
-    let want = wants_vendor_perf(cfg.vendor_perf, ac, Tier::Performance);
+    let want = wants_vendor_perf(enabled.vendor_perf, ac, Tier::Performance);
     for t in [0u64, 5] {
         let mut i = input(&c, t, want);
         i.busy_pct = Some(50.0);

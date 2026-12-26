@@ -372,7 +372,7 @@ pub fn plan_migration(old_text: &str, old_path: &Path) -> MigrationPlan {
                 .into(),
         );
     }
-    // Manual PL cannot carry the new default vendor_perf=true; explicit true above still errors.
+    // Manual PL cannot carry vendor_perf=true; explicit true above still errors.
     if cfg.pl != PlMode::Auto && vendor_explicit != Some(true) {
         cfg.vendor_perf = false;
     }

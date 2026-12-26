@@ -341,11 +341,12 @@ fn plan_defaultish_output_roundtrips_and_keeps_systemd_config_compat() {
     // And default old knobs (fan_continuous omitted/false, defaults) roundtrip to default TOML.
     let p2 = plan_migration("[governor]\nlow = 40\n", Path::new("/etc/sv.conf"));
     assert!(p2.errors.is_empty());
+    assert!(!p2.config.vendor_perf);
     assert_eq!(p2.toml, shipped);
 }
 
 #[test]
-fn old_machine_fixture_migrates_to_new_default() {
+fn old_machine_fixture_migrates_preserving_explicit_vendor_true() {
     let old = include_str!("fixtures/old-machine-sv.conf");
     assert_eq!(old.len(), 12494);
     assert!(old.contains("pl_per_tier = true"));
@@ -363,12 +364,18 @@ fn old_machine_fixture_migrates_to_new_default() {
     assert_eq!(plan.config.vendor_vr_fallback_c, 55);
     assert_eq!(plan.config.vendor_min_busy_pct, 50);
     assert_eq!(plan.config.fan_tuning, d.fan_tuning);
-    assert_eq!(plan.config, d);
+    let expected = Config {
+        vendor_perf: true, // explicit in the old fixture; new default is false
+        ..Config::default()
+    };
+    assert_eq!(plan.config, expected);
     let shipped = include_str!("../../systemd/config.toml");
-    assert_eq!(plan.toml, d.to_toml());
-    assert_eq!(plan.toml, shipped);
-    let parsed = Config::parse(&plan.toml).expect("generated default TOML parses");
-    assert_eq!(parsed, d);
+    assert!(!d.vendor_perf);
+    assert_eq!(d.to_toml(), shipped);
+    assert_eq!(plan.toml, expected.to_toml());
+    assert_ne!(plan.toml, shipped);
+    let parsed = Config::parse(&plan.toml).expect("generated TOML parses");
+    assert_eq!(parsed, expected);
     assert_eq!(parsed.to_toml(), plan.toml);
     let mut extra: Vec<String> = plan.warnings.clone();
     extra.sort();
@@ -384,7 +391,7 @@ fn old_machine_fixture_migrates_to_new_default() {
 }
 
 #[test]
-fn explicit_vendor_false_preserved_and_missing_defaults_true() {
+fn explicit_vendor_false_preserved_and_missing_defaults_false() {
     let old = "[governor]\npl_per_tier = true\nfan_continuous = true\nvendor_perf = false\n";
     let p = plan_migration(old, Path::new("/etc/sv.conf"));
     assert!(p.errors.is_empty(), "{:?}", p.errors);
@@ -396,6 +403,14 @@ fn explicit_vendor_false_preserved_and_missing_defaults_true() {
     assert_eq!(parsed, p.config);
     let p = plan_migration(
         "[governor]\npl_per_tier = true\n",
+        Path::new("/etc/sv.conf"),
+    );
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    assert!(!p.config.vendor_perf);
+    assert!(p.toml.contains("vendor_perf = false"));
+    // Explicit vendor_perf=true with pl_per_tier=true is still preserved.
+    let p = plan_migration(
+        "[governor]\npl_per_tier = true\nvendor_perf = true\n",
         Path::new("/etc/sv.conf"),
     );
     assert!(p.errors.is_empty(), "{:?}", p.errors);

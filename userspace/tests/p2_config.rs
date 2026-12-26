@@ -66,7 +66,7 @@ fn default_toml_matches_shipped_and_new_defaults_omitted() {
     assert_eq!(d.tier, TierIntent::Auto);
     assert_eq!(d.turbo, TurboMode::Auto);
     assert!(d.skin_trust);
-    assert!(d.vendor_perf);
+    assert!(!d.vendor_perf);
     assert_eq!(d.vendor_min_busy_pct, 50);
     assert_eq!(d.vendor_vr_fallback_c, 55);
     assert_eq!(d.low, 40);
@@ -86,7 +86,7 @@ fn default_toml_matches_shipped_and_new_defaults_omitted() {
     let toml = d.to_toml();
     assert!(toml.contains("[fan]\nmode = \"pi\""), "{toml}");
     assert!(
-        toml.contains("[pl]\nmode = \"auto\"\nvendor_perf = true"),
+        toml.contains("[pl]\nmode = \"auto\"\nvendor_perf = false"),
         "{toml}"
     );
     for key in [
@@ -215,7 +215,9 @@ fn schema_rejects_invalid_new_values_and_unknown_keys() {
     assert!(text.contains("kp_pct_c = 7"));
     assert_eq!(Config::parse(&text).expect("roundtrip"), cfg);
     let mut p = Config::line_default_for_test();
+    assert!(!p.vendor_perf);
     assert!(p.set_fan(FanMode::Pi).is_ok());
+    p.vendor_perf = true;
     assert!(p.set_pl(PlMode::Manual(20)).is_err());
     let mut p = Config {
         vendor_perf: false,
