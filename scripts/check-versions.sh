@@ -83,6 +83,32 @@ bash "$ROOT/scripts/render-packaging.sh" --check || fail "render-packaging --che
 grep -Fq "EXPECTED_DEB_VERSION=\"$EXPECTED\"" "$ROOT/scripts/m4-offline-check.sh" \
   || fail "m4 expected deb version != $EXPECTED"
 
+# Current-version declarations in docs must track packaging/version.env
+# (anchored to current/top sections only; historical records are not checked).
+readme_status="$(grep -F '当前源码/打包版本源' "$ROOT/README.md" || true)"
+printf '%s\n' "$readme_status" | grep -Fq "packaging/version.env" \
+  || fail "README.md current version source line missing"
+printf '%s\n' "$readme_status" | grep -Fq "VERSION=$VERSION" \
+  || fail "README.md current VERSION != $VERSION"
+printf '%s\n' "$readme_status" | grep -Fq "REVISION=$REVISION" \
+  || fail "README.md current REVISION != $REVISION"
+printf '%s\n' "$readme_status" | grep -Fq "当前包版本 \`$EXPECTED\`" \
+  || fail "README.md current package != $EXPECTED"
+
+pack_top="$(head -n 3 "$ROOT/packaging/README.md")"
+printf '%s\n' "$pack_top" | grep -Fq "current version: \`$EXPECTED\`" \
+  || fail "packaging/README.md top current version != $EXPECTED"
+printf '%s\n' "$pack_top" | grep -Fq "Current version source: \`packaging/version.env\` (\`VERSION=$VERSION\`, \`REVISION=$REVISION\`)" \
+  || fail "packaging/README.md top version source != $VERSION-$REVISION"
+printf '%s\n' "$pack_top" | grep -Fq "Current package is \`$EXPECTED\`" \
+  || fail "packaging/README.md top current package != $EXPECTED"
+grep -Fq "ec/evidence/p6/menu-sv_${VERSION}-${REVISION}_amd64.deb" "$ROOT/packaging/README.md" \
+  || fail "packaging/README.md current default deb output != menu-sv_${VERSION}-${REVISION}"
+grep -Fq "RPM skeleton (\`Version $VERSION\`, \`Release $REVISION\`" "$ROOT/packaging/README.md" \
+  || fail "packaging/README.md current RPM skeleton version != $VERSION-$REVISION"
+grep -Fq "\`pkgver=$VERSION\`, \`pkgrel=$REVISION\`" "$ROOT/packaging/README.md" \
+  || fail "packaging/README.md current Arch skeleton version != $VERSION-$REVISION"
+
 if grep -Rn '0\.1\.0' "$ROOT/packaging/deb" "$ROOT/packaging/rpm" "$ROOT/packaging/arch" "$ROOT/packaging/dkms" >/dev/null; then
   fail "hardcoded old 0.1.0 remains in packaging scripts/templates"
 fi

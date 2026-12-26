@@ -1,11 +1,11 @@
-# sv-next packaging (current version: `0.2.0-11`; Debian offline package path may vary by build flow)
+# sv-next packaging (current version: `0.2.0-12`; Debian offline package path may vary by build flow)
 
-> Current version source: `packaging/version.env` (`VERSION=0.2.0`, `REVISION=11`). Older `0.2.0-9/0.2.0-8/0.2.0-7/...` package names/records below are historical/SUPERSEDED unless explicitly revalidated in this round.
+> Current version source: `packaging/version.env` (`VERSION=0.2.0`, `REVISION=12`). Current package is `0.2.0-12` (default `vendor_perf = false`). Older `0.2.0-11/0.2.0-9/0.2.0-8/0.2.0-7/...` package names/records below are historical/SUPERSEDED unless explicitly revalidated in this round.
 This directory builds/installs the offline Debian package for the
 unprivileged `/usr/bin/sv` daemon + CLI plus the out-of-tree `panasonic-ec`
 DKMS module, systemd unit/preset, udev rules, sysusers/tmpfiles and
 modules-load configuration. `packaging/version.env` is the single version
-source (`VERSION=0.2.0`, `REVISION=11`); `scripts/check-versions.sh` verifies
+source (`VERSION=0.2.0`, `REVISION=12`); `scripts/check-versions.sh` verifies
 Cargo/Cargo.lock/`VERSION_LINE`, `dkms.conf`, Debian templates/build output,
 RPM Version/Release, Arch pkgver/pkgrel and `scripts/m4-offline-check.sh`
 expectations. RPM/Arch are static skeletons only (no `rpmbuild`/`makepkg`
@@ -21,7 +21,7 @@ the same blocker fixes and static checks.
 - `deb/build-deb.sh` — offline builder; renders `control`/maintainer scripts
   from `@VERSION@`/`@REVISION@`, stages **16** payload files (no static `.ko`,
   no upgrade helper, no scripts/tests/evidence), default output is
-  `ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`:
+  `ec/evidence/p6/menu-sv_0.2.0-12_amd64.deb`:
   `usr/bin/sv`, DKMS source `Makefile`/`panasonic-ec.c`/`panasonic-ec-core.h`/
   `dkms.conf`/`source.sha256`, `sv.service`, `50-sv.preset`, sysusers,
   tmpfiles, modules-load, udev rules, `/etc/default/sv`, `/etc/sv/config.toml`,
@@ -30,10 +30,9 @@ the same blocker fixes and static checks.
 - `deb/conffiles` — `/etc/sv/config.toml`, `/etc/default/sv`.
 - `deb/sv.default` — installed as `/etc/default/sv` conffile with
   `AUTO_ENABLE_CLOSED_LOOP=yes` and explanatory comments.
-- `rpm/sv.spec` — RPM skeleton (`Version 0.2.0`, `Release 9`;
+- `rpm/sv.spec` — RPM skeleton (`Version 0.2.0`, `Release 12`;
   `Recommends: kernel-devel`, `Recommends: mokutil`; no rpmbuild here).
-- `arch/PKGBUILD`, `arch/sv.install` — Arch skeleton (`pkgver=0.2.0`,
-  `pkgrel=9`, `optdepends` headers+mokutil; static/`bash -n` only).
+- `arch/PKGBUILD`, `arch/sv.install` — Arch skeleton (`pkgver=0.2.0`, `pkgrel=12`, `optdepends` headers+mokutil; static/`bash -n` only).
 - `dkms/dkms.conf` — `PACKAGE_NAME="panasonic-ec"`,
   `PACKAGE_VERSION="0.2.0"`, `AUTOINSTALL="yes"`,
   `MAKE/CLEAN` against `/lib/modules/${kernelver}/build`.
@@ -50,9 +49,11 @@ package (sha `71879373...`), the `0.2.0-6` package (sha `e81b95a5...`), the
 package (built on pre-FIX2 `a4f8ea0`, contains the old unsafe fresh
 auto-modprobe/start packaging) are kept unchanged and are not overwritten.
 The `0.2.0-8` package is **SUPERSEDED / not integrated / not deployable**; it
-is not copied into the main repository. The integrated package is
-`0.2.0-9` (`ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`), which combines the
-FIX2 enable+reboot fresh-install semantics with the P6-MENU rich TTY menu.
+is not copied into the main repository. At that historical timepoint the
+integrated package was `0.2.0-9` (`ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`),
+which combined the FIX2 enable+reboot fresh-install semantics with the
+P6-MENU rich TTY menu; it is historical/SUPERSEDED by later revisions,
+current `0.2.0-12`.
 The earlier `ec/evidence/p6/upgrade-fix-module-probe.txt` (0.2.0-6) raw file
 is preserved unchanged but its module-probe safety conclusion is WRONG and
 SUPERSEDED by `ec/evidence/p6/upgrade-fix2-module-probe.txt`.
@@ -238,8 +239,9 @@ Upgrades (`$2` non-empty) never run this bootstrap.
   tree, current DKMS registration for the running kernel, distro postinst
   hook, stale DKMS versions/old source trees, and Secure Boot state; failed
   checks include repair hints. Current live healthy state passes the new
-  checks (verified offline/new binary read-only; installed live binary/doctor
-  remains the old 18-check `0.2.0-4` build, not deployed).
+  checks (historical note from that revision: the then-installed live binary
+  was the old 18-check `0.2.0-4` build; this is not current status — current
+  release is `0.2.0-12`).
 
 ## Ordinary user permissions vs root-only commands
 
@@ -267,7 +269,7 @@ Upgrades (`$2` non-empty) never run this bootstrap.
 
 ## P6-MENU integration packaging note (historical `0.2.0-9`; isolated `0.2.0-8` superseded)
 
-- Historical at that integration: `packaging/version.env` was `VERSION=0.2.0`, `REVISION=9`; current is `0.2.0-11`. RPM
+- Historical at that integration: `packaging/version.env` was `VERSION=0.2.0`, `REVISION=9`; the later `0.2.0-11` snapshot is also historical/SUPERSEDED by current `0.2.0-12`. RPM
   `Release: 9%{?dist}`; Arch `pkgrel=9`; `scripts/check-versions.sh` and
   `scripts/m4-offline-check.sh` expect `0.2.0-9`. Cargo and CLI
   `VERSION_LINE` remain `0.2.0` / `sv 0.2.0`.
