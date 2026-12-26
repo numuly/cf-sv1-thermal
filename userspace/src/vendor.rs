@@ -9,7 +9,7 @@ pub const STAGING_READY_TICKS: u32 = 5;
 pub const STAGING_TIMEOUT_S: u64 = 90;
 pub const STAGING_RETRY_BLOCK_S: u64 = 300;
 pub const VENDOR_VR_REENTRY_BLOCK_S: u64 = 120;
-pub const VENDOR_VR_EXIT_C: f32 = 49.0;
+pub const VENDOR_VR_EXIT_C: f32 = 48.0;
 pub const VENDOR_VR_SOFT_C: f32 = 48.0;
 pub const VENDOR_VR_SHIFT_MAX_C: i32 = 6;
 

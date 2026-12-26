@@ -75,12 +75,12 @@ fn vendor_constants_and_wants_rule() {
     assert_eq!(STAGING_TIMEOUT_S, 90);
     assert_eq!(STAGING_RETRY_BLOCK_S, 300);
     assert_eq!(VENDOR_VR_REENTRY_BLOCK_S, 120);
-    assert_eq!(VENDOR_VR_EXIT_C, 49.0);
+    assert_eq!(VENDOR_VR_EXIT_C, 48.0);
     assert_eq!(VENDOR_VR_SOFT_C, 48.0);
     assert_eq!(VENDOR_VR_SHIFT_MAX_C, 6);
-    assert_eq!(vendor_vr_exit_c(55), 49.0);
+    assert_eq!(vendor_vr_exit_c(55), 48.0);
     assert_eq!(vendor_vr_exit_c(45), 45.0);
-    assert_eq!(vendor_vr_exit_c(49), 49.0);
+    assert_eq!(vendor_vr_exit_c(49), 48.0);
     assert!(wants_vendor_perf(true, Some(false), Tier::Performance));
     assert!(!wants_vendor_perf(true, Some(true), Tier::Performance));
     assert!(!wants_vendor_perf(true, None, Tier::Performance));
@@ -223,29 +223,29 @@ fn staging_ready_needs_90_duty_x5_and_vr_le_48_then_enters_vendor() {
 }
 
 #[test]
-fn vendor_vr_exit_49_blocks_restage_but_other_reasons_do_not() {
-    // VR trip at effective 49.0 leaves and blocks re-stage for 120s.
+fn vendor_vr_exit_48_blocks_restage_but_other_reasons_do_not() {
+    // VR trip at effective 48.0 leaves and blocks re-stage for 120s.
     let (mut b, state) = mock_base();
     let mut c = VendorController::new();
     enter_vendor(&mut c, &mut b, 0);
     state.borrow_mut().clear_writes();
-    // 48.9: no trip.
+    // 47.9: no trip.
     let mut i = input(&c, 70, true);
     i.observed = Some(true);
-    i.vr = Some(48.9);
+    i.vr = Some(47.9);
     i.die = Some(60.0);
     i.skin = Some(32.0);
-    let out = c.step(&i, &mut b, HW).expect("48.9 no trip");
+    let out = c.step(&i, &mut b, HW).expect("47.9 no trip");
     assert!(out.vendor_on);
     assert!(!c.staging_blocked(70));
 
-    // 49.0: VR trip, leave, 120s reentry block.
+    // 48.0: VR trip, leave, 120s reentry block.
     let mut i = input(&c, 75, true);
     i.observed = Some(true);
-    i.vr = Some(49.0);
+    i.vr = Some(48.0);
     i.die = Some(60.0);
     i.skin = Some(32.0);
-    let out = c.step(&i, &mut b, HW).expect("49.0 trip");
+    let out = c.step(&i, &mut b, HW).expect("48.0 trip");
     assert!(out.left_vendor);
     assert!(!out.vendor_on);
     assert_eq!(out.mode, PlModeInternal::TierEnvelope);
@@ -331,7 +331,7 @@ fn vendor_vr_exit_49_blocks_restage_but_other_reasons_do_not() {
         "manual must not set VR reentry block"
     );
 
-    // Lower config fallback is respected (more conservative than 49).
+    // Lower config fallback is respected (more conservative than 48).
     let (mut b4, _s4) = mock_base();
     let mut c4 = VendorController::new();
     // enter with default
@@ -445,9 +445,9 @@ fn vendor_trip_boundaries_and_off_failure_pending_backoff() {
     let mut c = VendorController::new();
     enter_vendor(&mut c, &mut b, 0);
     state.borrow_mut().clear_writes();
-    // Below all trip lines (VR 48.9, die 91.9, skin 42.9) keeps vendor on.
+    // Below all trip lines (VR 47.9, die 91.9, skin 42.9) keeps vendor on.
     for (vr, die, skin) in [
-        (Some(48.9), Some(91.9), Some(42.9)),
+        (Some(47.9), Some(91.9), Some(42.9)),
         (None, Some(91.0), Some(42.0)),
     ] {
         let mut i = input(&c, 70, true);
@@ -465,7 +465,7 @@ fn vendor_trip_boundaries_and_off_failure_pending_backoff() {
         .insert(hw("panasonic_vendor_perf"), 1);
     let mut i = input(&c, 80, true);
     i.observed = Some(true);
-    i.vr = Some(49.0);
+    i.vr = Some(48.0);
     let out = c.step(&i, &mut b, HW).expect("trip");
     assert!(out.off_pending);
     assert!(!out.vendor_on);
@@ -475,7 +475,7 @@ fn vendor_trip_boundaries_and_off_failure_pending_backoff() {
     for t in [85u64, 90, 139] {
         let mut i = input(&c, t, true);
         i.observed = Some(true);
-        i.vr = Some(49.0);
+        i.vr = Some(48.0);
         let out = c.step(&i, &mut b, HW).expect("backoff");
         assert!(out.off_pending);
         assert!(state.borrow().writes.is_empty(), "t={t}");
@@ -483,7 +483,7 @@ fn vendor_trip_boundaries_and_off_failure_pending_backoff() {
     // At 140 (60 s after attempt) off lands and mode returns Envelope.
     let mut i = input(&c, 140, true);
     i.observed = Some(true);
-    i.vr = Some(49.0);
+    i.vr = Some(48.0);
     let out = c.step(&i, &mut b, HW).expect("retry off");
     assert!(!out.off_pending);
     assert!(out.left_vendor);
