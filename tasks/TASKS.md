@@ -64,6 +64,14 @@
 > - **证据**：`ec/evidence/release-0.2.0-12/install/{precheck,config-backup,install,post-install,doctor,dkms,fan-recovery,final-state,sha256sum}.txt`（gitignored）。
 > - **边界/未验证**：未执行 90 分钟 soak/负载加热；未执行重启/挂起恢复；未执行 MOK/新内核升级（`BLOCKED_BY_CONDITION`）；Full Performance（vendor 0xFF）仍冻结未达标。A1–A3 三轮热证据在 0.2.0-12 安装前完成，但同机同配置（`vendor_perf=false`）且本次发布温控相关变更仅为默认值对齐，故有参考价值但不得写成“0.2.0-12 精确二进制完成的三轮测试”。
 
+> **收口/后续状态（2026-12-27，记录性）**：
+> - **Core Release 冻结**：`sv-next Core Release 0.2.0-12` 作为交付候选冻结（代码/默认值/温控参数不再改；后续仅文档/证据/条件触发验证）。
+> - **已完成（有证据）**：0.2.0-12 离线构建+门禁独立 verifier PASS `ses_d4cca2d68ffeuefDq9UMZ9nEtZ`（HEAD `af8a1ed0037604735b1ca635c4d0031170f3b924`，deb `cf4ce596f1c578a5c4c64cc8215a0c0c5c75ea146232ade754ac6ded85bcb35a`，bin `85ce2629072c9627d32d761111e5ef0785122d7cc8633ed8adcc2b9750caa249`）；真机升级/恢复独立 verifier PASS `ses_d4cbc04c8ffepiX2FCp7fsFqN2`（0.2.0-11 `d290b0f3...` → 0.2.0-12 `85ce2629...`，config `2131de59...` 保留，doctor 25/25，DKMS 一致，reload/stop clean handback/start 恢复，回滚未触发）；安装记录 `920a54d9387066562c1b9bed010f86bcbff82346` 已在 `origin/master`。
+> - **不再做**：A4/A5 不需要；不再为默认值对齐差异重跑 90 分钟烤机；不再挑战 vendor 0xFF。
+> - **冻结**：vendor Full Performance（47°C 门槛/VR 热惯性/vendor 期间 EC 风扇冲突/长负载）未达标，进入冻结，仅在出现新的可证伪技术假设时开新契约。
+> - **BLOCKED_BY_CONDITION**：MOK/Secure Boot 实测；真实新内核升级现场验证（同内核 force rebuild+reboot 已证）。不混入实现缺陷。
+> - **边界**：A1-A3 为安装前同配置（`vendor_perf=false`）证据，非 0.2.0-12 精确二进制三轮测试；0.2.0-12 未做 90 分钟 soak/重启/挂起恢复。
+
 ## 本轮（2026-12-26 追平/超越旧 sv 差距闭环；L2 实机/VM/证据收口）
 
 > **授权/约束**：来源 = 用户 2026-12-26 “继续推进直到完全追平/超越旧 sv；不要停不要问；可重启；极致利用任务书和子代理” + `docs/authorization.md §1–4/§5` 长期授权。按 `design.md §6/§9`：M2+ 真机写入/模块加载/服务停启/部署回滚在契约写明授权来源、旧栈停用与回滚步骤、逐项测试与证据路径后直接执行；保留 L2 独立 verifier、安全复核与证据纪律；不改 `/root/sv1/**`、不改旧证据/raw/旧包、不放宽 43/52/90/绝对停止线；不无关破坏。
