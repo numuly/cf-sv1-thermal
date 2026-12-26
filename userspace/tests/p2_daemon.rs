@@ -266,11 +266,12 @@ fn vendor_daemon_staging_trip_suppression_and_off_failure() {
     assert!(w
         .iter()
         .any(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "off\n"));
-    assert!(!w.iter().any(|(p, _)| p == &hw("panasonic_pl1_w")
-        || p == &hw("panasonic_pl2_w")
-        || p == &hw("pwm1")
-        || p == &hw("pwm1_enable")
-        || p.as_str() == NO_TURBO));
+    // Same-tick reassert: leave falls through to normal fan control (no EC auto window).
+    assert!(
+        w.iter()
+            .any(|(p, _)| p == &hw("pwm1") || p == &hw("pwm1_enable")),
+        "fan reasserted on vendor leave tick"
+    );
     assert_eq!(d.vendor_mode(), sv::vendor::PlModeInternal::TierEnvelope);
     let _ = fs::remove_dir_all(&dir);
 
@@ -365,13 +366,12 @@ fn vendor_daemon_startup_observed_on_leaves_before_controls_and_off_failure_pend
         .iter()
         .position(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "off\n")
         .expect("off written first");
+    // Same-tick reassert: leave falls through to normal control (no EC auto window).
     assert!(
-        !writes.iter().any(|(p, _)| p == &hw("panasonic_pl1_w")
-            || p == &hw("panasonic_pl2_w")
-            || p == &hw("pwm1")
-            || p == &hw("pwm1_enable")
-            || p.as_str() == NO_TURBO),
-        "other controls suppressed on startup leave"
+        writes
+            .iter()
+            .any(|(p, _)| p == &hw("pwm1") || p == &hw("pwm1_enable")),
+        "fan reasserted on startup leave tick"
     );
     assert!(off > 0);
     assert_eq!(

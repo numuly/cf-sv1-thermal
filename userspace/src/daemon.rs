@@ -933,21 +933,21 @@ impl<B: Backend> Daemon<B> {
             self.last_error = None;
         }
         let vendor_on = vout.vendor_on;
-        if vout.off_pending || vout.left_vendor || vout.entered_vendor {
-            if vout.left_vendor && !vout.off_pending {
-                if let Some(speed) = vout.manual_written.filter(|s| Some(*s) == manual_speed) {
-                    self.fan.note_manual_retake(speed);
-                    self.last_fan = Some(FanPlan::Manual(speed));
-                } else {
-                    // Vendor released fan to EC auto; force next tick to reassert manual duty.
-                    self.fan.on_resume();
-                    self.fan.note_claim_change();
-                    self.last_fan = None;
-                }
-            }
+        if vout.off_pending || vout.entered_vendor {
             self.effective_tier = eff_tier;
             self.heartbeat_ok = true;
             return self.persist(now);
+        }
+        if vout.left_vendor {
+            if let Some(speed) = vout.manual_written.filter(|s| Some(*s) == manual_speed) {
+                self.fan.note_manual_retake(speed);
+                self.last_fan = Some(FanPlan::Manual(speed));
+            } else {
+                // Vendor released fan to EC auto; reassert this tick (no early return).
+                self.fan.on_resume();
+                self.fan.note_claim_change();
+                self.last_fan = None;
+            }
         }
         let bootstrap_point = self.bootstrap.due(now);
         let reassert_due = self.reassert.due(
