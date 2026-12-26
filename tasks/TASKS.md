@@ -51,6 +51,18 @@
 > - **停止线/红线**：不跑 90 分钟烤机、不做新温控调参、不改任何阈值/曲线/PL/EC 写入逻辑/内核；绝对停止线 skin≥42.5°C / VR≥51.5°C / die≥89.0°C（硬线 43/52/90）不放宽；任何 doctor unhealthy/errors 增长/trips/watchdog/phase 非 managed/温度/服务异常立即停止后续操作并优先保护硬件；单 EC 写者；不 kill 外部无关进程、不重启/挂起/装内核/联网装包、不改 `/root/sv1/**`/旧证据/旧包。
 > - **回滚**：异常/失败时 `DEBIAN_FRONTEND=noninteractive dpkg --force-confold -i ec/evidence/audit-2026-12-25/resume-hold-fix/sv_0.2.0-11_amd64.deb`；若 `/etc/sv/config.toml` 丢失/变更则从备份恢复（root:root 0644）；按需 `systemctl daemon-reload`/`reload`/`start sv.service`；确认 `sv 0.2.0-11`、`/usr/bin/sv` sha `d290b0f3...`、doctor 25/25 healthy、service active/enabled managed/errors clean、config sha `2131de59...`；记录回滚命令与结果；无法恢复则保持固件安全姿态并立即报告。
 > - **本回合明确不执行上述真机操作**；只可做只读核实并记录。
+>
+> **安装验收结果（2026-12-27 后续回合，非本纯离线构建回合；L2 真机部署/回滚；不改写上方预授权/纯离线契约）**：
+> - **授权/契约**：`docs/authorization.md §1–4` 长期授权 + `docs/authorization.md` 2026-12-27 append-only 预授权（“0.2.0-12 正式构建 / 阶段 A/C 冻结与下一轮受控安装预授权”）+ 本段上方“下一阶段受控实机安装验证…”契约；执行于 2026-12-27。
+> - **前置（独立 verifier PASS）**：build/docs 基线独立 verifier PASS `ses_d4cca2d68ffeuefDq9UMZ9nEtZ`（HEAD `af8a1ed0037604735b1ca635c4d0031170f3b924`）。
+> - **安装 verifier PASS**：`ses_d4cbc04c8ffepiX2FCp7fsFqN2`。
+> - **目标/基线**：目标 deb `ec/evidence/release-0.2.0-12/sv_0.2.0-12_amd64.deb` sha256 `cf4ce596f1c578a5c4c64cc8215a0c0c5c75ea146232ade754ac6ded85bcb35a`；release binary（安装后 `/usr/bin/sv`）sha256 `85ce2629072c9627d32d761111e5ef0785122d7cc8633ed8adcc2b9750caa249`（`sv 0.2.0`）。安装前 `sv 0.2.0-11`，`/usr/bin/sv` sha256 `d290b0f34a4ccf95edb0539c0d5042cccf24c7b5ec06004870f6b71b1fe535a4`。
+> - **配置保留**：`/etc/sv/config.toml` sha256 `2131de59af6fae2642393121d1516f786a6a9d0d0b431c34b362176561c09d3e`（151B，`vendor_perf=false`）前后不变；`/etc/default/sv` sha256 `94408b54d539b601efdcbea76bf215d7afeed533cc8d3256d888ecb255c5ae7c` 保留。
+> - **结果**：`dpkg --force-confold -i` 0.2.0-11→0.2.0-12 rc0；`sv doctor --json` 25/25 healthy；`sv.service` active+enabled；单 daemon `sv:sv` 无 CAP/NoNewPrivs；DKMS 仅 `panasonic-ec/0.2.0, 7.0.0-56-generic, x86_64: installed`，`/usr/src/panasonic-ec-0.2.0` `source.sha256` manifest rc0、c/h 与仓库一致；无 `acpi_call`/旧栈残留。
+> - **恢复能力**：`systemctl reload sv.service` 后 managed/healthy；受控 `systemctl stop sv.service` 后 clean handback（stopped/firmware/heartbeat_ok=false，`pwm1_enable=3`，curve cool，daemon 退出）→ `systemctl start sv.service` 后恢复 managed/healthy/heartbeat_ok（PID 319825 现场核实时点，记录为证据时点）。
+> - **回滚**：未触发；回滚包 `ec/evidence/audit-2026-12-25/resume-hold-fix/sv_0.2.0-11_amd64.deb` sha256 `5434ad9f8f191c00c6827bfc21594332bafb045cf8025fddd02ed942b6860e6b`。
+> - **证据**：`ec/evidence/release-0.2.0-12/install/{precheck,config-backup,install,post-install,doctor,dkms,fan-recovery,final-state,sha256sum}.txt`（gitignored）。
+> - **边界/未验证**：未执行 90 分钟 soak/负载加热；未执行重启/挂起恢复；未执行 MOK/新内核升级（`BLOCKED_BY_CONDITION`）；Full Performance（vendor 0xFF）仍冻结未达标。A1–A3 三轮热证据在 0.2.0-12 安装前完成，但同机同配置（`vendor_perf=false`）且本次发布温控相关变更仅为默认值对齐，故有参考价值但不得写成“0.2.0-12 精确二进制完成的三轮测试”。
 
 ## 本轮（2026-12-26 追平/超越旧 sv 差距闭环；L2 实机/VM/证据收口）
 
