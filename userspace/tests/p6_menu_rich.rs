@@ -243,7 +243,7 @@ fn unchanged_timeout_writes_nothing_and_changed_timeout_rewrites_only_changed_ro
     assert_eq!(out.matches("\x1b[1B").count(), MENU_HEIGHT, "{out:?}");
     assert!(out.contains(RESTORE_CURSOR), "{out:?}");
     assert_eq!(
-        out.matches("sv 0.2.0").count(),
+        out.matches("sv 2.2.0").count(),
         1,
         "title not redrawn: {out:?}"
     );
@@ -910,7 +910,7 @@ fn width_change_repaints_full_page_and_plain_non_tty_has_no_escapes() {
         !out.contains("\x1b[2K"),
         "width change repaints body, no diff: {out:?}"
     );
-    assert_eq!(out.matches("sv 0.2.0").count(), 2, "{out:?}");
+    assert_eq!(out.matches("sv 2.2.0").count(), 2, "{out:?}");
     cleanup(&dir);
 
     let (dir, paths, mut backend, _state, _reloads, mut reload, mut runner) = setup("rich-plain");
@@ -929,7 +929,7 @@ fn width_change_repaints_full_page_and_plain_non_tty_has_no_escapes() {
         "plain non-TTY rich loop has no escapes: {out:?}"
     );
     assert!(out.ends_with('\n'), "{out:?}");
-    assert!(out.contains("sv 0.2.0"), "{out:?}");
+    assert!(out.contains("sv 2.2.0"), "{out:?}");
     assert!(out.contains("[D] back"), "{out:?}");
     cleanup(&dir);
 }

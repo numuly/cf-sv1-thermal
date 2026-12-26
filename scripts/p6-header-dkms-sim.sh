@@ -59,7 +59,7 @@ echo "repo kernel hashes unchanged (temp compile did not pollute repo/output)"
 
 echo "== 2. DKMS metadata / distro hook presence (read-only) =="
 grep -Fq 'PACKAGE_NAME="panasonic-ec"' "$ROOT/packaging/dkms/dkms.conf" || fail "dkms.conf PACKAGE_NAME"
-grep -Fq 'PACKAGE_VERSION="0.2.0"' "$ROOT/packaging/dkms/dkms.conf" || fail "dkms.conf PACKAGE_VERSION"
+grep -Fq 'PACKAGE_VERSION="2.2.0"' "$ROOT/packaging/dkms/dkms.conf" || fail "dkms.conf PACKAGE_VERSION"
 grep -Fq 'AUTOINSTALL="yes"' "$ROOT/packaging/dkms/dkms.conf" || fail "dkms.conf AUTOINSTALL"
 grep -Fq 'MAKE[0]="make -C /lib/modules/${kernelver}/build' "$ROOT/packaging/dkms/dkms.conf" || fail "dkms.conf MAKE"
 grep -Fq 'CLEAN="make -C /lib/modules/${kernelver}/build' "$ROOT/packaging/dkms/dkms.conf" || fail "dkms.conf CLEAN"
@@ -78,7 +78,7 @@ mkdir -p "$FAKE"
 cat > "$FAKE/dkms" <<'FAKE_DKMS'
 #!/bin/sh
 echo "dkms $*" >> "$CALL_LOG"
-conf="/usr/src/panasonic-ec-0.2.0/dkms.conf"
+conf="/usr/src/panasonic-ec-2.2.0/dkms.conf"
 [ -f "$conf" ] || { echo "fake dkms: missing $conf" >&2; exit 1; }
 grep -Fq 'AUTOINSTALL="yes"' "$conf" || { echo "fake dkms: AUTOINSTALL missing" >&2; exit 1; }
 grep -Fq 'MAKE[0]="make -C /lib/modules/${kernelver}/build' "$conf" || { echo "fake dkms: MAKE path mismatch" >&2; exit 1; }
@@ -93,9 +93,9 @@ ROOT="$1"; KVER="$2"; TMP="$3"; FAKE="$4"
 export KVER TMP FAKE
 mount --make-rprivate /
 for d in /lib/modules /usr/src; do mount -t tmpfs -o mode=0755 tmpfs "$d"; done
-mkdir -p "/lib/modules/$KVER/build/include" "/usr/src/panasonic-ec-0.2.0"
-cp "$ROOT/kernel/panasonic-ec/Makefile" "$ROOT/kernel/panasonic-ec/panasonic-ec.c" "$ROOT/kernel/panasonic-ec/panasonic-ec-core.h" /usr/src/panasonic-ec-0.2.0/
-cp "$ROOT/packaging/dkms/dkms.conf" /usr/src/panasonic-ec-0.2.0/dkms.conf
+mkdir -p "/lib/modules/$KVER/build/include" "/usr/src/panasonic-ec-2.2.0"
+cp "$ROOT/kernel/panasonic-ec/Makefile" "$ROOT/kernel/panasonic-ec/panasonic-ec.c" "$ROOT/kernel/panasonic-ec/panasonic-ec-core.h" /usr/src/panasonic-ec-2.2.0/
+cp "$ROOT/packaging/dkms/dkms.conf" /usr/src/panasonic-ec-2.2.0/dkms.conf
 log="$TMP/hook-autoinstall.log"
 : > "$log"
 if out="$(env CALL_LOG="$log" PATH="$FAKE:/usr/bin:/bin" /etc/kernel/postinst.d/dkms "$KVER" 2>&1)"; then :; else

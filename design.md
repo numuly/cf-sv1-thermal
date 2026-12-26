@@ -1,7 +1,7 @@
-# sv-next 设计文档
+# CF-SV1 Thermal 设计文档（2.x 主线）
 
-> 状态：已定稿（2026-12-22），作为新工作区的唯一设计基线。
-> 旧实现 `/root/sv1/sv` **只读参考**，不修改。新代码全部在本目录。
+> 状态：已定稿（2026-12-22），作为本仓库的唯一设计基线。
+> 旧版 1.x 完整快照已归档在 `CF-SV1 Thermal old/`（只读归档）；外部原始仓库 `/root/sv1/sv` 亦为只读参考，不修改。
 > 硬件写入类里程碑（M2 起）必须先满足本文件的阶段门禁。
 >
 > **2026-12-23 决策覆盖（superseded 指注）**：用户 2026-12-23 最新决策已由 `docs/decisions/2026-12-23-sv-next-refactor.md` 记录，实施方案见重写后的 `docs/refactor-plan.md`，冻结契约见 `tasks/TASKS.md` 顶部 P0 契约。要点：实施主体为 `/root/sv-next`（旧仓库只读来源）；保留除 `sv-tray` 外全部旧功能（含连续 PI、skin-trust、vendor 0xFF/staging、EPP）；行数上限仅计划目标/监控指标，非安全/验收硬门禁；新增模块 ABI（PL 双值、受控 `panasonic_vendor_perf`）为 planned/未实现；`docs/abi.md` 已验证事实不变。

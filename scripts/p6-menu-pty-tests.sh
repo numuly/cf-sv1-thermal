@@ -158,7 +158,7 @@ def check_wide_session():
     proc, master = spawn_pty([SV, "menu", "--dry-run"], cols=100)
     data = read_until(master, b"> ")
     assert b"\x1b7" in data, "initial ESC7 missing"
-    assert b"sv 0.2.0" in data, "title missing"
+    assert b"sv 2.2.0" in data, "title missing"
     assert b"[1] auto" in data, "tier row missing"
     assert b"[d] details" in data, "details row missing"
     assert data.count(b"\n") >= 13, f"menu body height missing: {data!r}"

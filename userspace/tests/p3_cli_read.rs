@@ -76,7 +76,7 @@ fn help_version_completions_and_unknown_suggestions() {
     for flag in ["--version", "-V"] {
         let r = execute(&args(&[flag]), &mut backend, &paths, &mut reload);
         assert_eq!(r.exit_code, 0);
-        assert_eq!(r.stdout, "sv 0.2.0\n");
+        assert_eq!(r.stdout, "sv 2.2.0\n");
     }
     let r = execute(&args(&["help", "bogus"]), &mut backend, &paths, &mut reload);
     assert_eq!(r.exit_code, 2);

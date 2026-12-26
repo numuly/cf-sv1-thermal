@@ -20,7 +20,7 @@ for sec in pre preun postun; do
     index($0, s) == 1 { f = 1; next }
     f && /^%[a-z]+ / && index($0, s) != 1 { f = 0 }
     f { print }
-  ' "$ROOT/packaging/rpm/sv.spec" | sed 's/%{version}/0.2.0/g' > "$WORK/rpm-$sec.sh"
+  ' "$ROOT/packaging/rpm/sv.spec" | sed 's/%{version}/2.2.0/g' > "$WORK/rpm-$sec.sh"
   [ -s "$WORK/rpm-$sec.sh" ] || fail "cannot extract RPM %$sec scriptlet"
 done
 cp "$ROOT/packaging/arch/sv.install" "$WORK/sv.install"
@@ -153,18 +153,18 @@ reset_tree() {
   rm -rf /usr/src/* /usr/src/.[!.]* /var/lib/dkms/* /var/lib/dkms/.[!.]* 2>/dev/null || true
   rm -rf /run/sv /run/sv-sentinel /etc/sv /var/lib/sv 2>/dev/null || true
   mkdir -p /etc/sv /var/lib/sv
-  mkdir -p /usr/src/panasonic-ec-0.2.0
-  printf 'PACKAGE_NAME="panasonic-ec"\nPACKAGE_VERSION="0.2.0"\n' > /usr/src/panasonic-ec-0.2.0/dkms.conf
+  mkdir -p /usr/src/panasonic-ec-2.2.0
+  printf 'PACKAGE_NAME="panasonic-ec"\nPACKAGE_VERSION="2.2.0"\n' > /usr/src/panasonic-ec-2.2.0/dkms.conf
   mkdir -p /usr/src/panasonic-ec-0.1.0 /usr/src/panasonic-ec-0.0.9 /usr/src/other-0.1.0 /usr/src/panasonic-ec-extra
   printf 'other\n' > /usr/src/other-0.1.0/other.c
   printf 'extra\n' > /usr/src/panasonic-ec-extra/keep
-  mkdir -p "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module"
-  printf 'current\n' > "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
+  mkdir -p "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module"
+  printf 'current\n' > "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
   mkdir -p "/var/lib/dkms/panasonic-ec/0.1.0/$KVER/x86_64/module"
   mkdir -p "/var/lib/dkms/panasonic-ec/0.0.9/$KVER/x86_64/module"
   mkdir -p /var/lib/dkms/panasonic-ec/not-a-version
   printf 'keep\n' > /var/lib/dkms/panasonic-ec/not-a-version/keep
-  ln -s "0.2.0/$KVER/x86_64" "/var/lib/dkms/panasonic-ec/kernel-$KVER-x86_64"
+  ln -s "2.2.0/$KVER/x86_64" "/var/lib/dkms/panasonic-ec/kernel-$KVER-x86_64"
   mkdir -p /var/lib/dkms/other/0.1.0
   printf 'keep\n' > /var/lib/dkms/other/0.1.0/keep
   mkdir -p /run/sv /run/sv-sentinel
@@ -197,8 +197,8 @@ assert_absent() { [ ! -e "$1" ] && [ ! -L "$1" ] || fail "expected absent: $1"; 
 # ---- Debian preinst upgrade (clean old versions, keep current, other pkgs) ----
 reset_tree
 run_script preinst-normal 0 "$FAKE" sh "$RENDER/preinst" upgrade
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
-assert_exists "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
+assert_exists "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
 assert_exists "/var/lib/dkms/panasonic-ec/kernel-$KVER-x86_64"
 assert_absent /usr/src/panasonic-ec-0.1.0
 assert_absent /usr/src/panasonic-ec-0.0.9
@@ -210,22 +210,22 @@ assert_exists /usr/src/panasonic-ec-extra/keep
 assert_exists /var/lib/dkms/panasonic-ec/not-a-version/keep
 grep -q 'dkms remove -m panasonic-ec -v 0.1.0 --all' "$WORK/calls-preinst-normal.log" || fail "expected dkms remove 0.1.0"
 grep -q 'dkms remove -m panasonic-ec -v 0.0.9 --all' "$WORK/calls-preinst-normal.log" || fail "expected dkms remove 0.0.9"
-if grep -q 'dkms remove -m panasonic-ec -v 0.2.0' "$WORK/calls-preinst-normal.log"; then fail "must not dkms remove current 0.2.0"; fi
+if grep -q 'dkms remove -m panasonic-ec -v 2.2.0' "$WORK/calls-preinst-normal.log"; then fail "must not dkms remove current 2.2.0"; fi
 
 reset_tree
 run_script preinst-repeat 0 "$FAKE" sh "$RENDER/preinst" upgrade
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
-assert_exists "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
+assert_exists "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
 assert_absent /usr/src/panasonic-ec-0.1.0
 assert_absent /var/lib/dkms/panasonic-ec/0.1.0
-if grep -q 'dkms remove -m panasonic-ec -v 0.2.0' "$WORK/calls-preinst-repeat.log"; then fail "repeat removed current"; fi
+if grep -q 'dkms remove -m panasonic-ec -v 2.2.0' "$WORK/calls-preinst-repeat.log"; then fail "repeat removed current"; fi
 
 reset_tree
 rm -rf /usr/src/panasonic-ec-0.1.0
 run_script preinst-broken 0 "$FAKE" sh "$RENDER/preinst" upgrade
 assert_absent /var/lib/dkms/panasonic-ec/0.1.0
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
-assert_exists "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
+assert_exists "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
 assert_exists /usr/src/other-0.1.0/other.c
 
 reset_tree
@@ -235,8 +235,8 @@ fi
 run_script preinst-no-dkms 0 "$WORK/bin-nodkms" sh "$RENDER/preinst" upgrade
 assert_absent /usr/src/panasonic-ec-0.1.0
 assert_absent /var/lib/dkms/panasonic-ec/0.1.0
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
-assert_exists "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
+assert_exists "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
 assert_exists /usr/src/other-0.1.0/other.c
 
 reset_tree
@@ -246,7 +246,7 @@ ln -s "$WORK/target-src" /usr/src/panasonic-ec-0.1.0
 run_script preinst-symlink-src 1 "$FAKE" sh "$RENDER/preinst" upgrade
 assert_exists "$WORK/target-src/keep"
 assert_exists /usr/src/panasonic-ec-0.1.0
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
 
 reset_tree
 mkdir -p "$WORK/target-tree"; printf 'important\n' > "$WORK/target-tree/keep"
@@ -255,19 +255,19 @@ ln -s "$WORK/target-tree" /var/lib/dkms/panasonic-ec/0.1.0
 run_script preinst-symlink-tree 1 "$FAKE" sh "$RENDER/preinst" upgrade
 assert_exists "$WORK/target-tree/keep"
 assert_exists /var/lib/dkms/panasonic-ec/0.1.0
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
 
 reset_tree
 mv /var/lib/dkms/panasonic-ec "$WORK/real-base"
 ln -s "$WORK/real-base" /var/lib/dkms/panasonic-ec
 run_script preinst-symlink-base 1 "$FAKE" sh "$RENDER/preinst" upgrade
-assert_exists "$WORK/real-base/0.2.0"
+assert_exists "$WORK/real-base/2.2.0"
 rm -f /var/lib/dkms/panasonic-ec
 
 # ---- Debian prerm remove / postrm remove|purge ----
 reset_tree
 run_script prerm-remove 0 "$FAKE" sh "$RENDER/prerm" remove
-assert_absent /usr/src/panasonic-ec-0.2.0
+assert_absent /usr/src/panasonic-ec-2.2.0
 assert_absent /usr/src/panasonic-ec-0.1.0
 assert_absent /usr/src/panasonic-ec-0.0.9
 assert_absent /var/lib/dkms/panasonic-ec/0.2.0
@@ -283,13 +283,13 @@ assert_exists /usr/src/other-0.1.0/other.c
 
 reset_tree
 run_script prerm-no-dkms 0 "$WORK/bin-nodkms" sh "$RENDER/prerm" remove
-assert_absent /usr/src/panasonic-ec-0.2.0
+assert_absent /usr/src/panasonic-ec-2.2.0
 assert_absent /var/lib/dkms/panasonic-ec/0.2.0
 assert_exists /usr/src/other-0.1.0/other.c
 
 reset_tree
 run_script postrm-remove 0 "$FAKE" sh "$RENDER/postrm" remove
-assert_absent /usr/src/panasonic-ec-0.2.0
+assert_absent /usr/src/panasonic-ec-2.2.0
 assert_absent /var/lib/dkms/panasonic-ec/0.2.0
 assert_absent "/var/lib/dkms/panasonic-ec/kernel-$KVER-x86_64"
 assert_absent /run/sv
@@ -307,7 +307,7 @@ assert_exists /usr/src/other-0.1.0/other.c
 reset_tree
 rm -f /etc/sv/config.toml
 run_script postrm-purge 0 "$FAKE" sh "$RENDER/postrm" purge
-assert_absent /usr/src/panasonic-ec-0.2.0
+assert_absent /usr/src/panasonic-ec-2.2.0
 assert_absent /var/lib/dkms/panasonic-ec/0.2.0
 assert_absent /var/lib/sv/tier
 assert_absent /etc/sv
@@ -320,9 +320,9 @@ assert_exists /usr/src/other-0.1.0/other.c
 # ---- RPM %preun ---- (extracted without %preun/%postun headers)
 reset_tree
 run_script rpm-preun-upgrade 0 "$FAKE" sh "$WORK/rpm-preun.sh" 1
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
 assert_exists /usr/src/panasonic-ec-0.1.0
-assert_exists "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
+assert_exists "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
 assert_exists "/var/lib/dkms/panasonic-ec/kernel-$KVER-x86_64"
 assert_exists /run/sv/runtime
 assert_exists /run/sv-sentinel/manual-fan
@@ -332,7 +332,7 @@ grep -q 'userdel\|groupdel' "$WORK/calls-rpm-preun-upgrade.log" && fail "rpm %pr
 
 reset_tree
 run_script rpm-preun-uninstall 0 "$FAKE" sh "$WORK/rpm-preun.sh" 0
-assert_absent /usr/src/panasonic-ec-0.2.0
+assert_absent /usr/src/panasonic-ec-2.2.0
 assert_absent /usr/src/panasonic-ec-0.1.0
 assert_absent /var/lib/dkms/panasonic-ec/0.2.0
 assert_absent /var/lib/dkms/panasonic-ec/0.1.0
@@ -350,14 +350,14 @@ ln -s "$WORK/rpm-target" /var/lib/dkms/panasonic-ec/0.1.0
 run_script rpm-preun-symlink 1 "$FAKE" sh "$WORK/rpm-preun.sh" 0
 assert_exists "$WORK/rpm-target/keep"
 assert_exists /var/lib/dkms/panasonic-ec/0.1.0
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
 assert_exists /run/sv/runtime
 
 # ---- RPM %postun: upgrade ($1=1) must preserve current/runtime/accounts; uninstall ($1=0) clears all ----
 reset_tree
 run_script rpm-postun-upgrade 0 "$FAKE" sh "$WORK/rpm-postun.sh" 1
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
-assert_exists "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
+assert_exists "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
 assert_exists "/var/lib/dkms/panasonic-ec/kernel-$KVER-x86_64"
 assert_exists /usr/src/panasonic-ec-0.1.0
 assert_exists "/var/lib/dkms/panasonic-ec/0.1.0/$KVER/x86_64/module"
@@ -370,12 +370,12 @@ grep -q '^systemctl daemon-reload$' "$WORK/calls-rpm-postun-upgrade.log" || fail
 grep -q '^udevadm control --reload-rules$' "$WORK/calls-rpm-postun-upgrade.log" || fail "rpm %postun upgrade missing udevadm reload"
 grep -q '^depmod -a ' "$WORK/calls-rpm-postun-upgrade.log" || fail "rpm %postun upgrade missing depmod"
 run_script rpm-postun-upgrade-repeat 0 "$FAKE" sh "$WORK/rpm-postun.sh" 1
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
 assert_exists /run/sv/runtime
 
 reset_tree
 run_script rpm-postun-uninstall 0 "$FAKE" sh "$WORK/rpm-postun.sh" 0
-assert_absent /usr/src/panasonic-ec-0.2.0
+assert_absent /usr/src/panasonic-ec-2.2.0
 assert_absent /usr/src/panasonic-ec-0.1.0
 assert_absent /var/lib/dkms/panasonic-ec/0.2.0
 assert_absent /var/lib/dkms/panasonic-ec/0.1.0
@@ -404,7 +404,7 @@ assert_exists /run/sv/runtime
 
 reset_tree
 run_script rpm-postun-no-dkms 0 "$WORK/bin-nodkms" sh "$WORK/rpm-postun.sh" 0
-assert_absent /usr/src/panasonic-ec-0.2.0
+assert_absent /usr/src/panasonic-ec-2.2.0
 assert_absent /var/lib/dkms/panasonic-ec/0.2.0
 assert_absent /run/sv
 assert_exists /usr/src/other-0.1.0/other.c
@@ -412,8 +412,8 @@ assert_exists /usr/src/other-0.1.0/other.c
 # ---- Arch pre_install/pre_upgrade/pre_remove/post_remove ----
 reset_tree
 run_script arch-pre_install 0 "$FAKE" bash -c '. "$WORK/sv.install"; pre_install'
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
-assert_exists "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
+assert_exists "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
 assert_exists "/var/lib/dkms/panasonic-ec/kernel-$KVER-x86_64"
 assert_absent /usr/src/panasonic-ec-0.1.0
 assert_absent /var/lib/dkms/panasonic-ec/0.1.0
@@ -422,7 +422,7 @@ assert_exists /run/sv/runtime
 
 reset_tree
 run_script arch-pre_upgrade 0 "$FAKE" bash -c '. "$WORK/sv.install"; pre_upgrade'
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
 assert_absent /usr/src/panasonic-ec-0.1.0
 assert_absent /usr/src/panasonic-ec-0.0.9
 assert_absent /var/lib/dkms/panasonic-ec/0.1.0
@@ -433,11 +433,11 @@ assert_exists /etc/sv/config.toml
 assert_exists /var/lib/sv/tier
 assert_exists /usr/src/other-0.1.0/other.c
 run_script arch-pre_upgrade-repeat 0 "$FAKE" bash -c '. "$WORK/sv.install"; pre_upgrade'
-assert_exists /usr/src/panasonic-ec-0.2.0/dkms.conf
+assert_exists /usr/src/panasonic-ec-2.2.0/dkms.conf
 
 reset_tree
 run_script arch-pre_remove 0 "$FAKE" bash -c '. "$WORK/sv.install"; pre_remove'
-assert_absent /usr/src/panasonic-ec-0.2.0
+assert_absent /usr/src/panasonic-ec-2.2.0
 assert_absent /usr/src/panasonic-ec-0.1.0
 assert_absent /var/lib/dkms/panasonic-ec/0.2.0
 assert_absent /var/lib/dkms/panasonic-ec/0.1.0
@@ -459,7 +459,7 @@ assert_exists /usr/src/panasonic-ec-0.1.0
 
 reset_tree
 run_script arch-post_remove 0 "$FAKE" bash -c '. "$WORK/sv.install"; post_remove'
-assert_absent /usr/src/panasonic-ec-0.2.0
+assert_absent /usr/src/panasonic-ec-2.2.0
 assert_absent /var/lib/dkms/panasonic-ec/0.2.0
 assert_absent "/var/lib/dkms/panasonic-ec/kernel-$KVER-x86_64"
 assert_absent /run/sv
@@ -477,7 +477,7 @@ assert_exists /usr/src/other-0.1.0/other.c
 
 reset_tree
 run_script arch-post_remove-no-dkms 0 "$WORK/bin-nodkms" bash -c '. "$WORK/sv.install"; post_remove'
-assert_absent /usr/src/panasonic-ec-0.2.0
+assert_absent /usr/src/panasonic-ec-2.2.0
 assert_absent /var/lib/dkms/panasonic-ec/0.2.0
 assert_exists /usr/src/other-0.1.0/other.c
 

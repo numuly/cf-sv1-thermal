@@ -16,7 +16,7 @@ trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 
 bash "$ROOT/packaging/deb/build-deb.sh" --render-dir "$WORK/render" >/dev/null
 awk '/^%post -p \/bin\/sh/{f=1;next} /^%preun /{f=0} f' "$ROOT/packaging/rpm/sv.spec" \
-  | sed 's/%{version}/0.2.0/g' > "$WORK/rpm-post.sh"
+  | sed 's/%{version}/2.2.0/g' > "$WORK/rpm-post.sh"
 cp "$ROOT/packaging/arch/sv.install" "$WORK/sv.install"
 mkdir -p "$WORK/src"
 for f in Makefile panasonic-ec.c panasonic-ec-core.h; do
@@ -163,11 +163,11 @@ reset_fixtures() {
   printf '# mock\n' > "/lib/modules/$KVER/build/Makefile"
   mkdir -p "/lib/modules/$KVER/updates/dkms"
   cp "$WORK/fixture-module.ko.zst" "/lib/modules/$KVER/updates/dkms/panasonic-ec.ko.zst"
-  mkdir -p /usr/src/panasonic-ec-0.2.0
+  mkdir -p /usr/src/panasonic-ec-2.2.0
   cp "$WORK/src/Makefile" "$WORK/src/panasonic-ec.c" "$WORK/src/panasonic-ec-core.h" \
-     "$WORK/src/dkms.conf" "$WORK/src/source.sha256" /usr/src/panasonic-ec-0.2.0/
-  mkdir -p "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module"
-  cp "$WORK/fixture-module.ko.zst" "/var/lib/dkms/panasonic-ec/0.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
+     "$WORK/src/dkms.conf" "$WORK/src/source.sha256" /usr/src/panasonic-ec-2.2.0/
+  mkdir -p "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module"
+  cp "$WORK/fixture-module.ko.zst" "/var/lib/dkms/panasonic-ec/2.2.0/$KVER/x86_64/module/panasonic-ec.ko.zst"
 }
 try_count() { local c; c="$(grep -c '^systemctl try-restart sv.service$' "$1" || true)"; echo "${c:-0}"; }
 assert_no_trap() { # name log
@@ -290,23 +290,23 @@ run_skip_all "loaded-module-missing" SYST_ACTIVE=1
 
 # 9. DKMS source missing / manifest missing / content mismatch / version mismatch
 reset_fixtures DISKSRC 1
-rm -f /usr/src/panasonic-ec-0.2.0/dkms.conf
+rm -f /usr/src/panasonic-ec-2.2.0/dkms.conf
 run_skip_all "dkms-source-missing" SYST_ACTIVE=1
 
 reset_fixtures DISKSRC 1
-rm -rf /usr/src/panasonic-ec-0.2.0
+rm -rf /usr/src/panasonic-ec-2.2.0
 run_skip_all "dkms-source-dir-missing" SYST_ACTIVE=1
 
 reset_fixtures DISKSRC 1
-rm -f /usr/src/panasonic-ec-0.2.0/source.sha256
+rm -f /usr/src/panasonic-ec-2.2.0/source.sha256
 run_skip_all "dkms-manifest-missing" SYST_ACTIVE=1
 
 reset_fixtures DISKSRC 1
-printf 'changed\n' >> /usr/src/panasonic-ec-0.2.0/panasonic-ec.c
+printf 'changed\n' >> /usr/src/panasonic-ec-2.2.0/panasonic-ec.c
 run_skip_all "dkms-source-content-mismatch" SYST_ACTIVE=1
 
 reset_fixtures DISKSRC 1
-sed -i 's/PACKAGE_VERSION="0.2.0"/PACKAGE_VERSION="0.1.0"/' /usr/src/panasonic-ec-0.2.0/dkms.conf
+sed -i 's/PACKAGE_VERSION="2.2.0"/PACKAGE_VERSION="0.1.0"/' /usr/src/panasonic-ec-2.2.0/dkms.conf
 run_skip_all "dkms-source-version-mismatch" SYST_ACTIVE=1
 
 # 10. try-restart failure: one call, clear warning, no loop, rc0
