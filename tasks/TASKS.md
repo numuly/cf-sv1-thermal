@@ -22,6 +22,12 @@
 **执行顺序（避免 host 冲突）**：先 A/C/D（可并行，C 为 VM、D 为受控 host 切换但必须可回滚且不与重启并发）→ 收集证据/更新记录 → 准备 post-reboot 证据脚本 → B（dkms rebuild + reboot）最后执行。B 执行后由 post-reboot 脚本/后续轮次补齐证据。
 **回滚纪律（D/B）**：任何异常先恢复 0.2.0-11 resume-fix + active service + managed/doctor healthy；不留下旧栈运行态；记录回滚命令与结果。
 
+**进展（2026-12-26，本轮执行中）**：
+- [x] A（PPD/迁移/SecureBoot/soak追溯）完成。证据：`ec/evidence/audit-2026-12-26/gap-closure/{ppd-host-check,migration-svconf-real,migrated-config.toml,secureboot-mok,soak-traceability,summary}.txt`。结论：PPD active+enabled（真实冲突面存在）但 host 无 platform_profile sysfs 且 sv 二进制/源码无 platform_profile 写路径；`/etc/sv.conf` 真实 CLI 迁移（fixture→/tmp，dry-run+actual）PASS，系统 `/etc/sv/config.toml` sha256 不变；Secure Boot disabled + SetupMode=1 => MOK 签名流条件不满足未实测（非跳过实现）；6H soak 可追溯（COMPLETED 1800s/1655/stop_reason=null/max VR 50.85C）。
+- [x] C（Fedora/Arch VM smoke）完成。证据：`ec/evidence/audit-2026-12-26/gap-closure/vm-{fedora-smoke,arch-smoke,summary}.txt`。结论：两 VM 安装 0.2.0-11，`sv --version` rc0；`status --json` rc0 ok=true telemetry=null；`sensors --json` rc3 degraded；`doctor --json` rc1 unhealthy+提示（无硬件下安全表现）；`sv.service` enable/disable rc0 未 start；VM 均已 shut off。
+- [x] D（旧栈 live A/B + 回滚）完成。证据：`ec/evidence/audit-2026-12-26/gap-closure/ab-{baseline-0.2.0-11,old-0.2.0-9,rollback-0.2.0-11,summary}.txt`。结论：0.2.0-9 可安装运行（doctor healthy）但快照显示 `phase=firmware ownership=firmware heartbeat_ok=false last_reason=resume`（与 0.2.0-11 managed 行为不同）；已回滚到 0.2.0-11 resume-fix（sha256=`d290b0f3...`，Version 0.2.0-11，`sv.service` active+enabled，managed+heartbeat_ok，doctor healthy）。未留 0.2.0-9 运行态。
+- [ ] B（DKMS force rebuild + reboot）已派发（最后）：将先落盘 pre-reboot 证据 + post-reboot-collect.sh + sv-gap-postreboot oneshot，再 `dkms install -m panasonic-ec -v 0.2.0 -k $(uname -r) --force`，成功后 reboot。post-reboot 证据将自动写 `ec/evidence/audit-2026-12-26/gap-closure/post-reboot-*.txt`。**机器将重启**。
+
 ## 本轮（2026-12-25 审计整改：16 项 Must/Should/Nice；L2 跨领域·纯离线；前期准备）
 
 > **用户原文/授权**：用户 2026-12-25 提供 16 项审计清单要求“逐一解决”，原文已落盘 `tasks/2026-12-25-audit-remediation.md`（commit `a465bb104f9f59aaedf259284f4723a9db21e765`）；授权来源 = 该 2026-12-25 审计整改请求 + `docs/authorization.md §1–4` 现有长期授权 + 本轮契约（`docs/authorization.md` 文末已 append-only 记录，0 deletions）。本轮为**纯离线**代码/打包/文档/测试/证据整改；**不授权也不执行**真机写 EC/sysfs/ACPI/AML、加载/卸载模块、安装/卸载/部署包、启停/重启/修改旧 `sv` 服务、修改 `/root/sv1/**`、改旧证据/旧包/旧 raw、修改安全阈值/绝对停止线（43/52/90 与 stopline）、绕过单一 EC 写者、新增 Rust 依赖（std-only）、amend/force push。真机操作不在本轮范围；L2 独立 verifier 复核保留（代码/打包改动完成后按流程）。
