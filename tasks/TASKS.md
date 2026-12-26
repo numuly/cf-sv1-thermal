@@ -10,13 +10,14 @@
 
 | 差距（scorecard） | 动作/验收 | 状态/证据 |
 |---|---|---|
-| PPD 实机检查（host） | 只读检查 `power-profiles-daemon` 状态/冲突面；记录 `sv` 不写 `platform_profile`/不依赖 PPD 的实际状态；证据落盘 | TODO → executor A |
-| 真实 `/etc/sv.conf` 迁移实测 | 使用临时 fixture/临时目标做真实迁移命令实测（不覆盖系统 `/etc/sv/config.toml`、不改 `/etc/sv.conf`）；校验输出/等价语义/回滚（删除临时文件）；证据落盘 | TODO → executor A |
-| DKMS 重建+重启验证（host） | 记录 dkms status/module/srcversion；`dkms install -m panasonic-ec -v 0.2.0 -k $(uname -r) --force`（或等价安全重建）并确认；安排 post-reboot 证据采集脚本；重启后验证 service/doctor/managed/sensors/heartbeat 自动恢复；证据落盘 | TODO → executor B（最后执行；用户允许重启；post-reboot 脚本先就位） |
-| Fedora/Arch VM 更完整安装后 smoke | 在已有 Fedora/Arch VM（或重建）做安装后 `sv sensors/status/doctor --json`、unit enable/disable（无硬件下安全表现）等 smoke；不宣称真机；关机回收 VM；证据落盘 | TODO → executor C |
-| 旧栈 live A/B（谨慎、可回滚） | 基线=当前 0.2.0-11 健康；旧包仅用本仓库证据内旧 0.2.0-9 deb（`ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`），不触碰 `/root/sv1` 构建；只读对比 + 受控切换，记录回滚并恢复到 0.2.0-11 resume-fix build；单写者/不并发；证据落盘 | TODO → executor D（与 B 错开） |
-| Secure Boot/MOK 实测边界 | 记录 host 实际 Secure Boot/MOK/setup mode 状态作为实测证据；Secure Boot 关闭时 MOK 签名流不可实测，明确标注“未实测（条件不满足）”而非虚报 | TODO（本轮只读记录） |
-| 证据/审核闭环 | 确认 6H soak 等已有证据在记录中可追溯；补齐本轮证据索引/未检查项；汇总“未检查：无/剩余风险” | TODO |
+| PPD 实机检查（host） | 只读检查 `power-profiles-daemon` 状态/冲突面；记录 `sv` 不写 `platform_profile`/不依赖 PPD 的实际状态；证据落盘 | DONE（ppd-host-check.txt） |
+| 真实 `/etc/sv.conf` 迁移实测 | 使用临时 fixture/临时目标做真实迁移命令实测（不覆盖系统 `/etc/sv/config.toml`、不改 `/etc/sv.conf`）；校验输出/等价语义/回滚（删除临时文件）；证据落盘 | DONE（migration-svconf-real.txt + migrated-config.toml；系统 config 未变） |
+| DKMS 重建+重启验证（host） | 记录 dkms status/module/srcversion；`dkms install -m panasonic-ec -v 0.2.0 -k $(uname -r) --force`（或等价安全重建）并确认；安排 post-reboot 证据采集脚本；重启后验证 service/doctor/managed/sensors/heartbeat 自动恢复；证据落盘 | DONE（force rebuild exit 0 + reboot 后自动恢复 healthy/managed/heartbeat_ok；见 b-*.txt + post-reboot-20261226-081517.txt；无新内核包，已用同内核 force rebuild+reboot 替代验证） |
+| Fedora/Arch VM 更完整安装后 smoke | 在已有 Fedora/Arch VM（或重建）做安装后 `sv sensors/status/doctor --json`、unit enable/disable（无硬件下安全表现）等 smoke；不宣称真机；关机回收 VM；证据落盘 | DONE（vm-fedora-smoke.txt/vm-arch-smoke.txt/vm-summary.txt；VM 已关） |
+| 同系版本回退 A/B（sv-next 0.2.0-9↔0.2.0-11，**非旧 cf-sv1-thermal**） | 基线=0.2.0-11；仅用证据内 0.2.0-9 deb；只读对比+受控切换+回滚到 0.2.0-11 resume-fix；单写者/不并发；证据落盘 | DONE（已回滚；见 ab-*.txt） |
+| **真正旧 sv (cf-sv1-thermal) live A/B** | 旧 sv=`/root/sv1/sv`(只读)；先只读检查包/服务/安装状态，再受控切换并恢复 sv-next；不改 /root/sv1/sv；单写者+完整回滚；证据落盘 | TODO（阻塞：无现成旧 deb；需 /tmp 只读拷贝构建+单独 L2 契约） |
+| Secure Boot/MOK 实测边界 | 记录 host 实际 Secure Boot/MOK/setup mode 状态作为实测证据；Secure Boot 关闭时 MOK 签名流不可实测，明确标注“未实测（条件不满足）”而非虚报 | DONE（secureboot-mok.txt：SecureBoot disabled, SetupMode=1；MOK 签名流未实测=条件不满足） |
+| 证据/审核闭环 | 确认 6H soak 等已有证据在记录中可追溯；补齐本轮证据索引/未检查项；汇总“未检查：无/剩余风险” | DONE（soak-traceability.txt；本轮证据齐全；见剩余风险） |
 | VR 余量偏紧（50.85C）技术债 | 不盲调参数/不放宽阈值；仅做有证据的观测（复用已有数据/本轮只读记录），不改控制逻辑 | 观测 only，不改代码 |
 
 **执行顺序（避免 host 冲突）**：先 A/C/D（可并行，C 为 VM、D 为受控 host 切换但必须可回滚且不与重启并发）→ 收集证据/更新记录 → 准备 post-reboot 证据脚本 → B（dkms rebuild + reboot）最后执行。B 执行后由 post-reboot 脚本/后续轮次补齐证据。
@@ -25,8 +26,9 @@
 **进展（2026-12-26，本轮执行中）**：
 - [x] A（PPD/迁移/SecureBoot/soak追溯）完成。证据：`ec/evidence/audit-2026-12-26/gap-closure/{ppd-host-check,migration-svconf-real,migrated-config.toml,secureboot-mok,soak-traceability,summary}.txt`。结论：PPD active+enabled（真实冲突面存在）但 host 无 platform_profile sysfs 且 sv 二进制/源码无 platform_profile 写路径；`/etc/sv.conf` 真实 CLI 迁移（fixture→/tmp，dry-run+actual）PASS，系统 `/etc/sv/config.toml` sha256 不变；Secure Boot disabled + SetupMode=1 => MOK 签名流条件不满足未实测（非跳过实现）；6H soak 可追溯（COMPLETED 1800s/1655/stop_reason=null/max VR 50.85C）。
 - [x] C（Fedora/Arch VM smoke）完成。证据：`ec/evidence/audit-2026-12-26/gap-closure/vm-{fedora-smoke,arch-smoke,summary}.txt`。结论：两 VM 安装 0.2.0-11，`sv --version` rc0；`status --json` rc0 ok=true telemetry=null；`sensors --json` rc3 degraded；`doctor --json` rc1 unhealthy+提示（无硬件下安全表现）；`sv.service` enable/disable rc0 未 start；VM 均已 shut off。
-- [x] D（旧栈 live A/B + 回滚）完成。证据：`ec/evidence/audit-2026-12-26/gap-closure/ab-{baseline-0.2.0-11,old-0.2.0-9,rollback-0.2.0-11,summary}.txt`。结论：0.2.0-9 可安装运行（doctor healthy）但快照显示 `phase=firmware ownership=firmware heartbeat_ok=false last_reason=resume`（与 0.2.0-11 managed 行为不同）；已回滚到 0.2.0-11 resume-fix（sha256=`d290b0f3...`，Version 0.2.0-11，`sv.service` active+enabled，managed+heartbeat_ok，doctor healthy）。未留 0.2.0-9 运行态。
-- [ ] B（DKMS force rebuild + reboot）已派发（最后）：将先落盘 pre-reboot 证据 + post-reboot-collect.sh + sv-gap-postreboot oneshot，再 `dkms install -m panasonic-ec -v 0.2.0 -k $(uname -r) --force`，成功后 reboot。post-reboot 证据将自动写 `ec/evidence/audit-2026-12-26/gap-closure/post-reboot-*.txt`。**机器将重启**。
+- [x] D（**同系版本回退 A/B，非旧 cf-sv1-thermal**）完成。证据：`ec/evidence/audit-2026-12-26/gap-closure/ab-{baseline-0.2.0-11,old-0.2.0-9,rollback-0.2.0-11,summary}.txt`。结论：sv-next 0.2.0-9（同包名 `sv`，证据包）可安装运行（doctor healthy）但快照显示 `phase=firmware ownership=firmware heartbeat_ok=false last_reason=resume`（与 0.2.0-11 managed 行为不同）；已回滚到 0.2.0-11 resume-fix（sha256=`d290b0f3...`，Version 0.2.0-11，`sv.service` active+enabled，managed+heartbeat_ok，doctor healthy）。未留 0.2.0-9 运行态。**命名纠正（用户 2026-12-26）**：这不是与旧 sv(cf-sv1-thermal) 的 A/B，只能算同系回退验证。
+- [x] B（DKMS force rebuild + reboot）完成。证据：`ec/evidence/audit-2026-12-26/gap-closure/b-{pre-reboot,dkms-rebuild,postreboot-script-installed}.txt`、`post-reboot-collect.sh`、`post-reboot-20261226-081517.txt`。结论：`dkms install -m panasonic-ec -v 0.2.0 -k 7.0.0-56-generic --force` exit 0（installed）；重启后自动恢复：`sv.service` active+enabled，doctor healthy（25 checks），managed/balanced/quiet/heartbeat_ok，errors clean，last_reason=none，rapl_read_error=null，sensors not degraded，`/usr/bin/sv` sha256=`d290b0f3...` 不变。oneshot 已自清理。无新内核包待升级，本轮以同内核 force rebuild+reboot 替代验证（已记录）。
+- [ ] **真正旧 sv (cf-sv1-thermal, `/root/sv1/sv` 只读) live A/B**（待做）。只读检查已得初步事实：`/root/sv1/sv` HEAD `4b517f6`，包名同为 `sv`（`debian/control`，Depends 含 python3/bash/acpi-call-dkms/dkms），服务形态完全不同（`sv.service`+`sv-hw.service`+`sv-epp.service`+`sv-sentinel.service/timer`+`sv-soak` 等，ExecStart `/usr/local/bin/sv --config /etc/sv.conf` / `/usr/local/bin/sv-hw`）；系统上无 `/usr/local/bin/sv{,-hw}`、无 `/usr/local/lib/sv/`、无 `/etc/sv.conf`，无已构建 cf-sv1-thermal deb。阻塞/风险：无现成旧包 artifact；从 `/root/sv1/sv` 构建会污染源树（禁止）需临时只读拷贝到 /tmp 构建；安装会与 sv-next 同包名冲突且引入 acpi_call/多服务写者模型，必须严格单写者+完整回滚到 sv-next 0.2.0-11。下一步：只读拷贝源码到 /tmp 构建旧 deb（不改 /root/sv1/sv）→ 记录旧包元数据/服务单元 → 受控停 sv-next → 安装旧 sv → 只读/受限验证 → 卸载旧 sv → 重装 sv-next 0.2.0-11 resume-fix → 验证恢复。需单独 L2 契约+证据。
 
 ## 本轮（2026-12-25 审计整改：16 项 Must/Should/Nice；L2 跨领域·纯离线；前期准备）
 
