@@ -46,13 +46,13 @@ danger (confirmation required):
   off confirm             stop sv.service via systemctl
   on confirm              reset-failed then start sv.service
   autostart on|off confirm  change sv.service enablement
-rich TTY keys (stdin+stdout terminal, TERM != dumb):
+rich TTY keys (stdin+stdout terminal, TERM != dumb; case-insensitive):
   1|2|3|4                 set tier auto|power-saver|balanced|performance
-  f                       toggle firmware handback (sv firmware on/off)
-  r                       toggle turbo on|off
-  d                       open details page; d again returns; q quits
+  F|f                     toggle firmware handback (sv firmware on/off)
+  R|r                     toggle turbo on|off
+  D|d                     open details page; D again returns; Q quits
   ? | help                show help
-  q | quit | exit         leave the menu
+  Q|q | quit | exit       leave the menu
 notes:
   - non-TTY pipes and TERM=dumb keep this linear `sv> ` menu with no ANSI bytes
   - in the linear menu `d` is the doctor alias; in the rich TTY menu use `doctor`
@@ -68,7 +68,7 @@ pub const RICH_PROMPT: &str = "> ";
 pub const SAVE_CURSOR: &str = "\x1b7";
 pub const RESTORE_CURSOR: &str = "\x1b8";
 pub const IDLE_EXIT_NOTE: &str = "idle for 5 minutes, auto-exit";
-const HELP_NOTE: &str = "help: 1-4 tier  d details  f firmware  r turbo  ? help  q quit  |  typed: doctor/status/overview/config/tier/preset/pl/firmware/turbo/autostart/restore";
+const HELP_NOTE: &str = "help: 1-4 tier  D details  F firmware  R turbo  ? help  Q quit  |  typed: doctor/status/overview/config/tier/preset/pl/firmware/turbo/autostart/restore";
 
 pub fn menu_header() -> String {
     "sv menu - line mode; enter a command, ? for help, q to quit".to_string()
@@ -593,6 +593,16 @@ fn status_sentence(view: &MenuView) -> String {
     format!("{phase} · health {health} · config {config}")
 }
 
+fn key_grid(cells: [&str; 4], cols: usize) -> String {
+    fit_left(
+        &format!(
+            "{:<19}{:<19}{:<19}{}",
+            cells[0], cells[1], cells[2], cells[3]
+        ),
+        cols,
+    )
+}
+
 fn tier_keys(view: &MenuView, cols: usize) -> String {
     let choices = [
         ("1", "auto"),
@@ -600,18 +610,24 @@ fn tier_keys(view: &MenuView, cols: usize) -> String {
         ("3", "balanced"),
         ("4", "performance"),
     ];
-    let active = view.effective_tier.as_str();
-    let parts: Vec<String> = choices
-        .iter()
-        .map(|(key, name)| {
-            if *name == active {
-                format!("▸[{key}] {name}")
-            } else {
-                format!("[{key}] {name}")
-            }
-        })
-        .collect();
-    fit_left(&parts.join("  "), cols)
+    let active = view.tier.as_str();
+    let cells: [String; 4] = std::array::from_fn(|i| {
+        let (key, name) = choices[i];
+        if name == active {
+            format!("[{key}] {name} ▸")
+        } else {
+            format!("[{key}] {name}")
+        }
+    });
+    key_grid(
+        [
+            cells[0].as_str(),
+            cells[1].as_str(),
+            cells[2].as_str(),
+            cells[3].as_str(),
+        ],
+        cols,
+    )
 }
 
 fn menu_page(view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
@@ -656,8 +672,13 @@ fn menu_page(view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
         kv("Vendor:", &fmt_opt_bool(view.observed_vendor_perf), cols),
         rule(cols),
         tier_keys(view, cols),
-        fit_left(
-            "[d] details  [f] firmware  [r] turbo  [?] help  [q] quit",
+        key_grid(
+            [
+                "[D] details",
+                "[F] firmware",
+                "[R] turbo",
+                "[?] help  [Q] quit",
+            ],
             cols,
         ),
         fit_left(note.unwrap_or(""), cols),
@@ -967,9 +988,9 @@ fn single(name: &str, value: &str) -> Vec<String> {
 }
 
 fn build_args(parts: &[&str]) -> MenuParsed {
-    let action = parts[0];
+    let action = parts[0].to_ascii_lowercase();
     let run = |args: Vec<String>| MenuParsed::Run(args);
-    match action {
+    match action.as_str() {
         "o" | "overview" if parts.len() == 1 => run(vec!["overview".to_string()]),
         "s" | "status" if parts.len() == 1 => run(vec!["status".to_string()]),
         "d" | "doctor" if parts.len() == 1 => run(vec!["doctor".to_string()]),
@@ -1013,6 +1034,7 @@ fn build_args(parts: &[&str]) -> MenuParsed {
             parts[2].to_string(),
         ]),
         "firmware" | "mode" if parts.len() == 1 => run(vec![parts[0].to_string()]),
+        "f" if parts.len() == 1 => run(vec!["firmware".to_string()]),
         "firmware" | "mode" if parts.len() == 2 => run(single(parts[0], parts[1])),
         "autostart" if parts.len() == 1 => run(vec!["autostart".to_string(), "status".to_string()]),
         "autostart" if parts.len() == 2 && parts[1] == "status" => {
@@ -1400,7 +1422,7 @@ pub fn run_menu_with_as<
         if is_quit(parts[0]) {
             break;
         }
-        if matches!(parts[0], "?" | "help") {
+        if parts[0] == "?" || parts[0].eq_ignore_ascii_case("help") {
             writeln!(output, "{MENU_HELP}")
                 .map_err(|e| CliError::io(format!("menu output: {e}")))?;
             continue;

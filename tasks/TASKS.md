@@ -1902,3 +1902,12 @@
 - `menu.rs`：主菜单/详情页改单列键值（`{label:<11} {value}`，所有值同列 12），去右对齐拉伸和空行，短分隔线；`▸` + 青色加粗高亮当前生效档位；详情去 `Some(...)` 调试串。
 - `compact_result` 从整段 join 改为取摘要首行（doctor 带 `25/25 passed`），避免菜单提示行变成截断浓汤；`preset` 缺参给 `usage: preset quiet|cool|max`；删掉无效的 `t` 托盘提示键。
 - 实机 PTY 逐一跑过 `?`、`d`、`1-4`、`f`、`r`、`overview/status/doctor/policy/sensors/config/autostart status/pl/fan-profile/tier/turbo/firmware/help`；配置/意图快照已还原（config sha256 `2131de59...`），doctor 25/25 healthy。
+
+---
+## 2026-12-27 UI 收口3：按钮网格对齐、大写键名、档位意图高亮（L1）
+
+> 授权：用户反馈按钮未对齐、F 报错、按 1 回不到 auto 高亮；要求 [] 内字母大写。风险 **L1（仅菜单人类输出）**；温控/daemon 逻辑不变。
+
+- `menu.rs`：按钮两行统一 19 列网格对齐；键名大写 `[D]/[F]/[R]/[?]/[Q]`；档位高亮改为按 tier **意图**（`auto` 按 1 即高亮 `[1] auto ▸`），marker 置于单元格内不影响对齐。
+- 大小写不敏感：rich `F/D/R/Q` 与线性 `build_args` 首词、`help` 均支持大写；线性 `f/F` 只读 `firmware` 状态，不再报 unknown。
+- 实机 PTY 核验 `1→3→1` 高亮、`F/D/R/Q` 大写、`TERM=dumb` 下 `F`；配置/意图与 `2131de59...` 保持一致，doctor 25/25 healthy。

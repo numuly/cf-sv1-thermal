@@ -182,7 +182,7 @@ fn first_frame_uses_esc7_has_fixed_menu_height_and_trailing_newline() {
     assert!(!out.contains(RESTORE_CURSOR), "{out:?}");
     assert!(!out.contains("\x1b["), "only ESC7 on first frame: {out:?}");
     assert!(out.contains("[1] auto"), "{out:?}");
-    assert!(out.contains("[d] details"), "{out:?}");
+    assert!(out.contains("[D] details"), "{out:?}");
     assert!(out.ends_with('\n'), "{out:?}");
     cleanup(&dir);
 }
