@@ -31,22 +31,22 @@ const SIGINT: i32 = 2;
 const SIGTERM: i32 = 15;
 unsafe extern "C" {
     #[link_name = "signal"]
-    fn libc_signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+    fn c_signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
     #[link_name = "timerfd_create"]
-    fn libc_timerfd_create(clockid: i32, flags: i32) -> i32;
+    fn c_timerfd_create(clockid: i32, flags: i32) -> i32;
     #[link_name = "timerfd_settime"]
-    fn libc_timerfd_settime(
+    fn c_timerfd_settime(
         fd: i32,
         flags: i32,
         new_value: *const Itimerspec,
         old_value: *mut Itimerspec,
     ) -> i32;
     #[link_name = "read"]
-    fn libc_read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
+    fn c_read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
     #[link_name = "close"]
-    fn libc_close(fd: i32) -> i32;
+    fn c_close(fd: i32) -> i32;
     #[link_name = "poll"]
-    fn libc_poll(fds: *mut PollFd, nfds: u64, timeout: i32) -> i32;
+    fn c_poll(fds: *mut PollFd, nfds: u64, timeout: i32) -> i32;
 }
 
 const CLOCK_MONOTONIC: i32 = 1;
@@ -85,9 +85,9 @@ extern "C" fn on_term(_: i32) {
 fn install_signals() {
     // SAFETY: POSIX signal handlers only store atomic flags.
     unsafe {
-        libc_signal(SIGHUP, on_hup);
-        libc_signal(SIGINT, on_term);
-        libc_signal(SIGTERM, on_term);
+        c_signal(SIGHUP, on_hup);
+        c_signal(SIGINT, on_term);
+        c_signal(SIGTERM, on_term);
     }
 }
 
@@ -95,8 +95,8 @@ struct TimerFd(RawFd);
 
 impl TimerFd {
     fn new_1s() -> Result<Self, String> {
-        // SAFETY: libc timerfd_create called with valid constants.
-        let fd = unsafe { libc_timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC) };
+        // SAFETY: timerfd_create(2) called with valid constants.
+        let fd = unsafe { c_timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC) };
         if fd < 0 {
             return Err(format!(
                 "timerfd_create failed: {}",
@@ -114,12 +114,11 @@ impl TimerFd {
             },
         };
         // SAFETY: fd is valid; pointers are valid stack references.
-        let rc = unsafe {
-            libc_timerfd_settime(fd, 0, &spec as *const Itimerspec, std::ptr::null_mut())
-        };
+        let rc =
+            unsafe { c_timerfd_settime(fd, 0, &spec as *const Itimerspec, std::ptr::null_mut()) };
         if rc != 0 {
             let err = std::io::Error::last_os_error();
-            unsafe { libc_close(fd) };
+            unsafe { c_close(fd) };
             return Err(format!("timerfd_settime failed: {err}"));
         }
         Ok(Self(fd))
@@ -132,7 +131,7 @@ impl TimerFd {
             revents: 0,
         };
         // SAFETY: pfd is a valid stack struct for one fd.
-        let rc = unsafe { libc_poll(&mut pfd as *mut PollFd, 1, -1) };
+        let rc = unsafe { c_poll(&mut pfd as *mut PollFd, 1, -1) };
         if rc < 0 {
             let err = std::io::Error::last_os_error();
             if err.raw_os_error() == Some(EINTR) {
@@ -143,7 +142,7 @@ impl TimerFd {
         let mut expirations: u64 = 0;
         // SAFETY: read into valid u64 buffer.
         let n = unsafe {
-            libc_read(
+            c_read(
                 self.0,
                 (&mut expirations as *mut u64).cast::<std::ffi::c_void>(),
                 std::mem::size_of::<u64>(),
@@ -166,7 +165,7 @@ impl TimerFd {
 impl Drop for TimerFd {
     fn drop(&mut self) {
         // SAFETY: fd owned by this struct.
-        unsafe { libc_close(self.0) };
+        unsafe { c_close(self.0) };
     }
 }
 

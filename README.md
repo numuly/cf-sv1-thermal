@@ -83,7 +83,7 @@ sv menu                    # 交互菜单（TTY 富菜单；非 TTY/TERM=dumb �
 
 ## 状态
 
-- 当前源码/打包版本源：`packaging/version.env`（`VERSION=2.1.4`，`REVISION=1`）；当前包版本 `2.1.4`。
+- 当前源码/打包版本源：`packaging/version.env`（`VERSION=2.1.4`，`REVISION=2`）；当前包版本 `2.1.4`（RPM/Arch packaging revision 2）。
 - 项目仍在持续收口中；是否可在某台机器上部署、升级或执行现场验证，以对应契约、证据与安全门禁为准。
 
 许可证：MIT（见 `LICENSE`）。

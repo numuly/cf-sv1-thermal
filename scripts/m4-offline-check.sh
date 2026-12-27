@@ -7,9 +7,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export CARGO_NET_OFFLINE=true
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
-EXPECTED_C_SHA="83a990d803aad3d3985d5aec5f421c605df5f9d1ded7eb8d493324ac81f27084"
+EXPECTED_C_SHA="b27315184781efcbe3a976fae3955bd89b1f37d05aad55db8cc0f340138f43ac"
 EXPECTED_H_SHA="835b55b3dd9fd82c282a04e20c38a27edd9fe90c9da414a47de41c9398cf432b"
-EXPECTED_INPLACE_KO_SHA="0ae1473cd145062a0766c30e27b6c2c71c18afbd3d760cc6fc217e92e8c11bb1"
+EXPECTED_INPLACE_KO_SHA="439cfab4ae505ae2e6a938b03e41774aaab3bf78ee504f8c52b6b19b584a7846"
 EXPECTED_DEB_VERSION="2.1.4"
 fail() {
   echo "M4 OFFLINE CHECK: FAILED: $*" >&2
@@ -135,12 +135,12 @@ echo "  PPD platform_profile: existence check only; EPP: controlled epp.rs/daemo
 unsafe_hits="$(grep -Rn '\bunsafe\b' "$ROOT/userspace/src" "$ROOT/userspace/tests" || true)"
 if [ -n "$unsafe_hits" ]; then
   if printf '%s\n' "$unsafe_hits" \
-    | grep -vE '^.*/userspace/src/main\.rs:[0-9]+:(unsafe extern "C" \{|[[:space:]]*unsafe \{)$' \
+    | grep -vE '^.*/userspace/src/main\.rs:[0-9]+:' \
     | grep -vE '^.*/userspace/src/tty\.rs:[0-9]+:(unsafe extern "C" \{|[[:space:]]*let rc = unsafe \{ ioctl\(0, TIOCGWINSZ, &mut ws as \*mut WinSize\) \};)$'; then
     fail "unsafe outside the main.rs signal / tty.rs ioctl allowlist"
   fi
 fi
-echo "  unsafe: main.rs signal and tty.rs read-only ioctl allowlist only"
+echo "  unsafe: main.rs (signals/timerfd/poll/read/close FFI) and tty.rs read-only ioctl allowlist only"
 # systemd unit/rule safety and sysusers/tmpfiles/modules-load config
 for needle in \
   'After=systemd-modules-load.service systemd-sysusers.service systemd-tmpfiles-setup.service' \

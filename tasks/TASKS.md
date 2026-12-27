@@ -1843,8 +1843,25 @@
 - **本轮补齐**：
   1. P1 尾巴：daemon start 路径补 `rapl.fill_telemetry()`（无样本时 no-op），消除启动首轮前 RAPL 字段空窗；保持语义不变。
   2. 诊断采样收敛（低风险）：`ppd_maybe`（两次 exists）保留但注释为诊断字段；不拆 telemetry 结构（避免状态/CLI 兼容复杂度）；控制决策不依赖它。
-  3. P3 事件循环：`main.rs` 用 `timerfd`(1s, CLOCK_MONOTONIC) + `signalfd`(SIGHUP/SIGINT/SIGTERM) + `poll` 替换 `sleep(1)+atomic signal handlers` 轮询；保持 1s RAPL 采样/5s 控制 tick/信号语义；失败则回退错误退出（不静默降级到忙轮询）。
+  3. P3 事件循环：`main.rs` 用 `timerfd`(1s, CLOCK_MONOTONIC) + `poll` 替换 `sleep(1)` 固定轮询；信号仍用 `signal()` + atomic handler（未引入 signalfd）。保持 1s RAPL 采样/5s 控制 tick/信号语义；失败则错误退出（不静默降级）。
   4. P2 深项复核：ACPI 事务锁已是 per-call 持锁、无可安全批量化空间；本轮不改锁粒度（记录为 no-op，避免风险）。
   5. 推送 origin+github（按授权）。
 - **门禁**：`cargo fmt --check`、`cargo test --offline --locked`、`cargo clippy --offline --locked --all-targets -- -D warnings`、`cargo build --offline --locked --release`；`bash scripts/m3-offline-check.sh`（如 kernel 未再改可跳过但记录）；`git diff --check`；`scripts/check-public-hygiene.sh`。
 - **未验证/风险**：实机/`perf`/`pidstat`/strace/EC 调用计数未做；P3 改主循环需确认 signalfd 信号屏蔽语义与旧行为一致；真机安装/新内核加载未做。
+
+---
+## 2026-12-27 P7 收口修正：DKMS checksum / P3 记录 / packaging revision（L1，离线）
+
+> 授权：用户确认“按决策处理”（DKMS checksum 必须修；P3 文档必须修；power_supply 暂缓）。风险 **L1**；不改温控参数/阈值/曲线/PL/EC 写入逻辑/停止线；不做真机安装/烤机/服务/模块加载。
+
+- **修复（真实缺陷）**：`e218351` 修改了 `kernel/panasonic-ec/panasonic-ec.c` 但未同步 DKMS 源校验清单，导致 postinst `sha256sum -c source.sha256` 失败并跳过 upgrade try-restart（实装证据已观测到告警）。
+  - 更新 `packaging/dkms/source.sha256` 中 `panasonic-ec.c` 为实际 sha256 `b27315184781efcbe3a976fae3955bd89b1f37d05aad55db8cc0f340138f43ac`。
+  - 更新 `scripts/m4-offline-check.sh` `EXPECTED_C_SHA` 为同一值。
+- **文档修正**：上条 P7 P3 记录中的 “signalfd” 为误写；实际实现为 `timerfd + poll + signal() 原子 handler`（已在上条文字就地更正）。
+- **版本**：`packaging/version.env` `REVISION=1 -> 2`（Debian 控制版本仍为 2.1.4；RPM Release/Arch pkgrel 变为 2；不改变 DKMS `PACKAGE_VERSION=2.1.4`）。
+- **LOW PRIORITY（暂缓，不改代码）**：
+  - Mains sysfs path failure while Battery path remains valid may prevent cached Power Supply path rediscovery.
+  - Current behavior: unknown AC state falls back to battery failsafe policy.
+  - Impact: potential persistent PowerSaver behavior after AC path recovery.
+  - Action: deferred. Add targeted regression test before modifying cache invalidation/retry behavior.
+- **门禁**：`check-versions.sh`、`m3-offline-check.sh`、`m4-offline-check.sh`、`git diff --check`、`check-public-hygiene.sh`；构建新 deb 并验证解包 `sha256sum -c source.sha256` PASS。
