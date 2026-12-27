@@ -842,11 +842,12 @@ fn write_intent_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
                 config_updated = true;
                 text = format!("updated {}\n{}", action.name(), cfg.to_toml());
             }
-            Err(e) => {
+            Err(_) => {
                 text = format!(
-                    "updated intent for {} (config not updated: {e})\n{}",
+                    "updated {} intent (active now; config sync needs root: sudo sv {} {})",
                     action.name(),
-                    cfg.to_toml()
+                    action.name(),
+                    intent_value
                 );
             }
         }

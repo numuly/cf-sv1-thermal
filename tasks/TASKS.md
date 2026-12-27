@@ -1911,3 +1911,11 @@
 - `menu.rs`：按钮两行统一 19 列网格对齐；键名大写 `[D]/[F]/[R]/[?]/[Q]`；档位高亮改为按 tier **意图**（`auto` 按 1 即高亮 `[1] auto ▸`），marker 置于单元格内不影响对齐。
 - 大小写不敏感：rich `F/D/R/Q` 与线性 `build_args` 首词、`help` 均支持大写；线性 `f/F` 只读 `firmware` 状态，不再报 unknown。
 - 实机 PTY 核验 `1→3→1` 高亮、`F/D/R/Q` 大写、`TERM=dumb` 下 `F`；配置/意图与 `2131de59...` 保持一致，doctor 25/25 healthy。
+
+---
+## 2026-12-27 UI 收口4：非 root 意图写入提示语（L1）
+
+> 用户以 `mint`（sv-ctl 组）在菜单切档位时看到 `updated intent for tier (config not updated: ... Permission denied)`。按既有安全模型 config 保持 root-only 0644，意图文件组写生效；不放宽权限。
+
+- `write_intent_cmd` 非严格路径：意图写成功但 config 需 root 时，人类文本改为 `updated <action> intent (active now; config sync needs root: sudo sv <action> <value>)`，不再倒出未写入的 TOML 或裸露 OS 错误；JSON `intent_written`/`config_updated` 契约不变。
+- 实机以 `mint` PTY 跑 `3`/`1`/`F` 与直接 `tier power-saver`→`tier auto`：档位意图与状态生效、config sha256 `2131de59...` 未变；`firmware` 严格路径仍因需 config+reload 而拒绝非 root（符合安全模型）。
