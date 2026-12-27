@@ -1875,3 +1875,12 @@
 - **power_supply 缓存边界修复**：`read_power_supply_cached()` 在 AC 状态未知（`on_battery.is_none()`）时重扫，即使 battery 节点存在；避免 mains 路径恢复后长期卡在 battery-failsafe。新增回归测试。
 - **m4 allowlist**：unsafe 检查保持文件+函数名约束（main.rs 仅 signal/timerfd/poll/read/close FFI）。
 - **门禁**：fmt/test/clippy/build/check-versions/m3/m4 + git diff --check + hygiene。
+
+---
+## 2026-12-27 P7 收口3：版本号统一 2.1.4（L1+L2）
+
+> 授权：用户明确“版本号保持一致，统一 2.1.4”。风险 **L1+L2（实机安装）**；不改温控参数/阈值/曲线/PL/EC 写入逻辑/停止线。
+
+- 按用户要求统一显示版本为 `2.1.4`：deb control/构建输出/m4/check-versions/README/packaging metadata 回退为不带 revision 后缀；`REVISION` 恢复为 1（RPM/Arch 同步）。
+- 保留本轮实际修复：DKMS source checksum、power_supply unknown-AC 重扫+测试、m4 allowlist 文件边界约束。
+- 重新构建 2.1.4 包并实机安装验证（dpkg 从 2.1.4-2 降级安装需显式允许）。

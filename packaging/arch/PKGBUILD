@@ -3,7 +3,7 @@
 # real package build. post_install/post_upgrade/post_remove live in sv.install.
 pkgname=sv
 pkgver=2.1.4
-pkgrel=2
+pkgrel=1
 pkgdesc="Panasonic CF-SV1 thermal and power governor"
 arch=('x86_64')
 license=('GPL-2.0-only')

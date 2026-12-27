@@ -1,11 +1,11 @@
 # CF-SV1 Thermal packaging (current version: `2.1.4`; Debian offline package path may vary by build flow)
 
-> Current version source: `packaging/version.env` (`VERSION=2.1.4`, `REVISION=2`). Current package is `2.1.4` (default `vendor_perf = false`). Older `2.2.0-1/0.2.0-12/0.2.0-11/0.2.0-9/0.2.0-8/0.2.0-7/...` package names/records below are historical/SUPERSEDED unless explicitly revalidated in this round.
+> Current version source: `packaging/version.env` (`VERSION=2.1.4`, `REVISION=1`). Current package is `2.1.4` (default `vendor_perf = false`). Older `2.2.0-1/0.2.0-12/0.2.0-11/0.2.0-9/0.2.0-8/0.2.0-7/...` package names/records below are historical/SUPERSEDED unless explicitly revalidated in this round.
 This directory builds/installs the offline Debian package for the
 unprivileged `/usr/bin/sv` daemon + CLI plus the out-of-tree `panasonic-ec`
 DKMS module, systemd unit/preset, udev rules, sysusers/tmpfiles and
 modules-load configuration. `packaging/version.env` is the single version
-source (`VERSION=2.1.4`, `REVISION=2`); `scripts/check-versions.sh` verifies
+source (`VERSION=2.1.4`, `REVISION=1`); `scripts/check-versions.sh` verifies
 Cargo/Cargo.lock/`VERSION_LINE`, `dkms.conf`, Debian templates/build output,
 RPM Version/Release, Arch pkgver/pkgrel and `scripts/m4-offline-check.sh`
 expectations. RPM/Arch are static skeletons only (no `rpmbuild`/`makepkg`
@@ -21,7 +21,7 @@ the same blocker fixes and static checks.
 - `deb/build-deb.sh` — offline builder; renders `control`/maintainer scripts
   from `@VERSION@`/`@REVISION@`, stages **16** payload files (no static `.ko`,
   no upgrade helper, no scripts/tests/evidence), default output is
-  `ec/evidence/p6/menu-sv_2.1.4-2_amd64.deb`:
+  `ec/evidence/p6/menu-sv_2.1.4_amd64.deb`:
   `usr/bin/sv`, DKMS source `Makefile`/`panasonic-ec.c`/`panasonic-ec-core.h`/
   `dkms.conf`/`source.sha256`, `sv.service`, `50-sv.preset`, sysusers,
   tmpfiles, modules-load, udev rules, `/etc/default/sv`, `/etc/sv/config.toml`,
@@ -30,9 +30,9 @@ the same blocker fixes and static checks.
 - `deb/conffiles` — `/etc/sv/config.toml`, `/etc/default/sv`.
 - `deb/sv.default` — installed as `/etc/default/sv` conffile with
   `AUTO_ENABLE_CLOSED_LOOP=yes` and explanatory comments.
-- `rpm/sv.spec` — RPM skeleton (`Version 2.1.4`, `Release 2`;
+- `rpm/sv.spec` — RPM skeleton (`Version 2.1.4`, `Release 1`;
   `Recommends: kernel-devel`, `Recommends: mokutil`; no rpmbuild here).
-- `arch/PKGBUILD`, `arch/sv.install` — Arch skeleton (`pkgver=2.1.4`, `pkgrel=2`, `optdepends` headers+mokutil; static/`bash -n` only).
+- `arch/PKGBUILD`, `arch/sv.install` — Arch skeleton (`pkgver=2.1.4`, `pkgrel=1`, `optdepends` headers+mokutil; static/`bash -n` only).
 - `dkms/dkms.conf` — `PACKAGE_NAME="panasonic-ec"`,
   `PACKAGE_VERSION="2.1.4"`, `AUTOINSTALL="yes"`,
   `MAKE/CLEAN` against `/lib/modules/${kernelver}/build`.

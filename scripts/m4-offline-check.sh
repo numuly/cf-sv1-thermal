@@ -10,7 +10,7 @@ trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 EXPECTED_C_SHA="b27315184781efcbe3a976fae3955bd89b1f37d05aad55db8cc0f340138f43ac"
 EXPECTED_H_SHA="835b55b3dd9fd82c282a04e20c38a27edd9fe90c9da414a47de41c9398cf432b"
 EXPECTED_INPLACE_KO_SHA="439cfab4ae505ae2e6a938b03e41774aaab3bf78ee504f8c52b6b19b584a7846"
-EXPECTED_DEB_VERSION="2.1.4-2"
+EXPECTED_DEB_VERSION="2.1.4"
 fail() {
   echo "M4 OFFLINE CHECK: FAILED: $*" >&2
   exit 1
@@ -301,7 +301,7 @@ grep -Fq 'panasonic-ec-$pkgver' "$ROOT/packaging/arch/PKGBUILD" || fail "PKGBUIL
 grep -Fq 'optdepends=' "$ROOT/packaging/arch/PKGBUILD" || fail "PKGBUILD missing optdepends"
 grep -Fq 'Recommends:     kernel-devel' "$ROOT/packaging/rpm/sv.spec" || fail "rpm Recommends kernel-devel missing"
 grep -Fq 'Recommends:     mokutil' "$ROOT/packaging/rpm/sv.spec" || fail "rpm Recommends mokutil missing"
-grep -Fq 'Version: @VERSION@-@REVISION@' "$ROOT/packaging/deb/control.in" || fail "control.in not templated"
+grep -Fq 'Version: @VERSION@' "$ROOT/packaging/deb/control.in" || fail "control.in not templated"
 grep -Fq 'Recommends: linux-headers-generic | linux-headers-amd64, mokutil' "$ROOT/packaging/deb/control.in" || fail "control.in Recommends missing"
 for f in "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; do
   for needle in 'valid_version()' 'assert_no_stale' 'command -v dkms' 'refusing to clean unexpected' 'kernel-*)' '-L "$tree"' 'rm -rf -- "$tree"' 'rm -rf -- "$src"'; do
