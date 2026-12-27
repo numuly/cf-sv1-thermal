@@ -1847,7 +1847,7 @@
   4. P2 深项复核：ACPI 事务锁已是 per-call 持锁、无可安全批量化空间；本轮不改锁粒度（记录为 no-op，避免风险）。
   5. 推送 origin+github（按授权）。
 - **门禁**：`cargo fmt --check`、`cargo test --offline --locked`、`cargo clippy --offline --locked --all-targets -- -D warnings`、`cargo build --offline --locked --release`；`bash scripts/m3-offline-check.sh`（如 kernel 未再改可跳过但记录）；`git diff --check`；`scripts/check-public-hygiene.sh`。
-- **未验证/风险**：实机/`perf`/`pidstat`/strace/EC 调用计数未做；P3 改主循环需确认 signalfd 信号屏蔽语义与旧行为一致；真机安装/新内核加载未做。
+- **未验证/风险**：实机/`perf`/`pidstat`/strace/EC 调用计数未做；P3 改主循环使用 timerfd+poll 并保留 POSIX `signal()`+atomic handler（已做 reload/handback 实机验证，未做专门信号竞争/EINTR 压力测试）；新内核加载未做。
 
 ---
 ## 2026-12-27 P7 收口修正：DKMS checksum / P3 记录 / packaging revision（L1，离线）
