@@ -1893,3 +1893,12 @@
 - 参考 clig.dev / Heroku CLI Style Guide：human-first、双列对齐、克制语义色（仅真 stdout TTY，尊重 NO_COLOR/TERM=dumb）、开发态原语不出现在默认输出。
 - `userspace/src/tty.rs` 新增 `color_enabled()`/`highlight_human()`；`userspace/src/menu.rs` 菜单/详情页改双列精简布局（`UiOptions.color`）；`userspace/src/cli.rs` status/doctor/sensors/overview/policy 去 JSON/TOML/`Some(...)` 倾倒，doctor 用 ✓/✗，status 给出下一步命令。
 - 门禁：fmt/test/clippy(-D warnings)/release deb 构建 + 实机安装 + doctor 25/25 healthy + 真 PTY 配色复核。
+
+---
+## 2026-12-27 UI 收口2：菜单左对齐聚合 + 档位高亮（L1）
+
+> 授权：用户要求冒号后首字母全对齐、高亮当前档位、收窄间隔并聚合左上角；每个功能实机逐一验证且不要鸡肋。风险 **L1（仅菜单人类输出）**；温控/daemon 逻辑不变。
+
+- `menu.rs`：主菜单/详情页改单列键值（`{label:<11} {value}`，所有值同列 12），去右对齐拉伸和空行，短分隔线；`▸` + 青色加粗高亮当前生效档位；详情去 `Some(...)` 调试串。
+- `compact_result` 从整段 join 改为取摘要首行（doctor 带 `25/25 passed`），避免菜单提示行变成截断浓汤；`preset` 缺参给 `usage: preset quiet|cool|max`；删掉无效的 `t` 托盘提示键。
+- 实机 PTY 逐一跑过 `?`、`d`、`1-4`、`f`、`r`、`overview/status/doctor/policy/sensors/config/autostart status/pl/fan-profile/tier/turbo/firmware/help`；配置/意图快照已还原（config sha256 `2131de59...`），doctor 25/25 healthy。

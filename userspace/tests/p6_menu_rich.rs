@@ -10,8 +10,8 @@ use sv::backend::Paths;
 use sv::config::Config;
 use sv::menu::{
     DEFAULT_COLS, IDLE_EXIT_NOTE, MENU_HEIGHT, MENU_IDLE_TICKS, MIN_COLS, REFRESH_S,
-    RESTORE_CURSOR, RESTORE_CURSOR as RESTORE, RICH_PROMPT, SAVE_CURSOR, TRAY_UNAVAILABLE,
-    display_width, physical_height, process_is_root, read_view, run_ui, spawn_stdin, wait_event,
+    RESTORE_CURSOR, RESTORE_CURSOR as RESTORE, RICH_PROMPT, SAVE_CURSOR, display_width,
+    physical_height, process_is_root, read_view, run_ui, spawn_stdin, wait_event,
 };
 use sv::service::ServiceRunner;
 
@@ -239,7 +239,7 @@ fn unchanged_timeout_writes_nothing_and_changed_timeout_rewrites_only_changed_ro
     assert!(out.contains("\x1b[13F"), "{out:?}");
     assert_eq!(out.matches("\x1b[2K").count(), 1, "{out:?}");
     let refreshed = out.split("\x1b[2K").nth(1).expect("changed row");
-    assert!(refreshed.starts_with("  temps:"), "{refreshed:?}");
+    assert!(refreshed.starts_with("temps:"), "{refreshed:?}");
     assert!(refreshed.contains("46.0C"), "{refreshed:?}");
     assert_eq!(out.matches("\x1b[1B").count(), MENU_HEIGHT, "{out:?}");
     assert!(out.contains(RESTORE_CURSOR), "{out:?}");
@@ -403,28 +403,6 @@ fn keys_1_to_4_f_r_d_t_q_and_details_actions() {
         out.matches("[1] auto").count() >= 2,
         "returned to menu: {out:?}"
     );
-    assert!(runner.calls.is_empty());
-    cleanup(&dir);
-
-    // t is explained and never mapped to a write or the linear tier alias.
-    let (dir, paths, mut backend, state, reloads, mut reload, mut runner) = setup("rich-t");
-    let out = run_ui_events(
-        &mut backend,
-        &paths,
-        &mut reload,
-        &mut runner,
-        false,
-        &options(true, true, MENU_IDLE_TICKS),
-        vec![80],
-        events_of("t\nq\n"),
-    );
-    assert!(
-        out.contains("t: tray autostart is not available"),
-        "{out:?}"
-    );
-    assert!(TRAY_UNAVAILABLE.starts_with("t: tray autostart is not available"));
-    assert_eq!(reloads.get(), 0);
-    assert!(!state.borrow().files.contains_key(&paths.tier_file));
     assert!(runner.calls.is_empty());
     cleanup(&dir);
 

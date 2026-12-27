@@ -51,7 +51,6 @@ rich TTY keys (stdin+stdout terminal, TERM != dumb):
   f                       toggle firmware handback (sv firmware on/off)
   r                       toggle turbo on|off
   d                       open details page; d again returns; q quits
-  t                       not available: sv-next has no tray autostart
   ? | help                show help
   q | quit | exit         leave the menu
 notes:
@@ -69,7 +68,6 @@ pub const RICH_PROMPT: &str = "> ";
 pub const SAVE_CURSOR: &str = "\x1b7";
 pub const RESTORE_CURSOR: &str = "\x1b8";
 pub const IDLE_EXIT_NOTE: &str = "idle for 5 minutes, auto-exit";
-pub const TRAY_UNAVAILABLE: &str = "t: tray autostart is not available in sv-next (no tray; use 'autostart status' read-only or 'autostart on|off confirm' for the system unit)";
 const HELP_NOTE: &str = "help: 1-4 tier  d details  f firmware  r turbo  ? help  q quit  |  typed: doctor/status/overview/config/tier/preset/pl/firmware/turbo/autostart/restore";
 
 pub fn menu_header() -> String {
@@ -222,22 +220,6 @@ fn fit_line(line: &str, cols: usize) -> String {
     }
     out.push('…');
     out
-}
-
-fn indent(line: &str) -> String {
-    if line.is_empty() {
-        String::new()
-    } else {
-        format!("  {line}")
-    }
-}
-
-fn content_line(text: &str, cols: usize) -> String {
-    if text.is_empty() {
-        String::new()
-    } else {
-        indent(&fit_line(text, cols.saturating_sub(2).max(1)))
-    }
 }
 
 /// Read-only snapshot of the new stack for menu rendering. Never writes,
@@ -436,15 +418,27 @@ pub fn read_view<B: Backend>(backend: &mut B, paths: &Paths) -> MenuView {
         && tel.errors.invalid_temp == Some(0)
         && tel.errors.watchdog_timeouts == Some(0)
         && tel.errors.thermal_trips == Some(0);
-    let errors_detail = format!(
-        "acpi={:?} invalid_temp={:?} watchdog={:?} thermal_trips={:?} die_source={} last_reason={}",
-        tel.errors.acpi_errors,
-        tel.errors.invalid_temp,
-        tel.errors.watchdog_timeouts,
-        tel.errors.thermal_trips,
-        tel.errors.die_source.as_deref().unwrap_or("?"),
-        tel.errors.last_reason.as_deref().unwrap_or("?"),
-    );
+    let errors_detail = if errors_clean
+        && tel.errors.die_source.as_deref().is_none_or(|s| s == "ok")
+        && tel
+            .errors
+            .last_reason
+            .as_deref()
+            .is_none_or(|s| s == "none")
+    {
+        "none".to_string()
+    } else {
+        let num = |v: Option<i64>| v.map_or_else(|| "n/a".to_string(), |n| n.to_string());
+        format!(
+            "acpi {} · invalid {} · watchdog {} · trips {} · die {} · reason {}",
+            num(tel.errors.acpi_errors),
+            num(tel.errors.invalid_temp),
+            num(tel.errors.watchdog_timeouts),
+            num(tel.errors.thermal_trips),
+            tel.errors.die_source.as_deref().unwrap_or("n/a"),
+            tel.errors.last_reason.as_deref().unwrap_or("n/a"),
+        )
+    };
 
     let mut policy_errors = merged.errors.clone();
     if let Some(warning) = manual.warning() {
@@ -551,32 +545,35 @@ fn cpu_turbo_label(no_turbo: Option<u8>) -> &'static str {
     }
 }
 
-fn rule(cols: usize) -> String {
-    content_line(&"─".repeat(cols.saturating_sub(2).max(1)), cols)
+fn fit_left(text: &str, cols: usize) -> String {
+    fit_line(text, cols.max(1))
 }
 
-fn pair((label_a, value_a): (&str, &str), (label_b, value_b): (&str, &str), cols: usize) -> String {
-    let half = cols.saturating_sub(2) / 2;
-    let left = format!("{label_a:<12}{value_a}");
-    let right = format!("{label_b:<12}{value_b}");
-    content_line(&format!("{left:<half$}{right}"), cols)
+/// Fixed label column so every value starts at the same column (11 + 1 = 12).
+fn kv(label: &str, value: &str, cols: usize) -> String {
+    fit_left(&format!("{label:<11} {value}"), cols)
+}
+
+fn rule(cols: usize) -> String {
+    fit_left(&"─".repeat(48), cols)
 }
 
 fn header_line(view: &MenuView, cols: usize, tag: &str) -> String {
-    let left = format!("=== sv {} · CF-SV1 Thermal", env!("CARGO_PKG_VERSION"));
     let chip = if view.errors_clean && view.config_ok {
         "✓ healthy"
     } else {
         "✗ check errors"
     };
-    let width = cols.saturating_sub(2).max(1);
-    let used = left.chars().count()
-        + chip.chars().count()
-        + tag.chars().count()
-        + usize::from(!tag.is_empty());
-    let pad = width.saturating_sub(used);
-    content_line(
-        format!("{left}{}{chip} {tag}", " ".repeat(pad)).trim_end(),
+    let tag = if tag.is_empty() {
+        String::new()
+    } else {
+        format!("  {tag}")
+    };
+    fit_left(
+        &format!(
+            "=== sv {} · CF-SV1 Thermal  {chip}{tag}",
+            env!("CARGO_PKG_VERSION")
+        ),
         cols,
     )
 }
@@ -593,70 +590,78 @@ fn status_sentence(view: &MenuView) -> String {
     } else {
         "missing"
     };
-    format!("status: {phase} · health {health} · config {config}")
+    format!("{phase} · health {health} · config {config}")
+}
+
+fn tier_keys(view: &MenuView, cols: usize) -> String {
+    let choices = [
+        ("1", "auto"),
+        ("2", "power-saver"),
+        ("3", "balanced"),
+        ("4", "performance"),
+    ];
+    let active = view.effective_tier.as_str();
+    let parts: Vec<String> = choices
+        .iter()
+        .map(|(key, name)| {
+            if *name == active {
+                format!("▸[{key}] {name}")
+            } else {
+                format!("[{key}] {name}")
+            }
+        })
+        .collect();
+    fit_left(&parts.join("  "), cols)
 }
 
 fn menu_page(view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
-    let mut lines = Vec::with_capacity(MENU_HEIGHT);
-    lines.push(header_line(view, cols, ""));
-    lines.push(rule(cols));
-    lines.push(content_line(&status_sentence(view), cols));
-    lines.push(pair(
-        ("Tier:", &format!("{} → {}", view.tier, view.effective_tier)),
-        ("Control:", &view.control),
-        cols,
-    ));
-    lines.push(pair(
-        (
+    let limits = view
+        .pl_limits
+        .map_or_else(|| "?".to_string(), |(pl1, pl2)| format!("{pl1}/{pl2} W"));
+    let lines = vec![
+        header_line(view, cols, ""),
+        kv("status:", &status_sentence(view), cols),
+        kv(
+            "Tier:",
+            &format!("{} → {}", view.tier, view.effective_tier),
+            cols,
+        ),
+        kv("Control:", &view.control, cols),
+        kv(
             "Fan:",
             &format!(
                 "{} · {}",
                 view.fan,
                 fmt_opt_str(view.observed_curve.as_deref())
             ),
+            cols,
         ),
-        ("CPU Turbo:", cpu_turbo_label(view.no_turbo)),
-        cols,
-    ));
-    // keep "temps:" prefix for stable UI/tests
-    lines.push(content_line(
-        &format!(
-            "temps: skin {}  vr {}  die {}",
-            fmt_temp(view.skin_c),
-            fmt_temp(view.vr_c),
-            fmt_temp(view.die_c)
+        kv("CPU Turbo:", cpu_turbo_label(view.no_turbo), cols),
+        // keep "temps:" prefix for stable UI/tests
+        kv(
+            "temps:",
+            &format!(
+                "skin {}  vr {}  die {}",
+                fmt_temp(view.skin_c),
+                fmt_temp(view.vr_c),
+                fmt_temp(view.die_c)
+            ),
+            cols,
         ),
-        cols,
-    ));
-    let limits = view
-        .pl_limits
-        .map_or_else(|| "?".to_string(), |(pl1, pl2)| format!("{pl1}/{pl2} W"));
-    lines.push(pair(
-        (
+        kv(
             "Power:",
             &format!("PL {} W ({})", fmt_opt_u8(view.pl_effective_w), limits),
+            cols,
         ),
-        ("Vendor:", &fmt_opt_bool(view.observed_vendor_perf)),
-        cols,
-    ));
-    lines.push(String::new());
-    lines.push(content_line(
-        &format!(
-            "{:<16}{:<18}{:<16}{}",
-            "[1] auto", "[2] power-saver", "[3] balanced", "[4] performance"
+        kv("Vendor:", &fmt_opt_bool(view.observed_vendor_perf), cols),
+        rule(cols),
+        tier_keys(view, cols),
+        fit_left(
+            "[d] details  [f] firmware  [r] turbo  [?] help  [q] quit",
+            cols,
         ),
-        cols,
-    ));
-    lines.push(content_line(
-        &format!(
-            "{:<16}{:<18}{:<16}{:<16}{}",
-            "[d] details", "[f] firmware", "[r] turbo", "[?] help", "[q] quit"
-        ),
-        cols,
-    ));
-    lines.push(rule(cols));
-    lines.push(content_line(note.unwrap_or(""), cols));
-    lines.push(String::new());
+        fit_left(note.unwrap_or(""), cols),
+    ];
     debug_assert_eq!(lines.len(), MENU_HEIGHT);
     lines
 }
@@ -669,83 +674,95 @@ fn details_page(view: &MenuView, cols: usize) -> Vec<String> {
         || "?".to_string(),
         |v| if v { "battery" } else { "AC" }.to_string(),
     );
-    let rows = vec![
-        pair(
-            (
-                "control:",
-                &format!("{} ({})", view.control, view.control_source),
-            ),
-            ("effective:", &view.effective_tier),
+    let config_state = if view.config_ok {
+        "ok"
+    } else if view.config_present {
+        "invalid"
+    } else {
+        "missing"
+    };
+    let mut rows = vec![
+        kv("status:", &status_sentence(view), cols),
+        kv(
+            "control:",
+            &format!("{} ({})", view.control, view.control_source),
             cols,
         ),
-        pair(
-            ("tier:", &format!("{} ({})", view.tier, view.tier_source)),
-            ("turbo:", &format!("{} ({})", view.turbo, view.turbo_source)),
+        kv("effective:", &view.effective_tier, cols),
+        kv(
+            "tier:",
+            &format!("{} ({})", view.tier, view.tier_source),
             cols,
         ),
-        pair(
-            (
-                "fan:",
-                &format!(
-                    "{} · {}",
-                    view.fan,
-                    fmt_opt_str(view.observed_curve.as_deref())
-                ),
-            ),
-            ("manual_fan:", &view.manual_fan),
+        kv(
+            "turbo:",
+            &format!("{} ({})", view.turbo, view.turbo_source),
             cols,
         ),
-        pair(
-            (
-                "PL:",
-                &format!(
-                    "{} {} W ({})",
-                    view.pl_mode,
-                    fmt_opt_u8(view.pl_effective_w),
-                    limits
-                ),
-            ),
-            (
-                "observed:",
-                &format!(
-                    "{}/{} W",
-                    fmt_opt_u8(view.observed_pl1),
-                    fmt_opt_u8(view.observed_pl2)
-                ),
-            ),
-            cols,
-        ),
-        content_line(
+        kv(
+            "fan:",
             &format!(
-                "temps:     skin {} · vr {} · die {}",
+                "{} · {}",
+                view.fan,
+                fmt_opt_str(view.observed_curve.as_deref())
+            ),
+            cols,
+        ),
+        kv("manual_fan:", &view.manual_fan, cols),
+        kv(
+            "PL:",
+            &format!(
+                "{} {} W ({})",
+                view.pl_mode,
+                fmt_opt_u8(view.pl_effective_w),
+                limits
+            ),
+            cols,
+        ),
+        kv(
+            "observed:",
+            &format!(
+                "{}/{} W",
+                fmt_opt_u8(view.observed_pl1),
+                fmt_opt_u8(view.observed_pl2)
+            ),
+            cols,
+        ),
+        kv(
+            "temps:",
+            &format!(
+                "skin {} · vr {} · die {}",
                 fmt_temp(view.skin_c),
                 fmt_temp(view.vr_c),
                 fmt_temp(view.die_c)
             ),
             cols,
         ),
-        content_line(
+        kv(
+            "runtime:",
             &format!(
-                "runtime:   owner {} · heartbeat {} · {} · ppd_maybe {}",
+                "owner {} · heartbeat {} · {} · ppd_maybe {}",
                 fmt_opt_str(view.ownership.as_deref()),
                 fmt_opt_u8(view.heartbeat),
                 battery,
-                view.ppd_maybe
+                if view.ppd_maybe { "yes" } else { "no" }
             ),
             cols,
         ),
-        content_line(
+        kv(
+            "levers:",
             &format!(
-                "levers:    cpu {} · vendor {} · battery present {}",
+                "cpu {} · vendor {} · battery present {}",
                 cpu_turbo_label(view.no_turbo),
                 fmt_opt_bool(view.observed_vendor_perf),
-                view.battery_present
+                if view.battery_present { "yes" } else { "no" }
             ),
             cols,
         ),
-        content_line(
+        kv(
+            "errors:",
             &format!(
-                "errors:    {} · trips {} · reason {}",
+                "{} · trips {} · reason {}",
                 view.errors_detail,
                 view.thermal_trips
                     .map_or_else(|| "?".to_string(), |v| v.to_string()),
@@ -753,46 +770,35 @@ fn details_page(view: &MenuView, cols: usize) -> Vec<String> {
             ),
             cols,
         ),
-        content_line(
+        kv(
+            "state:",
             &format!(
-                "state:     phase {} · hb_ok {} · present {}",
+                "phase {} · hb_ok {} · present {}",
                 view.phase,
                 fmt_opt_bool(view.hb_ok),
                 view.state_present
             ),
             cols,
         ),
-        content_line(
+        kv(
+            "sources:",
             &format!(
-                "sources:   config {} · hwmon {}",
-                if view.config_ok {
-                    "ok"
-                } else if view.config_present {
-                    "invalid"
-                } else {
-                    "missing"
-                },
+                "config {} · hwmon {}",
+                config_state,
                 if view.hwmon_present { "ok" } else { "missing" }
             ),
             cols,
         ),
     ];
-    let mut rows = rows;
+    let mut lines = vec![header_line(view, cols, "details")];
+    lines.append(&mut rows);
     for error in &view.policy_errors {
-        rows.push(content_line(&format!("warning: {error}"), cols));
+        lines.push(fit_left(&format!("warning: {error}"), cols));
     }
-    let mut lines = Vec::with_capacity(4 + rows.len() + 3);
-    lines.push(header_line(view, cols, "details"));
-    lines.push(String::new());
-    lines.push(content_line(&status_sentence(view), cols));
-    lines.push(String::new());
-    lines.extend(rows);
-    lines.push(String::new());
-    lines.push(content_line(
+    lines.push(fit_left(
         "[D] back  [Q] quit  (actions return to the menu)",
         cols,
     ));
-    lines.push(String::new());
     lines
 }
 
@@ -905,20 +911,26 @@ fn write_result<O: Write>(output: &mut O, result: CliResult) -> Result<(), CliEr
 }
 
 fn compact_result(result: CliResult) -> String {
-    let mut lines: Vec<&str> = Vec::new();
-    for text in [result.stdout.as_str(), result.stderr.as_str()] {
-        for line in text.lines() {
-            let trimmed = line.trim();
-            if !trimmed.is_empty() {
-                lines.push(trimmed);
-            }
-        }
-    }
+    let mut lines: Vec<&str> = result
+        .stdout
+        .lines()
+        .chain(result.stderr.lines())
+        .map(str::trim)
+        .filter(|l| {
+            !l.is_empty() && !l.starts_with("===") && !l.ends_with(':') && !l.ends_with(']')
+        })
+        .collect();
     if lines.is_empty() {
-        format!("exit {}", result.exit_code)
-    } else {
-        lines.join(" · ")
+        return format!("exit {}", result.exit_code);
     }
+    let mut note = lines.remove(0).to_string();
+    if note.starts_with("healthy:")
+        && let Some(summary) = lines.first()
+    {
+        note.push_str(" · ");
+        note.push_str(summary);
+    }
+    note
 }
 
 fn is_quit(key: &str) -> bool {
@@ -972,6 +984,7 @@ fn build_args(parts: &[&str]) -> MenuParsed {
         "turbo" if parts.len() == 1 => run(vec!["turbo".to_string()]),
         "turbo" if parts.len() == 2 => run(single("turbo", parts[1])),
         "preset" | "p" if parts.len() == 2 => run(single("preset", parts[1])),
+        "preset" | "p" => MenuParsed::Prompt("usage: preset quiet|cool|max".into()),
         "fan-profile" | "fan" if parts.len() == 1 => run(vec!["fan-profile".to_string()]),
         "fan-profile" | "fan"
             if parts.len() == 2 && matches!(parts[1], "quiet" | "cool" | "list") =>
@@ -1109,18 +1122,10 @@ fn rich_action<B: Backend, F: FnMut() -> Result<(), String>, R: ServiceRunner>(
                 vec!["turbo".to_string(), value.to_string()],
             )
         }
-        "t" => Ok(CliResult {
-            exit_code: 0,
-            stdout: format!("{TRAY_UNAVAILABLE}\n"),
-            stderr: String::new(),
-        }),
         _ => {
             let parts: Vec<&str> = key.split_whitespace().collect();
             if parts.is_empty() {
                 return String::new();
-            }
-            if parts[0].eq_ignore_ascii_case("t") {
-                return TRAY_UNAVAILABLE.to_string();
             }
             match build_args(&parts) {
                 MenuParsed::Prompt(message) => return message,

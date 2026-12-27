@@ -127,6 +127,15 @@ pub fn highlight_human(text: &str) -> String {
             out.push_str(BOLD);
             out.push_str(line);
             out.push_str(RESET);
+        } else if let Some(idx) = line.find('▸') {
+            let (before, after) = line.split_at(idx);
+            let end = after.find("  ").unwrap_or(after.len());
+            out.push_str(before);
+            out.push_str(CYAN);
+            out.push_str(BOLD);
+            out.push_str(&after[..end]);
+            out.push_str(RESET);
+            out.push_str(&after[end..]);
         } else if let Some(mark) = line
             .trim_start()
             .chars()
