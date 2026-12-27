@@ -1865,3 +1865,13 @@
   - Impact: potential persistent PowerSaver behavior after AC path recovery.
   - Action: deferred. Add targeted regression test before modifying cache invalidation/retry behavior.
 - **门禁**：`check-versions.sh`、`m3-offline-check.sh`、`m4-offline-check.sh`、`git diff --check`、`check-public-hygiene.sh`；构建新 deb 并验证解包 `sha256sum -c source.sha256` PASS。
+
+---
+## 2026-12-27 P7 收口2：版本号一致 + power_supply 缓存修复（L1，离线+实机）
+
+> 授权：用户明确“版本号保持一致，解决所有问题”。风险 **L1（小代码修复）+ L2（实机安装）**；不改温控参数/阈值/曲线/PL/EC 写入逻辑/停止线。
+
+- **版本号一致**：Debian control 版本从 `2.1.4` 改为 `2.1.4-2`（`@VERSION@-@REVISION@`），与 RPM Release / Arch pkgrel 一致；同步 `build-deb.sh` 默认输出名、`check-versions.sh`、`m4-offline-check.sh`、packaging/README。
+- **power_supply 缓存边界修复**：`read_power_supply_cached()` 在 AC 状态未知（`on_battery.is_none()`）时重扫，即使 battery 节点存在；避免 mains 路径恢复后长期卡在 battery-failsafe。新增回归测试。
+- **m4 allowlist**：unsafe 检查保持文件+函数名约束（main.rs 仅 signal/timerfd/poll/read/close FFI）。
+- **门禁**：fmt/test/clippy/build/check-versions/m3/m4 + git diff --check + hygiene。

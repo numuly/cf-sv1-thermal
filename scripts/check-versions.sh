@@ -35,8 +35,8 @@ grep -Fq 'MAKE[0]="make -C /lib/modules/${kernelver}/build' "$ROOT/packaging/dkm
 grep -Fq 'CLEAN="make -C /lib/modules/${kernelver}/build' "$ROOT/packaging/dkms/dkms.conf" \
   || fail "dkms.conf CLEAN does not use /lib/modules/\${kernelver}/build"
 
-grep -Fq 'Version: @VERSION@' "$ROOT/packaging/deb/control.in" \
-  || fail "control.in is not templated with @VERSION@"
+grep -Fq 'Version: @VERSION@-@REVISION@' "$ROOT/packaging/deb/control.in" \
+  || fail "control.in is not templated with @VERSION@-@REVISION@"
 grep -Fq 'packaging/version.env' "$ROOT/packaging/deb/build-deb.sh" \
   || fail "build-deb.sh does not read packaging/version.env"
 if grep -Eq '^(VERSION|REVISION)=[0-9]' "$ROOT/packaging/deb/build-deb.sh"; then
@@ -45,7 +45,7 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 bash "$ROOT/packaging/deb/build-deb.sh" --render-dir "$TMP"
-grep -Fqx "Version: $EXPECTED" "$TMP/control" || fail "rendered control Version != $EXPECTED"
+grep -Fqx "Version: $VERSION-$REVISION" "$TMP/control" || fail "rendered control Version != $VERSION-$REVISION"
 if grep -REn '@(VERSION|REVISION)@' "$TMP" >/dev/null; then
   fail "rendered Debian templates contain unsubstituted placeholders"
 fi
@@ -80,7 +80,7 @@ grep -Fq 'Release:        @REVISION@%{?dist}' "$ROOT/packaging/rpm/sv.spec.in" |
 # Rendered RPM/Arch outputs must match canonical render (shared DKMS blocks + versions).
 bash "$ROOT/scripts/render-packaging.sh" --check || fail "render-packaging --check failed"
 
-grep -Fq "EXPECTED_DEB_VERSION=\"$EXPECTED\"" "$ROOT/scripts/m4-offline-check.sh" \
+grep -Fq "EXPECTED_DEB_VERSION=\"$VERSION-$REVISION\"" "$ROOT/scripts/m4-offline-check.sh" \
   || fail "m4 expected deb version != $EXPECTED"
 
 # Current-version declarations in docs must track packaging/version.env
@@ -102,8 +102,8 @@ printf '%s\n' "$pack_top" | grep -Fq "Current version source: \`packaging/versio
   || fail "packaging/README.md top version source != $VERSION-$REVISION"
 printf '%s\n' "$pack_top" | grep -Fq "Current package is \`$EXPECTED\`" \
   || fail "packaging/README.md top current package != $EXPECTED"
-grep -Fq "ec/evidence/p6/menu-sv_${VERSION}_amd64.deb" "$ROOT/packaging/README.md" \
-  || fail "packaging/README.md current default deb output != menu-sv_${VERSION}"
+grep -Fq "ec/evidence/p6/menu-sv_${VERSION}-${REVISION}_amd64.deb" "$ROOT/packaging/README.md" \
+  || fail "packaging/README.md current default deb output != menu-sv_${VERSION}-${REVISION}"
 grep -Fq "RPM skeleton (\`Version $VERSION\`, \`Release $REVISION\`" "$ROOT/packaging/README.md" \
   || fail "packaging/README.md current RPM skeleton version != $VERSION-$REVISION"
 grep -Fq "\`pkgver=$VERSION\`, \`pkgrel=$REVISION\`" "$ROOT/packaging/README.md" \

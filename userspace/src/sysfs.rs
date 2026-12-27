@@ -293,8 +293,9 @@ fn read_power_supply_cached<B: Backend>(
         .as_deref()
         == Some("Battery");
 
-    // Rescan once if cached paths gave no usable signal.
-    if on_battery.is_none() && !battery_present {
+    // Rescan once when AC state is unknown (covers missing/unreadable mains path),
+    // so a recovered Mains node is rediscovered instead of sticking to failsafe.
+    if on_battery.is_none() {
         let paths = discover_power_paths(backend);
         on_battery = paths
             .mains_online
@@ -658,5 +659,63 @@ mod tests {
         assert_eq!(t.rapl_energy_uj, Some(123));
         assert_eq!(t.rapl_max_uj, Some(999));
         assert_eq!(t.rapl_read_error, None);
+    }
+
+    #[derive(Default)]
+    struct ListMock {
+        files: BTreeMap<String, String>,
+        dirs: BTreeMap<String, Vec<String>>,
+    }
+    impl ListMock {
+        fn set(&mut self, path: &str, v: impl Into<String>) {
+            self.files.insert(path.into(), v.into());
+        }
+        fn set_dir(&mut self, dir: &str, entries: &[&str]) {
+            self.dirs.insert(
+                dir.into(),
+                entries.iter().map(|s| (*s).to_string()).collect(),
+            );
+        }
+    }
+    impl Backend for ListMock {
+        fn read(&mut self, path: &str) -> Result<String, String> {
+            self.files
+                .get(path)
+                .cloned()
+                .ok_or_else(|| format!("{path}: missing"))
+        }
+        fn write(&mut self, path: &str, value: &str) -> Result<(), String> {
+            self.files.insert(path.into(), value.into());
+            Ok(())
+        }
+        fn exists(&self, path: &str) -> bool {
+            self.files.contains_key(path)
+        }
+        fn list(&mut self, dir: &str) -> Vec<String> {
+            self.dirs.get(dir).cloned().unwrap_or_default()
+        }
+        fn remove(&mut self, path: &str) -> Result<(), String> {
+            self.files.remove(path);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn power_supply_cache_rescans_when_ac_state_unknown_even_if_battery_present() {
+        let mut b = ListMock::default();
+        let mut cache = SysfsCache::default();
+        b.set_dir(POWER_SUPPLY_ROOT, &["BAT0", "AC"]);
+        b.set(&format!("{POWER_SUPPLY_ROOT}/BAT0/type"), "Battery");
+        // AC online path missing/unreadable -> on_battery unknown, but battery present.
+        let (on_battery, battery_present) = read_power_supply_cached(&mut b, &mut cache);
+        assert_eq!(on_battery, None);
+        assert!(battery_present);
+
+        // AC path recovers later; cache must rescan (unknown AC state) and pick it up.
+        b.set(&format!("{POWER_SUPPLY_ROOT}/AC/type"), "Mains");
+        b.set(&format!("{POWER_SUPPLY_ROOT}/AC/online"), "1");
+        let (on_battery2, battery_present2) = read_power_supply_cached(&mut b, &mut cache);
+        assert_eq!(on_battery2, Some(false));
+        assert!(battery_present2);
     }
 }

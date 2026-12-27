@@ -6,7 +6,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 . "$ROOT/packaging/version.env"
 VERSION=${VERSION:?missing VERSION in packaging/version.env}
 REVISION=${REVISION:?missing REVISION in packaging/version.env}
-OUT=${1:-"$ROOT/ec/evidence/p6/menu-sv_${VERSION}_amd64.deb"}
+OUT=${1:-"$ROOT/ec/evidence/p6/menu-sv_${VERSION}-${REVISION}_amd64.deb"}
 RENDER="$ROOT/scripts/render-packaging.sh"
 
 render_template() {
