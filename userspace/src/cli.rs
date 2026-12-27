@@ -3189,7 +3189,7 @@ pub fn run_fs(args: &[String]) -> i32 {
     let mut err_out = std::io::stderr();
     if let Err(e) = write_bytes(&mut err_out, result.stderr.as_bytes()) {
         if e.kind() == std::io::ErrorKind::BrokenPipe {
-            return 0;
+            return result.exit_code;
         }
         return 3;
     }

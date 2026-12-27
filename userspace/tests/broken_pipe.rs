@@ -42,35 +42,35 @@ fn cli_stdout_broken_pipe_exits_cleanly() {
 }
 
 #[test]
-fn cli_stderr_broken_pipe_exits_cleanly() {
+fn cli_stderr_broken_pipe_preserves_failure_exit_code() {
     let mut child = sv()
-        .arg("definitely-not-a-command")
+        .arg("notacommand")
         .stdout(Stdio::piped())
         .stderr(broken_pipe_stdio())
         .spawn()
-        .expect("spawn sv bad cmd");
+        .expect("spawn sv notacommand");
     let mut out = String::new();
     if let Some(mut s) = child.stdout.take() {
         s.read_to_string(&mut out).unwrap();
     }
     let status = child.wait().expect("wait");
-    assert_ne!(status.code(), Some(101), "stdout={out}");
+    assert_eq!(status.code(), Some(2), "stdout={out}");
     assert!(!out.contains("panicked"), "stdout={out}");
 }
 
 #[test]
-fn cli_help_stdout_closed_pipe_exits_zero() {
+fn daemon_extra_stderr_broken_pipe_exits_cleanly() {
     let mut child = sv()
-        .arg("help")
-        .stdout(broken_pipe_stdio())
-        .stderr(Stdio::piped())
+        .args(["daemon", "extra"])
+        .stdout(Stdio::piped())
+        .stderr(broken_pipe_stdio())
         .spawn()
-        .expect("spawn sv help");
-    let mut err = String::new();
-    if let Some(mut s) = child.stderr.take() {
-        s.read_to_string(&mut err).unwrap();
+        .expect("spawn sv daemon extra");
+    let mut out = String::new();
+    if let Some(mut s) = child.stdout.take() {
+        s.read_to_string(&mut out).unwrap();
     }
     let status = child.wait().expect("wait");
-    assert_eq!(status.code(), Some(0), "stderr={err}");
-    assert!(!err.contains("panicked"), "stderr={err}");
+    assert_eq!(status.code(), Some(2), "stdout={out}");
+    assert!(!out.contains("panicked"), "stdout={out}");
 }

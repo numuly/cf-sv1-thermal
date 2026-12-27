@@ -1984,3 +1984,26 @@
 - 成功行改 `sv doctor --unit-precheck: ok · kernel ... · secure_boot ...`；失败诊断保留 `key=value`（p6_upgrade_doctor 断言 `module_loaded=false`/`hwmon=false`）。
 - `cmd_overview --follow` emit 改用 `write_all`+`flush`，遇 EPIPE 静默 exit 0，无 panic 堆栈。
 - 其余全量核查：源码中无人类输出残留 `Some(`/`{:?}`/旧按钮小写/`[Read]`/裸 `Permission denied (os error 13)`；`probe` 静默、`config` TOML、`doctor` 首行、`overview` `manual_fan=` 均为契约保留。
+
+---
+## 2026-12-27 CLI broken-pipe 修复（L1）
+
+> 基线：`5b9d0c0`（clean）。风险 L1（单领域 userspace CLI I/O）。范围仅 `userspace/src/cli.rs`、`userspace/src/main.rs`、`userspace/tests/broken_pipe.rs`；未部署/未装包/未触碰 `/root/sv1/**`/daemon/内核/配置 ABI。
+
+- `run_fs`：`print!/eprint!` 改 raw `write_all+flush`。stdout BrokenPipe => rc=0（干净退出）；stdout 非 BrokenPipe 写错 => best-effort stderr 报 `error: write stdout: {e}` 后 rc=3；stderr BrokenPipe => rc=0；stderr 非 BrokenPipe => rc=3。正常路径 exit_code/内容不变。
+- `overview --follow` emit 闭包：仅 BrokenPipe `exit(0)`；非 BrokenPipe 向 stderr 报 `error: write stdout: {e}` 后 `exit(3)`（不再静默吞写错）。`overview_follow_with` 签名不变。
+- `main.rs` 空参非 tty help 路径：同类 raw write 处理（BrokenPipe=>exit 0，其他=>stderr+exit 3），保留正常 exit 2。
+- 测试：新增 `userspace/tests/broken_pipe.rs`（3 项：help/--version stdout closed pipe rc=0 无 panic；无效命令 stderr closed pipe 无 panic）。
+
+验证（lead 复核）：`cargo fmt --check` rc=0；`cargo test --offline --locked` rc=0（含 broken_pipe 3/3）；`cargo clippy --offline --locked --all-targets -- -D warnings` rc=0；`cargo build --offline --locked` rc=0。实测 closed stdout pipe：`sv help`/`--version`/`status` rc=0 panic=false；`sv overview --follow --interval 1` closed stdout rc=0 panic=false。证据：`ec/evidence/2026-12-27-broken-pipe-fix/notes.md`（ignored）。提交：`01e9409`、`7b37754`、`8465d21`。
+
+---
+## 2026-12-27 CLI broken-pipe 后续修复：stderr 失败码保留（L1）
+
+> 基线：`8465d21`（含上一轮 broken-pipe 未提交 `tasks/TASKS.md` 记录）。风险 L1（单领域 userspace CLI I/O）。范围仅 `userspace/src/cli.rs`、`userspace/src/main.rs`、`userspace/tests/broken_pipe.rs` + 本记录；未部署/未装包/未触碰 `/root/sv1/**`/daemon/内核/配置 ABI。
+
+- `run_fs`：stderr BrokenPipe 不再硬编码 `return 0`，改为 `return result.exit_code`（stdout BrokenPipe 仍 `return 0`）。修复：`sv notacommand` 在 stderr broken pipe 时不再被掩盖为 exit 0。
+- `main.rs`：`sv daemon <extra>` 分支去掉 `eprintln!`，改 raw `write_all+flush` 到 stderr；BrokenPipe/其他写错均返回 2（正常路径仍 exit 2），不 panic。
+- 测试：去重（删重复 help stdout closed-pipe 用例）；新增 `cli_stderr_broken_pipe_preserves_failure_exit_code`（`notacommand` + stderr broken pipe => exit 2, no panic）；新增 `daemon_extra_stderr_broken_pipe_exits_cleanly`（daemon extra + stderr broken pipe => exit 2, no panic）。
+
+验证（lead 复核）：`cd userspace && cargo fmt --check` rc=0；`cargo test --manifest-path userspace/Cargo.toml --offline --locked --test broken_pipe` rc=0（3 passed）；`cargo test --manifest-path userspace/Cargo.toml --offline --locked` rc=0；`cargo clippy --manifest-path userspace/Cargo.toml --offline --locked --all-targets -- -D warnings` rc=0。实测：`sv notacommand` stderr broken pipe rc=2/无 panic；`sv daemon extra` stderr broken pipe rc=2/无 panic；`sv daemon extra` 正常 rc=2 stderr=`error: daemon takes no arguments`；`sv help` stdout broken pipe rc=0/无 panic。证据：`ec/evidence/2026-12-27-broken-pipe-stderr-fix/notes.md`（ignored）。

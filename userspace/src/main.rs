@@ -313,8 +313,14 @@ fn main() {
     let code = match args[0].as_str() {
         "daemon" if args.len() == 1 => run_daemon(Paths::default()),
         "daemon" => {
-            eprintln!("error: daemon takes no arguments");
-            2
+            use std::io::Write;
+            let mut err = std::io::stderr();
+            let msg = b"error: daemon takes no arguments\n";
+            match err.write_all(msg).and_then(|()| err.flush()) {
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => 2,
+                Err(_) => 2,
+                Ok(()) => 2,
+            }
         }
         _ => cli::run_fs(&args),
     };
