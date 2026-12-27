@@ -1935,3 +1935,11 @@
 
 - `write_intent_cmd` 非严格路径 EACCES 人类文本改为 `updated <action> intent · <value> (active now)`；仅在非权限类 config 写失败时保留失败说明；JSON `intent_written`/`config_updated` 不变。
 - 实机 `mint` 跑 `tier power-saver`→`tier auto` 与菜单 `3`/`1`：提示干净，daemon 6s 内应用（power-saver→balanced/PL 10→17W），config sha256 `2131de59...` 未变，doctor 25/25 healthy。
+
+---
+## 2026-12-27 UI 收口7：菜单 F 非 root 走根权限提示（L1）
+
+> 用户按 `F` 仍见 `error: config write failed`。固件 handback 是安全关键严格路径（config+reload 必须成功、不留半写意图），不放行非 root 组写；改在菜单层前置门控，与其他 root-only 键一致。
+
+- `rich_action` 的 `f` 分支：`!opts.is_root && !dry_run` 直接返回 `needs root: sudo sv firmware on|off`，不触发严格路径的 `error:`；root 下行为不变。
+- 实机 `mint` PTY 按 `F` 显示 `needs root: sudo sv firmware on`，root 按 `F` 显示 `updated firmware`；配置/意图恢复 `2131de59... / auto / sv / on`，doctor 25/25 healthy。

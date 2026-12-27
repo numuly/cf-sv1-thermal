@@ -1122,6 +1122,9 @@ fn rich_action<B: Backend, F: FnMut() -> Result<(), String>, R: ServiceRunner>(
         }
         "f" => {
             let value = if view.control == "sv" { "on" } else { "off" };
+            if !opts.is_root && !dry_run {
+                return format!("needs root: sudo sv firmware {value}");
+            }
             dispatch_cli(
                 backend,
                 paths,
