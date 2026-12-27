@@ -1,3 +1,4 @@
+use std::os::unix::io::RawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,8 +30,52 @@ const SIGHUP: i32 = 1;
 const SIGINT: i32 = 2;
 const SIGTERM: i32 = 15;
 unsafe extern "C" {
-    fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+    #[link_name = "signal"]
+    fn libc_signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+    #[link_name = "timerfd_create"]
+    fn libc_timerfd_create(clockid: i32, flags: i32) -> i32;
+    #[link_name = "timerfd_settime"]
+    fn libc_timerfd_settime(
+        fd: i32,
+        flags: i32,
+        new_value: *const Itimerspec,
+        old_value: *mut Itimerspec,
+    ) -> i32;
+    #[link_name = "read"]
+    fn libc_read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
+    #[link_name = "close"]
+    fn libc_close(fd: i32) -> i32;
+    #[link_name = "poll"]
+    fn libc_poll(fds: *mut PollFd, nfds: u64, timeout: i32) -> i32;
 }
+
+const CLOCK_MONOTONIC: i32 = 1;
+const TFD_CLOEXEC: i32 = 0o2000000;
+const POLLIN: i16 = 0x0001;
+const EINTR: i32 = 4;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Timespec {
+    tv_sec: i64,
+    tv_nsec: i64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Itimerspec {
+    it_interval: Timespec,
+    it_value: Timespec,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+
 extern "C" fn on_hup(_: i32) {
     RELOAD.store(true, Ordering::SeqCst);
 }
@@ -40,11 +85,91 @@ extern "C" fn on_term(_: i32) {
 fn install_signals() {
     // SAFETY: POSIX signal handlers only store atomic flags.
     unsafe {
-        signal(SIGHUP, on_hup);
-        signal(SIGINT, on_term);
-        signal(SIGTERM, on_term);
+        libc_signal(SIGHUP, on_hup);
+        libc_signal(SIGINT, on_term);
+        libc_signal(SIGTERM, on_term);
     }
 }
+
+struct TimerFd(RawFd);
+
+impl TimerFd {
+    fn new_1s() -> Result<Self, String> {
+        // SAFETY: libc timerfd_create called with valid constants.
+        let fd = unsafe { libc_timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(format!(
+                "timerfd_create failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let spec = Itimerspec {
+            it_interval: Timespec {
+                tv_sec: 1,
+                tv_nsec: 0,
+            },
+            it_value: Timespec {
+                tv_sec: 1,
+                tv_nsec: 0,
+            },
+        };
+        // SAFETY: fd is valid; pointers are valid stack references.
+        let rc = unsafe {
+            libc_timerfd_settime(fd, 0, &spec as *const Itimerspec, std::ptr::null_mut())
+        };
+        if rc != 0 {
+            let err = std::io::Error::last_os_error();
+            unsafe { libc_close(fd) };
+            return Err(format!("timerfd_settime failed: {err}"));
+        }
+        Ok(Self(fd))
+    }
+
+    fn wait_tick(&self) -> Result<(), String> {
+        let mut pfd = PollFd {
+            fd: self.0,
+            events: POLLIN,
+            revents: 0,
+        };
+        // SAFETY: pfd is a valid stack struct for one fd.
+        let rc = unsafe { libc_poll(&mut pfd as *mut PollFd, 1, -1) };
+        if rc < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(EINTR) {
+                return Ok(()); // signal woke us; main loop checks atomics
+            }
+            return Err(format!("poll(timerfd) failed: {err}"));
+        }
+        let mut expirations: u64 = 0;
+        // SAFETY: read into valid u64 buffer.
+        let n = unsafe {
+            libc_read(
+                self.0,
+                (&mut expirations as *mut u64).cast::<std::ffi::c_void>(),
+                std::mem::size_of::<u64>(),
+            )
+        };
+        if n == std::mem::size_of::<u64>() as isize {
+            return Ok(());
+        }
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(EINTR) {
+                return Ok(());
+            }
+            return Err(format!("timerfd read failed: {err}"));
+        }
+        Err(format!("timerfd short read: {n}"))
+    }
+}
+
+impl Drop for TimerFd {
+    fn drop(&mut self) {
+        // SAFETY: fd owned by this struct.
+        unsafe { libc_close(self.0) };
+    }
+}
+
 fn run_daemon(paths: Paths) -> i32 {
     // Read-only module/hwmon precheck in the main process before any EC or
     // state write; missing module/hwmon exits 2 (stderr repair hints) which
@@ -81,6 +206,13 @@ fn run_daemon(paths: Paths) -> i32 {
         return code;
     }
     install_signals();
+    let timer = match TimerFd::new_1s() {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("sv daemon: {e}");
+            return 2;
+        }
+    };
     let mut daemon = {
         let mut started = None;
         for attempt in 0..START_RETRY_ATTEMPTS {
@@ -120,7 +252,11 @@ fn run_daemon(paths: Paths) -> i32 {
     let started = Instant::now();
     let mut last_tick = 0u64;
     loop {
-        thread::sleep(Duration::from_secs(1));
+        if let Err(e) = timer.wait_tick() {
+            eprintln!("sv daemon: {e}");
+            let _ = daemon.shutdown(started.elapsed().as_secs());
+            return 2;
+        }
         let mono = started.elapsed().as_secs();
         let boot = read_boottime_secs().unwrap_or(mono);
         if SHUTDOWN.swap(false, Ordering::SeqCst) {
@@ -140,7 +276,7 @@ fn run_daemon(paths: Paths) -> i32 {
         if daemon.phase() == Phase::Managed {
             daemon.sample_power_at(mono);
         }
-        // 1 s polls keep SIGHUP/SIGTERM/SIGINT responsive; control ticks stay on the
+        // 1 s timerfd ticks keep SIGHUP/SIGTERM/SIGINT responsive; control ticks stay on the
         // 5 s calibration cadence (heartbeat every 5 s vs default 15 s watchdog).
         if daemon.phase() == Phase::Managed && tick_due(last_tick, mono) {
             if let Err(e) = daemon.tick_clock_at(mono, boot, Some(mono)) {

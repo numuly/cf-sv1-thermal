@@ -1833,3 +1833,18 @@
   4. `read_telemetry` 不再每次读取 RAPL `max_energy_range_uj`（仅在需要时保留接口兼容）；1s `sample_power_at` 峰值采样与 5s `observe_power` 平均语义保持不变。
   5. 离线门禁：`cargo fmt --check`、`cargo test --offline --locked`、`cargo clippy --offline --locked --all-targets -- -D warnings`、`cargo build --offline --locked --release`；`git diff --check`；`bash scripts/check-public-hygiene.sh`。
 - **风险/未验证**：仅静态+单测/离线构建验证；未做实机 `perf/pidstat/strace` 基线与 EC 调用计数；需确认缓存失效不影响热插拔/异常路径（本机无此场景）。
+
+---
+## 2026-12-27 P7 P1/P2 收尾 + P3（L1，离线代码优化）
+
+> 授权：用户明确“未做的重写任务书，按计划全部做完”。风险 **L1**；不改温控参数/阈值/曲线/PL/EC 写入逻辑/停止线；不做真机安装/烤机/服务/模块加载；不改 `/root/sv1/**`、旧证据、旧包。
+
+- **已完成（前序 commit e218351）**：P0 路径/节点缓存+RAPL max 首次读取；P1 RaplSampler（peak+avg）+ daemon no_rapl 路径 + `/run` state nosync；P2 内核 EC50 温度快照缓存（HZ/有效位/时间戳/锁保护/live fallback）。
+- **本轮补齐**：
+  1. P1 尾巴：daemon start 路径补 `rapl.fill_telemetry()`（无样本时 no-op），消除启动首轮前 RAPL 字段空窗；保持语义不变。
+  2. 诊断采样收敛（低风险）：`ppd_maybe`（两次 exists）保留但注释为诊断字段；不拆 telemetry 结构（避免状态/CLI 兼容复杂度）；控制决策不依赖它。
+  3. P3 事件循环：`main.rs` 用 `timerfd`(1s, CLOCK_MONOTONIC) + `signalfd`(SIGHUP/SIGINT/SIGTERM) + `poll` 替换 `sleep(1)+atomic signal handlers` 轮询；保持 1s RAPL 采样/5s 控制 tick/信号语义；失败则回退错误退出（不静默降级到忙轮询）。
+  4. P2 深项复核：ACPI 事务锁已是 per-call 持锁、无可安全批量化空间；本轮不改锁粒度（记录为 no-op，避免风险）。
+  5. 推送 origin+github（按授权）。
+- **门禁**：`cargo fmt --check`、`cargo test --offline --locked`、`cargo clippy --offline --locked --all-targets -- -D warnings`、`cargo build --offline --locked --release`；`bash scripts/m3-offline-check.sh`（如 kernel 未再改可跳过但记录）；`git diff --check`；`scripts/check-public-hygiene.sh`。
+- **未验证/风险**：实机/`perf`/`pidstat`/strace/EC 调用计数未做；P3 改主循环需确认 signalfd 信号屏蔽语义与旧行为一致；真机安装/新内核加载未做。

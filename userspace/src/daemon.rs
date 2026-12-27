@@ -353,6 +353,8 @@ impl<B: Backend> Daemon<B> {
         let tel = read_telemetry_cached_no_rapl(&mut d.backend, Some(&d.hwmon), &mut d.sysfs_cache);
         d.telemetry = tel.clone();
         d.ownership = tel.ownership.clone();
+        d.rapl.sample(&mut d.backend, now);
+        d.rapl.fill_telemetry(&mut d.telemetry);
         if handback {
             if let Err(e) = epp::write_epp_desired_cached(
                 &mut d.backend,
