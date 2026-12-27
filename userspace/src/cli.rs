@@ -1021,6 +1021,13 @@ fn fmt_opt_u8(v: Option<u8>) -> String {
 fn fmt_opt_u64(v: Option<u64>) -> String {
     v.map_or_else(|| "n/a".to_string(), |x| x.to_string())
 }
+fn fmt_cpu_turbo(no_turbo: Option<u8>) -> &'static str {
+    match no_turbo {
+        Some(0) => "enabled",
+        Some(1) => "disabled",
+        _ => "unknown",
+    }
+}
 
 fn cmd_status<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cmd {
     if !args.is_empty() {
@@ -1050,7 +1057,7 @@ fn cmd_status<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
         .join(", ");
     let state_label = if state_present { "present" } else { "missing" };
     let text = format!(
-        "[Status]\n  state: {}  hwmon: {}  ownership: {}\n\n[Thermal]\n  skin: {}  vr: {}  die: {}\n  temps: {}\n\n[Power]\n  ppd_maybe: {}  no_turbo: {}\n\n[Config]\n{}",
+        "[Status]\n  state: {}  hwmon: {}  ownership: {}\n\n[Thermal]\n  skin: {}  vr: {}  die: {}\n  temps: {}\n\n[Power]\n  ppd_maybe: {}  cpu_turbo: {}\n\n[Config]\n{}",
         state_label,
         hwmon.as_deref().unwrap_or("missing"),
         tel.ownership.as_deref().unwrap_or("missing"),
@@ -1059,7 +1066,7 @@ fn cmd_status<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
         fmt_temp(tel.die_c),
         temps,
         fmt_yesno(tel.ppd_maybe),
-        fmt_opt_u8(tel.no_turbo),
+        fmt_cpu_turbo(tel.no_turbo),
         cfg.to_toml(),
     );
     Ok((data, text, 0))
@@ -1546,7 +1553,7 @@ fn cmd_sensors<B: Backend>(backend: &mut B, args: &[String]) -> Cmd {
         |v| if v { "on" } else { "off" }.to_string(),
     );
     let text = format!(
-        "[Sensors]\n  hwmon: {}\n  degraded: {}\n\n[Temperatures]\n  skin_c={}  vr: {}  die: {}\n\n[EC]\n  ownership: {}\n  heartbeat: {}\n  observed_curve: {}\n\n[Power]\n  pl1: {} W  pl2: {} W  power1_cap: {} uW\n  vendor_perf: {}\n  rapl_energy_uj: {}  rapl_max_uj: {}  rapl_read_error: {}\n\n[Battery/PPD]\n  on_battery: {}  battery_present: {}\n  ppd_maybe: {}\n  no_turbo: {}\n\n[Errors]\n  acpi_errors: {}  invalid_temp: {}  watchdog_timeouts: {}  thermal_trips: {}\n  die_source: {}  last_reason: {}",
+        "[Sensors]\n  hwmon: {}\n  degraded: {}\n\n[Temperatures]\n  skin_c={}  vr: {}  die: {}\n\n[EC]\n  ownership: {}\n  heartbeat: {}\n  observed_curve: {}\n\n[Power]\n  pl1: {} W  pl2: {} W  power1_cap: {} uW\n  vendor_perf: {}\n  rapl_energy_uj: {}  rapl_max_uj: {}  rapl_read_error: {}\n\n[Battery/PPD]\n  on_battery: {}  battery_present: {}\n  ppd_maybe: {}  no_turbo(raw): {}\n\n[Errors]\n  acpi_errors: {}  invalid_temp: {}  watchdog_timeouts: {}  thermal_trips: {}\n  die_source: {}  last_reason: {}",
         hwmon.as_deref().unwrap_or("missing"),
         fmt_yesno(degraded),
         fmt_temp(tel.skin_c),
@@ -1610,7 +1617,7 @@ fn cmd_policy<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
         })
         .unwrap_or("unknown");
     let text = format!(
-        "[Policy]\n  control={}  source={}\n  tier={}  source={}\n  turbo={}  source={}\n  effective_tier={}\n\n[Power]\n  on_battery={}  on_ac={}\n  desired_no_turbo={}  desired_lever={}\n  no_turbo={}  ppd_maybe={}\n\n[Fan]\n  manual_fan={}",
+        "[Policy]\n  control={}  source={}\n  tier={}  source={}\n  turbo={}  source={}\n  effective_tier={}\n\n[Power]\n  on_battery={}  on_ac={}\n  desired_cpu_turbo={}  desired_lever={}\n  cpu_turbo={}  ppd_maybe={}\n\n[Fan]\n  manual_fan={}",
         data_str(&data, "control"),
         data_str(&data, "control_source"),
         data_str(&data, "tier"),
@@ -1620,9 +1627,12 @@ fn cmd_policy<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
         pol.effective_tier.as_str(),
         on_battery,
         fmt_yesno(pol.on_battery == Some(false)),
-        data_num(&data, "desired_no_turbo"),
+        fmt_cpu_turbo(data_get(&data, "desired_no_turbo").and_then(|v| match v {
+            Json::Num(n) => Some(*n as u8),
+            _ => None,
+        })),
         data_str(&data, "desired_lever"),
-        fmt_opt_u8(tel.no_turbo),
+        fmt_cpu_turbo(tel.no_turbo),
         fmt_yesno(tel.ppd_maybe),
         manual,
     );
@@ -2416,7 +2426,7 @@ fn overview_once<B: Backend>(backend: &mut B, paths: &Paths) -> Result<(Json, St
         ("state", state.unwrap_or(Json::Null)),
     ]);
     let text = format!(
-        "{line}\ndetails:\n[Policy]\n  control: {}  tier: {}  effective: {}  turbo: {}\n  fan: {}  curve: {}  manual_fan={}\n\n[Power]\n  pl: {}/{} W  vendor_perf: {}  no_turbo: {}  ppd_maybe: {}\n  rapl_energy_uj: {}  rapl_read_error: {}\n\n[Thermal]\n  skin: {}  vr: {}  die: {}  owner: {}\n  errors: {}\n\n[State]\n  {}",
+        "{line}\ndetails:\n[Policy]\n  control: {}  tier: {}  effective: {}  turbo: {}\n  fan: {}  curve: {}  manual_fan={}\n\n[Power]\n  pl: {}/{} W  vendor_perf: {}  cpu_turbo: {}  ppd_maybe: {}\n  rapl_energy_uj: {}  rapl_read_error: {}\n\n[Thermal]\n  skin: {}  vr: {}  die: {}  owner: {}\n  errors: {}\n\n[State]\n  {}",
         pol.control.as_str(),
         data_str(&pol.json, "tier"),
         pol.effective_tier.as_str(),
@@ -2427,7 +2437,7 @@ fn overview_once<B: Backend>(backend: &mut B, paths: &Paths) -> Result<(Json, St
         pl1,
         pl2,
         vendor,
-        fmt_opt_u8(tel.no_turbo),
+        fmt_cpu_turbo(tel.no_turbo),
         fmt_yesno(tel.ppd_maybe),
         tel.rapl_energy_uj
             .map_or_else(|| "n/a".to_string(), |v| v.to_string()),
