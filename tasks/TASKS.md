@@ -1943,3 +1943,12 @@
 
 - `rich_action` 的 `f` 分支：`!opts.is_root && !dry_run` 直接返回 `needs root: sudo sv firmware on|off`，不触发严格路径的 `error:`；root 下行为不变。
 - 实机 `mint` PTY 按 `F` 显示 `needs root: sudo sv firmware on`，root 按 `F` 显示 `updated firmware`；配置/意图恢复 `2131de59... / auto / sv / on`，doctor 25/25 healthy。
+
+---
+## 2026-12-27 UI 收口8：退出键独立成行 + 其余 CLI 全量审查（L1）
+
+> 用户反馈 `[?] help  [Q] quit` 拥挤割裂，并问其他 CLI 是否审查/需重设计。全量跑过所有只读命令后仅补齐遗漏的旧风格输出，不做整体重设计。
+
+- `menu.rs`：去掉与顶栏健康胶囊重复的 `status:` 行，`[Q] quit` 独立左对齐成行，两行按钮按 19 列网格均匀排布；保留 13 行几何与所有测试契约。
+- `cli.rs`：`sv pl`、`sv fan-profile` 去 `[Section]`/`key=value`/`manual_fan={...}` JSON 倾倒，改统一 `=== sv <cmd>` + 双列对齐；`sv help` 分组改 `Read:` 等可加粗标题；`sv status` 标题统一为 `=== sv status · 2.1.4`。
+- 审查结论：status/doctor/sensors/overview/policy 已是新风格；tier/turbo/firmware/autostart 单行简洁；config 输出 TOML、probe 静默均为契约；写命令输出更新后 TOML 属有意确认，菜单提示行仅取首行。

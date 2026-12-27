@@ -284,7 +284,7 @@ pub fn help_text() -> String {
         for name in *names {
             if let Some((i, spec)) = COMMANDS.iter().enumerate().find(|(_, s)| s.name == *name) {
                 if !any {
-                    out.push_str(&format!("  [{gname}]\n"));
+                    out.push_str(&format!("{gname}:\n"));
                     any = true;
                 }
                 seen[i] = true;
@@ -1140,7 +1140,7 @@ fn cmd_status<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
         .join(" · ");
     let state_label = if state_present { "ok" } else { "missing" };
     let text = format!(
-        "=== sv {}\n  status: {} · hwmon {}\n\n  Tier        {}\n  Fan         {} · {}\n  CPU Turbo   {}\n\n  Skin        {}\n  VR          {}\n  Die         {}\n  Temps       {}\n\n  PL          {} / {} W\n  Owner       {}\n  PPD maybe   {}\n  Errors      {}\n\nNext: sv doctor · sv policy · sv menu",
+        "=== sv status · {}\n  status: {} · hwmon {}\n\n  Tier        {}\n  Fan         {} · {}\n  CPU Turbo   {}\n\n  Skin        {}\n  VR          {}\n  Die         {}\n  Temps       {}\n\n  PL          {} / {} W\n  Owner       {}\n  PPD maybe   {}\n  Errors      {}\n\nNext: sv doctor · sv policy · sv menu",
         env!("CARGO_PKG_VERSION"),
         state_label,
         hwmon.as_deref().unwrap_or("missing"),
@@ -1793,11 +1793,8 @@ fn pl_read<B: Backend>(backend: &mut B, paths: &Paths) -> Cmd {
         ),
         ("legacy", legacy_pl_alias(&tel, limits)),
     ]);
-    let obs_vendor = tel
-        .observed_vendor_perf
-        .map_or_else(|| "n/a".to_string(), |v| fmt_yesno(v).to_string());
     let text = format!(
-        "[PL]\n  config: mode={}  effective={} W  pl1={} W  pl2={} W  tier={}\n  observed: pl1={} W  pl2={} W  power1_cap_uw={}  vendor_perf={}",
+        "=== sv pl · config: mode={}\n  Effective   {} W\n  Limits      {} / {} W\n  Tier        {}\n\n  Observed    {} / {} W\n  Cap         {} µW\n  Vendor perf {}",
         cfg.pl.mode_name(),
         watts,
         limits.pl1_w,
@@ -1806,7 +1803,8 @@ fn pl_read<B: Backend>(backend: &mut B, paths: &Paths) -> Cmd {
         fmt_opt_u8(tel.observed_pl1_w),
         fmt_opt_u8(tel.observed_pl2_w),
         fmt_opt_u64(tel.observed_pl_uw),
-        obs_vendor,
+        tel.observed_vendor_perf
+            .map_or("n/a", |v| if v { "on" } else { "off" }),
     );
     Ok((data, text, 0))
 }
@@ -1967,10 +1965,11 @@ fn cmd_fan_profile<B: Backend, F: FnMut() -> Result<(), String>>(
                 .observed_curve
                 .map_or_else(|| "n/a".to_string(), |c| c.as_str().to_string());
             let text = format!(
-                "[Fan]\n  profile: {}\n  observed_curve: {}\n  manual_fan={}",
+                "=== sv fan-profile · {}\n  Profile     {}\n  Curve       {}\n  Manual fan  {}",
+                cfg.fan.mode_name(),
                 cfg.fan.mode_name(),
                 curve,
-                manual_fan_json(&manual),
+                fmt_manual_fan(&Json::obj([("manual_fan", manual_fan_json(&manual))])),
             );
             Ok((data, text, 0))
         }

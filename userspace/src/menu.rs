@@ -636,7 +636,6 @@ fn menu_page(view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
         .map_or_else(|| "?".to_string(), |(pl1, pl2)| format!("{pl1}/{pl2} W"));
     let lines = vec![
         header_line(view, cols, ""),
-        kv("status:", &status_sentence(view), cols),
         kv(
             "Tier:",
             &format!("{} → {}", view.tier, view.effective_tier),
@@ -673,14 +672,10 @@ fn menu_page(view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
         rule(cols),
         tier_keys(view, cols),
         key_grid(
-            [
-                "[D] details",
-                "[F] firmware",
-                "[R] turbo",
-                "[?] help  [Q] quit",
-            ],
+            ["[D] details", "[F] firmware", "[R] turbo", "[?] help"],
             cols,
         ),
+        fit_left("[Q] quit", cols),
         fit_left(note.unwrap_or(""), cols),
     ];
     debug_assert_eq!(lines.len(), MENU_HEIGHT);
