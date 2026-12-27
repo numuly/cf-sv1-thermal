@@ -546,3 +546,41 @@ fn migrate_apply_dry_run_backup_target_and_failure_semantics() {
     assert_eq!(fs::read(&backup2).expect("backup2 same"), old2_bytes);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn plan_pl_per_tier_false_with_watts_reports_fixed_manual_mapping() {
+    let p = plan_migration(
+        "[governor]\npl_per_tier = false\npl_watts = 12\n",
+        Path::new("/etc/sv.conf"),
+    );
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    assert_eq!(p.config.pl, PlMode::Manual(12));
+    assert!(
+        p.warnings
+            .iter()
+            .any(|w| w.contains("fixed pl_watts kept as manual PL")),
+        "{:?}",
+        p.warnings
+    );
+    assert!(
+        !p.warnings
+            .iter()
+            .any(|w| w.contains("keeping default auto")),
+        "{:?}",
+        p.warnings
+    );
+
+    let off = plan_migration(
+        "[governor]\npl_per_tier = false\n",
+        Path::new("/etc/sv.conf"),
+    );
+    assert!(off.errors.is_empty());
+    assert_eq!(off.config.pl, PlMode::Auto);
+    assert!(
+        off.warnings
+            .iter()
+            .any(|w| w.contains("keeping default auto")),
+        "{:?}",
+        off.warnings
+    );
+}

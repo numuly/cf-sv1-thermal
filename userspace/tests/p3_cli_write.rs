@@ -442,3 +442,44 @@ fn firmware_mode_config_write_failure_is_error_and_leaves_intent() {
     assert_eq!(count.get(), 0);
     cleanup(&dir);
 }
+
+#[test]
+fn config_write_failure_preserves_manual_fan_marker() {
+    let (dir, paths) = tmp_paths("p3-marker-order");
+    let (mut backend, state) = mock_base();
+    let cfg = Config::default();
+    install_config(&state, &paths, &cfg);
+    let cfg_text = cfg.to_toml();
+    state.borrow_mut().files.insert(
+        paths.manual_fan_file.clone(),
+        "boottime=1\nboot_id=x\nspeed=42\n".into(),
+    );
+    // Real config write uses atomic_write_file; a directory blocks rename.
+    fs::remove_file(&paths.config).expect("remove file");
+    fs::create_dir(&paths.config).expect("dir blocks config write");
+    let count = Rc::new(Cell::new(0usize));
+    let c = count.clone();
+    let mut reload = move || -> Result<(), String> {
+        c.set(c.get() + 1);
+        Ok(())
+    };
+
+    for cmd in [
+        vec!["fan-profile", "quiet", "--json"],
+        vec!["pl", "--reset", "--json"],
+        vec!["pl", "--clear", "--json"],
+    ] {
+        let r = execute(&args(&cmd), &mut backend, &paths, &mut reload);
+        assert_eq!(r.exit_code, 3, "{cmd:?}: {}", r.stderr);
+        assert!(
+            state.borrow().files.contains_key(&paths.manual_fan_file),
+            "{cmd:?}: marker must survive failed config write"
+        );
+        assert_eq!(
+            state.borrow().files.get(&paths.config).map(String::as_str),
+            Some(cfg_text.as_str())
+        );
+    }
+    assert_eq!(count.get(), 0);
+    cleanup(&dir);
+}

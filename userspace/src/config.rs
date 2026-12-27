@@ -1,8 +1,6 @@
 //! Strict, std-only TOML subset parser and atomic writer for `/etc/sv/config.toml`.
 pub use crate::model::Config;
-use crate::model::{
-    BOOTSTRAP_AT, FanMode, FanTuning, PL_MAX_W, PL_MIN_W, PlMode, TierIntent, TurboMode,
-};
+use crate::model::{FanMode, FanTuning, PL_MAX_W, PL_MIN_W, PlMode, TierIntent, TurboMode};
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
@@ -273,11 +271,11 @@ impl Config {
                 }
                 cfg.gap_reset = n;
             }
-            for (key, slot, default) in [
-                ("reassert_cool", &mut cfg.reassert_cool, 300u64),
-                ("reassert_quiet", &mut cfg.reassert_quiet, 1800),
-                ("pl_reassert", &mut cfg.pl_reassert, 60),
-                ("pl_step_interval", &mut cfg.pl_step_interval, 20),
+            for (key, slot) in [
+                ("reassert_cool", &mut cfg.reassert_cool),
+                ("reassert_quiet", &mut cfg.reassert_quiet),
+                ("pl_reassert", &mut cfg.pl_reassert),
+                ("pl_step_interval", &mut cfg.pl_step_interval),
             ] {
                 if let Some(v) = get_int(gov, key, "governor")? {
                     let n = u64::try_from(v)
@@ -286,8 +284,6 @@ impl Config {
                         return Err(ConfigError::new(format!("{key} must be positive")));
                     }
                     *slot = n;
-                } else {
-                    *slot = default;
                 }
             }
             if let Some(raw) = gov.get("bootstrap_at") {
@@ -666,6 +662,7 @@ impl Config {
         Config::load(path)
     }
     pub fn to_toml(&self) -> String {
+        let defaults = Config::default();
         let mut out = String::new();
         out.push_str("[sv]\n");
         out.push_str(&format!("version = {}\n", self.version));
@@ -678,38 +675,38 @@ impl Config {
         if !self.skin_trust {
             out.push_str("skin_trust = false\n");
         }
-        if self.low != 40 {
+        if self.low != defaults.low {
             out.push_str(&format!("low = {}\n", self.low));
         }
-        if self.gap_reset != 30 {
+        if self.gap_reset != defaults.gap_reset {
             out.push_str(&format!("gap_reset = {}\n", self.gap_reset));
         }
-        if self.reassert_cool != 300 {
+        if self.reassert_cool != defaults.reassert_cool {
             out.push_str(&format!("reassert_cool = {}\n", self.reassert_cool));
         }
-        if self.reassert_quiet != 1800 {
+        if self.reassert_quiet != defaults.reassert_quiet {
             out.push_str(&format!("reassert_quiet = {}\n", self.reassert_quiet));
         }
-        if self.bootstrap_at != BOOTSTRAP_AT {
+        if self.bootstrap_at != defaults.bootstrap_at {
             let list: Vec<String> = self.bootstrap_at.iter().map(u64::to_string).collect();
             out.push_str(&format!("bootstrap_at = \"{}\"\n", list.join(",")));
         }
-        if self.pl_reassert != 60 {
+        if self.pl_reassert != defaults.pl_reassert {
             out.push_str(&format!("pl_reassert = {}\n", self.pl_reassert));
         }
-        if self.pl_step_interval != 20 {
+        if self.pl_step_interval != defaults.pl_step_interval {
             out.push_str(&format!("pl_step_interval = {}\n", self.pl_step_interval));
         }
-        if self.skin_gate_c != Some(42) {
+        if self.skin_gate_c != defaults.skin_gate_c {
             match self.skin_gate_c {
                 Some(v) => out.push_str(&format!("skin_gate_c = {v}\n")),
                 None => out.push_str("skin_gate_c = \"off\"\n"),
             }
         }
-        if self.skin_gate_hyst_c != 3 {
+        if self.skin_gate_hyst_c != defaults.skin_gate_hyst_c {
             out.push_str(&format!("skin_gate_hyst_c = {}\n", self.skin_gate_hyst_c));
         }
-        if self.die_reflex_c != 92 {
+        if self.die_reflex_c != defaults.die_reflex_c {
             out.push_str(&format!("die_reflex_c = {}\n", self.die_reflex_c));
         }
         out.push_str("\n[fan]\n");
@@ -806,13 +803,13 @@ impl Config {
             PlMode::Auto => {}
         }
         out.push_str(&format!("vendor_perf = {}\n", self.vendor_perf));
-        if self.vendor_min_busy_pct != 50 {
+        if self.vendor_min_busy_pct != defaults.vendor_min_busy_pct {
             out.push_str(&format!(
                 "vendor_min_busy_pct = {}\n",
                 self.vendor_min_busy_pct
             ));
         }
-        if self.vendor_vr_fallback_c != 55 {
+        if self.vendor_vr_fallback_c != defaults.vendor_vr_fallback_c {
             out.push_str(&format!(
                 "vendor_vr_fallback_c = {}\n",
                 self.vendor_vr_fallback_c

@@ -1753,3 +1753,45 @@ fn sensor_loss_matrix_forces_cool_and_blocks_manual_pi_vendor() {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn reload_discovers_hwmon_after_index_change() {
+    let (dir, paths, backend, state) = daemon_fixture("p6-hwmon-reindex", &Config::default());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start managed");
+    assert!(d.hwmon().ends_with("/hwmon0"), "{}", d.hwmon());
+
+    let old_prefix = format!("{HW}/");
+    let new_prefix = old_prefix.replace("hwmon0", "hwmon1");
+    let moved: Vec<(String, String)> = state
+        .borrow()
+        .files
+        .iter()
+        .filter_map(|(k, v)| {
+            k.strip_prefix(&old_prefix)
+                .map(|rest| (format!("{new_prefix}{rest}"), v.clone()))
+        })
+        .collect();
+    {
+        let mut s = state.borrow_mut();
+        s.files.retain(|k, _| !k.starts_with(&old_prefix));
+        for (k, v) in moved {
+            s.files.insert(k, v);
+        }
+        s.dirs
+            .insert(sv::sysfs::HWMON_ROOT.into(), vec!["hwmon1".into()]);
+    }
+    state.borrow_mut().clear_writes();
+
+    d.reload_at(10).expect("reload after reindex");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert!(d.hwmon().ends_with("/hwmon1"), "{}", d.hwmon());
+    assert_eq!(
+        state
+            .borrow()
+            .files
+            .get(&format!("{new_prefix}panasonic_ownership"))
+            .map(String::as_str),
+        Some("managed\n")
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

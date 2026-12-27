@@ -16,7 +16,7 @@ use crate::policy::{
     curve_desired_cfg, desired_no_turbo, effective_fan_plan, effective_pl_w, effective_tier,
     manual_mode_limits, pl_duty_stable, pl_envelope_step, pl_skin_backstop,
 };
-use crate::reassert::{Bootstrap, GapTracker, ReassertSchedule, ResumeGap};
+use crate::reassert::{Bootstrap, GapTracker, ReassertSchedule};
 use crate::skin_trust::{SkinSample, SkinTrust, skin_hi_c};
 use crate::state::{STATE_SCHEMA_VERSION, write_state_atomic};
 use crate::sysfs::{
@@ -276,7 +276,6 @@ pub struct Daemon<B: Backend> {
     fan_gate_kick_pct: Option<u8>,
     fan_gate_initialized: bool,
     manual_active: bool,
-    epp_system_done: bool,
     sysfs_cache: SysfsCache,
     epp_cache: epp::EppNodeCache,
 }
@@ -346,7 +345,6 @@ impl<B: Backend> Daemon<B> {
             fan_gate_kick_pct: None,
             fan_gate_initialized: false,
             manual_active: false,
-            epp_system_done: false,
             sysfs_cache: SysfsCache::default(),
             epp_cache: None,
         };
@@ -646,15 +644,15 @@ impl<B: Backend> Daemon<B> {
         boot: u64,
         mono: Option<u64>,
     ) -> Result<Json, DaemonError> {
-        if let Some(trigger) = self.gap.observe(boot, mono, self.config.gap_reset) {
-            let _ = trigger;
+        if self
+            .gap
+            .observe(boot, mono, self.config.gap_reset)
+            .is_some()
+        {
             self.skin.note_gap(BootTime(now));
             self.reassert.force_resume();
             self.bootstrap.clear_backoff();
             self.fan.on_resume();
-            if matches!(trigger, ResumeGap::Long) {
-                // long gap fallback (BOOTTIME-only or >gap_reset)
-            }
         }
         // Ensure RAPL sample is fresh (no-op if already sampled this second).
         self.sample_power_at(now);
@@ -741,11 +739,7 @@ impl<B: Backend> Daemon<B> {
             turbo_read,
         );
         self.policy_errors = merged.errors.clone();
-        if mode_is_handback(
-            &mut self.backend,
-            &self.paths.mode_file,
-            self.config.firmware_handback,
-        ) {
+        if merged.mode == ControlMode::System {
             if let Err(e) = epp::write_epp_desired_cached(
                 &mut self.backend,
                 CPU_ROOT,
@@ -794,7 +788,6 @@ impl<B: Backend> Daemon<B> {
             TierIntent::Fixed(t) => Some(t),
             TierIntent::Auto => None,
         };
-        let mode_system = merged.mode == ControlMode::System;
         let (busy_cores, ncpu) = match self.last_busy {
             Some(b) => (Some(b.busy_cores), Some(b.ncpu)),
             None => (None, None),
@@ -805,10 +798,10 @@ impl<B: Backend> Daemon<B> {
             ncpu,
             tel.on_battery,
             manual,
-            mode_system,
+            false,
             sensor_loss,
         );
-        let eff_tier = effective_tier(manual, auto_out.tier, tel.on_battery, mode_system);
+        let eff_tier = effective_tier(manual, auto_out.tier, tel.on_battery, false);
         let power_w = self.observe_power(now);
         let rapl_peak_w = self.rapl.take_peak_w();
         self.last_power_w = power_w;
@@ -1030,7 +1023,7 @@ impl<B: Backend> Daemon<B> {
                     Gate::Idle => None,
                 };
                 if staging_floor {
-                    duty_floor = Some(duty_floor.map_or(100, |f| f.max(100)));
+                    duty_floor = Some(100);
                 }
                 // The gate owns the target: idle 34 C vs per-tier load target.
                 self.fan_target_c = Some(gate_step.target_c);
@@ -1248,31 +1241,13 @@ impl<B: Backend> Daemon<B> {
             merged.turbo,
             merged.turbo_source,
         );
-        match merged.mode {
-            ControlMode::Sv => {
-                self.epp_system_done = false;
-                if let Err(e) = epp::write_epp_desired_cached(
-                    &mut self.backend,
-                    CPU_ROOT,
-                    desired_epp,
-                    &mut self.epp_cache,
-                ) {
-                    self.chk(now, Err::<(), String>(e))?;
-                }
-            }
-            ControlMode::System => {
-                if !self.epp_system_done {
-                    if let Err(e) = epp::write_epp_desired_cached(
-                        &mut self.backend,
-                        CPU_ROOT,
-                        epp::EPP_BALANCE,
-                        &mut self.epp_cache,
-                    ) {
-                        self.chk(now, Err::<(), String>(e))?;
-                    }
-                    self.epp_system_done = true;
-                }
-            }
+        if let Err(e) = epp::write_epp_desired_cached(
+            &mut self.backend,
+            CPU_ROOT,
+            desired_epp,
+            &mut self.epp_cache,
+        ) {
+            self.chk(now, Err::<(), String>(e))?;
         }
         // AC edge default policy write (non-fatal; 60 s warning backoff).
         let manual_name = match merged.tier {
@@ -1379,9 +1354,11 @@ impl<B: Backend> Daemon<B> {
             }
         };
         self.config = cfg;
+        if let Some(hwmon) = discover_hwmon(&mut self.backend) {
+            self.hwmon = hwmon;
+        }
         self.last_error = None;
         self.policy_errors.clear();
-        self.epp_system_done = false;
         self.reset_applied();
         self.bootstrap = Bootstrap::new(now, self.config.bootstrap_at.clone());
         let mode_path = self.paths.mode_file.clone();

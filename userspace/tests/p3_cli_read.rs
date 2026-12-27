@@ -694,6 +694,16 @@ fn fan_profile_and_fan_speed_marker_roundtrip() {
     assert_eq!(as_str(get(data, "profile")), "pi");
     assert_eq!(as_str(get(data, "observed_curve")), "cool");
     assert_eq!(as_str(get(get(data, "manual_fan"), "state")), "inactive");
+    let r = execute(&args(&["fan-profile"]), &mut backend, &paths, &mut reload);
+    assert_eq!(r.exit_code, 0, "{}", r.stderr);
+    assert!(
+        r.stdout.starts_with(&format!(
+            "=== sv fan-profile · {}\n",
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{}",
+        r.stdout
+    );
     let r = execute(
         &args(&["fan-profile", "--kv"]),
         &mut backend,

@@ -322,10 +322,17 @@ pub fn plan_migration(old_text: &str, old_path: &Path) -> MigrationPlan {
         cfg.pl = PlMode::Manual(w);
     }
     if pl_per_tier == Some(false) {
-        warnings.push(
-            "[governor] pl_per_tier=false (PL control off) has no new equivalent; keeping default auto"
-                .into(),
-        );
+        if pl_watts.is_some_and(|w| w.is_some()) {
+            warnings.push(
+                "[governor] pl_per_tier=false (tier envelope off) has no new equivalent; fixed pl_watts kept as manual PL"
+                    .into(),
+            );
+        } else {
+            warnings.push(
+                "[governor] pl_per_tier=false (PL control off) has no new equivalent; keeping default auto"
+                    .into(),
+            );
+        }
     }
     // PI fan mode and tuning.
     match fan_cont {
@@ -536,13 +543,11 @@ pub fn plan_migration(old_text: &str, old_path: &Path) -> MigrationPlan {
             ));
         }
     }
-    let mut toml = cfg.to_toml();
+    let toml = cfg.to_toml();
     if errors.is_empty() {
         match Config::parse(&toml) {
             Ok(parsed) if parsed == cfg => {}
-            Ok(_) => {
-                toml = cfg.to_toml();
-            }
+            Ok(_) => errors.push("generated TOML round-trip mismatch".into()),
             Err(e) => errors.push(format!("generated TOML failed validation: {e}")),
         }
     }

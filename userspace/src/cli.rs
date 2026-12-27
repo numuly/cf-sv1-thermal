@@ -52,7 +52,7 @@ impl CliError {
     }
 }
 
-pub const VERSION_LINE: &str = "sv 2.1.4";
+pub const VERSION_LINE: &str = concat!("sv ", env!("CARGO_PKG_VERSION"));
 const PROC_UPTIME: &str = "/proc/uptime";
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 const PROC_OSRELEASE: &str = "/proc/sys/kernel/osrelease";
@@ -1894,12 +1894,12 @@ fn cmd_pl<B: Backend, F: FnMut() -> Result<(), String>>(
         let marker_present = backend.exists(&paths.manual_fan_file);
         let (mut marker_cleared, mut vendor_perf_cleared) = (false, false);
         if !dry_run {
+            cfg.write_atomic(&paths.config).map_err(config_write_err)?;
             backend
                 .remove(&paths.manual_fan_file)
                 .map_err(|e| CliError::io(format!("marker remove failed: {e}")))?;
             marker_cleared = marker_present;
             vendor_perf_cleared = clear && vendor_perf_before;
-            cfg.write_atomic(&paths.config).map_err(config_write_err)?;
             reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
         }
         let mode_tag = if clear { "clear" } else { "reset" };
@@ -1987,7 +1987,7 @@ fn cmd_fan_profile<B: Backend, F: FnMut() -> Result<(), String>>(
                 .map_or_else(|| "n/a".to_string(), |c| c.as_str().to_string());
             let text = format!(
                 "=== sv fan-profile · {}\n  Profile     {}\n  Curve       {}\n  Manual fan  {}",
-                cfg.fan.mode_name(),
+                env!("CARGO_PKG_VERSION"),
                 cfg.fan.mode_name(),
                 curve,
                 fmt_manual_fan(&Json::obj([("manual_fan", manual_fan_json(&manual))])),
@@ -2031,11 +2031,11 @@ fn cmd_fan_profile<B: Backend, F: FnMut() -> Result<(), String>>(
                     cfg.to_toml()
                 )
             } else {
+                cfg.write_atomic(&paths.config).map_err(config_write_err)?;
                 marker_cleared = backend.exists(&paths.manual_fan_file);
                 backend
                     .remove(&paths.manual_fan_file)
                     .map_err(|e| CliError::io(format!("marker remove failed: {e}")))?;
-                cfg.write_atomic(&paths.config).map_err(config_write_err)?;
                 reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
                 format!("updated: fan-profile {one}\n{}", cfg.to_toml())
             };
@@ -3162,14 +3162,24 @@ fn write_bytes(out: &mut impl std::io::Write, bytes: &[u8]) -> std::io::Result<(
     out.flush()
 }
 
+fn suppresses_color(args: &[String]) -> bool {
+    if args.iter().any(|a| a == "--json" || a == "--kv") {
+        return true;
+    }
+    let Ok((_, words)) = parse_args(args) else {
+        return false;
+    };
+    let index = usize::from(words.first().map(String::as_str) == Some("ctl"));
+    words.get(index).map(String::as_str) == Some("menu")
+}
+
 pub fn run_fs(args: &[String]) -> i32 {
     let mut backend = FsBackend::new();
     let paths = Paths::default();
     let mut reload = || crate::service::default_reload(&mut crate::service::RealRunner);
     let mut runner = crate::service::RealRunner;
     let result = execute_with_runner(args, &mut backend, &paths, &mut reload, &mut runner);
-    let machine = args.iter().any(|a| a == "--json" || a == "--kv");
-    let stdout_text = if crate::tty::color_enabled() && !machine {
+    let stdout_text = if crate::tty::color_enabled() && !suppresses_color(args) {
         crate::tty::highlight_human(&result.stdout)
     } else {
         result.stdout
@@ -3194,4 +3204,30 @@ pub fn run_fs(args: &[String]) -> i32 {
         return 3;
     }
     result.exit_code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_and_machine_output_suppress_color() {
+        let words = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for args in [
+            words(&["menu"]),
+            words(&["ctl", "menu"]),
+            words(&["--dry-run", "menu"]),
+            words(&["status", "--json"]),
+            words(&["config", "migrate", "--to", "menu", "--kv"]),
+        ] {
+            assert!(suppresses_color(&args), "{args:?}");
+        }
+        for args in [
+            words(&["status"]),
+            words(&["ctl", "status"]),
+            words(&["config", "migrate", "--to", "menu"]),
+        ] {
+            assert!(!suppresses_color(&args), "{args:?}");
+        }
+    }
 }
