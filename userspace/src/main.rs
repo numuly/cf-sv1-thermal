@@ -295,7 +295,19 @@ fn main() {
             let menu_args = vec!["menu".to_string()];
             std::process::exit(cli::run_fs(&menu_args));
         }
-        println!("{}", cli::help_text());
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        let text = format!("{}\n", cli::help_text());
+        if let Err(e) = out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                std::process::exit(0);
+            }
+            let mut err = std::io::stderr();
+            let _ = err
+                .write_all(format!("error: write stdout: {e}\n").as_bytes())
+                .and_then(|()| err.flush());
+            std::process::exit(3);
+        }
         std::process::exit(2);
     }
     let code = match args[0].as_str() {
