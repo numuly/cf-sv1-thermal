@@ -969,14 +969,14 @@ quit
     let text = String::from_utf8(output).expect("utf8");
     assert!(text.contains("commands:"), "{text}");
     assert!(text.contains("policy"), "{text}");
-    assert!(text.contains("pl config:"), "{text}");
-    assert!(text.contains("updated fan-profile cool"), "{text}");
+    assert!(text.contains("config: mode="), "{text}");
+    assert!(text.contains("fan-profile cool"), "{text}");
     assert!(
         text.contains("manual-fan marker written speed=40"),
         "{text}"
     );
     assert!(text.contains("sv.service: enabled"), "{text}");
-    assert!(text.contains("updated pl --clear"), "{text}");
+    assert!(text.contains("PL cleared"), "{text}");
     assert!(text.contains("vendor_perf=false"), "{text}");
     assert!(text.contains("sv firmware on"), "{text}");
     assert_eq!(

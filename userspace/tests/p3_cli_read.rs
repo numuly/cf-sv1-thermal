@@ -204,7 +204,7 @@ fn status_sensors_overview_policy_config_read_and_kv() {
     assert!(r.stdout.contains("state=null"));
     let r = execute(&args(&["status"]), &mut backend, &paths, &mut reload);
     assert_eq!(r.exit_code, 0);
-    assert!(r.stdout.starts_with("config:\n"));
+    assert!(r.stdout.contains("[Status]"));
 
     let r = execute(
         &args(&["sensors", "--json"]),
@@ -477,7 +477,7 @@ fn pl_read_reset_clear_dual_arg_dry_run_and_kv() {
     assert!(r.stdout.contains("observed.pl1_w=0"));
     let r = execute(&args(&["pl"]), &mut backend, &paths, &mut reload);
     assert_eq!(r.exit_code, 0);
-    assert!(r.stdout.contains("pl config: mode=auto"));
+    assert!(r.stdout.contains("config: mode=auto"));
     assert_eq!(reloads.get(), 0);
 
     // Pair N M: equal values normalize to symmetric Manual(w) (watts in TOML).

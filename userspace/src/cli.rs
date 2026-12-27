@@ -255,19 +255,80 @@ pub fn help_text() -> String {
     let mut out = String::new();
     out.push_str(VERSION_LINE);
     out.push_str(" - Panasonic CF-SV1 thermal/power control\n\n");
-    out.push_str("usage: sv <command> [args] [--json|--kv] [--dry-run]\n\ncommands:\n");
-    for spec in COMMANDS {
-        let alias = if spec.aliases.is_empty() {
-            String::new()
-        } else {
-            format!(" (alias: {})", spec.aliases.join(", "))
-        };
-        out.push_str(&format!("  {:<12} {}{}\n", spec.name, spec.summary, alias));
+    out.push_str("usage: sv <command> [args] [--json|--kv] [--dry-run]\n\nCommands:\n");
+    let groups: &[(&str, &[&str])] = &[
+        (
+            "Read",
+            &["overview", "status", "sensors", "doctor", "policy", "probe"],
+        ),
+        (
+            "Control",
+            &[
+                "pl",
+                "fan-profile",
+                "fan-speed",
+                "fan",
+                "tier",
+                "turbo",
+                "firmware",
+                "preset",
+                "config",
+            ],
+        ),
+        ("Service", &["on", "off", "autostart", "restore", "menu"]),
+        ("Other", &["completions", "help", "daemon", "version"]),
+    ];
+    let mut seen = vec![false; COMMANDS.len()];
+    for (gname, names) in groups {
+        let mut any = false;
+        for name in *names {
+            if let Some((i, spec)) = COMMANDS.iter().enumerate().find(|(_, s)| s.name == *name) {
+                if !any {
+                    out.push_str(&format!("  [{gname}]\n"));
+                    any = true;
+                }
+                seen[i] = true;
+                let alias = if spec.aliases.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (alias: {})", spec.aliases.join(", "))
+                };
+                out.push_str(&format!(
+                    "    {:<14} {}{}\n",
+                    spec.name, spec.summary, alias
+                ));
+            }
+        }
     }
-    out.push_str("\nglobal flags: --json --kv --dry-run -h/--help -V/--version\n");
-    out.push_str("legacy prefix alias: sv ctl <command> = sv <command>\n");
+    let mut extra = false;
+    for (i, spec) in COMMANDS.iter().enumerate() {
+        if !seen[i] {
+            if !extra {
+                out.push_str("  [More]\n");
+                extra = true;
+            }
+            let alias = if spec.aliases.is_empty() {
+                String::new()
+            } else {
+                format!(" (alias: {})", spec.aliases.join(", "))
+            };
+            out.push_str(&format!(
+                "    {:<14} {}{}\n",
+                spec.name, spec.summary, alias
+            ));
+        }
+    }
+    out.push_str("\nDangerous:\n");
+    out.push_str("  restore         resets config/intents/marker to defaults and reloads\n");
+    out.push_str("  firmware on     hands control back to firmware (system mode)\n");
+    out.push_str("  off/on          stops or starts sv.service\n");
+    out.push_str("  autostart       changes sv.service enablement\n");
+    out.push_str("  config migrate  writes migrated config (use --dry-run first)\n");
+    out.push_str("\nNotes:\n");
+    out.push_str("  global flags: --json --kv --dry-run -h/--help -V/--version\n");
+    out.push_str("  legacy alias: sv ctl <command> = sv <command>\n");
     out.push_str(
-        "exit codes: 0 ok / 1 unhealthy / 2 usage or invalid config / 3 I/O or service failure",
+        "  exit codes: 0 ok / 1 unhealthy / 2 usage or invalid config / 3 I/O or service failure",
     );
     out
 }
@@ -948,6 +1009,19 @@ fn cmd_firmware<B: Backend, F: FnMut() -> Result<(), String>>(
     }
 }
 
+fn fmt_temp(v: Option<f32>) -> String {
+    v.map_or_else(|| "n/a".to_string(), |x| format!("{x:.1}°C"))
+}
+fn fmt_yesno(v: bool) -> &'static str {
+    if v { "yes" } else { "no" }
+}
+fn fmt_opt_u8(v: Option<u8>) -> String {
+    v.map_or_else(|| "n/a".to_string(), |x| x.to_string())
+}
+fn fmt_opt_u64(v: Option<u64>) -> String {
+    v.map_or_else(|| "n/a".to_string(), |x| x.to_string())
+}
+
 fn cmd_status<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cmd {
     if !args.is_empty() {
         return Err(CliError::invalid("status takes no arguments"));
@@ -957,26 +1031,36 @@ fn cmd_status<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
     let tel = read_telemetry(backend, hwmon.as_deref());
     let state = read_state(&paths.state).map_err(CliError::io)?;
     let tel_json = telemetry_json(hwmon.as_deref(), &tel);
-    let state_out = state
-        .clone()
-        .map_or_else(|| "missing".to_string(), |s| s.to_string());
+    let state_present = state.is_some();
     let data = Json::obj([
         ("config", config_json(&cfg)),
         ("telemetry", tel_json.clone()),
         ("state", state.unwrap_or(Json::Null)),
     ]);
+    let temps = tel
+        .temps_mc
+        .iter()
+        .map(|slot| {
+            slot.map_or_else(
+                || "n/a".to_string(),
+                |mc| format!("{:.1}°C", f64::from(mc) / 1000.0),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let state_label = if state_present { "present" } else { "missing" };
     let text = format!(
-        "config:\n{}hwmon: {}\ntemps_c: {}\nskin_c={:?} vr_c={:?} die_c={:?}\nownership={:?} ppd_maybe={} no_turbo={:?}\nstate: {}",
-        cfg.to_toml(),
+        "[Status]\n  state: {}  hwmon: {}  ownership: {}\n\n[Thermal]\n  skin: {}  vr: {}  die: {}\n  temps: {}\n\n[Power]\n  ppd_maybe: {}  no_turbo: {}\n\n[Config]\n{}",
+        state_label,
         hwmon.as_deref().unwrap_or("missing"),
-        tel_json,
-        tel.skin_c,
-        tel.vr_c,
-        tel.die_c,
-        tel.ownership,
-        tel.ppd_maybe,
-        tel.no_turbo,
-        state_out,
+        tel.ownership.as_deref().unwrap_or("missing"),
+        fmt_temp(tel.skin_c),
+        fmt_temp(tel.vr_c),
+        fmt_temp(tel.die_c),
+        temps,
+        fmt_yesno(tel.ppd_maybe),
+        fmt_opt_u8(tel.no_turbo),
+        cfg.to_toml(),
     );
     Ok((data, text, 0))
 }
@@ -1324,15 +1408,89 @@ fn cmd_doctor<B: Backend>(
         ("config", cfg.as_ref().map_or(Json::Null, config_json)),
         ("state", state.ok().flatten().unwrap_or(Json::Null)),
     ]);
+    let total = checks.len();
+    let passed = checks.iter().filter(|(_, ok)| *ok).count();
+    let failed = total - passed;
     let mut text = format!("healthy: {healthy}\n");
-    for (name, ok) in &checks {
-        text.push_str(&format!(
-            "check {name}: {}\n",
-            if *ok { "ok" } else { "FAIL" }
-        ));
+    text.push_str(&format!(
+        "summary: {passed}/{total} passed, {failed} failed\n"
+    ));
+    let groups: &[(&str, &[&str])] = &[
+        ("Config/Intent", &["config", "intent"]),
+        (
+            "Hardware/Module",
+            &[
+                "hwmon",
+                "ownership",
+                "module_loaded",
+                "module_file",
+                "kernel_headers",
+                "dkms",
+                "postinst_hook",
+                "dkms_stale",
+                "secure_boot",
+            ],
+        ),
+        (
+            "Thermal/Power",
+            &[
+                "temps",
+                "curve",
+                "pl",
+                "vendor_perf",
+                "rapl",
+                "no_turbo",
+                "heartbeat",
+                "errors",
+                "watchdog_timeouts",
+                "thermal_trips",
+                "die_source",
+                "last_reason",
+            ],
+        ),
+        ("State/Lever", &["state", LEVER_CHECK_NAME]),
+    ];
+    let mut printed = vec![false; checks.len()];
+    for (group, names) in groups {
+        let mut group_lines: Vec<String> = Vec::new();
+        for (i, (name, ok)) in checks.iter().enumerate() {
+            if names.contains(name) {
+                printed[i] = true;
+                group_lines.push(format!(
+                    "  check {name}: {}",
+                    if *ok { "ok" } else { "FAIL" }
+                ));
+            }
+        }
+        if !group_lines.is_empty() {
+            text.push_str(&format!("\n[{group}]\n"));
+            for line in group_lines {
+                text.push_str(&line);
+                text.push('\n');
+            }
+        }
     }
-    for (name, hint) in &failed_hints {
-        text.push_str(&format!("hint {name}: {hint}\n"));
+    let mut other: Vec<String> = Vec::new();
+    for (i, (name, ok)) in checks.iter().enumerate() {
+        if !printed[i] {
+            other.push(format!(
+                "  check {name}: {}",
+                if *ok { "ok" } else { "FAIL" }
+            ));
+        }
+    }
+    if !other.is_empty() {
+        text.push_str("\n[Other]\n");
+        for line in other {
+            text.push_str(&line);
+            text.push('\n');
+        }
+    }
+    if !failed_hints.is_empty() {
+        text.push_str("\n[Hints]\n");
+        for (name, hint) in &failed_hints {
+            text.push_str(&format!("  hint {name}: {hint}\n"));
+        }
     }
     let setup_label = match setup_mode {
         Some(true) => "true",
@@ -1340,7 +1498,7 @@ fn cmd_doctor<B: Backend>(
         None => "unknown",
     };
     text.push_str(&format!(
-        "kernel: {}\nsecure_boot: {}\nsetup_mode: {}\nppd_maybe: {}",
+        "\n[System]\n  kernel: {}\n  secure_boot: {}\n  setup_mode: {}\n  ppd_maybe: {}",
         kver.as_deref().unwrap_or("unknown"),
         secure_boot_label,
         setup_label,
@@ -1380,33 +1538,49 @@ fn cmd_sensors<B: Backend>(backend: &mut B, args: &[String]) -> Cmd {
         }
         other => other,
     };
+    let curve = tel
+        .observed_curve
+        .map_or_else(|| "n/a".to_string(), |c| c.as_str().to_string());
+    let vendor = tel.observed_vendor_perf.map_or_else(
+        || "n/a".to_string(),
+        |v| if v { "on" } else { "off" }.to_string(),
+    );
     let text = format!(
-        "hwmon={}\ndegraded={}\nskin_c={:?} vr_c={:?} die_c={:?}\nownership={:?} heartbeat={:?}\nobserved_curve={:?}\nobserved_pl1_w={:?} observed_pl2_w={:?} observed_pl_uw={:?} observed_vendor_perf={:?}\nacpi_errors={:?} invalid_temp={:?} watchdog_timeouts={:?} thermal_trips={:?} die_source={:?} last_reason={:?}\nrapl_energy_uj={:?} rapl_max_uj={:?} rapl_read_error={:?}\nno_turbo={:?} on_battery={:?} battery_present={}\nppd_maybe={}",
+        "[Sensors]\n  hwmon: {}\n  degraded: {}\n\n[Temperatures]\n  skin_c={}  vr: {}  die: {}\n\n[EC]\n  ownership: {}\n  heartbeat: {}\n  observed_curve: {}\n\n[Power]\n  pl1: {} W  pl2: {} W  power1_cap: {} uW\n  vendor_perf: {}\n  rapl_energy_uj: {}  rapl_max_uj: {}  rapl_read_error: {}\n\n[Battery/PPD]\n  on_battery: {}  battery_present: {}\n  ppd_maybe: {}\n  no_turbo: {}\n\n[Errors]\n  acpi_errors: {}  invalid_temp: {}  watchdog_timeouts: {}  thermal_trips: {}\n  die_source: {}  last_reason: {}",
         hwmon.as_deref().unwrap_or("missing"),
-        degraded,
-        tel.skin_c,
-        tel.vr_c,
-        tel.die_c,
-        tel.ownership,
-        tel.heartbeat,
-        tel.observed_curve.map(Curve::as_str),
-        tel.observed_pl1_w,
-        tel.observed_pl2_w,
-        tel.observed_pl_uw,
-        tel.observed_vendor_perf,
-        tel.errors.acpi_errors,
-        tel.errors.invalid_temp,
-        tel.errors.watchdog_timeouts,
-        tel.errors.thermal_trips,
-        tel.errors.die_source,
-        tel.errors.last_reason,
-        tel.rapl_energy_uj,
-        tel.rapl_max_uj,
-        tel.rapl_read_error,
-        tel.no_turbo,
-        tel.on_battery,
-        tel.battery_present,
-        tel.ppd_maybe,
+        fmt_yesno(degraded),
+        fmt_temp(tel.skin_c),
+        fmt_temp(tel.vr_c),
+        fmt_temp(tel.die_c),
+        tel.ownership.as_deref().unwrap_or("missing"),
+        fmt_opt_u8(tel.heartbeat),
+        curve,
+        fmt_opt_u8(tel.observed_pl1_w),
+        fmt_opt_u8(tel.observed_pl2_w),
+        fmt_opt_u64(tel.observed_pl_uw),
+        vendor,
+        fmt_opt_u64(tel.rapl_energy_uj),
+        fmt_opt_u64(tel.rapl_max_uj),
+        tel.rapl_read_error.as_deref().unwrap_or("none"),
+        tel.on_battery
+            .map_or_else(|| "n/a".to_string(), |v| fmt_yesno(v).to_string()),
+        fmt_yesno(tel.battery_present),
+        fmt_yesno(tel.ppd_maybe),
+        fmt_opt_u8(tel.no_turbo),
+        tel.errors
+            .acpi_errors
+            .map_or_else(|| "n/a".to_string(), |v| v.to_string()),
+        tel.errors
+            .invalid_temp
+            .map_or_else(|| "n/a".to_string(), |v| v.to_string()),
+        tel.errors
+            .watchdog_timeouts
+            .map_or_else(|| "n/a".to_string(), |v| v.to_string()),
+        tel.errors
+            .thermal_trips
+            .map_or_else(|| "n/a".to_string(), |v| v.to_string()),
+        tel.errors.die_source.as_deref().unwrap_or("n/a"),
+        tel.errors.last_reason.as_deref().unwrap_or("n/a"),
     );
     Ok((data, text, if degraded { 3 } else { 0 }))
 }
@@ -1420,8 +1594,23 @@ fn cmd_policy<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
     let tel = read_telemetry(backend, hwmon.as_deref());
     let pol = eval_policy(backend, paths, &cfg, &tel);
     let data = pol.json;
+    let on_battery = pol
+        .on_battery
+        .map_or_else(|| "n/a".to_string(), |v| fmt_yesno(v).to_string());
+    let manual = data_get(&data, "manual_fan")
+        .and_then(|v| match v {
+            Json::Obj(entries) => entries
+                .iter()
+                .find(|(k, _)| k == "state")
+                .and_then(|(_, v)| match v {
+                    Json::Str(s) => Some(s.as_str()),
+                    _ => None,
+                }),
+            _ => None,
+        })
+        .unwrap_or("unknown");
     let text = format!(
-        "control={} (source={})\ntier={} (source={})\nturbo={} (source={})\neffective_tier={}\non_battery={:?} on_ac={}\nmanual_fan={}\ndesired_no_turbo={} desired_lever={}\nppd_maybe={} no_turbo={:?}",
+        "[Policy]\n  control={}  source={}\n  tier={}  source={}\n  turbo={}  source={}\n  effective_tier={}\n\n[Power]\n  on_battery={}  on_ac={}\n  desired_no_turbo={}  desired_lever={}\n  no_turbo={}  ppd_maybe={}\n\n[Fan]\n  manual_fan={}",
         data_str(&data, "control"),
         data_str(&data, "control_source"),
         data_str(&data, "tier"),
@@ -1429,13 +1618,13 @@ fn cmd_policy<B: Backend>(backend: &mut B, paths: &Paths, args: &[String]) -> Cm
         data_str(&data, "turbo"),
         data_str(&data, "turbo_source"),
         pol.effective_tier.as_str(),
-        pol.on_battery,
-        pol.on_battery == Some(false),
-        data_str(&data, "manual_fan"),
+        on_battery,
+        fmt_yesno(pol.on_battery == Some(false)),
         data_num(&data, "desired_no_turbo"),
         data_str(&data, "desired_lever"),
-        tel.ppd_maybe,
-        tel.no_turbo,
+        fmt_opt_u8(tel.no_turbo),
+        fmt_yesno(tel.ppd_maybe),
+        manual,
     );
     Ok((data, text, 0))
 }
@@ -1530,17 +1719,20 @@ fn pl_read<B: Backend>(backend: &mut B, paths: &Paths) -> Cmd {
         ),
         ("legacy", legacy_pl_alias(&tel, limits)),
     ]);
+    let obs_vendor = tel
+        .observed_vendor_perf
+        .map_or_else(|| "n/a".to_string(), |v| fmt_yesno(v).to_string());
     let text = format!(
-        "pl config: mode={} effective={}W pl1={}W pl2={}W tier={}\nobserved: pl1={:?} pl2={:?} power1_cap_uw={:?} vendor_perf={:?}",
+        "[PL]\n  config: mode={}  effective={} W  pl1={} W  pl2={} W  tier={}\n  observed: pl1={} W  pl2={} W  power1_cap_uw={}  vendor_perf={}",
         cfg.pl.mode_name(),
         watts,
         limits.pl1_w,
         limits.pl2_w,
         pol.effective_tier.as_str(),
-        tel.observed_pl1_w,
-        tel.observed_pl2_w,
-        tel.observed_pl_uw,
-        tel.observed_vendor_perf,
+        fmt_opt_u8(tel.observed_pl1_w),
+        fmt_opt_u8(tel.observed_pl2_w),
+        fmt_opt_u64(tel.observed_pl_uw),
+        obs_vendor,
     );
     Ok((data, text, 0))
 }
@@ -1635,23 +1827,29 @@ fn cmd_pl<B: Backend, F: FnMut() -> Result<(), String>>(
         let text = if clear {
             if dry_run {
                 format!(
-                    "dry-run: would clear pl to mode=auto, vendor_perf=false (before={vendor_perf_before}, marker_present={marker_present}); full handback to firmware is 'sv firmware on'\n{}",
+                    "dry-run: would clear PL (mode=auto, vendor_perf=false, was={}, marker_present={}) ; full handback: sv firmware on\n{}",
+                    fmt_yesno(vendor_perf_before),
+                    fmt_yesno(marker_present),
                     cfg.to_toml()
                 )
             } else {
                 format!(
-                    "updated pl --clear: mode=auto, vendor_perf=false (cleared={vendor_perf_cleared}), marker_cleared={marker_cleared}; full handback to firmware is 'sv firmware on'\n{}",
+                    "updated: PL cleared (mode=auto, vendor_perf=false, cleared={}, marker_cleared={}) ; full handback: sv firmware on\n{}",
+                    fmt_yesno(vendor_perf_cleared),
+                    fmt_yesno(marker_cleared),
                     cfg.to_toml()
                 )
             }
         } else if dry_run {
             format!(
-                "dry-run: would reset pl to mode=auto (marker_present={marker_present})\n{}",
+                "dry-run: would reset PL (mode=auto, marker_present={})\n{}",
+                fmt_yesno(marker_present),
                 cfg.to_toml()
             )
         } else {
             format!(
-                "updated pl --reset: mode=auto, marker_cleared={marker_cleared}\n{}",
+                "updated: PL reset (mode=auto, marker_cleared={})\n{}",
+                fmt_yesno(marker_cleared),
                 cfg.to_toml()
             )
         };
@@ -1693,10 +1891,13 @@ fn cmd_fan_profile<B: Backend, F: FnMut() -> Result<(), String>>(
                     tel.observed_vendor_perf.map_or(Json::Null, Json::Bool),
                 ),
             ]);
+            let curve = tel
+                .observed_curve
+                .map_or_else(|| "n/a".to_string(), |c| c.as_str().to_string());
             let text = format!(
-                "fan profile: {}\nobserved_curve={:?}\nmanual_fan={}",
+                "[Fan]\n  profile: {}\n  observed_curve: {}\n  manual_fan={}",
                 cfg.fan.mode_name(),
-                tel.observed_curve.map(Curve::as_str),
+                curve,
                 manual_fan_json(&manual),
             );
             Ok((data, text, 0))
@@ -1733,7 +1934,7 @@ fn cmd_fan_profile<B: Backend, F: FnMut() -> Result<(), String>>(
             let mut marker_cleared = false;
             let text = if dry_run {
                 format!(
-                    "dry-run: would set fan profile {one}, clear manual marker and reload\n{}",
+                    "dry-run: would set fan-profile {one} (clear manual marker, reload)\n{}",
                     cfg.to_toml()
                 )
             } else {
@@ -1744,7 +1945,7 @@ fn cmd_fan_profile<B: Backend, F: FnMut() -> Result<(), String>>(
                 cfg.write_atomic(&paths.config)
                     .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
                 reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
-                format!("updated fan-profile {one}\n{}", cfg.to_toml())
+                format!("updated: fan-profile {one}\n{}", cfg.to_toml())
             };
             let data = Json::obj([
                 ("action", Json::from("fan-profile")),
@@ -1792,7 +1993,7 @@ fn cmd_fan_speed<B: Backend>(
         let text = if dry_run {
             "dry-run: would remove manual-fan marker"
         } else {
-            "manual-fan marker removed"
+            "updated: manual-fan marker removed"
         };
         Ok((data, text.to_string(), 0))
     } else {
@@ -1838,9 +2039,9 @@ fn cmd_fan_speed<B: Backend>(
             ),
         ]);
         let text = if dry_run {
-            format!("dry-run: would write manual-fan marker speed={speed}")
+            format!("dry-run: would write manual-fan marker (speed={speed})")
         } else {
-            format!("manual-fan marker written speed={speed}")
+            format!("updated: manual-fan marker written speed={speed}")
         };
         Ok((data, text, 0))
     }
@@ -1899,9 +2100,9 @@ fn cmd_restore<B: Backend, F: FnMut() -> Result<(), String>>(
         ("steps", Json::arr(json_steps)),
     ]);
     let mut text = if dry_run {
-        "dry-run: restore plan:".to_string()
+        "dry-run: would restore defaults:".to_string()
     } else {
-        "restored:".to_string()
+        "updated: restored defaults:".to_string()
     };
     for step in steps {
         text.push_str(&format!("\n  - {step}"));
@@ -1985,7 +2186,7 @@ fn cmd_preset<B: Backend, F: FnMut() -> Result<(), String>>(
                     .remove(&paths.manual_fan_file)
                     .map_err(|e| CliError::io(format!("marker remove failed: {e}")))?;
                 reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
-                format!("applied preset {name}\n{}", cfg.to_toml())
+                format!("updated: applied preset {name}\n{}", cfg.to_toml())
             };
             let data = Json::obj([
                 ("action", Json::from("preset")),
@@ -2073,16 +2274,16 @@ fn cmd_config<B: Backend>(
             ]);
             let mut lines = Vec::new();
             if outcome.noop {
-                lines.push(format!("no old config at {from_path} (no-op)"));
+                lines.push(format!("no-op: no old config at {from_path}"));
             } else if outcome.dry_run {
                 lines.push(format!("dry-run: would migrate {from_path} -> {to_path}"));
                 lines.push(format!("backup plan: {}", backup_path.display()));
             } else {
-                lines.push(format!("migrated {from_path} -> {to_path}"));
+                lines.push(format!("updated: migrated {from_path} -> {to_path}"));
                 lines.push(format!(
                     "backup: {} (written={})",
                     backup_path.display(),
-                    outcome.backup_written
+                    fmt_yesno(outcome.backup_written)
                 ));
             }
             for warning in &warnings {
@@ -2207,9 +2408,7 @@ fn overview_once<B: Backend>(backend: &mut B, paths: &Paths) -> Result<(Json, St
         owner,
         tel.ppd_maybe,
     );
-    let state_text = state
-        .as_ref()
-        .map_or_else(|| "missing".to_string(), |s| s.to_string());
+    let state_present = state.is_some();
     let details = Json::obj([
         ("config", config_json(&cfg)),
         ("policy", pol.json.clone()),
@@ -2217,27 +2416,28 @@ fn overview_once<B: Backend>(backend: &mut B, paths: &Paths) -> Result<(Json, St
         ("state", state.unwrap_or(Json::Null)),
     ]);
     let text = format!(
-        "{line}\ndetails:\n  tier={} effective={} control={} turbo={} fan_profile={} curve={}\n  pl={}/{}W vendor={}\n  temps: skin={} vr={} die={}\n  owner={} errors: {}\n  power: rapl_energy_uj={:?} rapl_read_error={:?} no_turbo={:?} ppd_maybe={}\n  manual_fan={}\n  state: {}",
+        "{line}\ndetails:\n[Policy]\n  control: {}  tier: {}  effective: {}  turbo: {}\n  fan: {}  curve: {}  manual_fan={}\n\n[Power]\n  pl: {}/{} W  vendor_perf: {}  no_turbo: {}  ppd_maybe: {}\n  rapl_energy_uj: {}  rapl_read_error: {}\n\n[Thermal]\n  skin: {}  vr: {}  die: {}  owner: {}\n  errors: {}\n\n[State]\n  {}",
+        pol.control.as_str(),
         data_str(&pol.json, "tier"),
         pol.effective_tier.as_str(),
-        pol.control.as_str(),
         data_str(&pol.json, "turbo"),
         cfg.fan.mode_name(),
         curve,
+        manual_fan_json(&pol.manual_fan),
         pl1,
         pl2,
         vendor,
-        skin,
-        vr,
-        die,
+        fmt_opt_u8(tel.no_turbo),
+        fmt_yesno(tel.ppd_maybe),
+        tel.rapl_energy_uj
+            .map_or_else(|| "n/a".to_string(), |v| v.to_string()),
+        tel.rapl_read_error.as_deref().unwrap_or("none"),
+        fmt_temp(tel.skin_c),
+        fmt_temp(tel.vr_c),
+        fmt_temp(tel.die_c),
         owner,
         errors,
-        tel.rapl_energy_uj,
-        tel.rapl_read_error,
-        tel.no_turbo,
-        tel.ppd_maybe,
-        manual_fan_json(&pol.manual_fan),
-        state_text,
+        if state_present { "present" } else { "missing" },
     );
     let data = Json::obj([("line", Json::from(line.as_str())), ("details", details)]);
     Ok((data, text))
@@ -2353,7 +2553,7 @@ fn cmd_off_on<R: ServiceRunner + ?Sized>(
     let text = if dry_run {
         format!("dry-run: plan:\n  - {}", steps_out.join("\n  - "))
     } else {
-        format!("service steps:\n  - {}", steps_out.join("\n  - "))
+        format!("updated: service steps:\n  - {}", steps_out.join("\n  - "))
     };
     Ok((data, text, 0))
 }
@@ -2406,7 +2606,7 @@ fn cmd_autostart<R: ServiceRunner + ?Sized>(runner: &mut R, args: &[String], dry
             let text = if dry_run {
                 format!("dry-run: plan:\n  - {}", steps_out.join("\n  - "))
             } else {
-                format!("autostart sv.service: {unit_state}")
+                format!("updated: autostart sv.service {unit_state}")
             };
             Ok((data, text, 0))
         }

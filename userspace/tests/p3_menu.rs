@@ -106,7 +106,7 @@ quit
         "{text}"
     );
     assert!(text.contains("commands:"), "{text}");
-    assert!(text.contains("restored:"), "{text}");
+    assert!(text.contains("restored defaults"), "{text}");
     assert!(text.matches("sv> ").count() >= 14, "prompts: {text}");
     assert!(runner.calls.is_empty());
     assert_eq!(reloads.get(), 7, "writes reload: {text}");
@@ -326,7 +326,7 @@ fn menu_listed_in_help_completions_and_unknown_does_not_panic() {
     assert_eq!(reloads.get(), 0);
     let text = String::from_utf8(output).expect("utf8");
     assert!(text.contains("commands:"), "{text}");
-    assert!(text.contains("pl config:"), "{text}");
+    assert!(text.contains("config: mode="), "{text}");
     assert!(
         text.matches("unknown or invalid input").count() >= 2,
         "{text}"

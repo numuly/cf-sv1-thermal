@@ -540,25 +540,30 @@ fn fmt_opt_str(value: Option<&str>) -> String {
     value.map_or_else(|| "?".to_string(), str::to_string)
 }
 
+fn turbo_label(policy: &str, no_turbo: Option<u8>) -> String {
+    let state = match no_turbo {
+        Some(0) => "enabled",
+        Some(1) => "disabled",
+        _ => "?",
+    };
+    format!("{policy} (cpu turbo {state})")
+}
+
 fn status_sentence(view: &MenuView) -> String {
-    let errors = if view.errors_clean {
-        "errors clean"
+    let health = if view.errors_clean {
+        "ok"
     } else {
-        "errors present"
+        "check errors"
     };
-    let config = if view.config_ok {
-        "config ok"
-    } else {
-        "config issue"
-    };
+    let config = if view.config_ok { "ok" } else { "issue" };
     let phase = if view.state_present {
         view.phase.as_str()
     } else {
-        "state missing"
+        "missing"
     };
     format!(
-        "status: phase={phase} · {errors} · {config} · control={}",
-        view.control
+        "status: phase {} · health {} · config {} · control {}",
+        phase, health, config, view.control
     )
 }
 
@@ -569,22 +574,24 @@ fn menu_page(view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
         cols,
     ));
     lines.push(String::new());
+    lines.push(content_line(&status_sentence(view), cols));
     lines.push(content_line(
         &format!(
-            "tier: {} (effective {}) · control: {}",
+            "tier: {} -> {} · control: {}",
             view.tier, view.effective_tier, view.control
         ),
         cols,
     ));
     lines.push(content_line(
         &format!(
-            "turbo: {} · fan: {} · curve: {}",
-            view.turbo,
+            "fan: {} · curve: {} · turbo: {}",
             view.fan,
-            fmt_opt_str(view.observed_curve.as_deref())
+            fmt_opt_str(view.observed_curve.as_deref()),
+            turbo_label(&view.turbo, view.no_turbo)
         ),
         cols,
     ));
+    // keep "temps:" prefix for stable UI/tests
     lines.push(content_line(
         &format!(
             "temps: skin {} · vr {} · die {}",
@@ -596,20 +603,18 @@ fn menu_page(view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
     ));
     lines.push(content_line(
         &format!(
-            "power: PL {} {}W {} · vendor {} · no_turbo {}",
+            "power: PL {} {}W {} · vendor {}",
             view.pl_mode,
             fmt_opt_u8(view.pl_effective_w),
             view.pl_limits.map_or_else(
-                || "limits ?".to_string(),
-                |(pl1, pl2)| format!("limits {pl1}/{pl2}W")
+                || "limits ?/?W".to_string(),
+                |(pl1, pl2)| format!("(PL1 {pl1}W / PL2 {pl2}W)")
             ),
-            fmt_opt_bool(view.observed_vendor_perf),
-            fmt_opt_u8(view.no_turbo)
+            fmt_opt_bool(view.observed_vendor_perf)
         ),
         cols,
     ));
     lines.push(String::new());
-    lines.push(content_line(&status_sentence(view), cols));
     lines.push(content_line(note.unwrap_or(""), cols));
     lines.push(content_line(
         &format!(
@@ -625,10 +630,7 @@ fn menu_page(view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
         ),
         cols,
     ));
-    lines.push(content_line(
-        "[q] quit     commands: doctor / status / overview / config / ...",
-        cols,
-    ));
+    lines.push(content_line("[q] quit     (? for commands)", cols));
     lines.push(String::new());
     debug_assert_eq!(lines.len(), MENU_HEIGHT);
     lines
@@ -661,7 +663,7 @@ fn details_page(view: &MenuView, cols: usize) -> Vec<String> {
         ),
         content_line(
             &format!(
-                "pl: {} · effective {}W · limits {} · observed {}/{}",
+                "power: PL {} {}W · limits {} · observed PL1/PL2 {}/{}W",
                 view.pl_mode,
                 fmt_opt_u8(view.pl_effective_w),
                 view.pl_limits
@@ -682,7 +684,7 @@ fn details_page(view: &MenuView, cols: usize) -> Vec<String> {
         ),
         content_line(
             &format!(
-                "power: owner {} · heartbeat {} · on_battery {} · ppd_maybe {}",
+                "runtime: owner {} · heartbeat {} · on_battery {} · ppd_maybe {}",
                 fmt_opt_str(view.ownership.as_deref()),
                 fmt_opt_u8(view.heartbeat),
                 view.on_battery.map_or_else(
