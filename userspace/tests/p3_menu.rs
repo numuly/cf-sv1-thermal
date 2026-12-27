@@ -66,6 +66,11 @@ fn menu_main_path_operations_invalid_input_and_quit() {
         ..Config::default()
     };
     install_config(&state, &paths, &cfg);
+    fs::write(
+        &paths.state,
+        "{\"schema_version\":1,\"phase\":\"managed\"}\n",
+    )
+    .expect("write state");
     seed_proc(&state);
     let (reloads, mut reload) = counting_reload(state.clone(), paths.clone());
     let mut runner = NoCallRunner::new();

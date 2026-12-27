@@ -21,6 +21,11 @@ fn fresh(tag: &str) -> (PathBuf, Paths, MockBackend, Rc<RefCell<MockState>>) {
     let (dir, paths) = tmp_paths(tag);
     let (backend, state) = mock_base();
     install_config(&state, &paths, &Config::default());
+    fs::write(
+        &paths.state,
+        "{\"schema_version\":1,\"phase\":\"managed\"}\n",
+    )
+    .expect("write state");
     (dir, paths, backend, state)
 }
 fn doctor(backend: &mut MockBackend, paths: &Paths) -> (i32, Json, String) {
@@ -34,6 +39,17 @@ fn check_ok(out: &Json, name: &str) -> bool {
 }
 fn healthy(out: &Json) -> bool {
     as_bool(get(get(out, "data"), "healthy"))
+}
+
+#[test]
+fn doctor_state_check_fails_when_state_file_missing() {
+    let (dir, paths, mut backend, _state) = fresh("p3-doctor-state-missing");
+    fs::remove_file(&paths.state).expect("remove state");
+    let (exit, out, _) = doctor(&mut backend, &paths);
+    assert_eq!(exit, 1);
+    assert!(!healthy(&out));
+    assert!(!check_ok(&out, "state"));
+    cleanup(&dir);
 }
 
 #[test]

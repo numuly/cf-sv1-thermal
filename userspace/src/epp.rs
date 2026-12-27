@@ -65,8 +65,6 @@ pub fn desired_lever(
     }
     let turbo = if turbo_source == PolicySource::Invalid {
         TurboMode::Off
-    } else if control == ControlMode::Sv && intent == TierIntent::Auto {
-        TurboMode::Auto
     } else {
         turbo
     };

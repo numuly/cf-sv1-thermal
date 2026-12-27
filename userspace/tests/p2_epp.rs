@@ -38,7 +38,7 @@ fn desired_lever_and_lever_check() {
         ),
         (1, EPP_BALANCE)
     );
-    // Auto tier under Sv uses auto turbo; manual tier + On on battery allows 0.
+    // Auto tier under Sv honours explicit turbo off on AC; manual tier + On on battery allows 0.
     assert_eq!(
         desired_lever(
             EppControl::Sv,
@@ -49,7 +49,7 @@ fn desired_lever_and_lever_check() {
             TurboMode::Off,
             PolicySource::File
         ),
-        (0, EPP_PERFORMANCE)
+        (1, EPP_PERFORMANCE)
     );
     assert_eq!(
         desired_lever(

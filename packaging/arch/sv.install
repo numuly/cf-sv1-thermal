@@ -519,6 +519,9 @@ post_upgrade() {
 }
 pre_remove() {
   check_current
+  if ! systemctl stop sv.service; then
+    echo "sv: warning: systemctl stop sv.service failed" >&2
+  fi
   cleanup_all_dkms
 }
 post_remove() {

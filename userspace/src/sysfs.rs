@@ -1,5 +1,6 @@
 //! Sysfs/procfs reading and the whitelisted sysfs write helpers.
 use crate::backend::Backend;
+use crate::json::Json;
 use crate::model::{Curve, Limits1P2};
 pub const HWMON_ROOT: &str = "/sys/devices/panasonic_ec/hwmon";
 pub const THERMAL_ROOT: &str = "/sys/class/thermal";
@@ -41,6 +42,28 @@ pub struct Telemetry {
     pub battery_present: bool,
     pub ppd_maybe: bool,
     pub no_turbo: Option<u8>,
+}
+pub fn error_info_json(e: &ErrorInfo) -> Json {
+    Json::obj([
+        ("acpi_errors", e.acpi_errors.map_or(Json::Null, Json::Num)),
+        ("invalid_temp", e.invalid_temp.map_or(Json::Null, Json::Num)),
+        (
+            "watchdog_timeouts",
+            e.watchdog_timeouts.map_or(Json::Null, Json::Num),
+        ),
+        (
+            "thermal_trips",
+            e.thermal_trips.map_or(Json::Null, Json::Num),
+        ),
+        (
+            "die_source",
+            e.die_source.clone().map_or(Json::Null, Json::Str),
+        ),
+        (
+            "last_reason",
+            e.last_reason.clone().map_or(Json::Null, Json::Str),
+        ),
+    ])
 }
 impl Telemetry {
     pub fn all_temps_missing(&self) -> bool {

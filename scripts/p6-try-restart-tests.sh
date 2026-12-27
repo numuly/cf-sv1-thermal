@@ -179,6 +179,10 @@ assert_no_trap() { # name log
     fail "$name references complex helper"
   fi
 }
+assert_no_stop() { # name log
+  local name=$1 log=$2
+  if grep -q '^systemctl stop' "$log"; then cat "$log"; fail "$name must not stop sv.service"; fi
+}
 assert_only_allowed_systemctl() { # name log
   local name=$1 log=$2
   local bad="$WORK/bad-$name"
@@ -257,6 +261,7 @@ for impl in deb rpm arch; do
   [ "$rc" = 0 ] || { echo "$out"; fail "$impl-fresh rc=$rc"; }
   [ "$(try_count "$log")" = 0 ] || { cat "$log"; fail "$impl-fresh must not try-restart"; }
   assert_no_trap "$impl-fresh" "$log"
+  assert_no_stop "$impl-fresh" "$log"
   echo "PASS $impl-fresh (no try-restart)"
 done
 
@@ -345,7 +350,7 @@ for f in "$WORK/rpm-post.sh" "$WORK/sv.install"; do
     fail "rendered $f contains forbidden sysfs/EC write or rmmod/insmod"
   fi
   if grep -En 'modprobe' "$f" >/dev/null; then fail "$f must not contain modprobe"; fi
-  bad_sys="$(grep -En 'systemctl[[:space:]]+' "$f" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
+  bad_sys="$(grep -En 'systemctl[[:space:]]+' "$f" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|stop sv\.service|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
   [ -z "$bad_sys" ] || { printf '%s\n' "$bad_sys"; fail "$f contains a disallowed systemctl action"; }
 done
 echo "P6 TRY-RESTART TESTS: OK"

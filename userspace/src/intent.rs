@@ -178,23 +178,6 @@ pub struct MergedPolicy {
     pub turbo_source: PolicySource,
     pub errors: Vec<String>,
 }
-impl MergedPolicy {
-    pub fn from_config(firmware_handback: bool, tier: TierIntent, turbo: TurboMode) -> Self {
-        Self {
-            tier,
-            mode: if firmware_handback {
-                ControlMode::System
-            } else {
-                ControlMode::Sv
-            },
-            turbo,
-            tier_source: PolicySource::Missing,
-            mode_source: PolicySource::Missing,
-            turbo_source: PolicySource::Missing,
-            errors: Vec::new(),
-        }
-    }
-}
 /// Valid files override config; missing keeps config default; invalid picks the
 /// conservative valid value and carries an error.
 pub fn merge_policy(

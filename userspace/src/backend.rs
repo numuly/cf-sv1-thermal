@@ -8,7 +8,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn atomic_write_file_inner(path: &Path, value: &[u8], mode: u32, sync: bool) -> Result<(), String> {
+fn atomic_write_file_inner(
+    path: &Path,
+    value: &[u8],
+    mode: u32,
+    sync: bool,
+    replace: bool,
+) -> Result<(), String> {
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -43,7 +49,16 @@ fn atomic_write_file_inner(path: &Path, value: &[u8], mode: u32, sync: bool) -> 
             Ok(())
         })();
         drop(file);
-        let result = result.and_then(|()| fs::rename(&tmp, path));
+        let result = result.and_then(|()| {
+            if replace {
+                fs::rename(&tmp, path)
+            } else {
+                fs::hard_link(&tmp, path)?;
+                // Publish already succeeded; temp cleanup failure must not report failure.
+                let _ = fs::remove_file(&tmp);
+                Ok(())
+            }
+        });
         if let Err(e) = result {
             let _ = fs::remove_file(&tmp);
             return Err(format!("{}: {e}", path.display()));
@@ -64,12 +79,19 @@ fn atomic_write_file_inner(path: &Path, value: &[u8], mode: u32, sync: bool) -> 
 /// Atomic same-directory write: O_EXCL unpredictable temp + sync + rename.
 /// Never follows a pre-placed temp symlink; retries on rare name collisions.
 pub fn atomic_write_file(path: &Path, value: &[u8], mode: u32) -> Result<(), String> {
-    atomic_write_file_inner(path, value, mode, true)
+    atomic_write_file_inner(path, value, mode, true, true)
+}
+
+/// Atomic same-directory write that refuses to replace an existing target.
+/// shortcut: publishes via hard_link, so vfat/exFAT targets fail; switch to
+/// renameat2(RENAME_NOREPLACE) if such targets must be supported.
+pub fn atomic_write_file_new(path: &Path, value: &[u8], mode: u32) -> Result<(), String> {
+    atomic_write_file_inner(path, value, mode, true, false)
 }
 
 /// Atomic same-directory write for tmpfs/runtime snapshots: no fsync.
 pub fn atomic_write_file_no_sync(path: &Path, value: &[u8], mode: u32) -> Result<(), String> {
-    atomic_write_file_inner(path, value, mode, false)
+    atomic_write_file_inner(path, value, mode, false, true)
 }
 pub trait Backend {
     fn read(&mut self, path: &str) -> Result<String, String>;
@@ -209,6 +231,21 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).unwrap(), "{\"ok\":true}\n");
         let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o644);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn atomic_write_file_new_refuses_existing_target_and_sets_mode() {
+        let dir = temp_dir("atomic-new");
+        let target = dir.join("config.toml");
+        fs::write(&target, b"old\n").unwrap();
+        assert!(atomic_write_file_new(&target, b"new\n", 0o644).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"old\n");
+        let fresh = dir.join("fresh.toml");
+        atomic_write_file_new(&fresh, b"fresh\n", 0o640).unwrap();
+        assert_eq!(fs::read(&fresh).unwrap(), b"fresh\n");
+        let mode = fs::metadata(&fresh).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
         let _ = fs::remove_dir_all(dir);
     }
 

@@ -100,7 +100,7 @@
 | `thermal_trips` | `thermal_trips==Some(0)` |
 | `die_source` | `die_source==Some("ok")` |
 | `last_reason` | `none/exit/resume/suspend/reboot` |
-| `state` | `read_state` 返回 Ok（缺失→Ok(None) 通过；读取/解析错误 false） |
+| `state` | `/run/sv/state.json` 存在且可解析（缺失、读取错误、解析错误均 false） |
 | `rapl` | `energy_uj` 与 `max_energy_range_uj` 可读 |
 | `no_turbo` | `intel_pstate/no_turbo` 可读 |
 | `heartbeat` | `ownership==managed` 时需 `heartbeat==1` 或 state `heartbeat_ok=true`；`firmware`/缺席可 ok |
@@ -117,9 +117,9 @@
 
 1. 读现有 config（缺失→默认；解析失败→`invalid_config` exit2 且不覆盖；读 IO→`io_error` exit3），参数校验，dry-run 结束。
 2. `fan`/`pl`/`fan-profile`/`preset`/`restore`/`config migrate` 走 config/文件/后端，不直接写 sysfs；写 config 用 `Config::write_atomic`（临时文件+sync+rename，0644）后 reload；reload 失败 `reload_failed` exit3（配置已写入）。**P4 原子写语义（修复轮）**：意图文件 `/var/lib/sv/{tier,mode,turbo}` 与 manual marker `/run/sv-sentinel/manual-fan`（tmpfiles 仅建目录 `/run/sv-sentinel 2775 sv sv-ctl`，不预创建 marker；`fan-speed` 按需原子创建）经 `Backend::write_atomic`：`FsBackend` 用 `OpenOptions::new().write(true).create_new(true)`（O_EXCL）+ 唯一后缀 `.{name}.tmp.{pid}.{nanos}.{counter}`（std-only：SystemTime nanos + pid + 进程内 `AtomicU64` 计数），遇 `AlreadyExists` 有限重试（16 次）生成新后缀；保持同目录 temp+`sync_all`+`rename`+显式权限 0664，失败清理自建临时文件且不破坏原目标/不触碰旧可预测临时名；不用于 sysfs/proc；`MockBackend` 走 trait 默认回退 `write` 并记录写入。
-3. `tier`/`intent`、`firmware`/`mode`、`turbo` 双写：先原子写意图文件（经 backend `write_atomic`），再写 config+reload；若 config 写失败但意图写成功 → 视为成功（exit0、不 reload、`data.intent_written=true`、`config_updated=false`）；意图写失败 → `io_error` exit3 且不写 config；dry-run 两者都不写、不 reload。
+3. `tier`/`intent`、`turbo` 双写：先原子写意图文件（经 backend `write_atomic`），再写 config+reload；若 config 写失败但意图写成功 → 视为成功（exit0、不 reload、`data.intent_written=true`、`config_updated=false`）；意图写失败 → `io_error` exit3 且不写 config；dry-run 两者都不写、不 reload。`firmware`/`mode` 为安全关键，严格 config-first：先写 config（失败→`io_error` exit3，不写意图、不 reload；非 root 不产生 `/var/lib/sv/mode`），再写意图文件并 reload；dry-run 两者都不写、不 reload。
 4. `fan-speed` 只原子写/删 `Paths.manual_fan_file`（不写 config、不 reload）；daemon 每 tick 读取执行，vendor on 下按 P2 `LeaveManual`（off→enable→pwm）处理。
-5. `config migrate` 调用 P2 `migrate::migrate`（P4 中 Debian postinst 在默认配置时以 `--from /etc/sv.conf --to /etc/sv/config.toml.migrate.$$` 调用并仅在成功后 `mv -f`；失败非致命告警且保留旧文件/现有配置；CLI 语义不变）：旧缺失 no-op；目标存在/备份已存在且内容不同/计划错误 fail-closed exit2；IO exit3；dry-run 不创建/覆盖任何文件（含 backup）；成功先备份 `<old>.bak` 再原子写新配置，保留旧文件。
+5. `config migrate` 调用 P2 `migrate::migrate`（P4 中 Debian postinst 在默认配置时以 `--from /etc/sv.conf --to /etc/sv/config.toml.migrate.$$` 调用并仅在成功后 `mv -f`；失败非致命告警且保留旧文件/现有配置；CLI 语义不变）：旧缺失 no-op；目标存在/备份已存在且内容不同/计划错误 fail-closed exit2；IO exit3；dry-run 不创建/覆盖任何文件（含 backup）；成功先备份 `<old>.bak` 再原子写新配置，保留旧文件（目标文件系统需支持硬链接；默认 `/etc/sv` 所在 ext4/btrfs/xfs 可以，vfat/exFAT 会失败）。
 6. `restore` 写默认 config（`firmware_handback=true`）+ 意图 `auto/system/auto` + 删 marker + reload；不停止服务/不改 autostart。
 
 ## 5. 交互菜单与 overview --follow

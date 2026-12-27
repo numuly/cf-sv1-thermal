@@ -19,8 +19,8 @@ grep -Fqx "version = \"$VERSION\"" "$ROOT/userspace/Cargo.toml" \
   || fail "userspace/Cargo.toml version != $VERSION"
 lock_ver="$(awk '/^name = "sv"$/{f=1;next} f && /^version = /{gsub(/"/,"",$3); print $3; exit}' "$ROOT/userspace/Cargo.lock")"
 [ "$lock_ver" = "$VERSION" ] || fail "userspace/Cargo.lock sv version '$lock_ver' != $VERSION"
-grep -Fq "VERSION_LINE: &str = \"sv $VERSION\"" "$ROOT/userspace/src/cli.rs" \
-  || fail "cli VERSION_LINE != sv $VERSION"
+grep -Fq 'VERSION_LINE: &str = concat!("sv ", env!("CARGO_PKG_VERSION"))' "$ROOT/userspace/src/cli.rs" \
+  || fail "cli VERSION_LINE is not derived from CARGO_PKG_VERSION"
 grep -Fq "sv $VERSION" "$ROOT/userspace/tests/p3_cli_read.rs" \
   || fail "CLI version test does not expect sv $VERSION"
 

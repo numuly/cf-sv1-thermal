@@ -199,10 +199,6 @@ fn merge_valid_overrides_missing_uses_config_invalid_conservative_with_error() {
     assert!(m.errors.iter().any(|e| e.contains("intent file invalid")));
     assert!(m.errors.iter().any(|e| e.contains("mode file invalid")));
     assert!(m.errors.iter().any(|e| e.contains("turbo file invalid")));
-    let from_cfg = sv::intent::MergedPolicy::from_config(false, TierIntent::Auto, TurboMode::Auto);
-    assert_eq!(from_cfg.tier, TierIntent::Auto);
-    assert_eq!(from_cfg.mode, ControlMode::Sv);
-    assert!(from_cfg.errors.is_empty());
 }
 
 #[test]

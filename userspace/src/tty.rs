@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn highlight_is_semantic_and_leaves_plain_lines_intact() {
-        let line = "=== Status\n  status: ok\n  check temps: ok\n  check epp: FAIL";
+        let line = "=== Status\n  status: ok\n  check temps: ok\n  check curve: FAIL";
         let styled = highlight_human(line);
         assert!(styled.contains("\x1b[36m\x1b[1m=== Status\x1b[0m"));
         assert!(styled.contains("\x1b[32mok\x1b[0m"));

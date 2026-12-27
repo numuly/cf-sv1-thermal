@@ -159,8 +159,8 @@ def check_wide_session():
     data = read_until(master, b"> ")
     assert b"\x1b7" in data, "initial ESC7 missing"
     assert b"sv 2.1.4" in data, "title missing"
-    assert b"[1] auto" in data, "tier row missing"
-    assert b"[d] details" in data, "details row missing"
+    assert b"[1] Auto" in data, "tier row missing"
+    assert b"[D] Details" in data, "details row missing"
     assert data.count(b"\n") >= 13, f"menu body height missing: {data!r}"
     out = bytearray(data)
     # Trigger one unchanged-frame refresh first (writes nothing), then a changed
@@ -179,20 +179,20 @@ def check_wide_session():
     assert b"\r" in refreshed, f"changed row carriage return missing: {refreshed!r}"
     os.unlink("/var/lib/sv/tier")
     steps = [
-        (b"d\n", b"[D] back", b"\x1b[14F\x1b[J"),
-        (b"t\n", b"tray autostart is not available", b"[1] auto"),
+        (b"d\n", b"[D] Back", b"\x1b[14F\x1b[J"),
+        (b"t\n", b"\r\nauto\r\n", b"[1] Auto"),
         (b"f\n", b"dry-run: would update firmware", None),
         (b"1\n", b"dry-run: would update tier", None),
         (b"off\n", b"confirmation required", None),
-        (b"off confirm\n", b"dry-run: plan:", b"would run systemctl stop sv.service"),
+        (b"off confirm\n", b"- would run systemctl stop sv.service", None),
         (b"on\n", b"confirmation required", None),
-        (b"on confirm\n", b"dry-run: plan:", b"would run systemctl reset-failed sv.service"),
+        (b"on confirm\n", b"- would run systemctl reset-failed sv.service", None),
         (b"autostart on\n", b"confirmation required", None),
-        (b"autostart on confirm\n", b"dry-run: plan:", b"would run systemctl enable sv.service"),
-        (b"autostart off confirm\n", b"dry-run: plan:", b"would run systemctl disable sv.service"),
+        (b"autostart on confirm\n", b"would run systemctl enable sv.service", None),
+        (b"autostart off confirm\n", b"would run systemctl disable sv.service", None),
         (b"off nope\n", b"unknown or invalid input", None),
-        (b"d\n", b"[D] back", b"\x1b[14F\x1b[J"),
-        (b"d\n", b"[1] auto", b"\x1b[18F\x1b[J"),
+        (b"d\n", b"[D] Back", b"\x1b[14F\x1b[J"),
+        (b"d\n", b"[1] Auto", b"\x1b[18F\x1b[J"),
     ]
     for cmd, needle, extra in steps:
         send(master, cmd)

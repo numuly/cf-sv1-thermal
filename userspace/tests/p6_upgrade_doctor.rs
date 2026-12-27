@@ -22,6 +22,11 @@ fn fresh(tag: &str) -> (PathBuf, Paths, MockBackend, Rc<RefCell<MockState>>) {
     let (dir, paths) = tmp_paths(tag);
     let (backend, state) = mock_base();
     install_config(&state, &paths, &Config::default());
+    fs::write(
+        &paths.state,
+        "{\"schema_version\":1,\"phase\":\"managed\"}\n",
+    )
+    .expect("write state");
     (dir, paths, backend, state)
 }
 fn doctor_json(backend: &mut MockBackend, paths: &Paths, tag: &[&str]) -> (i32, Json, String) {
@@ -331,6 +336,62 @@ fn doctor_stale_dkms_detection_ignores_other_packages_and_kernel_links() {
             .unwrap()
             .contains(&"2.1.4".to_string())
     );
+    assert_writes_empty(&state);
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn doctor_detects_kernel_install_dkms_hook_and_other_module_compression() {
+    let (dir, paths, mut backend, state) = fresh("p6-dr-alt-hook");
+    state
+        .borrow_mut()
+        .files
+        .remove("/etc/kernel/postinst.d/dkms");
+    state.borrow_mut().dirs.insert(
+        "/usr/lib/kernel/install.d".into(),
+        vec!["50-dkms.install".into()],
+    );
+    let (exit, out, _) = doctor_json(&mut backend, &paths, &[]);
+    assert_eq!(exit, 0, "{out}");
+    assert!(check_ok(&out, "postinst_hook"));
+    assert_writes_empty(&state);
+    fs::remove_dir_all(&dir).ok();
+
+    let (dir, paths, mut backend, state) = fresh("p6-dr-alt-hook-ignore");
+    state
+        .borrow_mut()
+        .files
+        .remove("/etc/kernel/postinst.d/dkms");
+    state.borrow_mut().dirs.insert(
+        "/usr/lib/kernel/install.d".into(),
+        vec!["50-dkms.install.rpmsave".into(), "dkms.bak".into()],
+    );
+    let (exit, out, _) = doctor_json(&mut backend, &paths, &[]);
+    assert_eq!(exit, 1, "{out}");
+    assert!(!check_ok(&out, "postinst_hook"));
+    assert!(hint(&out, "postinst_hook").contains("dkms"));
+    assert_writes_empty(&state);
+    fs::remove_dir_all(&dir).ok();
+
+    let (dir, paths, mut backend, state) = fresh("p6-dr-xz-module");
+    state.borrow_mut().files.remove(&format!(
+        "/lib/modules/{KVER}/updates/dkms/panasonic-ec.ko.zst"
+    ));
+    state.borrow_mut().files.insert(
+        format!("/lib/modules/{KVER}/updates/dkms/panasonic-ec.ko.xz"),
+        "mock\n".into(),
+    );
+    state.borrow_mut().files.remove(&format!(
+        "/var/lib/dkms/panasonic-ec/2.1.4/{KVER}/x86_64/module/panasonic-ec.ko.zst"
+    ));
+    state.borrow_mut().files.insert(
+        format!("/var/lib/dkms/panasonic-ec/2.1.4/{KVER}/x86_64/module/panasonic-ec.ko.xz"),
+        "mock\n".into(),
+    );
+    let (exit, out, _) = doctor_json(&mut backend, &paths, &[]);
+    assert_eq!(exit, 0, "{out}");
+    assert!(check_ok(&out, "module_file"));
+    assert!(check_ok(&out, "dkms"));
     assert_writes_empty(&state);
     fs::remove_dir_all(&dir).ok();
 }

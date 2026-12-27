@@ -25,6 +25,11 @@ fn fresh(
     let (dir, paths) = tmp_paths(tag);
     let (backend, state) = mock_base();
     install_config(&state, &paths, &Config::default());
+    fs::write(
+        &paths.state,
+        "{\"schema_version\":1,\"phase\":\"managed\"}\n",
+    )
+    .expect("write state");
     (dir, paths, backend, state)
 }
 

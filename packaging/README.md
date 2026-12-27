@@ -204,9 +204,10 @@ Upgrades (`$2` non-empty) never run this bootstrap.
   registrations, preserves current `0.2.0` source/tree and DKMS `kernel-*`
   links; asserts no stale old registration/source/tree remains.
 - Uninstall (`deb prerm`/`postrm`, RPM `%preun`/`%postun` with `$1=0`, Arch
-  `pre_remove`/`post_remove`): removes all panasonic-ec numeric versions/trees
-  including current `0.2.0` and DKMS `kernel-*` links; preserves other packages
-  and non-version user assets. Debian `postrm remove` cleans DKMS,
+  `pre_remove`/`post_remove`): stops `sv.service` first (daemon shutdown hands
+  back firmware) before DKMS/runtime/account cleanup; removes all panasonic-ec
+  numeric versions/trees including current `0.2.0` and DKMS `kernel-*` links;
+  preserves other packages and non-version user assets. Debian `postrm remove` cleans DKMS,
   `/run/sv`/`/run/sv-sentinel`, and refreshes systemd/udev/depmod but keeps
   `/var/lib/sv` user intent, accounts and `/etc/sv`; Debian `postrm purge`
   additionally removes `/var/lib/sv/{tier,mode,turbo}` (non-empty dir kept),
@@ -235,7 +236,7 @@ Upgrades (`$2` non-empty) never run this bootstrap.
 - `sv doctor --unit-precheck` remains as a read-only CLI check with the same
   exit 2 + hints semantics (for manual/test use).
 - `sv doctor` (text/`--json`/`--kv`) reports 25 read-only checks including
-  module loaded, current-kernel module file (`.ko.zst`/`.ko`), headers/build
+  module loaded, current-kernel module file (`.ko.zst`/`.ko.xz`/`.ko.gz`/`.ko`), headers/build
   tree, current DKMS registration for the running kernel, distro postinst
   hook, stale DKMS versions/old source trees, and Secure Boot state; failed
   checks include repair hints. Current live healthy state passes the new
@@ -248,21 +249,22 @@ Upgrades (`$2` non-empty) never run this bootstrap.
 - `sv-ctl` group, `/var/lib/sv` and `/run/sv-sentinel` are 2775 `sv:sv-ctl`
   (sysusers/tmpfiles); `/etc/sv/config.toml` is 0644 root (`/etc/sv` root
   0755). After re-login/newgrp an ordinary user in `sv-ctl` can:
-  - `sv tier ...`, `sv firmware ...`, `sv turbo ...` → write intent files
-    `/var/lib/sv/{tier,mode,turbo}`; config stays unchanged and the JSON
-    shows `intent_written=true`, `config_updated=false` with rc0 (no
-    privilege escalation; the daemon reads the intent and remains the single
-    EC writer);
+  - `sv tier ...`, `sv turbo ...` → write intent files
+    `/var/lib/sv/{tier,turbo}`; config stays unchanged and the JSON shows
+    `intent_written=true`, `config_updated=false` with rc0 (no privilege
+    escalation; the daemon reads the intent and remains the single EC writer);
   - `sv fan-speed N` / `sv fan-speed 0` → write/remove the group-writable
     `/run/sv-sentinel/manual-fan` marker.
 - Root-only management commands (`pl`, `fan-profile`, `fan`, `preset`,
-  `restore`, and `config migrate` writes to `/etc/sv/config.toml`) require
-  write access to the root-owned config: as an ordinary user they fail
-  clearly (`config write failed`, exit 3) and leave config/intents unchanged.
-  Note: `fan-profile quiet|cool` removes the group-writable manual-fan marker
-  before attempting the config write (existing semantics; any `sv-ctl` member
-  can already write/remove that marker via `sv fan-speed`); it never writes
-  config as non-root. No privilege-elevation wrapper (no setuid-root binary) is introduced.
+  `restore`, `firmware`/`mode` writes, and `config migrate` writes to
+  `/etc/sv/config.toml`) require write access to the root-owned config: as an
+  ordinary user they fail clearly (`config write failed`, exit 3) and leave
+  config/intents unchanged. `firmware`/`mode` is strict config-first: a
+  non-root caller gets exit 3 and no `/var/lib/sv/mode` intent is written.
+  `fan-profile quiet|cool` and `pl --reset/--clear` write config first and
+  remove the manual-fan marker only after the config write succeeds; non-root
+  fails before touching the marker. No privilege-elevation wrapper (no
+  setuid-root binary) is introduced.
 - Offline simulation (`scripts/p6-permission-tests.sh`, private mount
   namespace + `setpriv` UID 1000 with supplementary `sv-ctl` group) verifies
   these; evidence `ec/evidence/p6/upgrade-fix-permissions.txt`.

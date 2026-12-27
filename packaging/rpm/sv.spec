@@ -697,6 +697,9 @@ cleanup_all_dkms() {
   assert_no_stale 0
 }
     check_current
+    if ! systemctl stop sv.service; then
+        echo "sv preun: warning: systemctl stop sv.service failed" >&2
+    fi
     cleanup_all_dkms
 fi
 exit 0

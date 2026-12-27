@@ -190,9 +190,28 @@ pub fn term_is_dumb() -> bool {
         .unwrap_or(false)
 }
 
+fn visible_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    let mut chars = text.chars().peekable();
+    std::iter::from_fn(move || {
+        loop {
+            let ch = chars.next()?;
+            if ch == '\x1b' && chars.peek() == Some(&'[') {
+                chars.next();
+                for ch in chars.by_ref() {
+                    if ('@'..='~').contains(&ch) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            return Some(ch);
+        }
+    })
+}
+
 #[must_use]
 pub fn display_width(text: &str) -> usize {
-    text.chars().count()
+    visible_chars(text).count()
 }
 
 #[must_use]

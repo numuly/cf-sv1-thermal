@@ -370,3 +370,79 @@ fn pi_hard_until_floor_latch_and_applied_reassert() {
     assert_eq!(fan3.duty(), 0);
     assert!(writes.borrow().iter().all(|d| *d <= 100));
 }
+
+#[test]
+fn hard_lines_and_duty_floor_ignore_duty_max() {
+    let c = FanDutyCfg {
+        duty_max: 80,
+        ..cfg()
+    };
+    let mut writes = Vec::new();
+    let mut sink = |duty: u8| -> Result<(), String> {
+        writes.push(duty);
+        Ok(())
+    };
+    // Skin hard line wins even on a load kick tick.
+    let mut skin = FanController::default();
+    let mut fi = input(&c, 0);
+    fi.skin = Some(43.0);
+    fi.die = 60;
+    fi.kick = Some(30);
+    skin.step(fi, &mut sink);
+    assert_eq!(skin.duty(), 100);
+
+    // Die hard line wins on the trigger tick and stays at 100 for hard-until.
+    let mut die = FanController::default();
+    let mut fi = input(&c, 0);
+    fi.skin = Some(35.0);
+    fi.die = 92;
+    fi.kick = Some(30);
+    die.step(fi, &mut sink);
+    assert_eq!(die.duty(), 100);
+    let mut fi = input(&c, 5);
+    fi.skin = Some(30.0);
+    fi.die = 40;
+    die.step(fi, &mut sink);
+    assert_eq!(die.duty(), 100);
+    // The hold ends after 60 s.
+    let mut fi = input(&c, 60);
+    fi.skin = Some(30.0);
+    fi.die = 40;
+    die.step(fi, &mut sink);
+    assert_eq!(die.duty(), 80);
+
+    // Normal load/VR floors still respect duty_max.
+    let low = FanDutyCfg {
+        duty_max: 20,
+        ..cfg()
+    };
+    let mut capped = FanController::default();
+    let mut fi = input(&low, 0);
+    fi.skin = Some(30.0);
+    fi.die = 40;
+    fi.kick = Some(30);
+    fi.duty_floor = Some(30);
+    capped.step(fi, &mut sink);
+    assert_eq!(capped.duty(), 20);
+    let mid = FanDutyCfg {
+        duty_max: 60,
+        ..cfg()
+    };
+    let mut mid_capped = FanController::default();
+    let mut fi = input(&mid, 0);
+    fi.skin = Some(30.0);
+    fi.die = 40;
+    fi.duty_floor = Some(70);
+    mid_capped.step(fi, &mut sink);
+    assert_eq!(mid_capped.duty(), 60);
+
+    // Staging floor 100 is not clamped to duty_max.
+    let mut floor = FanController::default();
+    let mut fi = input(&c, 0);
+    fi.skin = Some(30.0);
+    fi.die = 40;
+    fi.duty_floor = Some(100);
+    floor.step(fi, &mut sink);
+    assert_eq!(floor.duty(), 100);
+    let _ = writes;
+}

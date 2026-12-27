@@ -12,7 +12,7 @@ use crate::model::{Curve, FanMode, Limits1P2, PlMode, Tier, TierIntent, TurboMod
 use crate::policy::{applied_pl_limits, effective_pl_w, effective_tier, manual_mode_limits};
 use crate::service::{ServiceRunner, UnavailableRunner};
 use crate::state::read_state;
-use crate::sysfs::{ErrorInfo, Telemetry, discover_hwmon, read_telemetry};
+use crate::sysfs::{ErrorInfo, Telemetry, discover_hwmon, error_info_json, read_telemetry};
 use std::path::Path;
 
 type Cmd = Result<(Json, String, i32), CliError>;
@@ -62,6 +62,7 @@ const EFI_SECURE_BOOT: &str =
 const EFI_SETUP_MODE: &str =
     "/sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c";
 const DKMS_POSTINST_HOOK: &str = "/etc/kernel/postinst.d/dkms";
+const DKMS_INSTALL_DIRS: [&str; 2] = ["/etc/kernel/install.d", "/usr/lib/kernel/install.d"];
 const DKMS_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct CommandSpec {
@@ -399,28 +400,6 @@ fn config_json(cfg: &Config) -> Json {
         ("turbo", Json::from(cfg.turbo.as_str())),
     ])
 }
-fn errors_json(e: &ErrorInfo) -> Json {
-    Json::obj([
-        ("acpi_errors", e.acpi_errors.map_or(Json::Null, Json::Num)),
-        ("invalid_temp", e.invalid_temp.map_or(Json::Null, Json::Num)),
-        (
-            "watchdog_timeouts",
-            e.watchdog_timeouts.map_or(Json::Null, Json::Num),
-        ),
-        (
-            "thermal_trips",
-            e.thermal_trips.map_or(Json::Null, Json::Num),
-        ),
-        (
-            "die_source",
-            e.die_source.clone().map_or(Json::Null, Json::Str),
-        ),
-        (
-            "last_reason",
-            e.last_reason.clone().map_or(Json::Null, Json::Str),
-        ),
-    ])
-}
 fn opt_f32(v: Option<f32>) -> Json {
     v.map_or(Json::Null, |x| Json::Float(f64::from(x)))
 }
@@ -439,7 +418,7 @@ fn telemetry_json(hwmon: Option<&str>, t: &Telemetry) -> Json {
         ("skin_c", opt_f32(t.skin_c)),
         ("vr_c", opt_f32(t.vr_c)),
         ("die_c", opt_f32(t.die_c)),
-        ("errors", errors_json(&t.errors)),
+        ("errors", error_info_json(&t.errors)),
         (
             "ownership",
             t.ownership.clone().map_or(Json::Null, Json::Str),
@@ -1293,17 +1272,14 @@ fn valid_dkms_version(ver: &str) -> bool {
             .iter()
             .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
+const MODULE_EXTS: [&str; 4] = [".ko.zst", ".ko.xz", ".ko.gz", ".ko"];
+
 fn current_module_file_exists<B: Backend>(backend: &mut B, kver: &str) -> bool {
-    for p in [
-        format!("/lib/modules/{kver}/updates/dkms/panasonic-ec.ko.zst"),
-        format!("/lib/modules/{kver}/updates/dkms/panasonic-ec.ko"),
-        format!("/lib/modules/{kver}/extra/panasonic-ec.ko.zst"),
-        format!("/lib/modules/{kver}/extra/panasonic-ec.ko"),
-        format!("/lib/modules/{kver}/kernel/drivers/platform/x86/panasonic-ec.ko.zst"),
-        format!("/lib/modules/{kver}/kernel/drivers/platform/x86/panasonic-ec.ko"),
-    ] {
-        if backend.exists(&p) {
-            return true;
+    for dir in ["updates/dkms", "extra", "kernel/drivers/platform/x86"] {
+        for ext in MODULE_EXTS {
+            if backend.exists(&format!("/lib/modules/{kver}/{dir}/panasonic-ec{ext}")) {
+                return true;
+            }
         }
     }
     false
@@ -1315,13 +1291,27 @@ fn dkms_current_registered<B: Backend>(backend: &mut B, kver: &str) -> bool {
     if !backend.exists(&format!("/usr/src/panasonic-ec-{DKMS_VERSION}/dkms.conf")) {
         return false;
     }
-    for p in [
-        format!(
-            "/var/lib/dkms/panasonic-ec/{DKMS_VERSION}/{kver}/x86_64/module/panasonic-ec.ko.zst"
-        ),
-        format!("/var/lib/dkms/panasonic-ec/{DKMS_VERSION}/{kver}/x86_64/module/panasonic-ec.ko"),
-    ] {
-        if backend.exists(&p) {
+    for arch in ["x86_64", "aarch64", "arm64"] {
+        for ext in MODULE_EXTS {
+            if backend.exists(&format!(
+                "/var/lib/dkms/panasonic-ec/{DKMS_VERSION}/{kver}/{arch}/module/panasonic-ec{ext}"
+            )) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn dkms_postinst_hook_present<B: Backend>(backend: &mut B) -> bool {
+    if backend.exists(DKMS_POSTINST_HOOK) {
+        return true;
+    }
+    for dir in DKMS_INSTALL_DIRS {
+        if backend.list(dir).iter().any(|entry| {
+            let lower = entry.to_ascii_lowercase();
+            lower.ends_with(".install") && lower.contains("dkms")
+        }) {
             return true;
         }
     }
@@ -1352,16 +1342,16 @@ fn doctor_hint(name: &str) -> String {
     match name {
         "config" => "fix /etc/sv/config.toml (see 'sv config' / 'sv doctor --json')".to_string(),
         "hwmon" | "module_loaded" => format!(
-            "sudo modprobe panasonic_ec; if it fails: install headers (sudo apt install linux-headers-$(uname -r)), sudo dkms autoinstall -m panasonic-ec -v {v}; Secure Boot/MOK: mokutil --sb-state, sudo mokutil --import /var/lib/dkms/mok.pub, reboot to enroll"
+            "sudo modprobe panasonic_ec; if it fails: install headers/build tools (Debian/Ubuntu: sudo apt install linux-headers-$(uname -r); Fedora/RPM: sudo dnf install kernel-devel; Arch: sudo pacman -S linux-headers), sudo dkms autoinstall -m panasonic-ec -v {v}; Secure Boot/MOK: mokutil --sb-state, sudo mokutil --import /var/lib/dkms/mok.pub, reboot to enroll"
         ),
         "module_file" => format!(
-            "sudo apt install linux-headers-$(uname -r) (or distro equivalent); sudo dkms autoinstall -m panasonic-ec -v {v}"
+            "install kernel headers/build tools (Debian/Ubuntu: sudo apt install linux-headers-$(uname -r); Fedora/RPM: sudo dnf install kernel-devel; Arch: sudo pacman -S linux-headers); sudo dkms autoinstall -m panasonic-ec -v {v}"
         ),
-        "kernel_headers" => "sudo apt install linux-headers-$(uname -r) (or distro equivalent)".to_string(),
+        "kernel_headers" => "install kernel headers/build tools: Debian/Ubuntu sudo apt install linux-headers-$(uname -r); Fedora/RPM sudo dnf install kernel-devel; Arch sudo pacman -S linux-headers".to_string(),
         "dkms" => format!(
             "sudo dkms autoinstall -m panasonic-ec -v {v} (or dkms add/build/install -m panasonic-ec -v {v})"
         ),
-        "postinst_hook" => "ensure distro DKMS postinst hook /etc/kernel/postinst.d/dkms exists (reinstall dkms package; do not duplicate hooks)".to_string(),
+        "postinst_hook" => "ensure the distro DKMS kernel hook exists (Debian/Ubuntu: /etc/kernel/postinst.d/dkms; kernel-install: /etc/kernel/install.d or /usr/lib/kernel/install.d); reinstall the dkms package, do not duplicate hooks".to_string(),
         "dkms_stale" => format!(
             "remove stale panasonic-ec DKMS versions/trees (keep current {v}; dkms remove -m panasonic-ec -v <old> --all; remove /usr/src/panasonic-ec-<old> and /var/lib/dkms/panasonic-ec/<old>)"
         ),
@@ -1425,7 +1415,7 @@ fn cmd_doctor<B: Backend>(
     let dkms_ok = kver
         .as_deref()
         .is_some_and(|k| dkms_current_registered(backend, k));
-    let hook_ok = backend.exists(DKMS_POSTINST_HOOK);
+    let hook_ok = dkms_postinst_hook_present(backend);
     let stale_ok = dkms_stale_versions_absent(backend);
     let secure_boot = efivar_bool(backend, EFI_SECURE_BOOT);
     let setup_mode = efivar_bool(backend, EFI_SETUP_MODE);
@@ -1456,7 +1446,7 @@ fn cmd_doctor<B: Backend>(
                 Some("none" | "exit" | "resume" | "suspend" | "reboot")
             ),
         ),
-        ("state", state.is_ok()),
+        ("state", state.as_ref().is_ok_and(|s| s.is_some())),
         (
             "rapl",
             tel.rapl_energy_uj.is_some() && tel.rapl_max_uj.is_some(),

@@ -627,9 +627,17 @@ pub fn migrate(
             .map_err(|e| MigrationError::Io(format!("write {}: {e}", backup.display())))?;
         backup_written = true;
     }
-    plan.config
-        .write_atomic(new_path)
-        .map_err(|e| MigrationError::Io(format!("write {}: {e}", new_path.display())))?;
+    if let Err(e) =
+        crate::backend::atomic_write_file_new(new_path, plan.config.to_toml().as_bytes(), 0o644)
+    {
+        if std::fs::symlink_metadata(new_path).is_ok() {
+            return Err(MigrationError::TargetExists(new_path.to_path_buf()));
+        }
+        return Err(MigrationError::Io(format!(
+            "write {}: {e}",
+            new_path.display()
+        )));
+    }
     Ok(MigrationOutcome {
         applied: true,
         dry_run: false,

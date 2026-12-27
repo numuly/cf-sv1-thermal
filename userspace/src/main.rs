@@ -215,11 +215,7 @@ fn run_daemon(paths: Paths) -> i32 {
     let mut daemon = {
         let mut started = None;
         for attempt in 0..START_RETRY_ATTEMPTS {
-            match Daemon::start(
-                FsBackend::new(),
-                paths.clone(),
-                read_boottime_secs().unwrap_or(0),
-            ) {
+            match Daemon::start(FsBackend::new(), paths.clone(), 0) {
                 Ok(d) => {
                     started = Some(d);
                     break;

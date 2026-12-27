@@ -1795,3 +1795,60 @@ fn reload_discovers_hwmon_after_index_change() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn clock_domains_keep_bootstrap_on_monotonic_and_gap_on_boottime() {
+    let cfg = Config {
+        bootstrap_at: vec![45],
+        ..Config::default()
+    };
+    let (dir, paths, backend, state) = daemon_fixture("p2-clock-domains", &cfg);
+    state
+        .borrow_mut()
+        .files
+        .insert("/proc/uptime".into(), "500.0 0.0\n".into());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    state.borrow_mut().clear_writes();
+    // Boot time 505 vs daemon mono 5: no false resume/reassert.
+    d.tick_clock_at(5, 505, Some(5)).expect("first tick");
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_curve")
+                || p == &hw("panasonic_pl1_w")
+                || p.as_str() == NO_TURBO),
+        "first tick must not force reassert: {:?}",
+        state.borrow().writes
+    );
+    state.borrow_mut().clear_writes();
+    // Bootstrap at 45 s is relative to daemon start (mono), not uptime.
+    d.tick_clock_at(45, 545, Some(45)).expect("bootstrap tick");
+    let writes = state.borrow().writes.clone();
+    assert!(writes.iter().any(|(p, _)| p == &hw("panasonic_curve")));
+    assert!(writes.iter().any(|(p, _)| p == &hw("panasonic_pl1_w")));
+    assert!(writes.iter().any(|(p, _)| p.as_str() == NO_TURBO));
+
+    // Reload at mono 50 with real uptime 550; next tick must not be a fake gap.
+    state
+        .borrow_mut()
+        .files
+        .insert("/proc/uptime".into(), "550.0 0.0\n".into());
+    d.reload_at(50).expect("reload");
+    state.borrow_mut().clear_writes();
+    d.tick_clock_at(55, 555, Some(55))
+        .expect("post-reload tick");
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_curve")
+                || p == &hw("panasonic_pl1_w")
+                || p.as_str() == NO_TURBO),
+        "post-reload tick must not force reassert: {:?}",
+        state.borrow().writes
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

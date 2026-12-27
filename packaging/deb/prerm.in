@@ -17,6 +17,9 @@ DKMS_BASE="/var/lib/dkms/$DKMS_PKG"
 case "$1" in
   remove|deconfigure)
     check_current
+    if ! systemctl stop sv.service; then
+      echo "sv prerm: warning: systemctl stop sv.service failed" >&2
+    fi
     cleanup_all_dkms
     ;;
 esac

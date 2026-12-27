@@ -21,8 +21,8 @@ use crate::skin_trust::{SkinSample, SkinTrust, skin_hi_c};
 use crate::state::{STATE_SCHEMA_VERSION, write_state_atomic};
 use crate::sysfs::{
     CpuBusy, CpuSample, ErrorInfo, RaplSampler, SysfsCache, Telemetry, cpu_busy_delta,
-    discover_hwmon, read_proc_stat, read_telemetry_cached_no_rapl, release_fan, write_curve,
-    write_heartbeat, write_manual_fan, write_no_turbo, write_ownership, write_pl_pair,
+    discover_hwmon, error_info_json, read_proc_stat, read_telemetry_cached_no_rapl, release_fan,
+    write_curve, write_heartbeat, write_manual_fan, write_no_turbo, write_ownership, write_pl_pair,
     write_pl_watts,
 };
 use crate::vendor::{VendorController, VendorInput, wants_vendor_perf};
@@ -72,22 +72,6 @@ fn opt_str(v: &Option<String>) -> Json {
 }
 fn opt_bool(v: Option<bool>) -> Json {
     v.map_or(Json::Null, Json::Bool)
-}
-fn errors_json(e: &ErrorInfo) -> Json {
-    Json::obj([
-        ("acpi_errors", e.acpi_errors.map_or(Json::Null, Json::Num)),
-        ("invalid_temp", e.invalid_temp.map_or(Json::Null, Json::Num)),
-        (
-            "watchdog_timeouts",
-            e.watchdog_timeouts.map_or(Json::Null, Json::Num),
-        ),
-        (
-            "thermal_trips",
-            e.thermal_trips.map_or(Json::Null, Json::Num),
-        ),
-        ("die_source", opt_str(&e.die_source)),
-        ("last_reason", opt_str(&e.last_reason)),
-    ])
 }
 fn error_state(now: u64, phase: &str, msg: &str) -> Json {
     Json::obj([
@@ -298,8 +282,9 @@ impl<B: Backend> Daemon<B> {
             return Err(msg.into());
         };
         let handback = mode_is_handback(&mut backend, &paths.mode_file, config.firmware_handback);
+        let (boot_now, _) = read_marker_clock(&mut backend, now);
         let mut gap = GapTracker::new();
-        let _ = gap.observe(now, Some(now), config.gap_reset);
+        let _ = gap.observe(boot_now, Some(now), config.gap_reset);
         let bootstrap = Bootstrap::new(now, config.bootstrap_at.clone());
         let mut d = Daemon {
             backend,
@@ -392,7 +377,7 @@ impl<B: Backend> Daemon<B> {
         d.ownership = Some("managed".into());
         d.heartbeat_ok = true;
         d.phase = Phase::Managed;
-        d.apply_clock_at(now, now, Some(now))?;
+        d.apply_clock_at(now, boot_now, Some(now))?;
         Ok(d)
     }
     pub fn config(&self) -> &Config {
@@ -462,7 +447,7 @@ impl<B: Backend> Daemon<B> {
             ("skin_c", opt_f32(self.telemetry.skin_c)),
             ("vr_c", opt_f32(self.telemetry.vr_c)),
             ("die_c", opt_f32(self.telemetry.die_c)),
-            ("errors", errors_json(&self.telemetry.errors)),
+            ("errors", error_info_json(&self.telemetry.errors)),
             ("on_battery", opt_bool(self.telemetry.on_battery)),
             ("ppd_maybe", Json::Bool(self.telemetry.ppd_maybe)),
             ("drift_count", Json::Num(self.drift_count as i64)),
@@ -634,9 +619,6 @@ impl<B: Backend> Daemon<B> {
     }
     fn observe_power(&mut self, now: u64) -> Option<f64> {
         self.rapl.observe_avg(now)
-    }
-    fn apply_at(&mut self, now: u64) -> Result<Json, DaemonError> {
-        self.apply_clock_at(now, now, Some(now))
     }
     fn apply_clock_at(
         &mut self,
@@ -1018,7 +1000,7 @@ impl<B: Backend> Daemon<B> {
                         } else {
                             0
                         };
-                        Some(gate_cfg.kick_pct.max(vr_floor))
+                        Some(gate_cfg.kick_pct.max(vr_floor).min(cfg.duty_max))
                     }
                     Gate::Idle => None,
                 };
@@ -1411,11 +1393,12 @@ impl<B: Backend> Daemon<B> {
             self.telemetry = Telemetry::default();
             self.reset_applied();
             self.reassert.reset_origin(now);
+            let (boot_now, _) = read_marker_clock(&mut self.backend, now);
             self.gap.reset();
-            let _ = self.gap.observe(now, Some(now), self.config.gap_reset);
+            let _ = self.gap.observe(boot_now, Some(now), self.config.gap_reset);
             self.skin.note_gap(BootTime(now));
             self.ac_edge.reset();
-            self.apply_at(now)
+            self.apply_clock_at(now, boot_now, Some(now))
         }
     }
     pub fn shutdown(&mut self, now: u64) -> Result<(), DaemonError> {

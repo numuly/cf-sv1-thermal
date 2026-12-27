@@ -268,6 +268,12 @@ fn widths_heights_and_ansi_constants_match_contract() {
     assert_eq!(physical_height(&["x".repeat(80)], 80), 1);
     assert_eq!(physical_height(&["x".repeat(81)], 80), 2);
     assert_eq!(display_width("abc"), 3);
+    let colored = "\x1b[36m\x1b[1m[3] Balanced \u{25b8}\x1b[0m";
+    assert_eq!(
+        display_width(colored),
+        "[3] Balanced \u{25b8}".chars().count()
+    );
+    assert_eq!(physical_height(&[colored.to_string()], 80), 1);
 }
 
 #[test]

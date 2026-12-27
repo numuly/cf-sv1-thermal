@@ -473,12 +473,11 @@ impl FanController {
         );
         self.integral = out.integral_centi;
         let mut duty = out.duty;
+        let hard_skin = input.skin.is_some_and(|skin| skin >= SKIN_HARD_LINE_C);
         if input.die >= 92 {
             self.hard_until = Some(BootTime(input.now.0.saturating_add(HARD_UNTIL_S)));
         }
-        if self.hard_until.is_some_and(|until| input.now < until) {
-            duty = input.cfg.duty_max.max(input.cfg.duty_min);
-        }
+        let hard = hard_skin || self.hard_until.is_some_and(|until| input.now < until);
         if let Some(kick) = input.kick {
             duty = kick.clamp(input.cfg.duty_min, input.cfg.duty_max);
             if self.duty < duty {
@@ -490,8 +489,17 @@ impl FanController {
             self.integral = 0;
         }
         // The floor is a true lower bound, including on a kick tick.
+        // Only the staging 100% safety floor bypasses the user's duty_max cap.
         if let Some(floor) = input.duty_floor {
-            duty = duty.max(floor.clamp(input.cfg.duty_min, input.cfg.duty_max));
+            let floor = if floor >= DUTY_MAX {
+                DUTY_MAX
+            } else {
+                floor.clamp(input.cfg.duty_min, input.cfg.duty_max)
+            };
+            duty = duty.max(floor);
+        }
+        if hard {
+            duty = DUTY_MAX;
         }
         let latched = input.envelope
             && duty < self.duty

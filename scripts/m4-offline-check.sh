@@ -15,6 +15,16 @@ fail() {
   echo "M4 OFFLINE CHECK: FAILED: $*" >&2
   exit 1
 }
+deb_prerm_stop_bad() {
+  awk '
+    /^[ \t]*remove[|]deconfigure[)]/ { branch=1; next }
+    branch && /^[ \t]*;;/ { branch=0 }
+    branch && /^[ \t]*esac/ { branch=0 }
+    /systemctl[ \t]+stop/ {
+      if (!branch || index($0, "systemctl stop sv.service") == 0) print FNR ":" $0
+    }
+  ' "$1"
+}
 echo "== M4 offline check =="
 echo "root=$ROOT cwd=$(pwd)"
 echo "kernel=$(uname -r) cargo_offline=$CARGO_NET_OFFLINE"
@@ -136,11 +146,12 @@ unsafe_hits="$(grep -Rn '\bunsafe\b' "$ROOT/userspace/src" "$ROOT/userspace/test
 if [ -n "$unsafe_hits" ]; then
   if printf '%s\n' "$unsafe_hits" \
     | grep -vE '^.*/userspace/src/main\.rs:[0-9]+:' \
-    | grep -vE '^.*/userspace/src/tty\.rs:[0-9]+:(unsafe extern "C" \{|[[:space:]]*let rc = unsafe \{ ioctl\(0, TIOCGWINSZ, &mut ws as \*mut WinSize\) \};)$'; then
-    fail "unsafe outside the main.rs signal / tty.rs ioctl allowlist"
+    | grep -vE '^.*/userspace/src/tty\.rs:[0-9]+:(unsafe extern "C" \{|[[:space:]]*let rc = unsafe \{ ioctl\(0, TIOCGWINSZ, &mut ws as \*mut WinSize\) \};)$' \
+    | grep -vE '^.*/userspace/tests/broken_pipe\.rs:[0-9]+:(unsafe extern "C" \{|[[:space:]]*let rc = unsafe \{ (pipe\(fds\.as_mut_ptr\(\)\)|close\(fds\[0\]\)) \};|[[:space:]]*let write_end = unsafe \{ OwnedFd::from_raw_fd\(fds\[1\]\) \};)$'; then
+    fail "unsafe outside the main.rs signal / tty.rs ioctl / broken_pipe test allowlist"
   fi
 fi
-echo "  unsafe: main.rs (signal/timerfd/poll/read/close FFI allowlist) and tty.rs read-only ioctl allowlist only"
+echo "  unsafe: main.rs (signal/timerfd/poll/read/close FFI allowlist), tty.rs read-only ioctl allowlist and broken_pipe test pipe/close FFI only"
 # systemd unit/rule safety and sysusers/tmpfiles/modules-load config
 for needle in \
   'After=systemd-modules-load.service systemd-sysusers.service systemd-tmpfiles-setup.service' \
@@ -244,9 +255,39 @@ fi
 for needle in 'systemctl preset sv.service' 'systemctl enable sv.service' 'reboot required' 'fresh install complete: sv.service enabled; reboot required'; do
   printf '%s\n' "$fresh_block" | grep -Fq "$needle" || fail "fresh_install_bootstrap missing required reboot-only logic: $needle"
 done
-if grep -RnE 'systemctl[[:space:]]+(start|stop)([[:space:]]|$)' \
-  "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in"; then
-  fail "systemctl start/stop are not allowed in rpm/arch/preinst/prerm/postrm (fresh install only enables + reboot required; upgrade uses try-restart in post handlers)"
+if grep -RnE 'systemctl[[:space:]]+start([[:space:]]|$)' \
+  "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in"; then
+  fail "systemctl start is not allowed in packaging scripts (fresh install only enables + reboot required; upgrade uses try-restart in post handlers)"
+fi
+if grep -RnE 'systemctl[[:space:]]+stop([[:space:]]|$)' \
+  "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/postrm.in"; then
+  fail "systemctl stop is only allowed in deb prerm, rpm %preun uninstall and arch pre_remove"
+fi
+deb_prerm_bad="$(deb_prerm_stop_bad "$ROOT/packaging/deb/prerm.in")"
+if [ -n "$deb_prerm_bad" ]; then
+  printf '%s\n' "$deb_prerm_bad"
+  fail "only uninstall-time 'systemctl stop sv.service' inside remove|deconfigure is allowed in deb prerm"
+fi
+rpm_stop_bad="$(awk '
+  /^%[a-z]+ / { sec=$1 }
+  /systemctl[ \t]+stop/ {
+    if (sec != "%preun" || index($0, "systemctl stop sv.service") == 0) print FNR ":" $0
+  }
+' "$ROOT/packaging/rpm/sv.spec")"
+if [ -n "$rpm_stop_bad" ]; then
+  printf '%s\n' "$rpm_stop_bad"
+  fail "systemctl stop sv.service is only allowed inside RPM %preun"
+fi
+arch_stop_bad="$(awk '
+  /^pre_remove\(\)[ \t]*\{/ { fn=1; next }
+  fn && /^\}/ { fn=0 }
+  /systemctl[ \t]+stop/ {
+    if (!fn || index($0, "systemctl stop sv.service") == 0) print FNR ":" $0
+  }
+' "$ROOT/packaging/arch/sv.install")"
+if [ -n "$arch_stop_bad" ]; then
+  printf '%s\n' "$arch_stop_bad"
+  fail "systemctl stop sv.service is only allowed inside Arch pre_remove()"
 fi
 # item 11: rpm/arch fresh-install bootstrap may use preset/is-enabled/enable (same as debian postinst), never start/stop.
 for f in "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; do
@@ -264,20 +305,21 @@ sysctl_re='sys''temctl|udev''adm'
 sys_udev_hits="$(grep -RniE "$sysctl_re" "$ROOT/packaging" --exclude=README.md || true)"
 if [ -n "$sys_udev_hits" ]; then
   sys_udev_bad="$(printf '%s\n' "$sys_udev_hits" | grep -Ev \
-    'command -v|for tool in|systemctl daemon-reload|udevadm control --reload-rules|systemctl is-active --quiet sv\.service|systemctl try-restart sv\.service|systemctl preset sv\.service|systemctl is-enabled --quiet sv\.service|systemctl enable sv\.service' || true)"
+    'command -v|for tool in|systemctl daemon-reload|systemctl stop sv\.service|udevadm control --reload-rules|systemctl is-active --quiet sv\.service|systemctl try-restart sv\.service|systemctl preset sv\.service|systemctl is-enabled --quiet sv\.service|systemctl enable sv\.service' || true)"
   if [ -n "$sys_udev_bad" ]; then
     printf '%s\n' "$sys_udev_bad"
     fail "packaging contains a disallowed service/udev command"
   fi
 fi
 # Allowed systemctl actions: daemon-reload, active-gated try-restart
-# (upgrade), and Debian fresh-install preset/is-enabled/enable only. Fresh
-# install never starts/stops/polls active/managed (reboot required).
-# Any other action (restart/reload/reset-failed/disable/mask/...) is forbidden.
+# (upgrade), uninstall-only stop sv.service, and Debian fresh-install
+# preset/is-enabled/enable only. Fresh install never starts/stops/polls
+# active/managed (reboot required). Any other action
+# (restart/reload/reset-failed/disable/mask/...) is forbidden.
 sys_actions="$(grep -RhnE 'systemctl[[:space:]]+' \
   "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in" \
   "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" | grep -v 'for tool in' || true)"
-bad_sys_actions="$(printf '%s\n' "$sys_actions" | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
+bad_sys_actions="$(printf '%s\n' "$sys_actions" | grep -Ev 'systemctl (daemon-reload|stop sv\.service|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
 if [ -n "$bad_sys_actions" ]; then
   printf '%s\n' "$bad_sys_actions"
   fail "packaging contains a disallowed systemctl service action"
@@ -593,8 +635,18 @@ fi
 if grep -REn 'systemctl[[:space:]]+restart' "$DEB_CTRL" 2>/dev/null; then
   fail "deb control scripts must use active-gated try-restart / fresh-install fixed actions only"
 fi
+for f in preinst postinst postrm; do
+  if grep -qE 'systemctl[[:space:]]+stop([[:space:]]|$)' "$DEB_CTRL/$f"; then
+    fail "rendered deb $f must not stop sv.service"
+  fi
+done
+deb_prerm_bad="$(deb_prerm_stop_bad "$DEB_CTRL/prerm")"
+if [ -n "$deb_prerm_bad" ]; then
+  printf '%s\n' "$deb_prerm_bad"
+  fail "rendered deb prerm may only use 'systemctl stop sv.service' inside remove|deconfigure"
+fi
 deb_actions="$(grep -RhnE 'systemctl[[:space:]]+' "$DEB_CTRL" | grep -v 'for tool in' || true)"
-deb_bad_actions="$(printf '%s\n' "$deb_actions" | grep -Ev 'systemctl (daemon-reload|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
+deb_bad_actions="$(printf '%s\n' "$deb_actions" | grep -Ev 'systemctl (daemon-reload|stop sv\.service|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
 if [ -n "$deb_bad_actions" ]; then
   printf '%s\n' "$deb_bad_actions"
   fail "deb control scripts contain a disallowed systemctl action"

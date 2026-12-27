@@ -145,6 +145,18 @@ fn staging_floor_100_wins_over_load_floor() {
 }
 
 #[test]
+fn load_kick_100_is_capped_by_duty_max() {
+    let mut cfg = pi_cfg();
+    cfg.fan_tuning.duty_max = 80;
+    cfg.fan_tuning.load_kick_pct = 100;
+    let (dir, paths, backend, state) = daemon_fixture("p6e-floor-max100", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    drive_to_load_cold_skin(&state, &mut d);
+    assert_eq!(d.fan_duty(), 80, "load kick 100 must respect duty_max");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn fan_duty_floor_is_lower_bound_including_kick_tick() {
     let c = FanDutyCfg::default();
     let mk = |kick: Option<u8>, floor: Option<u8>| FanInput {

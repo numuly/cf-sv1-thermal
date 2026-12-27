@@ -487,6 +487,11 @@ fn cli_json_status_doctor_writes_dry_run_and_errors() {
         123_456_789_012
     );
     assert!(matches!(get(data, "state"), Json::Null));
+    fs::write(
+        &paths.state,
+        "{\"schema_version\":1,\"phase\":\"managed\"}\n",
+    )
+    .expect("write state");
 
     let r = execute(
         &args(&["doctor", "--json"]),
@@ -1793,6 +1798,11 @@ fn doctor_error_fields_and_reason_matrix() {
     let (dir, paths) = tmp_paths("doctor-checks");
     let (mut backend, state) = mock_base();
     install_config(&state, &paths, &Config::default());
+    fs::write(
+        &paths.state,
+        "{\"schema_version\":1,\"phase\":\"managed\"}\n",
+    )
+    .expect("write state");
     let mut reload = || Ok::<(), String>(());
     let mut run = |backend: &mut MockBackend, state: &Rc<RefCell<MockState>>, text: String| {
         set_errors(state, &text);
