@@ -20,9 +20,10 @@ use crate::reassert::{Bootstrap, GapTracker, ReassertSchedule, ResumeGap};
 use crate::skin_trust::{SkinSample, SkinTrust, skin_hi_c};
 use crate::state::{STATE_SCHEMA_VERSION, write_state_atomic};
 use crate::sysfs::{
-    CpuBusy, CpuSample, ErrorInfo, RAPL_ENERGY, RAPL_MAX, Telemetry, cpu_busy_delta,
-    discover_hwmon, read_proc_stat, read_telemetry, release_fan, write_curve, write_heartbeat,
-    write_manual_fan, write_no_turbo, write_ownership, write_pl_pair, write_pl_watts,
+    CpuBusy, CpuSample, ErrorInfo, RaplSampler, SysfsCache, Telemetry, cpu_busy_delta,
+    discover_hwmon, read_proc_stat, read_telemetry_cached_no_rapl, release_fan, write_curve,
+    write_heartbeat, write_manual_fan, write_no_turbo, write_ownership, write_pl_pair,
+    write_pl_watts,
 };
 use crate::vendor::{VendorController, VendorInput, wants_vendor_perf};
 use std::fmt;
@@ -269,15 +270,15 @@ pub struct Daemon<B: Backend> {
     gap: GapTracker,
     ac_edge: AcEdgeState,
     boot_origin: u64,
-    last_rapl: Option<(u64, u64)>,
-    rapl_peak_w: Option<f64>,
-    rapl_last_sample: Option<(u64, u64)>,
+    rapl: RaplSampler,
     last_power_w: Option<f64>,
     fan_target_c: Option<i32>,
     fan_gate_kick_pct: Option<u8>,
     fan_gate_initialized: bool,
     manual_active: bool,
     epp_system_done: bool,
+    sysfs_cache: SysfsCache,
+    epp_cache: epp::EppNodeCache,
 }
 impl<B: Backend> Daemon<B> {
     pub fn start(mut backend: B, paths: Paths, now: u64) -> Result<Self, DaemonError> {
@@ -339,21 +340,26 @@ impl<B: Backend> Daemon<B> {
             gap,
             ac_edge: AcEdgeState::new(),
             boot_origin: now,
-            last_rapl: None,
-            rapl_peak_w: None,
-            rapl_last_sample: None,
+            rapl: RaplSampler::default(),
             last_power_w: None,
             fan_target_c: None,
             fan_gate_kick_pct: None,
             fan_gate_initialized: false,
             manual_active: false,
             epp_system_done: false,
+            sysfs_cache: SysfsCache::default(),
+            epp_cache: None,
         };
-        let tel = read_telemetry(&mut d.backend, Some(&d.hwmon));
+        let tel = read_telemetry_cached_no_rapl(&mut d.backend, Some(&d.hwmon), &mut d.sysfs_cache);
         d.telemetry = tel.clone();
         d.ownership = tel.ownership.clone();
         if handback {
-            if let Err(e) = epp::write_epp_desired(&mut d.backend, CPU_ROOT, epp::EPP_BALANCE) {
+            if let Err(e) = epp::write_epp_desired_cached(
+                &mut d.backend,
+                CPU_ROOT,
+                epp::EPP_BALANCE,
+                &mut d.epp_cache,
+            ) {
                 let msg = d.abort(now, format!("neutral handback write failed: {e}"));
                 return Err(msg.into());
             }
@@ -624,49 +630,10 @@ impl<B: Backend> Daemon<B> {
     }
     /// 1s RAPL sample: tracks interval peak power (fails silently).
     pub fn sample_power_at(&mut self, now: u64) {
-        let energy = match self.backend.read(RAPL_ENERGY) {
-            Ok(v) => v.trim().parse::<u64>().ok(),
-            Err(_) => None,
-        };
-        let Some(energy) = energy else {
-            return;
-        };
-        let Some((prev_e, prev_t)) = self.rapl_last_sample.replace((energy, now)) else {
-            return;
-        };
-        let dt = now.saturating_sub(prev_t);
-        if dt == 0 {
-            return;
-        }
-        let delta = if energy >= prev_e {
-            energy - prev_e
-        } else {
-            let max = self
-                .backend
-                .read(RAPL_MAX)
-                .ok()
-                .and_then(|v| v.trim().parse::<u64>().ok())
-                .unwrap_or(0);
-            max.saturating_sub(prev_e).saturating_add(energy)
-        };
-        let w = delta as f64 / 1_000_000.0 / dt as f64;
-        self.rapl_peak_w = Some(self.rapl_peak_w.map_or(w, |p| p.max(w)));
+        self.rapl.sample(&mut self.backend, now);
     }
-    fn observe_power(&mut self, tel: &Telemetry, now: u64) -> Option<f64> {
-        let energy = tel.rapl_energy_uj?;
-        let prev = self.last_rapl.replace((energy, now));
-        let (prev_energy, prev_at) = prev?;
-        let dt = now.saturating_sub(prev_at);
-        if dt == 0 {
-            return None;
-        }
-        let delta = if energy >= prev_energy {
-            energy - prev_energy
-        } else {
-            let max = tel.rapl_max_uj.unwrap_or(0);
-            max.saturating_sub(prev_energy).saturating_add(energy)
-        };
-        Some(delta as f64 / 1_000_000.0 / dt as f64)
+    fn observe_power(&mut self, now: u64) -> Option<f64> {
+        self.rapl.observe_avg(now)
     }
     fn apply_at(&mut self, now: u64) -> Result<Json, DaemonError> {
         self.apply_clock_at(now, now, Some(now))
@@ -687,7 +654,14 @@ impl<B: Backend> Daemon<B> {
                 // long gap fallback (BOOTTIME-only or >gap_reset)
             }
         }
-        let mut tel = read_telemetry(&mut self.backend, Some(&self.hwmon));
+        // Ensure RAPL sample is fresh (no-op if already sampled this second).
+        self.sample_power_at(now);
+        let mut tel = read_telemetry_cached_no_rapl(
+            &mut self.backend,
+            Some(&self.hwmon),
+            &mut self.sysfs_cache,
+        );
+        self.rapl.fill_telemetry(&mut tel);
         if let Some(sample) = read_proc_stat(&mut self.backend) {
             if let Some(prev) = &self.last_cpu {
                 self.last_busy = cpu_busy_delta(prev, &sample);
@@ -770,7 +744,12 @@ impl<B: Backend> Daemon<B> {
             &self.paths.mode_file,
             self.config.firmware_handback,
         ) {
-            if let Err(e) = epp::write_epp_desired(&mut self.backend, CPU_ROOT, epp::EPP_BALANCE) {
+            if let Err(e) = epp::write_epp_desired_cached(
+                &mut self.backend,
+                CPU_ROOT,
+                epp::EPP_BALANCE,
+                &mut self.epp_cache,
+            ) {
                 let msg = self.abort(now, format!("neutral handback write failed: {e}"));
                 return Err(msg.into());
             }
@@ -828,8 +807,8 @@ impl<B: Backend> Daemon<B> {
             sensor_loss,
         );
         let eff_tier = effective_tier(manual, auto_out.tier, tel.on_battery, mode_system);
-        let power_w = self.observe_power(&tel, now);
-        let rapl_peak_w = self.rapl_peak_w.take();
+        let power_w = self.observe_power(now);
+        let rapl_peak_w = self.rapl.take_peak_w();
         self.last_power_w = power_w;
         let power_peak_for_skin = match (power_w, rapl_peak_w) {
             (Some(a), Some(b)) => Some(a.max(b)),
@@ -1270,15 +1249,23 @@ impl<B: Backend> Daemon<B> {
         match merged.mode {
             ControlMode::Sv => {
                 self.epp_system_done = false;
-                if let Err(e) = epp::write_epp_desired(&mut self.backend, CPU_ROOT, desired_epp) {
+                if let Err(e) = epp::write_epp_desired_cached(
+                    &mut self.backend,
+                    CPU_ROOT,
+                    desired_epp,
+                    &mut self.epp_cache,
+                ) {
                     self.chk(now, Err::<(), String>(e))?;
                 }
             }
             ControlMode::System => {
                 if !self.epp_system_done {
-                    if let Err(e) =
-                        epp::write_epp_desired(&mut self.backend, CPU_ROOT, epp::EPP_BALANCE)
-                    {
+                    if let Err(e) = epp::write_epp_desired_cached(
+                        &mut self.backend,
+                        CPU_ROOT,
+                        epp::EPP_BALANCE,
+                        &mut self.epp_cache,
+                    ) {
                         self.chk(now, Err::<(), String>(e))?;
                     }
                     self.epp_system_done = true;
@@ -1341,7 +1328,12 @@ impl<B: Backend> Daemon<B> {
         }
         let hb = write_heartbeat(&mut self.backend, &self.hwmon, 1);
         if let Err(e) = hb {
-            let tel = read_telemetry(&mut self.backend, Some(&self.hwmon));
+            let mut tel = read_telemetry_cached_no_rapl(
+                &mut self.backend,
+                Some(&self.hwmon),
+                &mut self.sysfs_cache,
+            );
+            self.rapl.fill_telemetry(&mut tel);
             if tel.ownership.as_deref() != Some("managed") {
                 let own = tel.ownership.clone();
                 if self.safety_ack.is_some() || !auto_safe(&tel) {
@@ -1393,11 +1385,21 @@ impl<B: Backend> Daemon<B> {
         let mode_path = self.paths.mode_file.clone();
         let handback =
             mode_is_handback(&mut self.backend, &mode_path, self.config.firmware_handback);
-        let tel = read_telemetry(&mut self.backend, Some(&self.hwmon));
+        let mut tel = read_telemetry_cached_no_rapl(
+            &mut self.backend,
+            Some(&self.hwmon),
+            &mut self.sysfs_cache,
+        );
+        self.rapl.fill_telemetry(&mut tel);
         let own = tel.ownership.clone();
         self.telemetry = tel.clone();
         if handback {
-            if let Err(e) = epp::write_epp_desired(&mut self.backend, CPU_ROOT, epp::EPP_BALANCE) {
+            if let Err(e) = epp::write_epp_desired_cached(
+                &mut self.backend,
+                CPU_ROOT,
+                epp::EPP_BALANCE,
+                &mut self.epp_cache,
+            ) {
                 let msg = self.abort(now, format!("neutral handback write failed: {e}"));
                 return Err(msg.into());
             }

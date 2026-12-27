@@ -219,24 +219,49 @@ pub fn all_nodes_consistent<B: Backend>(backend: &mut B) -> bool {
     }
     true
 }
+/// Cached EPP node list (cpu name, epp path). `None` means not discovered yet.
+pub type EppNodeCache = Option<Vec<(String, String)>>;
+
 /// Write only nodes whose current value differs; no cpuN nodes is a no-op.
 pub fn write_epp_desired<B: Backend>(
     backend: &mut B,
     cpu_root: &str,
     desired: &str,
 ) -> Result<usize, String> {
+    let mut cache = None;
+    write_epp_desired_cached(backend, cpu_root, desired, &mut cache)
+}
+
+/// Like [`write_epp_desired`] but reuses discovered node paths. On write/read
+/// error the cache is cleared so the next call rediscovers.
+pub fn write_epp_desired_cached<B: Backend>(
+    backend: &mut B,
+    cpu_root: &str,
+    desired: &str,
+    cache: &mut EppNodeCache,
+) -> Result<usize, String> {
     if !matches!(desired, EPP_PERFORMANCE | EPP_BALANCE | EPP_POWER) {
         return Err(format!("invalid epp value '{desired}'"));
     }
-    let nodes = discover_epp_nodes(backend, cpu_root);
+    if cache.is_none() {
+        *cache = Some(discover_epp_nodes(backend, cpu_root));
+    }
+    let nodes = cache.clone().unwrap_or_default();
     let mut written = 0usize;
-    for (_, path) in nodes {
-        let current = backend.read(&path).ok();
+    for (_, path) in &nodes {
+        let current = backend.read(path).ok();
         if current.as_deref().map(str::trim) == Some(desired) {
             continue;
         }
-        backend.write(&path, &format!("{desired}\n"))?;
+        if let Err(e) = backend.write(path, &format!("{desired}\n")) {
+            *cache = None;
+            return Err(e);
+        }
         written += 1;
+    }
+    // If cache was empty, re-discover once next time in case CPUs appeared.
+    if nodes.is_empty() {
+        *cache = None;
     }
     Ok(written)
 }

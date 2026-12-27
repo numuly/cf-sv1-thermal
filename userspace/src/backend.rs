@@ -8,9 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Atomic same-directory write: O_EXCL unpredictable temp + sync + rename.
-/// Never follows a pre-placed temp symlink; retries on rare name collisions.
-pub fn atomic_write_file(path: &Path, value: &[u8], mode: u32) -> Result<(), String> {
+fn atomic_write_file_inner(path: &Path, value: &[u8], mode: u32, sync: bool) -> Result<(), String> {
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -39,7 +37,10 @@ pub fn atomic_write_file(path: &Path, value: &[u8], mode: u32) -> Result<(), Str
         let result = (|| -> std::io::Result<()> {
             file.set_permissions(fs::Permissions::from_mode(mode))?;
             file.write_all(value)?;
-            file.sync_all()
+            if sync {
+                file.sync_all()?;
+            }
+            Ok(())
         })();
         drop(file);
         let result = result.and_then(|()| fs::rename(&tmp, path));
@@ -58,6 +59,17 @@ pub fn atomic_write_file(path: &Path, value: &[u8], mode: u32) -> Result<(), Str
             ""
         }
     ))
+}
+
+/// Atomic same-directory write: O_EXCL unpredictable temp + sync + rename.
+/// Never follows a pre-placed temp symlink; retries on rare name collisions.
+pub fn atomic_write_file(path: &Path, value: &[u8], mode: u32) -> Result<(), String> {
+    atomic_write_file_inner(path, value, mode, true)
+}
+
+/// Atomic same-directory write for tmpfs/runtime snapshots: no fsync.
+pub fn atomic_write_file_no_sync(path: &Path, value: &[u8], mode: u32) -> Result<(), String> {
+    atomic_write_file_inner(path, value, mode, false)
 }
 pub trait Backend {
     fn read(&mut self, path: &str) -> Result<String, String>;
@@ -194,6 +206,18 @@ mod tests {
         let target = dir.join("state.json");
         fs::write(&target, b"old\n").unwrap();
         atomic_write_file(&target, b"{\"ok\":true}\n", 0o644).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"ok\":true}\n");
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn atomic_write_file_nosync_keeps_atomic_replace_and_mode() {
+        let dir = temp_dir("atomic-nosync");
+        let target = dir.join("state.json");
+        fs::write(&target, b"old\n").unwrap();
+        atomic_write_file_no_sync(&target, b"{\"ok\":true}\n", 0o644).unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "{\"ok\":true}\n");
         let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o644);

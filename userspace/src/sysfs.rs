@@ -50,6 +50,16 @@ impl Telemetry {
             && self.die_c.is_none()
     }
 }
+
+/// Cached sysfs discovery (paths/constant values). Discovery only; values are
+/// still read fresh. Invalidated on read miss so transient sysfs changes recover.
+#[derive(Debug, Clone, Default)]
+pub struct SysfsCache {
+    die_temp_paths: Option<Vec<String>>,
+    mains_online_path: Option<Option<String>>,
+    battery_present_path: Option<Option<String>>,
+    rapl_max_uj: Option<u64>,
+}
 fn read_trimmed<B: Backend>(b: &mut B, path: &str) -> Option<String> {
     b.read(path).ok().map(|s| s.trim().to_string())
 }
@@ -72,6 +82,93 @@ fn read_rapl_u64<B: Backend>(backend: &mut B, path: &str) -> (Option<u64>, Optio
             };
             (None, Some(reason.to_string()))
         }
+    }
+}
+
+/// Unified RAPL sampler: 1s peak (max interval power since take) + 5s avg
+/// (energy delta / time delta since last observe). Wrap uses max_energy_range_uj.
+#[derive(Debug, Clone, Default)]
+pub struct RaplSampler {
+    last_sample: Option<(u64, u64)>,
+    obs_anchor: Option<(u64, u64)>,
+    peak_w: Option<f64>,
+    last_energy_uj: Option<u64>,
+    max_energy_uj: Option<u64>,
+    read_error: Option<String>,
+}
+
+impl RaplSampler {
+    /// Single RAPL read path. Updates 1s-interval peak; safe to call again at
+    /// the same timestamp (no-op, no redundant read).
+    pub fn sample<B: Backend>(&mut self, backend: &mut B, now: u64) {
+        if self.last_sample.is_some_and(|(_, t)| t == now) {
+            return;
+        }
+        let (energy, energy_err) = read_rapl_u64(backend, RAPL_ENERGY);
+        let (max_uj, max_err) = if let Some(v) = self.max_energy_uj {
+            (Some(v), None)
+        } else {
+            let (v, err) = read_rapl_u64(backend, RAPL_MAX);
+            if let Some(max) = v {
+                self.max_energy_uj = Some(max);
+            }
+            (v, err)
+        };
+        self.last_energy_uj = energy;
+        if let Some(max) = max_uj {
+            self.max_energy_uj = Some(max);
+        }
+        self.read_error = energy_err.or(max_err);
+        let Some(energy) = energy else {
+            return;
+        };
+        let Some((prev_e, prev_t)) = self.last_sample.replace((energy, now)) else {
+            return;
+        };
+        let dt = now.saturating_sub(prev_t);
+        if dt == 0 {
+            return;
+        }
+        let delta = if energy >= prev_e {
+            energy - prev_e
+        } else {
+            self.max_energy_uj
+                .unwrap_or(0)
+                .saturating_sub(prev_e)
+                .saturating_add(energy)
+        };
+        let w = delta as f64 / 1_000_000.0 / dt as f64;
+        self.peak_w = Some(self.peak_w.map_or(w, |p| p.max(w)));
+    }
+
+    /// 5s average power since last observe. Anchor advances only here.
+    pub fn observe_avg(&mut self, now: u64) -> Option<f64> {
+        let energy = self.last_energy_uj?;
+        let prev = self.obs_anchor.replace((energy, now));
+        let (prev_energy, prev_at) = prev?;
+        let dt = now.saturating_sub(prev_at);
+        if dt == 0 {
+            return None;
+        }
+        let delta = if energy >= prev_energy {
+            energy - prev_energy
+        } else {
+            self.max_energy_uj
+                .unwrap_or(0)
+                .saturating_sub(prev_energy)
+                .saturating_add(energy)
+        };
+        Some(delta as f64 / 1_000_000.0 / dt as f64)
+    }
+
+    pub fn take_peak_w(&mut self) -> Option<f64> {
+        self.peak_w.take()
+    }
+
+    pub fn fill_telemetry(&self, t: &mut Telemetry) {
+        t.rapl_energy_uj = self.last_energy_uj;
+        t.rapl_max_uj = self.max_energy_uj;
+        t.rapl_read_error = self.read_error.clone();
     }
 }
 pub fn discover_hwmon<B: Backend>(backend: &mut B) -> Option<String> {
@@ -103,8 +200,8 @@ pub fn parse_panasonic_errors(text: &str) -> ErrorInfo {
     }
     info
 }
-fn read_thermal_die<B: Backend>(backend: &mut B) -> Option<f32> {
-    let mut best: Option<i32> = None;
+fn discover_die_temp_paths<B: Backend>(backend: &mut B) -> Vec<String> {
+    let mut out = Vec::new();
     for entry in backend.list(THERMAL_ROOT) {
         let base = format!("{THERMAL_ROOT}/{entry}");
         let Some(kind) = read_trimmed(backend, &format!("{base}/type")) else {
@@ -113,37 +210,141 @@ fn read_thermal_die<B: Backend>(backend: &mut B) -> Option<f32> {
         if kind != "TCPU" && kind != "x86_pkg_temp" {
             continue;
         }
-        if let Some(raw) = read_trimmed(backend, &format!("{base}/temp"))
-            && let Some(mc) = parse_num::<i32>(&raw)
-        {
-            best = Some(best.map_or(mc, |cur| cur.max(mc)));
+        out.push(format!("{base}/temp"));
+    }
+    out
+}
+
+fn read_thermal_die_cached<B: Backend>(backend: &mut B, cache: &mut SysfsCache) -> Option<f32> {
+    if cache.die_temp_paths.is_none() {
+        cache.die_temp_paths = Some(discover_die_temp_paths(backend));
+    }
+    let mut best: Option<i32> = None;
+    if let Some(paths) = &cache.die_temp_paths {
+        for path in paths {
+            if let Some(raw) = read_trimmed(backend, path)
+                && let Some(mc) = parse_num::<i32>(&raw)
+            {
+                best = Some(best.map_or(mc, |cur| cur.max(mc)));
+            }
         }
+    }
+    if best.is_none() {
+        // Path/value miss: rescan once (handles hotplug/renamed zones).
+        let paths = discover_die_temp_paths(backend);
+        for path in &paths {
+            if let Some(raw) = read_trimmed(backend, path)
+                && let Some(mc) = parse_num::<i32>(&raw)
+            {
+                best = Some(best.map_or(mc, |cur| cur.max(mc)));
+            }
+        }
+        cache.die_temp_paths = Some(paths);
     }
     best.map(|mc| mc as f32 / 1000.0)
 }
-fn read_power_supply<B: Backend>(backend: &mut B) -> (Option<bool>, bool) {
-    let mut on_battery = None;
-    let mut battery_present = false;
+
+#[derive(Debug, Clone, Default)]
+struct PowerPaths {
+    mains_online: Option<String>,
+    battery_present: Option<String>,
+}
+
+fn discover_power_paths<B: Backend>(backend: &mut B) -> PowerPaths {
+    let mut paths = PowerPaths::default();
     for entry in backend.list(POWER_SUPPLY_ROOT) {
         let base = format!("{POWER_SUPPLY_ROOT}/{entry}");
         let Some(kind) = read_trimmed(backend, &format!("{base}/type")) else {
             continue;
         };
-        if kind == "Battery" {
-            battery_present = true;
+        if kind == "Battery" && paths.battery_present.is_none() {
+            paths.battery_present = Some(format!("{base}/type"));
         }
-        if kind == "Mains" && on_battery.is_none() {
-            on_battery =
-                read_trimmed(backend, &format!("{base}/online")).and_then(|s| match s.as_str() {
-                    "1" => Some(false),
-                    "0" => Some(true),
-                    _ => None,
-                });
+        if kind == "Mains" && paths.mains_online.is_none() {
+            paths.mains_online = Some(format!("{base}/online"));
         }
+    }
+    paths
+}
+
+fn read_power_supply_cached<B: Backend>(
+    backend: &mut B,
+    cache: &mut SysfsCache,
+) -> (Option<bool>, bool) {
+    if cache.mains_online_path.is_none() || cache.battery_present_path.is_none() {
+        let paths = discover_power_paths(backend);
+        cache.mains_online_path = Some(paths.mains_online);
+        cache.battery_present_path = Some(paths.battery_present);
+    }
+    let mains_path = cache.mains_online_path.clone().flatten();
+    let mut on_battery = mains_path
+        .as_deref()
+        .and_then(|path| read_trimmed(backend, path))
+        .and_then(|s| match s.as_str() {
+            "1" => Some(false),
+            "0" => Some(true),
+            _ => None,
+        });
+    let mut battery_present = cache
+        .battery_present_path
+        .clone()
+        .flatten()
+        .and_then(|path| read_trimmed(backend, &path))
+        .as_deref()
+        == Some("Battery");
+
+    // Rescan once if cached paths gave no usable signal.
+    if on_battery.is_none() && !battery_present {
+        let paths = discover_power_paths(backend);
+        on_battery = paths
+            .mains_online
+            .as_deref()
+            .and_then(|path| read_trimmed(backend, path))
+            .and_then(|s| match s.as_str() {
+                "1" => Some(false),
+                "0" => Some(true),
+                _ => None,
+            });
+        battery_present = paths
+            .battery_present
+            .as_deref()
+            .and_then(|path| read_trimmed(backend, path))
+            .as_deref()
+            == Some("Battery");
+        cache.mains_online_path = Some(paths.mains_online);
+        cache.battery_present_path = Some(paths.battery_present);
     }
     (on_battery, battery_present)
 }
+
 pub fn read_telemetry<B: Backend>(backend: &mut B, hwmon: Option<&str>) -> Telemetry {
+    let mut cache = SysfsCache::default();
+    read_telemetry_cached(backend, hwmon, &mut cache)
+}
+
+pub fn read_telemetry_cached<B: Backend>(
+    backend: &mut B,
+    hwmon: Option<&str>,
+    cache: &mut SysfsCache,
+) -> Telemetry {
+    read_telemetry_cached_inner(backend, hwmon, cache, true)
+}
+
+/// Daemon apply path: RAPL is sampled by `RaplSampler` to avoid redundant reads.
+pub fn read_telemetry_cached_no_rapl<B: Backend>(
+    backend: &mut B,
+    hwmon: Option<&str>,
+    cache: &mut SysfsCache,
+) -> Telemetry {
+    read_telemetry_cached_inner(backend, hwmon, cache, false)
+}
+
+fn read_telemetry_cached_inner<B: Backend>(
+    backend: &mut B,
+    hwmon: Option<&str>,
+    cache: &mut SysfsCache,
+    include_rapl: bool,
+) -> Telemetry {
     let mut t = Telemetry {
         hwmon: hwmon.map(str::to_string),
         ..Telemetry::default()
@@ -177,13 +378,23 @@ pub fn read_telemetry<B: Backend>(backend: &mut B, hwmon: Option<&str>) -> Telem
             t.errors = parse_panasonic_errors(&text);
         }
     }
-    t.die_c = read_thermal_die(backend);
-    let (rapl_energy_uj, rapl_energy_err) = read_rapl_u64(backend, RAPL_ENERGY);
-    let (rapl_max_uj, rapl_max_err) = read_rapl_u64(backend, RAPL_MAX);
-    t.rapl_energy_uj = rapl_energy_uj;
-    t.rapl_max_uj = rapl_max_uj;
-    t.rapl_read_error = rapl_energy_err.or(rapl_max_err);
-    let (on_battery, battery_present) = read_power_supply(backend);
+    t.die_c = read_thermal_die_cached(backend, cache);
+    if include_rapl {
+        let (rapl_energy_uj, rapl_energy_err) = read_rapl_u64(backend, RAPL_ENERGY);
+        let (rapl_max_uj, rapl_max_err) = if let Some(v) = cache.rapl_max_uj {
+            (Some(v), None)
+        } else {
+            let (v, err) = read_rapl_u64(backend, RAPL_MAX);
+            if let Some(max) = v {
+                cache.rapl_max_uj = Some(max);
+            }
+            (v, err)
+        };
+        t.rapl_energy_uj = rapl_energy_uj;
+        t.rapl_max_uj = rapl_max_uj;
+        t.rapl_read_error = rapl_energy_err.or(rapl_max_err);
+    }
+    let (on_battery, battery_present) = read_power_supply_cached(backend, cache);
     t.on_battery = on_battery;
     t.battery_present = battery_present;
     t.ppd_maybe = backend.exists(PPD_PID) || backend.exists(PPD_PROFILE);
@@ -344,4 +555,108 @@ pub fn write_no_turbo<B: Backend>(backend: &mut B, value: u8) -> Result<(), Stri
         return Err(format!("invalid no_turbo {value}"));
     }
     backend.write(NO_TURBO, &format!("{value}\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::Backend;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct Mock {
+        files: BTreeMap<String, String>,
+    }
+    impl Mock {
+        fn set(&mut self, path: &str, v: impl Into<String>) {
+            self.files.insert(path.into(), v.into());
+        }
+    }
+    impl Backend for Mock {
+        fn read(&mut self, path: &str) -> Result<String, String> {
+            self.files
+                .get(path)
+                .cloned()
+                .ok_or_else(|| format!("{path}: missing"))
+        }
+        fn write(&mut self, path: &str, value: &str) -> Result<(), String> {
+            self.files.insert(path.into(), value.into());
+            Ok(())
+        }
+        fn exists(&self, path: &str) -> bool {
+            self.files.contains_key(path)
+        }
+        fn list(&mut self, _dir: &str) -> Vec<String> {
+            vec![]
+        }
+        fn remove(&mut self, path: &str) -> Result<(), String> {
+            self.files.remove(path);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn rapl_sampler_peak_is_max_1s_interval_and_take_clears() {
+        let mut b = Mock::default();
+        let mut s = RaplSampler::default();
+        b.set(RAPL_ENERGY, "1000000");
+        b.set(RAPL_MAX, "100000000");
+        s.sample(&mut b, 0); // first sample seeds anchor, no peak
+        assert_eq!(s.take_peak_w(), None);
+
+        b.set(RAPL_ENERGY, "4000000"); // +3W over 1s
+        s.sample(&mut b, 1);
+        b.set(RAPL_ENERGY, "10000000"); // +6W over 1s (peak)
+        s.sample(&mut b, 2);
+        b.set(RAPL_ENERGY, "12000000"); // +2W over 1s
+        s.sample(&mut b, 3);
+        let peak = s.take_peak_w().unwrap();
+        assert!((peak - 6.0).abs() < 0.001, "peak={peak}");
+        assert_eq!(s.take_peak_w(), None); // cleared
+    }
+
+    #[test]
+    fn rapl_sampler_avg_uses_energy_delta_over_window_and_wrap() {
+        let mut b = Mock::default();
+        let mut s = RaplSampler::default();
+        b.set(RAPL_MAX, "10000000");
+        b.set(RAPL_ENERGY, "1000000");
+        s.sample(&mut b, 0);
+        assert_eq!(s.observe_avg(0), None); // first observe seeds anchor
+
+        b.set(RAPL_ENERGY, "6000000"); // +5_000_000 uJ over 5s => 1W
+        s.sample(&mut b, 5);
+        let avg = s.observe_avg(5).unwrap();
+        assert!((avg - 1.0).abs() < 0.001, "avg={avg}");
+
+        // wrap: prev=6_000_000, now=1_000_000, max=10_000_000 => delta=5_000_000
+        b.set(RAPL_ENERGY, "1000000");
+        s.sample(&mut b, 10);
+        let avg_wrap = s.observe_avg(10).unwrap();
+        assert!((avg_wrap - 1.0).abs() < 0.001, "avg_wrap={avg_wrap}");
+
+        // no new sample/energy change but anchor advanced; dt=0 => None
+        assert_eq!(s.observe_avg(10), None);
+    }
+
+    #[test]
+    fn rapl_sampler_no_sample_returns_none_and_fills_telemetry() {
+        let mut s = RaplSampler::default();
+        assert_eq!(s.take_peak_w(), None);
+        assert_eq!(s.observe_avg(5), None);
+        let mut t = Telemetry::default();
+        s.fill_telemetry(&mut t);
+        assert_eq!(t.rapl_energy_uj, None);
+        assert_eq!(t.rapl_max_uj, None);
+        assert_eq!(t.rapl_read_error, None);
+
+        let mut b = Mock::default();
+        b.set(RAPL_ENERGY, "123");
+        b.set(RAPL_MAX, "999");
+        s.sample(&mut b, 1);
+        s.fill_telemetry(&mut t);
+        assert_eq!(t.rapl_energy_uj, Some(123));
+        assert_eq!(t.rapl_max_uj, Some(999));
+        assert_eq!(t.rapl_read_error, None);
+    }
 }

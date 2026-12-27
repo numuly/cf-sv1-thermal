@@ -91,10 +91,23 @@ static int panasonic_ec_read_named(acpi_string name, unsigned long long *value)
 	return 0;
 }
 
-static int panasonic_ec_read_temp(int channel, long *val)
+/* Cached EC50 snapshot: avoids repeated ACPI transactions for adjacent hwmon
+ * reads while thermal work keeps doing real reads. Max age 1s matches the 1s
+ * thermal cadence; stale/invalid entries fall back to a real EC50 read.
+ */
+#define PANASONIC_EC_TEMP_CACHE_MAX_AGE HZ
+
+static struct {
+	long mc[PANASONIC_EC_TEMP_COUNT];
+	unsigned long ts[PANASONIC_EC_TEMP_COUNT];
+	bool valid[PANASONIC_EC_TEMP_COUNT];
+} panasonic_ec_temp_cache;
+
+static int panasonic_ec_read_temp_live(int channel, long *val)
 {
 	unsigned long long raw = 0;
 	int ret;
+
 	if (channel < 0 || channel >= PANASONIC_EC_TEMP_COUNT)
 		return -EINVAL;
 	ret = panasonic_ec_read_ec50(panasonic_ec_temp_regs[channel], &raw);
@@ -104,7 +117,28 @@ static int panasonic_ec_read_temp(int channel, long *val)
 		atomic64_inc(&panasonic_ec_invalid_temp);
 		return -EIO;
 	}
+	mutex_lock(&panasonic_ec_lock);
+	panasonic_ec_temp_cache.mc[channel] = *val;
+	panasonic_ec_temp_cache.ts[channel] = jiffies;
+	panasonic_ec_temp_cache.valid[channel] = true;
+	mutex_unlock(&panasonic_ec_lock);
 	return 0;
+}
+
+static int panasonic_ec_read_temp(int channel, long *val)
+{
+	if (channel < 0 || channel >= PANASONIC_EC_TEMP_COUNT)
+		return -EINVAL;
+	mutex_lock(&panasonic_ec_lock);
+	if (panasonic_ec_temp_cache.valid[channel] &&
+	    time_before(jiffies, panasonic_ec_temp_cache.ts[channel] +
+				PANASONIC_EC_TEMP_CACHE_MAX_AGE)) {
+		*val = panasonic_ec_temp_cache.mc[channel];
+		mutex_unlock(&panasonic_ec_lock);
+		return 0;
+	}
+	mutex_unlock(&panasonic_ec_lock);
+	return panasonic_ec_read_temp_live(channel, val);
 }
 
 static int panasonic_ec_zone_temp(const char *name, long *mc)
@@ -266,15 +300,16 @@ static void panasonic_ec_thermal_workfn(struct work_struct *work)
 	(void)work;
 	if (atomic_read(&panasonic_ec_exiting))
 		return;
-	if (!panasonic_ec_read_temp(1, &t)) {
+	/* Real EC reads (protection source); live reads refresh the cache snapshot. */
+	if (!panasonic_ec_read_temp_live(1, &t)) {
 		skin = t;
 		sv = 1;
 	}
-	if (!panasonic_ec_read_temp(2, &t) && (!sv || t > skin)) {
+	if (!panasonic_ec_read_temp_live(2, &t) && (!sv || t > skin)) {
 		skin = t;
 		sv = 1;
 	}
-	if (!panasonic_ec_read_temp(3, &t)) {
+	if (!panasonic_ec_read_temp_live(3, &t)) {
 		vr = t;
 		vv = 1;
 	}

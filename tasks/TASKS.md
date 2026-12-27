@@ -1817,3 +1817,19 @@
 - **恢复（已确认）**：临时 service 停止/daemon-reload/reset-failed，`/run/systemd/system/sv-vrexit48.service`、`/usr/local/bin/sv-vrexit48`、`/run/sv/sv-vrexit48` 已删除；无残留负载/进程。原 `sv.service` active/enabled，MainPID 33804 `/usr/bin/sv`（sha `d290b0f3...`），config sha `8648d4a9...` 不变，doctor 25/25 healthy，state managed/ownership=managed/errors clean。证据 `recovery.txt`、`final-state.txt`。
 - **证据**：`ec/evidence/p6/onsite-step6i-vrexit48/`（`precheck.txt build.txt swap-stop.txt swap-start.txt swap-hup-managed.txt stage-pre-2c60.txt 2c60.txt cooldown-after-2c60.txt stage-pre-4c120.txt 4c120.txt cooldown-after-4c120.txt stage-pre-8c300.txt 8c300.txt cooldown-after-8c300.txt recovery.txt final-state.txt load-script.py sha256sum.txt`）。
 - **未验证/风险**：未跑 30min soak（按门槛跳过）；8c300 仅 5min；2c60 settle 仍见 50.35C 热惯性；vendor-exit 后 pwm1=0/en2 空窗仍在（需后续策略/实现处理，非本轮变量）；测试用临时二进制副本已清理；未 commit 代码变更（c9fb7f7 已是 HEAD）。
+
+---
+## 2026-12-27 P7 P0：telemetry/EPP 路径缓存与 RAPL 重复读精简（L1，离线代码优化）
+
+> 授权：用户明确“重写任务书按计划执行”（本轮）。风险 **L1（用户态代码，控制环路径）**；不改温控参数/阈值/曲线/PL/EC 写入逻辑/内核；不做真机安装/烤机/服务操作；不改 `/root/sv1/**`、旧证据、旧包。
+
+- **目标（P0 only）**：在不改变控制语义的前提下减少周期性 sysfs/thermal/power/RAPL 重复读取与目录扫描。
+- **范围（允许）**：`userspace/src/sysfs.rs`、`userspace/src/epp.rs`、`userspace/src/daemon.rs`（仅接线缓存/读路径）、必要的 `userspace/tests/*`；`tasks/TASKS.md` 本条。
+- **非目标（本轮不做）**：不改 fan/PL/VR/vendor/turbo/stopline 逻辑；不改内核；不改 `atomic_write_file` sync 策略（P1）；不合并 1s peak / 5s avg RAPL 语义（P1）；不做事件循环/timerfd（P3）；不换语言。
+- **计划/验收**：
+  1. 缓存 thermal die zone 路径（首次发现 `TCPU`/`x86_pkg_temp` 后复用；读失败时回退重扫一次）。
+  2. 缓存 power supply mains/battery 路径（首次发现后复用；缺失时回退重扫）。
+  3. 缓存 EPP cpuN 节点列表（`write_epp_desired`/一致性检查复用；写/读失败时可重发现，不改变节点筛选规则）。
+  4. `read_telemetry` 不再每次读取 RAPL `max_energy_range_uj`（仅在需要时保留接口兼容）；1s `sample_power_at` 峰值采样与 5s `observe_power` 平均语义保持不变。
+  5. 离线门禁：`cargo fmt --check`、`cargo test --offline --locked`、`cargo clippy --offline --locked --all-targets -- -D warnings`、`cargo build --offline --locked --release`；`git diff --check`；`bash scripts/check-public-hygiene.sh`。
+- **风险/未验证**：仅静态+单测/离线构建验证；未做实机 `perf/pidstat/strace` 基线与 EC 调用计数；需确认缓存失效不影响热插拔/异常路径（本机无此场景）。

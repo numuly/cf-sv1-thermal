@@ -9,7 +9,8 @@ pub fn write_state_atomic(path: impl AsRef<Path>, state: &StateSnapshot) -> Resu
     let path = path.as_ref();
     let mut text = state.to_string();
     text.push('\n');
-    crate::backend::atomic_write_file(path, text.as_bytes(), 0o644)
+    // /run is tmpfs: skip fsync but keep atomic tmp+rename/O_EXCL/0644.
+    crate::backend::atomic_write_file_no_sync(path, text.as_bytes(), 0o644)
         .map_err(|e| format!("write state {e}"))
 }
 pub fn read_state(path: impl AsRef<Path>) -> Result<Option<StateSnapshot>, String> {
