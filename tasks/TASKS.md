@@ -1975,3 +1975,12 @@
 - 逐条核对 23 条命令及别名（含 `help <cmd>`、`completions`、错误提示、`--json/--kv/--dry-run/-h/-V`）：`command_help_text` 按命令实际支持的开关分组显示 flags（写命令含 `--dry-run`，只读不含，`daemon/completions/help` 仅 `-h/-V`）；`preset` usage 补 `[--dry-run]`；`sv help ctl` 显示总览而非 `unknown command`。
 - 菜单按钮词首大写：`[1] Auto` / `[2] Power-Saver` / `[3] Balanced` / `[4] Performance`、`[D] Details` / `[F] Firmware` / `[R] Turbo` / `[?] Help` / `[Q] Quit`、详情页 `[D] Back` / `[Q] Quit`、提示行同步；输入仍大小写不敏感。
 - 实机 PTY 复核菜单与详情页、全命令 help；config sha256 `2131de59...` 未变，doctor 25/25 healthy，fmt/test/clippy/hygiene 全过。
+
+---
+## 2026-12-27 UI 终审补漏：unit-precheck 文案 + follow 断管（L1）
+
+> 用户追问是否还有遗漏。再扫一遍全部源码字符串与边沿命令，补掉两处：`sv doctor --unit-precheck` 成功行仍为 `key=value`；`sv overview --follow | head` 断管触发 std `print!` panic 堆栈。
+
+- 成功行改 `sv doctor --unit-precheck: ok · kernel ... · secure_boot ...`；失败诊断保留 `key=value`（p6_upgrade_doctor 断言 `module_loaded=false`/`hwmon=false`）。
+- `cmd_overview --follow` emit 改用 `write_all`+`flush`，遇 EPIPE 静默 exit 0，无 panic 堆栈。
+- 其余全量核查：源码中无人类输出残留 `Some(`/`{:?}`/旧按钮小写/`[Read]`/裸 `Permission denied (os error 13)`；`probe` 静默、`config` TOML、`doctor` 首行、`overview` `manual_fan=` 均为契约保留。

@@ -1486,7 +1486,7 @@ fn cmd_doctor<B: Backend>(
     if unit_precheck {
         if module_loaded && hwmon.is_some() {
             let msg = format!(
-                "sv doctor --unit-precheck: ok (kernel={}, secure_boot={})",
+                "sv doctor --unit-precheck: ok · kernel {} · secure_boot {}",
                 kver.as_deref().unwrap_or("unknown"),
                 secure_boot_label
             );
@@ -2568,9 +2568,15 @@ fn cmd_overview<B: Backend>(
         let step = interval.unwrap_or(5);
         let mut sleep = |secs: u64| std::thread::sleep(std::time::Duration::from_secs(secs));
         let mut emit = |block: &str| {
-            print!("{block}");
             use std::io::Write;
-            let _ = std::io::stdout().flush();
+            let mut out = std::io::stdout();
+            if out
+                .write_all(block.as_bytes())
+                .and_then(|()| out.flush())
+                .is_err()
+            {
+                std::process::exit(0);
+            }
         };
         overview_follow_with(backend, paths, step, 0, &mut sleep, &mut emit)?;
         return Ok((Json::Null, String::new(), 0));
