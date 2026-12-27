@@ -1884,3 +1884,12 @@
 - 按用户要求统一显示版本为 `2.1.4`：deb control/构建输出/m4/check-versions/README/packaging metadata 回退为不带 revision 后缀；`REVISION` 恢复为 1（RPM/Arch 同步）。
 - 保留本轮实际修复：DKMS source checksum、power_supply unknown-AC 重扫+测试、m4 allowlist 文件边界约束。
 - 重新构建 2.1.4 包并实机安装验证（dpkg 从 2.1.4-2 降级安装需显式允许）。
+
+---
+## 2026-12-27 UI 收口：Bun 风格简洁化 + 真 TTY 语义色（L1）
+
+> 授权：用户要求按 Bun 简洁风格重做 CLI/菜单观感。风险 **L1（仅人类可读输出）**；JSON/KV/退出码/参数/温控与 daemon 逻辑完全不变。
+
+- 参考 clig.dev / Heroku CLI Style Guide：human-first、双列对齐、克制语义色（仅真 stdout TTY，尊重 NO_COLOR/TERM=dumb）、开发态原语不出现在默认输出。
+- `userspace/src/tty.rs` 新增 `color_enabled()`/`highlight_human()`；`userspace/src/menu.rs` 菜单/详情页改双列精简布局（`UiOptions.color`）；`userspace/src/cli.rs` status/doctor/sensors/overview/policy 去 JSON/TOML/`Some(...)` 倾倒，doctor 用 ✓/✗，status 给出下一步命令。
+- 门禁：fmt/test/clippy(-D warnings)/release deb 构建 + 实机安装 + doctor 25/25 healthy + 真 PTY 配色复核。

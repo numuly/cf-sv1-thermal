@@ -132,6 +132,7 @@ pub struct UiOptions {
     pub tick: Duration,
     pub idle_ticks: u64,
     pub is_root: bool,
+    pub color: bool,
 }
 
 impl UiOptions {
@@ -141,6 +142,7 @@ impl UiOptions {
             tick: Duration::from_secs(REFRESH_S),
             idle_ticks: MENU_IDLE_TICKS,
             is_root,
+            color: false,
         }
     }
 }
@@ -164,6 +166,7 @@ pub fn production_options() -> UiOptions {
         tick: Duration::from_millis(tick_ms),
         idle_ticks,
         is_root: process_is_root(),
+        color: crate::tty::color_enabled(),
     }
 }
 
@@ -540,13 +543,42 @@ fn fmt_opt_str(value: Option<&str>) -> String {
     value.map_or_else(|| "?".to_string(), str::to_string)
 }
 
-fn turbo_label(policy: &str, no_turbo: Option<u8>) -> String {
-    let state = match no_turbo {
+fn cpu_turbo_label(no_turbo: Option<u8>) -> &'static str {
+    match no_turbo {
         Some(0) => "enabled",
         Some(1) => "disabled",
-        _ => "?",
+        _ => "n/a",
+    }
+}
+
+fn rule(cols: usize) -> String {
+    content_line(&"─".repeat(cols.saturating_sub(2).max(1)), cols)
+}
+
+fn pair((label_a, value_a): (&str, &str), (label_b, value_b): (&str, &str), cols: usize) -> String {
+    let half = cols.saturating_sub(2) / 2;
+    let left = format!("{label_a:<12}{value_a}");
+    let right = format!("{label_b:<12}{value_b}");
+    content_line(&format!("{left:<half$}{right}"), cols)
+}
+
+fn header_line(view: &MenuView, cols: usize, tag: &str) -> String {
+    let left = format!("=== sv {} · CF-SV1 Thermal", env!("CARGO_PKG_VERSION"));
+    let chip = if view.errors_clean && view.config_ok {
+        "✓ healthy"
+    } else {
+        "✗ check errors"
     };
-    format!("{policy} (cpu turbo {state})")
+    let width = cols.saturating_sub(2).max(1);
+    let used = left.chars().count()
+        + chip.chars().count()
+        + tag.chars().count()
+        + usize::from(!tag.is_empty());
+    let pad = width.saturating_sub(used);
+    content_line(
+        format!("{left}{}{chip} {tag}", " ".repeat(pad)).trim_end(),
+        cols,
+    )
 }
 
 fn status_sentence(view: &MenuView) -> String {
@@ -561,121 +593,131 @@ fn status_sentence(view: &MenuView) -> String {
     } else {
         "missing"
     };
-    format!(
-        "status: phase {} · health {} · config {} · control {}",
-        phase, health, config, view.control
-    )
+    format!("status: {phase} · health {health} · config {config}")
 }
 
 fn menu_page(view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
     let mut lines = Vec::with_capacity(MENU_HEIGHT);
-    lines.push(fit_line(
-        &format!("sv {} · CF-SV1 Thermal", env!("CARGO_PKG_VERSION")),
-        cols,
-    ));
-    lines.push(String::new());
+    lines.push(header_line(view, cols, ""));
+    lines.push(rule(cols));
     lines.push(content_line(&status_sentence(view), cols));
-    lines.push(content_line(
-        &format!(
-            "tier: {} -> {} · control: {}",
-            view.tier, view.effective_tier, view.control
-        ),
+    lines.push(pair(
+        ("Tier:", &format!("{} → {}", view.tier, view.effective_tier)),
+        ("Control:", &view.control),
         cols,
     ));
-    lines.push(content_line(
-        &format!(
-            "fan: {} · curve: {} · turbo: {}",
-            view.fan,
-            fmt_opt_str(view.observed_curve.as_deref()),
-            turbo_label(&view.turbo, view.no_turbo)
+    lines.push(pair(
+        (
+            "Fan:",
+            &format!(
+                "{} · {}",
+                view.fan,
+                fmt_opt_str(view.observed_curve.as_deref())
+            ),
         ),
+        ("CPU Turbo:", cpu_turbo_label(view.no_turbo)),
         cols,
     ));
     // keep "temps:" prefix for stable UI/tests
     lines.push(content_line(
         &format!(
-            "temps: skin {} · vr {} · die {}",
+            "temps: skin {}  vr {}  die {}",
             fmt_temp(view.skin_c),
             fmt_temp(view.vr_c),
             fmt_temp(view.die_c)
         ),
         cols,
     ));
-    lines.push(content_line(
-        &format!(
-            "power: PL {} {}W {} · vendor {}",
-            view.pl_mode,
-            fmt_opt_u8(view.pl_effective_w),
-            view.pl_limits.map_or_else(
-                || "limits ?/?W".to_string(),
-                |(pl1, pl2)| format!("(PL1 {pl1}W / PL2 {pl2}W)")
-            ),
-            fmt_opt_bool(view.observed_vendor_perf)
+    let limits = view
+        .pl_limits
+        .map_or_else(|| "?".to_string(), |(pl1, pl2)| format!("{pl1}/{pl2} W"));
+    lines.push(pair(
+        (
+            "Power:",
+            &format!("PL {} W ({})", fmt_opt_u8(view.pl_effective_w), limits),
         ),
+        ("Vendor:", &fmt_opt_bool(view.observed_vendor_perf)),
         cols,
     ));
     lines.push(String::new());
-    lines.push(content_line(note.unwrap_or(""), cols));
     lines.push(content_line(
         &format!(
-            "{:<14}{:<16}{:<14}{}",
+            "{:<16}{:<18}{:<16}{}",
             "[1] auto", "[2] power-saver", "[3] balanced", "[4] performance"
         ),
         cols,
     ));
     lines.push(content_line(
         &format!(
-            "{:<14}{:<16}{:<14}{}",
-            "[d] details", "[f] firmware", "[r] turbo", "[?] help"
+            "{:<16}{:<18}{:<16}{:<16}{}",
+            "[d] details", "[f] firmware", "[r] turbo", "[?] help", "[q] quit"
         ),
         cols,
     ));
-    lines.push(content_line("[q] quit     (? for commands)", cols));
+    lines.push(rule(cols));
+    lines.push(content_line(note.unwrap_or(""), cols));
     lines.push(String::new());
     debug_assert_eq!(lines.len(), MENU_HEIGHT);
     lines
 }
 
 fn details_page(view: &MenuView, cols: usize) -> Vec<String> {
-    let mut rows = vec![
-        content_line(
-            &format!(
-                "control: {} (source {}) · effective_tier: {}",
-                view.control, view.control_source, view.effective_tier
+    let limits = view
+        .pl_limits
+        .map_or_else(|| "?".to_string(), |(a, b)| format!("{a}/{b} W"));
+    let battery = view.on_battery.map_or_else(
+        || "?".to_string(),
+        |v| if v { "battery" } else { "AC" }.to_string(),
+    );
+    let rows = vec![
+        pair(
+            (
+                "control:",
+                &format!("{} ({})", view.control, view.control_source),
+            ),
+            ("effective:", &view.effective_tier),
+            cols,
+        ),
+        pair(
+            ("tier:", &format!("{} ({})", view.tier, view.tier_source)),
+            ("turbo:", &format!("{} ({})", view.turbo, view.turbo_source)),
+            cols,
+        ),
+        pair(
+            (
+                "fan:",
+                &format!(
+                    "{} · {}",
+                    view.fan,
+                    fmt_opt_str(view.observed_curve.as_deref())
+                ),
+            ),
+            ("manual_fan:", &view.manual_fan),
+            cols,
+        ),
+        pair(
+            (
+                "PL:",
+                &format!(
+                    "{} {} W ({})",
+                    view.pl_mode,
+                    fmt_opt_u8(view.pl_effective_w),
+                    limits
+                ),
+            ),
+            (
+                "observed:",
+                &format!(
+                    "{}/{} W",
+                    fmt_opt_u8(view.observed_pl1),
+                    fmt_opt_u8(view.observed_pl2)
+                ),
             ),
             cols,
         ),
         content_line(
             &format!(
-                "tier: {} (source {}) · turbo: {} (source {})",
-                view.tier, view.tier_source, view.turbo, view.turbo_source
-            ),
-            cols,
-        ),
-        content_line(
-            &format!(
-                "fan: {} · curve: {} · manual_fan: {}",
-                view.fan,
-                fmt_opt_str(view.observed_curve.as_deref()),
-                view.manual_fan
-            ),
-            cols,
-        ),
-        content_line(
-            &format!(
-                "power: PL {} {}W · limits {} · observed PL1/PL2 {}/{}W",
-                view.pl_mode,
-                fmt_opt_u8(view.pl_effective_w),
-                view.pl_limits
-                    .map_or_else(|| "?".to_string(), |(pl1, pl2)| format!("{pl1}/{pl2}W")),
-                fmt_opt_u8(view.observed_pl1),
-                fmt_opt_u8(view.observed_pl2)
-            ),
-            cols,
-        ),
-        content_line(
-            &format!(
-                "temps: skin {} · vr {} · die {}",
+                "temps:     skin {} · vr {} · die {}",
                 fmt_temp(view.skin_c),
                 fmt_temp(view.vr_c),
                 fmt_temp(view.die_c)
@@ -684,29 +726,26 @@ fn details_page(view: &MenuView, cols: usize) -> Vec<String> {
         ),
         content_line(
             &format!(
-                "runtime: owner {} · heartbeat {} · on_battery {} · ppd_maybe {}",
+                "runtime:   owner {} · heartbeat {} · {} · ppd_maybe {}",
                 fmt_opt_str(view.ownership.as_deref()),
                 fmt_opt_u8(view.heartbeat),
-                view.on_battery.map_or_else(
-                    || "?".to_string(),
-                    |v| if v { "yes" } else { "no" }.to_string()
-                ),
+                battery,
                 view.ppd_maybe
             ),
             cols,
         ),
         content_line(
             &format!(
-                "vendor_perf: {} · no_turbo: {} · battery_present: {}",
+                "levers:    cpu {} · vendor {} · battery present {}",
+                cpu_turbo_label(view.no_turbo),
                 fmt_opt_bool(view.observed_vendor_perf),
-                fmt_opt_u8(view.no_turbo),
                 view.battery_present
             ),
             cols,
         ),
         content_line(
             &format!(
-                "errors: {} · trips {} · last_reason {}",
+                "errors:    {} · trips {} · reason {}",
                 view.errors_detail,
                 view.thermal_trips
                     .map_or_else(|| "?".to_string(), |v| v.to_string()),
@@ -716,7 +755,7 @@ fn details_page(view: &MenuView, cols: usize) -> Vec<String> {
         ),
         content_line(
             &format!(
-                "state: phase {} · hb_ok {} · present {}",
+                "state:     phase {} · hb_ok {} · present {}",
                 view.phase,
                 fmt_opt_bool(view.hb_ok),
                 view.state_present
@@ -725,7 +764,7 @@ fn details_page(view: &MenuView, cols: usize) -> Vec<String> {
         ),
         content_line(
             &format!(
-                "sources: config {} · hwmon {} · control {} · tier {} · turbo {}",
+                "sources:   config {} · hwmon {}",
                 if view.config_ok {
                     "ok"
                 } else if view.config_present {
@@ -733,22 +772,17 @@ fn details_page(view: &MenuView, cols: usize) -> Vec<String> {
                 } else {
                     "missing"
                 },
-                if view.hwmon_present { "ok" } else { "missing" },
-                view.control_source,
-                view.tier_source,
-                view.turbo_source
+                if view.hwmon_present { "ok" } else { "missing" }
             ),
             cols,
         ),
     ];
+    let mut rows = rows;
     for error in &view.policy_errors {
         rows.push(content_line(&format!("warning: {error}"), cols));
     }
     let mut lines = Vec::with_capacity(4 + rows.len() + 3);
-    lines.push(fit_line(
-        &format!("sv {} · CF-SV1 Thermal", env!("CARGO_PKG_VERSION")),
-        cols,
-    ));
+    lines.push(header_line(view, cols, "details"));
     lines.push(String::new());
     lines.push(content_line(&status_sentence(view), cols));
     lines.push(String::new());
@@ -762,11 +796,23 @@ fn details_page(view: &MenuView, cols: usize) -> Vec<String> {
     lines
 }
 
-fn page_body(page: Page, view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
-    match page {
+fn page_body(
+    page: Page,
+    view: &MenuView,
+    note: Option<&str>,
+    cols: usize,
+    color: bool,
+) -> Vec<String> {
+    let mut lines = match page {
         Page::Menu => menu_page(view, note, cols),
         Page::Details => details_page(view, cols),
+    };
+    if color {
+        for line in &mut lines {
+            *line = crate::tty::highlight_human(line);
+        }
     }
+    lines
 }
 
 fn draw_first<W: Write>(
@@ -1169,7 +1215,7 @@ where
     let mut page = Page::Menu;
     let mut note: Option<String> = None;
     let mut view = read_view(backend, paths);
-    let body = page_body(page, &view, note.as_deref(), cols);
+    let body = page_body(page, &view, note.as_deref(), cols, opts.color);
     let mut height = physical_height(&body, cols);
     let mut last_body = body.clone();
     let mut idle_ticks: u64 = 0;
@@ -1186,7 +1232,7 @@ where
                     writeln!(out).map_err(|e| CliError::io(format!("menu output: {e}")))?;
                     return narrow_with_cols(backend, paths, reload, runner, out, new_cols);
                 }
-                let new_body = page_body(page, &view, None, new_cols);
+                let new_body = page_body(page, &view, None, new_cols, opts.color);
                 if new_cols != cols {
                     repaint_from_prompt(out, height, &new_body, RICH_PROMPT, in_place)
                         .map_err(|e| CliError::io(format!("menu output: {e}")))?;
@@ -1240,7 +1286,7 @@ where
                     Step::Stay(next_note) => note = next_note,
                 }
                 view = read_view(backend, paths);
-                let new_body = page_body(page, &view, note.as_deref(), cols);
+                let new_body = page_body(page, &view, note.as_deref(), cols, opts.color);
                 change_page(
                     out,
                     on_screen,

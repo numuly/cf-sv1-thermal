@@ -52,3 +52,156 @@ pub fn terminal_columns() -> usize {
         })
         .unwrap_or(crate::menu::DEFAULT_COLS)
 }
+
+/// Semantic ANSI accents, enabled only on an interactive terminal that opts in.
+const BOLD: &str = "\x1b[1m";
+const DIM: &str = "\x1b[2m";
+const GREEN: &str = "\x1b[32m";
+const YELLOW: &str = "\x1b[33m";
+const RED: &str = "\x1b[31m";
+const CYAN: &str = "\x1b[36m";
+const RESET: &str = "\x1b[0m";
+
+/// True only on a real stdout TTY without `NO_COLOR` or `TERM=dumb`.
+#[must_use]
+pub fn color_enabled() -> bool {
+    if !std::io::stdout().is_terminal() || crate::menu::term_is_dumb() {
+        return false;
+    }
+    std::env::var("NO_COLOR")
+        .map(|v| v.is_empty())
+        .unwrap_or(true)
+}
+
+const TOKENS: &[(&str, &str)] = &[
+    ("healthy: true", GREEN),
+    ("healthy: false", RED),
+    ("warning:", YELLOW),
+    ("FAIL", RED),
+    ("✗", RED),
+    ("✓", GREEN),
+    ("disabled", YELLOW),
+    ("enabled", GREEN),
+    ("none", GREEN),
+    ("ok", GREEN),
+];
+
+fn token_color(rest: &str, prev: Option<char>) -> Option<(&'static str, &'static str)> {
+    if prev.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    for &(word, color) in TOKENS {
+        if let Some(after) = rest.strip_prefix(word)
+            && after
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
+        {
+            return Some((word, color));
+        }
+    }
+    None
+}
+
+/// Apply restrained, semantic color to already width-fitted human-readable lines.
+/// Machine formats (`--json`, `--kv`) must never be passed through this function.
+#[must_use]
+pub fn highlight_human(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 64);
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        if line.trim_start().starts_with("=== ") {
+            out.push_str(CYAN);
+            out.push_str(BOLD);
+            out.push_str(line);
+            out.push_str(RESET);
+        } else if !line.trim().is_empty() && line.trim().chars().all(|c| c == '─') {
+            out.push_str(DIM);
+            out.push_str(line);
+            out.push_str(RESET);
+        } else if line.starts_with('[') && line.ends_with(']')
+            || line.chars().next().is_some_and(|c| !c.is_whitespace()) && line.ends_with(':')
+        {
+            out.push_str(BOLD);
+            out.push_str(line);
+            out.push_str(RESET);
+        } else if let Some(mark) = line
+            .trim_start()
+            .chars()
+            .next()
+            .filter(|c| *c == '✓' || *c == '✗')
+        {
+            let color = if mark == '✓' { GREEN } else { RED };
+            let idx = line.find(mark).expect("mark present");
+            out.push_str(&line[..idx]);
+            out.push_str(color);
+            out.push(mark);
+            out.push_str(RESET);
+            let rest = &line[idx + mark.len_utf8()..];
+            if let Some((head, tail)) = rest.rsplit_once(": ") {
+                out.push_str(head);
+                out.push_str(": ");
+                let (word, c) = if tail == "ok" {
+                    ("ok", GREEN)
+                } else {
+                    ("FAIL", RED)
+                };
+                out.push_str(c);
+                out.push_str(word);
+                out.push_str(RESET);
+            } else {
+                out.push_str(rest);
+            }
+        } else {
+            let mut pos = 0;
+            let mut prev = None;
+            while pos < line.len() {
+                let rest = &line[pos..];
+                if let Some((word, color)) = token_color(rest, prev) {
+                    out.push_str(color);
+                    out.push_str(word);
+                    out.push_str(RESET);
+                    prev = word.chars().last();
+                    pos += word.len();
+                } else {
+                    let ch = rest.chars().next().expect("non-empty rest");
+                    out.push(ch);
+                    prev = Some(ch);
+                    pos += ch.len_utf8();
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn highlight_is_semantic_and_leaves_plain_lines_intact() {
+        let line = "=== Status\n  status: ok\n  check temps: ok\n  check epp: FAIL";
+        let styled = highlight_human(line);
+        assert!(styled.contains("\x1b[36m\x1b[1m=== Status\x1b[0m"));
+        assert!(styled.contains("\x1b[32mok\x1b[0m"));
+        assert!(styled.contains("\x1b[31mFAIL\x1b[0m"));
+        let checked = highlight_human("  ✓ check postinst_hook: ok\n  ✓ check errors: ok");
+        assert!(!checked.contains("postinst_ho\x1b["));
+        assert!(!checked.contains("\x1b[31mcheck errors"));
+        assert_eq!(
+            styled
+                .replace('\x1b', "")
+                .replace("[0m", "")
+                .replace("[1m", "")
+                .replace("[2m", "")
+                .replace("[31m", "")
+                .replace("[32m", "")
+                .replace("[33m", "")
+                .replace("[36m", ""),
+            line
+        );
+    }
+}

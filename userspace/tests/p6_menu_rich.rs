@@ -69,6 +69,7 @@ fn options(in_place: bool, is_root: bool, idle_ticks: u64) -> sv::menu::UiOption
         tick: Duration::from_secs(REFRESH_S),
         idle_ticks,
         is_root,
+        color: false,
     }
 }
 

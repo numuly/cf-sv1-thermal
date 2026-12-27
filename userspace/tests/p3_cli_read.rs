@@ -204,7 +204,7 @@ fn status_sensors_overview_policy_config_read_and_kv() {
     assert!(r.stdout.contains("state=null"));
     let r = execute(&args(&["status"]), &mut backend, &paths, &mut reload);
     assert_eq!(r.exit_code, 0);
-    assert!(r.stdout.contains("[Status]"));
+    assert!(r.stdout.contains("=== sv"));
 
     let r = execute(
         &args(&["sensors", "--json"]),
@@ -235,7 +235,7 @@ fn status_sensors_overview_policy_config_read_and_kv() {
     assert!(r.stdout.contains("no_turbo=1"));
     let r = execute(&args(&["sensors"]), &mut backend, &paths, &mut reload);
     assert_eq!(r.exit_code, 0);
-    assert!(r.stdout.contains("skin_c="));
+    assert!(r.stdout.contains("  Skin        "));
 
     // Missing hwmon degrades with exit 3 while still returning data.
     let saved_dirs = state.borrow().dirs.get(HWMON_ROOT).cloned();
