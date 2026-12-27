@@ -2568,14 +2568,14 @@ fn cmd_overview<B: Backend>(
         let step = interval.unwrap_or(5);
         let mut sleep = |secs: u64| std::thread::sleep(std::time::Duration::from_secs(secs));
         let mut emit = |block: &str| {
-            use std::io::Write;
             let mut out = std::io::stdout();
-            if out
-                .write_all(block.as_bytes())
-                .and_then(|()| out.flush())
-                .is_err()
-            {
-                std::process::exit(0);
+            if let Err(e) = write_bytes(&mut out, block.as_bytes()) {
+                if e.kind() == std::io::ErrorKind::BrokenPipe {
+                    std::process::exit(0);
+                }
+                let mut err = std::io::stderr();
+                let _ = write_bytes(&mut err, format!("error: write stdout: {e}\n").as_bytes());
+                std::process::exit(3);
             }
         };
         overview_follow_with(backend, paths, step, 0, &mut sleep, &mut emit)?;
@@ -3157,6 +3157,11 @@ pub fn execute<B: Backend, F: FnMut() -> Result<(), String>>(
     execute_with_runner(args, backend, paths, reload, &mut runner)
 }
 
+fn write_bytes(out: &mut impl std::io::Write, bytes: &[u8]) -> std::io::Result<()> {
+    out.write_all(bytes)?;
+    out.flush()
+}
+
 pub fn run_fs(args: &[String]) -> i32 {
     let mut backend = FsBackend::new();
     let paths = Paths::default();
@@ -3164,11 +3169,29 @@ pub fn run_fs(args: &[String]) -> i32 {
     let mut runner = crate::service::RealRunner;
     let result = execute_with_runner(args, &mut backend, &paths, &mut reload, &mut runner);
     let machine = args.iter().any(|a| a == "--json" || a == "--kv");
-    if crate::tty::color_enabled() && !machine {
-        print!("{}", crate::tty::highlight_human(&result.stdout));
+    let stdout_text = if crate::tty::color_enabled() && !machine {
+        crate::tty::highlight_human(&result.stdout)
     } else {
-        print!("{}", result.stdout);
+        result.stdout
+    };
+    let mut out = std::io::stdout();
+    if let Err(e) = write_bytes(&mut out, stdout_text.as_bytes()) {
+        if e.kind() == std::io::ErrorKind::BrokenPipe {
+            return 0;
+        }
+        let mut err_out = std::io::stderr();
+        let _ = write_bytes(
+            &mut err_out,
+            format!("error: write stdout: {e}\n").as_bytes(),
+        );
+        return 3;
     }
-    eprint!("{}", result.stderr);
+    let mut err_out = std::io::stderr();
+    if let Err(e) = write_bytes(&mut err_out, result.stderr.as_bytes()) {
+        if e.kind() == std::io::ErrorKind::BrokenPipe {
+            return 0;
+        }
+        return 3;
+    }
     result.exit_code
 }
