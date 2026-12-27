@@ -766,6 +766,31 @@ impl WriteAction {
         result.map_err(|e| CliError::invalid(e.to_string()))
     }
 }
+fn config_write_err(e: crate::config::ConfigError) -> CliError {
+    if e.to_string().contains("Permission denied") {
+        CliError::io("config write failed (needs root: sudo sv ...)".to_string())
+    } else {
+        CliError::io(format!("config write failed: {e}"))
+    }
+}
+fn intent_write_err(e: String) -> CliError {
+    if e.contains("Permission denied") {
+        CliError::io(
+            "intent write failed (needs group sv-ctl: sudo usermod -aG sv-ctl <user>)".to_string(),
+        )
+    } else {
+        CliError::io(format!("intent write failed: {e}"))
+    }
+}
+fn marker_write_err(e: String) -> CliError {
+    if e.contains("Permission denied") {
+        CliError::io(
+            "marker write failed (needs group sv-ctl: sudo usermod -aG sv-ctl <user>)".to_string(),
+        )
+    } else {
+        CliError::io(format!("marker write failed: {e}"))
+    }
+}
 fn finish_write<F: FnMut() -> Result<(), String>>(
     cfg: Config,
     action: &str,
@@ -785,8 +810,7 @@ fn finish_write<F: FnMut() -> Result<(), String>>(
     };
     let text = format!("{prefix} {action}\n{}", cfg.to_toml());
     if !dry_run {
-        cfg.write_atomic(&paths.config)
-            .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
+        cfg.write_atomic(&paths.config).map_err(config_write_err)?;
         reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
     }
     Ok((data, text, 0))
@@ -822,19 +846,32 @@ fn write_intent_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
         text = format!("dry-run: would update {}\n{}", action.name(), cfg.to_toml());
     } else if strict {
         // Safety-critical (firmware/mode): config+reload must succeed; no leftover intent on config failure.
-        cfg.write_atomic(&paths.config)
-            .map_err(|e| CliError::io(format!("config write failed (run as root?): {e}")))?;
+        cfg.write_atomic(&paths.config).map_err(|e| {
+            if e.to_string().contains("Permission denied") {
+                CliError::io(format!(
+                    "config write failed (needs root: sudo sv {} {})",
+                    action.name(),
+                    intent_value
+                ))
+            } else {
+                CliError::io(format!(
+                    "config write failed: {e} (needs root: sudo sv {} {})",
+                    action.name(),
+                    intent_value
+                ))
+            }
+        })?;
         config_updated = true;
         backend
             .write_atomic(intent_path, &format!("{intent_value}\n"))
-            .map_err(|e| CliError::io(format!("intent write failed: {e}")))?;
+            .map_err(intent_write_err)?;
         intent_written = true;
         reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
         text = format!("updated {}\n{}", action.name(), cfg.to_toml());
     } else {
         backend
             .write_atomic(intent_path, &format!("{intent_value}\n"))
-            .map_err(|e| CliError::io(format!("intent write failed: {e}")))?;
+            .map_err(intent_write_err)?;
         intent_written = true;
         match cfg.write_atomic(&paths.config) {
             Ok(()) => {
@@ -1798,8 +1835,7 @@ fn write_pl_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
     };
     let text = format!("{prefix} pl{note}\n{}", cfg.to_toml());
     if !dry_run {
-        cfg.write_atomic(&paths.config)
-            .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
+        cfg.write_atomic(&paths.config).map_err(config_write_err)?;
         reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
     }
     Ok((data, text, 0))
@@ -1837,8 +1873,7 @@ fn cmd_pl<B: Backend, F: FnMut() -> Result<(), String>>(
                 .map_err(|e| CliError::io(format!("marker remove failed: {e}")))?;
             marker_cleared = marker_present;
             vendor_perf_cleared = clear && vendor_perf_before;
-            cfg.write_atomic(&paths.config)
-                .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
+            cfg.write_atomic(&paths.config).map_err(config_write_err)?;
             reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
         }
         let mode_tag = if clear { "clear" } else { "reset" };
@@ -1972,8 +2007,7 @@ fn cmd_fan_profile<B: Backend, F: FnMut() -> Result<(), String>>(
                 backend
                     .remove(&paths.manual_fan_file)
                     .map_err(|e| CliError::io(format!("marker remove failed: {e}")))?;
-                cfg.write_atomic(&paths.config)
-                    .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
+                cfg.write_atomic(&paths.config).map_err(config_write_err)?;
                 reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
                 format!("updated: fan-profile {one}\n{}", cfg.to_toml())
             };
@@ -2049,7 +2083,7 @@ fn cmd_fan_speed<B: Backend>(
         if !dry_run {
             backend
                 .write_atomic(&paths.manual_fan_file, &content)
-                .map_err(|e| CliError::io(format!("marker write failed: {e}")))?;
+                .map_err(marker_write_err)?;
         }
         let data = Json::obj([
             ("action", Json::from("fan-speed")),
@@ -2108,17 +2142,16 @@ fn cmd_restore<B: Backend, F: FnMut() -> Result<(), String>>(
             firmware_handback: true,
             ..Config::default()
         };
-        cfg.write_atomic(&paths.config)
-            .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
+        cfg.write_atomic(&paths.config).map_err(config_write_err)?;
         backend
             .write_atomic(&paths.tier_file, "auto\n")
-            .map_err(|e| CliError::io(format!("tier intent write failed: {e}")))?;
+            .map_err(|e| CliError::io(format!("tier {}", intent_write_err(e).msg)))?;
         backend
             .write_atomic(&paths.mode_file, "system\n")
-            .map_err(|e| CliError::io(format!("mode intent write failed: {e}")))?;
+            .map_err(|e| CliError::io(format!("mode {}", intent_write_err(e).msg)))?;
         backend
             .write_atomic(&paths.turbo_file, "auto\n")
-            .map_err(|e| CliError::io(format!("turbo intent write failed: {e}")))?;
+            .map_err(|e| CliError::io(format!("turbo {}", intent_write_err(e).msg)))?;
         backend
             .remove(&paths.manual_fan_file)
             .map_err(|e| CliError::io(format!("marker remove failed: {e}")))?;
@@ -2206,11 +2239,10 @@ fn cmd_preset<B: Backend, F: FnMut() -> Result<(), String>>(
             let text = if dry_run {
                 format!("dry-run: would apply preset {name}\n{}", cfg.to_toml())
             } else {
-                cfg.write_atomic(&paths.config)
-                    .map_err(|e| CliError::io(format!("config write failed: {e}")))?;
+                cfg.write_atomic(&paths.config).map_err(config_write_err)?;
                 backend
                     .write_atomic(&paths.tier_file, &format!("{tier_intent}\n"))
-                    .map_err(|e| CliError::io(format!("tier intent write failed: {e}")))?;
+                    .map_err(|e| CliError::io(format!("tier {}", intent_write_err(e).msg)))?;
                 intent_written = true;
                 backend
                     .remove(&paths.manual_fan_file)

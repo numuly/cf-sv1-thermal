@@ -1919,3 +1919,11 @@
 
 - `write_intent_cmd` 非严格路径：意图写成功但 config 需 root 时，人类文本改为 `updated <action> intent (active now; config sync needs root: sudo sv <action> <value>)`，不再倒出未写入的 TOML 或裸露 OS 错误；JSON `intent_written`/`config_updated` 契约不变。
 - 实机以 `mint` PTY 跑 `3`/`1`/`F` 与直接 `tier power-saver`→`tier auto`：档位意图与状态生效、config sha256 `2131de59...` 未变；`firmware` 严格路径仍因需 config+reload 而拒绝非 root（符合安全模型）。
+
+---
+## 2026-12-27 UI 收口5：排查并清理同类权限报错（L1）
+
+> 用户问是否还有类似“裸 OS 权限错误”提示。全量核查 cli.rs/menu.rs 写路径后统一收口，不放宽任何权限、不改退出码/JSON 契约。
+
+- `config_write_err`/`intent_write_err`/`marker_write_err` + 严格路径提示：EACCES 一律换成可执行指引（`needs root: sudo sv ...` / `needs group sv-ctl: sudo usermod -aG sv-ctl <user>`），保留 `config write failed` 等既有错误前缀与测试契约。
+- 实机以 `mint`/`nobody` 核验 `firmware on`、`pl 14`、`fan-speed 50`、菜单 `F`、`tier balanced`：均给一行可读指引，无 `Permission denied (os error 13)` 裸露；config sha256 `2131de59...` 与意图 `auto/sv/on` 未变，doctor 25/25 healthy。
