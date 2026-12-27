@@ -253,9 +253,10 @@ fn unknown_command(name: &str) -> CliError {
 }
 pub fn help_text() -> String {
     let mut out = String::new();
-    out.push_str(VERSION_LINE);
-    out.push_str(" - Panasonic CF-SV1 thermal/power control\n\n");
-    out.push_str("usage: sv <command> [args] [--json|--kv] [--dry-run]\n\nCommands:\n");
+    out.push_str(&format!(
+        "=== sv {} · CF-SV1 Thermal\n\nusage: sv <command> [args] [--json|--kv] [--dry-run]\n\n",
+        env!("CARGO_PKG_VERSION")
+    ));
     let groups: &[(&str, &[&str])] = &[
         (
             "Read",
@@ -293,10 +294,7 @@ pub fn help_text() -> String {
                 } else {
                     format!(" (alias: {})", spec.aliases.join(", "))
                 };
-                out.push_str(&format!(
-                    "    {:<14} {}{}\n",
-                    spec.name, spec.summary, alias
-                ));
+                out.push_str(&format!("  {:<14} {}{}\n", spec.name, spec.summary, alias));
             }
         }
     }
@@ -304,7 +302,7 @@ pub fn help_text() -> String {
     for (i, spec) in COMMANDS.iter().enumerate() {
         if !seen[i] {
             if !extra {
-                out.push_str("  [More]\n");
+                out.push_str("More:\n");
                 extra = true;
             }
             let alias = if spec.aliases.is_empty() {
@@ -318,26 +316,23 @@ pub fn help_text() -> String {
             ));
         }
     }
-    out.push_str("\nDangerous:\n");
-    out.push_str("  restore         resets config/intents/marker to defaults and reloads\n");
-    out.push_str("  firmware on     hands control back to firmware (system mode)\n");
-    out.push_str("  off/on          stops or starts sv.service\n");
-    out.push_str("  autostart       changes sv.service enablement\n");
-    out.push_str("  config migrate  writes migrated config (use --dry-run first)\n");
-    out.push_str("\nNotes:\n");
-    out.push_str("  global flags: --json --kv --dry-run -h/--help -V/--version\n");
-    out.push_str("  legacy alias: sv ctl <command> = sv <command>\n");
     out.push_str(
-        "  exit codes: 0 ok / 1 unhealthy / 2 usage or invalid config / 3 I/O or service failure",
+        "\n  Danger: restore / firmware on / off|on / autostart on|off / config migrate\n",
     );
+    out.push_str("  Flags:  --json --kv --dry-run -h/--help -V/--version\n");
+    out.push_str("  Alias:  sv ctl <command> = sv <command>\n");
+    out.push_str("  Exit:   0 ok · 1 unhealthy · 2 usage/config · 3 I/O or service\n");
     out
 }
 fn command_help_text(spec: &CommandSpec) -> String {
-    let mut out = format!("{}\n{}\n\nusage: {}\n", spec.name, spec.summary, spec.usage);
+    let mut out = format!(
+        "=== sv help · {}\n  {}\n\n  usage: {}\n",
+        spec.name, spec.summary, spec.usage
+    );
     if !spec.aliases.is_empty() {
-        out.push_str(&format!("aliases: {}\n", spec.aliases.join(", ")));
+        out.push_str(&format!("  aliases: {}\n", spec.aliases.join(", ")));
     }
-    out.push_str("global flags: --json --kv --dry-run -h/--help -V/--version");
+    out.push_str("  flags:   --json --kv --dry-run -h/--help -V/--version");
     out
 }
 

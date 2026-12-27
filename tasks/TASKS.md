@@ -1952,3 +1952,8 @@
 - `menu.rs`：去掉与顶栏健康胶囊重复的 `status:` 行，`[Q] quit` 独立左对齐成行，两行按钮按 19 列网格均匀排布；保留 13 行几何与所有测试契约。
 - `cli.rs`：`sv pl`、`sv fan-profile` 去 `[Section]`/`key=value`/`manual_fan={...}` JSON 倾倒，改统一 `=== sv <cmd>` + 双列对齐；`sv help` 分组改 `Read:` 等可加粗标题；`sv status` 标题统一为 `=== sv status · 2.1.4`。
 - 审查结论：status/doctor/sensors/overview/policy 已是新风格；tier/turbo/firmware/autostart 单行简洁；config 输出 TOML、probe 静默均为契约；写命令输出更新后 TOML 属有意确认，菜单提示行仅取首行。
+
+---
+## 2026-12-27 UI 收口9：sv help 统一视觉（L1）
+
+> 用户追问 `sv help`。补做统一：去 `Commands:` 冗余层和重复的 7 行 `Dangerous:` 清单，命令行 2 空格缩进，危险操作压成一行，元信息改 `Danger/Flags/Alias/Exit` 对齐块；`sv help <cmd>` 同步 `=== sv help · <cmd>` 标题。JSON/命令/退出码不变。
