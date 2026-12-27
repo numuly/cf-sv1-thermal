@@ -146,7 +146,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "preset",
         aliases: &[],
-        usage: "sv preset [quiet|cool|max]",
+        usage: "sv preset [quiet|cool|max] [--dry-run]",
         summary: "list or apply fan+tier presets",
     },
     CommandSpec {
@@ -251,6 +251,25 @@ fn unknown_command(name: &str) -> CliError {
         None => CliError::invalid(format!("unknown command '{name}'")),
     }
 }
+const DRY_RUN_COMMANDS: &[&str] = &[
+    "pl",
+    "fan-profile",
+    "fan-speed",
+    "restore",
+    "tier",
+    "intent",
+    "firmware",
+    "mode",
+    "turbo",
+    "preset",
+    "config",
+    "off",
+    "on",
+    "autostart",
+    "fan",
+    "menu",
+];
+
 pub fn help_text() -> String {
     let mut out = String::new();
     out.push_str(&format!(
@@ -332,7 +351,14 @@ fn command_help_text(spec: &CommandSpec) -> String {
     if !spec.aliases.is_empty() {
         out.push_str(&format!("  aliases: {}\n", spec.aliases.join(", ")));
     }
-    out.push_str("  flags:   --json --kv --dry-run -h/--help -V/--version");
+    let flags = if matches!(spec.name, "daemon" | "completions" | "help") {
+        "-h/--help -V/--version"
+    } else if DRY_RUN_COMMANDS.contains(&spec.name) {
+        "--json --kv --dry-run -h/--help -V/--version"
+    } else {
+        "--json --kv -h/--help -V/--version"
+    };
+    out.push_str(&format!("  flags:   {flags}"));
     out
 }
 
@@ -2891,7 +2917,7 @@ fn parse_args(args: &[String]) -> Result<(Flags, Vec<String>), CliError> {
 }
 fn help_result(topic: Option<&str>) -> Result<CliResult, CliError> {
     let text = match topic {
-        None => help_text(),
+        None | Some("ctl") => help_text(),
         Some(name) => match find_command(name) {
             Some(spec) => command_help_text(spec),
             None => return Err(unknown_command(name)),

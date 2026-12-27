@@ -1966,3 +1966,12 @@
 - 补齐最后两处旧风格列表：`sv fan-profile list`（`cool - ...`）、`sv preset`（`key=value` 浓汤）改为 `=== sv ... · list` + `profiles:`/`presets:`/`Current:` 对齐块。
 - 契约保留：`doctor` 首行 `healthy: true`、`config` TOML、`tier/turbo/firmware/autostart` 单行、`probe` 静默、错误 `error:` 前缀与全部 JSON/KV/退出码。
 - 真 TTY 复核每条命令首行与语义色；config sha256 `2131de59...` 未变，doctor 25/25 healthy，fmt/test/clippy/hygiene 全过。
+
+---
+## 2026-12-27 UI 收口10：子命令开关审计 + 按钮词首大写（L1）
+
+> 用户要求细查所有 CLI 子项目/子开关，并把按钮中各单词首字母大写。未改解析与行为，仅 usage/help/菜单文案。
+
+- 逐条核对 23 条命令及别名（含 `help <cmd>`、`completions`、错误提示、`--json/--kv/--dry-run/-h/-V`）：`command_help_text` 按命令实际支持的开关分组显示 flags（写命令含 `--dry-run`，只读不含，`daemon/completions/help` 仅 `-h/-V`）；`preset` usage 补 `[--dry-run]`；`sv help ctl` 显示总览而非 `unknown command`。
+- 菜单按钮词首大写：`[1] Auto` / `[2] Power-Saver` / `[3] Balanced` / `[4] Performance`、`[D] Details` / `[F] Firmware` / `[R] Turbo` / `[?] Help` / `[Q] Quit`、详情页 `[D] Back` / `[Q] Quit`、提示行同步；输入仍大小写不敏感。
+- 实机 PTY 复核菜单与详情页、全命令 help；config sha256 `2131de59...` 未变，doctor 25/25 healthy，fmt/test/clippy/hygiene 全过。

@@ -68,7 +68,7 @@ pub const RICH_PROMPT: &str = "> ";
 pub const SAVE_CURSOR: &str = "\x1b7";
 pub const RESTORE_CURSOR: &str = "\x1b8";
 pub const IDLE_EXIT_NOTE: &str = "idle for 5 minutes, auto-exit";
-const HELP_NOTE: &str = "help: 1-4 tier  D details  F firmware  R turbo  ? help  Q quit  |  typed: doctor/status/overview/config/tier/preset/pl/firmware/turbo/autostart/restore";
+const HELP_NOTE: &str = "help: 1-4 tier  D Details  F Firmware  R Turbo  ? Help  Q Quit  |  typed: doctor/status/overview/config/tier/preset/pl/firmware/turbo/autostart/restore";
 
 pub fn menu_header() -> String {
     "sv menu - line mode; enter a command, ? for help, q to quit".to_string()
@@ -605,12 +605,18 @@ fn key_grid(cells: [&str; 4], cols: usize) -> String {
 
 fn tier_keys(view: &MenuView, cols: usize) -> String {
     let choices = [
-        ("1", "auto"),
-        ("2", "power-saver"),
-        ("3", "balanced"),
-        ("4", "performance"),
+        ("1", "Auto"),
+        ("2", "Power-Saver"),
+        ("3", "Balanced"),
+        ("4", "Performance"),
     ];
-    let active = view.tier.as_str();
+    let active = match view.tier.as_str() {
+        "power-saver" => "Power-Saver",
+        "auto" => "Auto",
+        "balanced" => "Balanced",
+        "performance" => "Performance",
+        other => other,
+    };
     let cells: [String; 4] = std::array::from_fn(|i| {
         let (key, name) = choices[i];
         if name == active {
@@ -672,10 +678,10 @@ fn menu_page(view: &MenuView, note: Option<&str>, cols: usize) -> Vec<String> {
         rule(cols),
         tier_keys(view, cols),
         key_grid(
-            ["[D] details", "[F] firmware", "[R] turbo", "[?] help"],
+            ["[D] Details", "[F] Firmware", "[R] Turbo", "[?] Help"],
             cols,
         ),
-        fit_left("[Q] quit", cols),
+        fit_left("[Q] Quit", cols),
         fit_left(note.unwrap_or(""), cols),
     ];
     debug_assert_eq!(lines.len(), MENU_HEIGHT);
@@ -812,7 +818,7 @@ fn details_page(view: &MenuView, cols: usize) -> Vec<String> {
         lines.push(fit_left(&format!("warning: {error}"), cols));
     }
     lines.push(fit_left(
-        "[D] back  [Q] quit  (actions return to the menu)",
+        "[D] Back  [Q] Quit  (actions return to the menu)",
         cols,
     ));
     lines

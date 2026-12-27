@@ -181,8 +181,8 @@ fn first_frame_uses_esc7_has_fixed_menu_height_and_trailing_newline() {
     assert!(out.trim_end_matches('\n').ends_with(RICH_PROMPT), "{out:?}");
     assert!(!out.contains(RESTORE_CURSOR), "{out:?}");
     assert!(!out.contains("\x1b["), "only ESC7 on first frame: {out:?}");
-    assert!(out.contains("[1] auto"), "{out:?}");
-    assert!(out.contains("[D] details"), "{out:?}");
+    assert!(out.contains("[1] Auto"), "{out:?}");
+    assert!(out.contains("[D] Details"), "{out:?}");
     assert!(out.ends_with('\n'), "{out:?}");
     cleanup(&dir);
 }
@@ -284,7 +284,7 @@ fn details_page_has_dynamic_tracked_height_and_d_returns_to_menu() {
         events_of("d\nd\nq\n"),
     );
     assert!(out.contains("\x1b[14F\x1b[J"), "menu erase height: {out:?}");
-    assert!(out.contains("[D] back"), "{out:?}");
+    assert!(out.contains("[D] Back"), "{out:?}");
     assert!(out.contains("control:"), "{out:?}");
     let details_marker = "\x1b[14F\x1b[J";
     let after_first = out.split(details_marker).nth(1).expect("details page");
@@ -300,7 +300,7 @@ fn details_page_has_dynamic_tracked_height_and_d_returns_to_menu() {
         out.contains(&format!("\x1b[{}F\x1b[J", details_height + 1)),
         "{out:?}"
     );
-    assert!(out.matches("[1] auto").count() >= 2, "{out:?}");
+    assert!(out.matches("[1] Auto").count() >= 2, "{out:?}");
     cleanup(&dir);
 
     // Adding a warning row changes the dynamic details height (tracked by the loop).
@@ -398,9 +398,9 @@ fn keys_1_to_4_f_r_d_t_q_and_details_actions() {
         Some("power-saver\n"),
         "details action 2 runs then returns to the menu"
     );
-    assert!(out.contains("[D] back"), "{out:?}");
+    assert!(out.contains("[D] Back"), "{out:?}");
     assert!(
-        out.matches("[1] auto").count() >= 2,
+        out.matches("[1] Auto").count() >= 2,
         "returned to menu: {out:?}"
     );
     assert!(runner.calls.is_empty());
@@ -419,7 +419,7 @@ fn keys_1_to_4_f_r_d_t_q_and_details_actions() {
         events_of("d\nd\ndoctor\nq\n"),
     );
     assert!(
-        out.contains("control:") && out.contains("[D] back"),
+        out.contains("control:") && out.contains("[D] Back"),
         "{out:?}"
     );
     assert!(
@@ -819,7 +819,7 @@ fn help_unknown_and_case_insensitive_keys() {
         out.contains("unknown or invalid input: 'bogus input here'"),
         "{out:?}"
     );
-    assert!(out.contains("[D] back"), "{out:?}");
+    assert!(out.contains("[D] Back"), "{out:?}");
     cleanup(&dir);
 }
 
@@ -909,7 +909,7 @@ fn width_change_repaints_full_page_and_plain_non_tty_has_no_escapes() {
     );
     assert!(out.ends_with('\n'), "{out:?}");
     assert!(out.contains("sv 2.1.4"), "{out:?}");
-    assert!(out.contains("[D] back"), "{out:?}");
+    assert!(out.contains("[D] Back"), "{out:?}");
     cleanup(&dir);
 }
 
