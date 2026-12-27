@@ -879,13 +879,20 @@ fn write_intent_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
                 config_updated = true;
                 text = format!("updated {}\n{}", action.name(), cfg.to_toml());
             }
-            Err(_) => {
-                text = format!(
-                    "updated {} intent (active now; config sync needs root: sudo sv {} {})",
-                    action.name(),
-                    action.name(),
-                    intent_value
-                );
+            Err(e) => {
+                text = if e.to_string().contains("Permission denied") {
+                    format!(
+                        "updated {} intent · {} (active now)",
+                        action.name(),
+                        intent_value
+                    )
+                } else {
+                    format!(
+                        "updated {} intent · {} (active now; config sync failed: {e})",
+                        action.name(),
+                        intent_value
+                    )
+                };
             }
         }
     }

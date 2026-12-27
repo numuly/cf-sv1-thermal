@@ -1927,3 +1927,11 @@
 
 - `config_write_err`/`intent_write_err`/`marker_write_err` + 严格路径提示：EACCES 一律换成可执行指引（`needs root: sudo sv ...` / `needs group sv-ctl: sudo usermod -aG sv-ctl <user>`），保留 `config write failed` 等既有错误前缀与测试契约。
 - 实机以 `mint`/`nobody` 核验 `firmware on`、`pl 14`、`fan-speed 50`、菜单 `F`、`tier balanced`：均给一行可读指引，无 `Permission denied (os error 13)` 裸露；config sha256 `2131de59...` 与意图 `auto/sv/on` 未变，doctor 25/25 healthy。
+
+---
+## 2026-12-27 UI 收口6：非 root 切档位不再弹 root 提示（L1）
+
+> 用户确认非 root 切档位本应可用，不必每轮提示 `sudo`。按既定模型 `/var/lib/sv` 意图组写生效且持久，config.toml 未同步属正常。
+
+- `write_intent_cmd` 非严格路径 EACCES 人类文本改为 `updated <action> intent · <value> (active now)`；仅在非权限类 config 写失败时保留失败说明；JSON `intent_written`/`config_updated` 不变。
+- 实机 `mint` 跑 `tier power-saver`→`tier auto` 与菜单 `3`/`1`：提示干净，daemon 6s 内应用（power-saver→balanced/PL 10→17W），config sha256 `2131de59...` 未变，doctor 25/25 healthy。
