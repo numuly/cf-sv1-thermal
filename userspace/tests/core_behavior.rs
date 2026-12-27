@@ -5,13 +5,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sv::config::{Config, ConfigError};
 use sv::json::Json;
 use sv::model::{
-    Curve, FanMode, PlMode, Tier, TierIntent, TurboMode, CURVE_COOL_BYTE, CURVE_QUIET_BYTE,
-    CURVE_SKIN_GATE_C, CURVE_SKIN_HYST_C, TURBO_RECOVER_S,
+    CURVE_COOL_BYTE, CURVE_QUIET_BYTE, CURVE_SKIN_GATE_C, CURVE_SKIN_HYST_C, Curve, FanMode,
+    PlMode, TURBO_RECOVER_S, Tier, TierIntent, TurboMode,
 };
 use sv::policy::{
-    battery_failsafe, curve_desired, desired_no_turbo, effective_fan_plan, effective_pl_w,
-    effective_tier, pl_envelope_step, pl_skin_backstop, tier_envelope_w, AutoTier, FanPlan,
-    TurboGuard,
+    AutoTier, FanPlan, TurboGuard, battery_failsafe, curve_desired, desired_no_turbo,
+    effective_fan_plan, effective_pl_w, effective_tier, pl_envelope_step, pl_skin_backstop,
+    tier_envelope_w,
 };
 
 fn parse(input: &str) -> Config {

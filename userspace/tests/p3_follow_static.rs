@@ -1,7 +1,7 @@
 mod common;
 use common::*;
 use std::fs;
-use sv::cli::{execute, overview_follow_with, COMMANDS};
+use sv::cli::{COMMANDS, execute, overview_follow_with};
 use sv::config::Config;
 
 fn args(items: &[&str]) -> Vec<String> {
@@ -34,15 +34,17 @@ fn overview_follow_injected_clock_output_and_frames() {
     assert!(
         overview_follow_with(&mut backend, &paths, 0, 1, &mut noop_sleep, &mut noop_emit).is_err()
     );
-    assert!(overview_follow_with(
-        &mut backend,
-        &paths,
-        3601,
-        1,
-        &mut noop_sleep,
-        &mut noop_emit
-    )
-    .is_err());
+    assert!(
+        overview_follow_with(
+            &mut backend,
+            &paths,
+            3601,
+            1,
+            &mut noop_sleep,
+            &mut noop_emit
+        )
+        .is_err()
+    );
     let (mut backend, state) = mock_base();
     install_config(&state, &paths, &Config::default());
     let mut reload = || Ok::<(), String>(());

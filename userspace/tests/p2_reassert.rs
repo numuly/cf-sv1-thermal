@@ -1,7 +1,7 @@
 mod common;
 use sv::model::{RETRY_BACKOFF_S, SKIN_LOW_C};
 use sv::reassert::{
-    reassert_period, resume_trigger, Bootstrap, GapTracker, ReassertSchedule, ResumeGap,
+    Bootstrap, GapTracker, ReassertSchedule, ResumeGap, reassert_period, resume_trigger,
 };
 
 #[test]

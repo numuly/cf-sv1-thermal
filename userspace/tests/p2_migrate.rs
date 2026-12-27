@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use sv::config::Config;
-use sv::migrate::{backup_path_for, migrate, plan_migration, MigrationError, MigrationOutcome};
+use sv::migrate::{MigrationError, MigrationOutcome, backup_path_for, migrate, plan_migration};
 use sv::model::{FanMode, PlMode, TierIntent};
 
 fn write_old(dir: &Path, text: &str) -> std::path::PathBuf {
@@ -215,10 +215,11 @@ fn plan_pl_modes_conflicts_and_invalid_fail_closed() {
         "[governor]\nvendor_perf = true\n",
         Path::new("/etc/sv.conf"),
     );
-    assert!(p
-        .errors
-        .iter()
-        .any(|e| e.contains("vendor_perf=true requires")));
+    assert!(
+        p.errors
+            .iter()
+            .any(|e| e.contains("vendor_perf=true requires"))
+    );
     let p = plan_migration(
         "[governor]\nvendor_perf = true\npl_per_tier = true\npl_watts = 15\n",
         Path::new("/etc/sv.conf"),
@@ -537,9 +538,11 @@ fn migrate_apply_dry_run_backup_target_and_failure_semantics() {
     let new2 = dir2.join("config.toml");
     let out2 = migrate(&old2, &new2, false).expect("same backup allowed");
     assert!(out2.applied && !out2.backup_written && out2.new_written);
-    assert!(fs::read_to_string(&new2)
-        .expect("new2")
-        .contains("watts = 12"));
+    assert!(
+        fs::read_to_string(&new2)
+            .expect("new2")
+            .contains("watts = 12")
+    );
     assert_eq!(fs::read(&backup2).expect("backup2 same"), old2_bytes);
     let _ = fs::remove_dir_all(&dir);
 }

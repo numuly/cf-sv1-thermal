@@ -323,12 +323,14 @@ fn doctor_stale_dkms_detection_ignores_other_packages_and_kernel_links() {
     assert_eq!(exit, 1);
     assert!(!check_ok(&out, "dkms_stale"));
     // Current version must be preserved in hint guidance and never flagged.
-    assert!(state
-        .borrow()
-        .dirs
-        .get("/var/lib/dkms/panasonic-ec")
-        .unwrap()
-        .contains(&"2.1.4".to_string()));
+    assert!(
+        state
+            .borrow()
+            .dirs
+            .get("/var/lib/dkms/panasonic-ec")
+            .unwrap()
+            .contains(&"2.1.4".to_string())
+    );
     assert_writes_empty(&state);
     fs::remove_dir_all(&dir).ok();
 }

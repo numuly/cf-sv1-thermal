@@ -1,10 +1,10 @@
 //! Pure, clock-free policy state machines (callers pass `now` seconds).
 use crate::model::{
-    Curve, FanMode, Limits1P2, PlMode, Tier, TurboMode, AUTO_ENTRY_S, AUTO_EXIT_S, AUTO_MIN_DOWN_S,
-    AUTO_MIN_UP_S, BATTERY_CAP_W, CURVE_DIE_REFLEX_C, CURVE_SKIN_GATE_C, CURVE_SKIN_HYST_C,
-    PL_DUTY_STABLE_PCT, PL_MAX_W, PL_MIN_W, TIER_ENVELOPE_BALANCED_W, TIER_ENVELOPE_PERFORMANCE_W,
+    AUTO_ENTRY_S, AUTO_EXIT_S, AUTO_MIN_DOWN_S, AUTO_MIN_UP_S, BATTERY_CAP_W, CURVE_DIE_REFLEX_C,
+    CURVE_SKIN_GATE_C, CURVE_SKIN_HYST_C, Curve, FanMode, Limits1P2, PL_DUTY_STABLE_PCT, PL_MAX_W,
+    PL_MIN_W, PlMode, TIER_ENVELOPE_BALANCED_W, TIER_ENVELOPE_PERFORMANCE_W,
     TIER_ENVELOPE_POWER_SAVER_W, TURBO_DIE_ALLOW_C, TURBO_DIE_DENY_C, TURBO_RECOVER_S,
-    TURBO_SKIN_ALLOW_C, TURBO_SKIN_DENY_C, TURBO_VR_ALLOW_C, TURBO_VR_DENY_C,
+    TURBO_SKIN_ALLOW_C, TURBO_SKIN_DENY_C, TURBO_VR_ALLOW_C, TURBO_VR_DENY_C, Tier, TurboMode,
 };
 pub fn battery_failsafe(on_battery: Option<bool>) -> bool {
     on_battery.unwrap_or(true)
@@ -277,11 +277,7 @@ pub fn curve_desired_cfg(
         return Curve::Cool;
     }
     let release = gate - hyst.max(0.0);
-    if skin <= release {
-        Curve::Quiet
-    } else {
-        prev
-    }
+    if skin <= release { Curve::Quiet } else { prev }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FanPlan {

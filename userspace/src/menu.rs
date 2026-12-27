@@ -10,9 +10,9 @@
 //! overview), 60 idle ticks auto-exit, q/EOF exit 0 with a trailing newline,
 //! and no raw mode/termios/signals installed.
 use crate::backend::{Backend, Paths};
-use crate::cli::{execute_with_runner, CliError, CliResult};
+use crate::cli::{CliError, CliResult, execute_with_runner};
 use crate::config::Config;
-use crate::intent::{classify_manual_fan, merge_policy, PolicyRead};
+use crate::intent::{PolicyRead, classify_manual_fan, merge_policy};
 use crate::json::Json;
 use crate::model::{PlMode, Tier};
 use crate::policy::{applied_pl_limits, effective_pl_w, effective_tier, manual_mode_limits};
@@ -953,9 +953,7 @@ fn build_args(parts: &[&str]) -> MenuParsed {
         ]),
         "firmware" | "mode" if parts.len() == 1 => run(vec![parts[0].to_string()]),
         "firmware" | "mode" if parts.len() == 2 => run(single(parts[0], parts[1])),
-        "autostart" if parts.len() == 1 => {
-            run(vec!["autostart".to_string(), "status".to_string()])
-        }
+        "autostart" if parts.len() == 1 => run(vec!["autostart".to_string(), "status".to_string()]),
         "autostart" if parts.len() == 2 && parts[1] == "status" => {
             run(vec!["autostart".to_string(), "status".to_string()])
         }
@@ -1079,7 +1077,7 @@ fn rich_action<B: Backend, F: FnMut() -> Result<(), String>, R: ServiceRunner>(
             match build_args(&parts) {
                 MenuParsed::Prompt(message) => return message,
                 MenuParsed::Unknown => {
-                    return format!("unknown or invalid input: '{key}' (type ? for help)")
+                    return format!("unknown or invalid input: '{key}' (type ? for help)");
                 }
                 MenuParsed::Run(args) => {
                     dispatch_cli(backend, paths, reload, runner, dry_run, opts.is_root, args)

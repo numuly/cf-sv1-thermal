@@ -105,9 +105,10 @@ fn doctor_has_25_checks_healthy_base_all_and_kv() {
     assert!(r.stdout.contains("healthy=true"));
     assert!(r.stdout.contains("checks.config=true"));
     assert!(r.stdout.contains("checks.heartbeat=true"));
-    assert!(r
-        .stdout
-        .contains(&format!("checks.{LEVER_CHECK_NAME}=true")));
+    assert!(
+        r.stdout
+            .contains(&format!("checks.{LEVER_CHECK_NAME}=true"))
+    );
     assert!(r.stdout.contains("ppd_maybe=false"));
 
     let r = execute(&args(&["doctor"]), &mut backend, &paths, &mut reload);
@@ -119,9 +120,10 @@ fn doctor_has_25_checks_healthy_base_all_and_kv() {
     assert!(r.stdout.contains("check pl: ok\n"));
     assert!(r.stdout.contains("check vendor_perf: ok\n"));
     assert!(r.stdout.contains("check intent: ok\n"));
-    assert!(r
-        .stdout
-        .contains(&format!("check {LEVER_CHECK_NAME}: ok\n")));
+    assert!(
+        r.stdout
+            .contains(&format!("check {LEVER_CHECK_NAME}: ok\n"))
+    );
     assert!(r.stdout.contains("ppd_maybe: false"));
     cleanup(&dir);
 }

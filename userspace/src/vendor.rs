@@ -1,6 +1,6 @@
 //! Vendor 0xFF staging/exit state machine adapted to the P1 `panasonic_vendor_perf` ABI.
 use crate::backend::Backend;
-use crate::model::{Tier, RETRY_BACKOFF_S};
+use crate::model::{RETRY_BACKOFF_S, Tier};
 use crate::sysfs::{write_manual_fan, write_vendor_perf};
 
 pub const STAGING_BUSY_TICKS: u32 = 2;
@@ -107,15 +107,13 @@ pub fn decide_vendor(
             _ => VendorDecision::RetryExit,
         };
     }
-    if let Some(speed) = manual {
-        if want {
-            return match mode {
-                PlModeInternal::VendorPerf => VendorDecision::LeaveManual(speed),
-                PlModeInternal::Staging | PlModeInternal::TierEnvelope => {
-                    VendorDecision::ManualBlock
-                }
-            };
-        }
+    if let Some(speed) = manual
+        && want
+    {
+        return match mode {
+            PlModeInternal::VendorPerf => VendorDecision::LeaveManual(speed),
+            PlModeInternal::Staging | PlModeInternal::TierEnvelope => VendorDecision::ManualBlock,
+        };
     }
     if want && mode == PlModeInternal::VendorPerf {
         return match truth {

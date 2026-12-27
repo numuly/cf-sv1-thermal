@@ -5,10 +5,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 use sv::backend::Paths;
-use sv::cli::{execute, COMMANDS};
+use sv::cli::{COMMANDS, execute};
 use sv::completions::SHELL_NAMES;
 use sv::config::Config;
-use sv::intent::{classify_manual_fan, ManualFan, LEVER_CHECK_NAME};
+use sv::intent::{LEVER_CHECK_NAME, ManualFan, classify_manual_fan};
 use sv::json::Json;
 use sv::model::{FanMode, PlMode};
 use sv::sysfs::HWMON_ROOT;
@@ -292,9 +292,10 @@ fn status_sensors_overview_policy_config_read_and_kv() {
     assert_eq!(r.exit_code, 0);
     assert!(r.stdout.contains("line=control=sv"));
     assert!(r.stdout.contains("details.config.tier=auto"));
-    assert!(r
-        .stdout
-        .contains("details.policy.desired_lever=balance_performance"));
+    assert!(
+        r.stdout
+            .contains("details.policy.desired_lever=balance_performance")
+    );
     let r = execute(&args(&["overview"]), &mut backend, &paths, &mut reload);
     assert_eq!(r.exit_code, 0);
     assert!(r.stdout.contains("details:"));
@@ -497,9 +498,11 @@ fn pl_read_reset_clear_dual_arg_dry_run_and_kv() {
         Config::load(&paths.config).expect("cfg").pl,
         PlMode::Manual(12)
     );
-    assert!(fs::read_to_string(&paths.config)
-        .expect("read")
-        .contains("watts = 12"));
+    assert!(
+        fs::read_to_string(&paths.config)
+            .expect("read")
+            .contains("watts = 12")
+    );
 
     // Asymmetric pair 12 15 writes pl1/pl2 (no watts) and reads back.
     let r = execute(
@@ -516,9 +519,11 @@ fn pl_read_reset_clear_dual_arg_dry_run_and_kv() {
         Config::load(&paths.config).expect("cfg").pl,
         PlMode::ManualPair { pl1: 12, pl2: 15 }
     );
-    assert!(fs::read_to_string(&paths.config)
-        .expect("read")
-        .contains("pl1 = 12"));
+    assert!(
+        fs::read_to_string(&paths.config)
+            .expect("read")
+            .contains("pl1 = 12")
+    );
     assert_eq!(reloads.get(), 2);
     let r = execute(&args(&["pl", "--json"]), &mut backend, &paths, &mut reload);
     let out = ok_json(&r);

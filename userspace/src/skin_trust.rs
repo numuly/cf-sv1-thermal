@@ -700,37 +700,37 @@ impl SkinTrust {
                 self.die_out_of_domain_ticks = self.die_out_of_domain_ticks.saturating_add(1);
             }
         }
-        if !s.idle_released && steady && die_steady {
-            if let (Some(die_lag), Some(power_lag)) = (self.die_lag, self.power_lag) {
-                if f64::from(v) < die_lag - delta_hi_c(power_lag) - f64::from(DIE_VOTE_MARGIN_C) {
-                    return Some("skin below the die envelope");
-                }
-            }
+        if !s.idle_released
+            && steady
+            && die_steady
+            && let (Some(die_lag), Some(power_lag)) = (self.die_lag, self.power_lag)
+            && f64::from(v) < die_lag - delta_hi_c(power_lag) - f64::from(DIE_VOTE_MARGIN_C)
+        {
+            return Some("skin below the die envelope");
         }
 
-        if let Some(vr_lag) = self.vr_lag {
-            if vr_lag > VR_VALID_MAX_C {
-                self.vr_out_of_domain_ticks = self.vr_out_of_domain_ticks.saturating_add(1);
-            }
+        if let Some(vr_lag) = self.vr_lag
+            && vr_lag > VR_VALID_MAX_C
+        {
+            self.vr_out_of_domain_ticks = self.vr_out_of_domain_ticks.saturating_add(1);
         }
-        if steady {
-            if let Some(vr_lag) = self.vr_lag {
-                if vr_lag <= VR_VALID_MAX_C {
-                    let expect = VR_A + VR_B * vr_lag + vr_residual_c(vr_lag);
-                    if f64::from(v) < expect - f64::from(VR_TOL_C) - f64::from(VR_VOTE_MARGIN_C) {
-                        // TASKS S0: a lone VR disagreement is NOT a fault. The line is a steady-state
-                        // fit of a variable our own fan controls, so a load window crosses it
-                        // legitimately (3/3 heavy smokes on 2026-11-08 lost trust this way). It counts
-                        // only with corroboration: the skin has not moved for VR_STILL_S, which is the
-                        // actual signature of a stuck sensor. The die-envelope vote above already
-                        // returns on its own, so "both votes failed" still trips through it.
-                        let still = self
-                            .move_since
-                            .is_some_and(|since| now.saturating_since(since) >= VR_STILL_S);
-                        if still {
-                            return Some("skin below the VR envelope");
-                        }
-                    }
+        if steady
+            && let Some(vr_lag) = self.vr_lag
+            && vr_lag <= VR_VALID_MAX_C
+        {
+            let expect = VR_A + VR_B * vr_lag + vr_residual_c(vr_lag);
+            if f64::from(v) < expect - f64::from(VR_TOL_C) - f64::from(VR_VOTE_MARGIN_C) {
+                // TASKS S0: a lone VR disagreement is NOT a fault. The line is a steady-state
+                // fit of a variable our own fan controls, so a load window crosses it
+                // legitimately (3/3 heavy smokes on 2026-11-08 lost trust this way). It counts
+                // only with corroboration: the skin has not moved for VR_STILL_S, which is the
+                // actual signature of a stuck sensor. The die-envelope vote above already
+                // returns on its own, so "both votes failed" still trips through it.
+                let still = self
+                    .move_since
+                    .is_some_and(|since| now.saturating_since(since) >= VR_STILL_S);
+                if still {
+                    return Some("skin below the VR envelope");
                 }
             }
         }
@@ -790,16 +790,16 @@ impl SkinTrust {
 
         let failed = self.vote(s, now);
 
-        if let Some(v) = s.skin_max() {
-            if self.last_skin != Some(v) {
-                self.last_skin = Some(v);
-                self.last_die = s.die_c;
-                self.die_moved_since = None;
-                self.move_since = Some(now);
-                self.duty_hist.clear();
-                if let Some(duty) = s.fan_duty_pct {
-                    self.duty_hist.push_back((now, duty));
-                }
+        if let Some(v) = s.skin_max()
+            && self.last_skin != Some(v)
+        {
+            self.last_skin = Some(v);
+            self.last_die = s.die_c;
+            self.die_moved_since = None;
+            self.move_since = Some(now);
+            self.duty_hist.clear();
+            if let Some(duty) = s.fan_duty_pct {
+                self.duty_hist.push_back((now, duty));
             }
         }
 

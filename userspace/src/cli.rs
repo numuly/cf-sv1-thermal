@@ -2,9 +2,9 @@
 use crate::backend::{Backend, FsBackend, Paths};
 use crate::config::Config;
 use crate::intent::{
-    classify_manual_fan, classify_mode, classify_tier, classify_turbo, lever_desired,
-    lever_nodes_consistent, merge_policy, ControlMode, ControlRead, ManualFan, PolicyRead,
-    PolicySource, TierRead, TurboRead, LEVER_CHECK_NAME,
+    ControlMode, ControlRead, LEVER_CHECK_NAME, ManualFan, PolicyRead, PolicySource, TierRead,
+    TurboRead, classify_manual_fan, classify_mode, classify_tier, classify_turbo, lever_desired,
+    lever_nodes_consistent, merge_policy,
 };
 use crate::json::Json;
 use crate::migrate::{self, MigrationError};
@@ -12,7 +12,7 @@ use crate::model::{Curve, FanMode, Limits1P2, PlMode, Tier, TierIntent, TurboMod
 use crate::policy::{applied_pl_limits, effective_pl_w, effective_tier, manual_mode_limits};
 use crate::service::{ServiceRunner, UnavailableRunner};
 use crate::state::read_state;
-use crate::sysfs::{discover_hwmon, read_telemetry, ErrorInfo, Telemetry};
+use crate::sysfs::{ErrorInfo, Telemetry, discover_hwmon, read_telemetry};
 use std::path::Path;
 
 type Cmd = Result<(Json, String, i32), CliError>;
@@ -1128,10 +1128,11 @@ fn dkms_current_registered<B: Backend>(backend: &mut B, kver: &str) -> bool {
 fn dkms_stale_versions_absent<B: Backend>(backend: &mut B) -> bool {
     let current = format!("panasonic-ec-{DKMS_VERSION}");
     for name in backend.list("/usr/src") {
-        if let Some(ver) = name.strip_prefix("panasonic-ec-") {
-            if valid_dkms_version(ver) && name != current {
-                return false;
-            }
+        if let Some(ver) = name.strip_prefix("panasonic-ec-")
+            && valid_dkms_version(ver)
+            && name != current
+        {
+            return false;
         }
     }
     for name in backend.list("/var/lib/dkms/panasonic-ec") {
@@ -2275,10 +2276,10 @@ fn cmd_overview<B: Backend>(
     if !args.is_empty() {
         return Err(CliError::invalid("overview takes no arguments"));
     }
-    if let Some(seconds) = interval {
-        if !(1..=3600).contains(&seconds) {
-            return Err(CliError::invalid("interval out of range 1..=3600"));
-        }
+    if let Some(seconds) = interval
+        && !(1..=3600).contains(&seconds)
+    {
+        return Err(CliError::invalid("interval out of range 1..=3600"));
     }
     if follow {
         if json_or_kv {

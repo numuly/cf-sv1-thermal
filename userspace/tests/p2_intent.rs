@@ -3,8 +3,8 @@ use common::tmp_paths;
 use std::fs;
 use std::io::{Error, ErrorKind};
 use sv::intent::{
-    classify_manual_fan, classify_mode, classify_tier, classify_turbo, merge_policy, ControlMode,
-    ManualFan, PolicyRead, PolicySource,
+    ControlMode, ManualFan, PolicyRead, PolicySource, classify_manual_fan, classify_mode,
+    classify_tier, classify_turbo, merge_policy,
 };
 use sv::model::{Tier, TierIntent, TurboMode};
 

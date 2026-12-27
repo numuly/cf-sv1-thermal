@@ -6,16 +6,17 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use sv::backend::{Backend, FsBackend, Paths};
-use sv::cli::{execute, CliResult};
+use sv::cli::{CliResult, execute};
 use sv::config::Config;
 use sv::daemon::{Daemon, Phase};
 use sv::json::Json;
 use sv::model::{Curve, FanMode, PlMode, Tier, TierIntent, TurboMode};
 use sv::state::{read_state, write_state_atomic};
 use sv::sysfs::{
-    cpu_busy_delta, discover_hwmon, parse_proc_stat, read_telemetry, release_fan, write_curve,
-    write_heartbeat, write_manual_fan, write_no_turbo, write_ownership, write_pl_watts, HWMON_ROOT,
-    NO_TURBO, POWER_SUPPLY_ROOT, PPD_PID, PROC_STAT, RAPL_ENERGY, RAPL_MAX, THERMAL_ROOT,
+    HWMON_ROOT, NO_TURBO, POWER_SUPPLY_ROOT, PPD_PID, PROC_STAT, RAPL_ENERGY, RAPL_MAX,
+    THERMAL_ROOT, cpu_busy_delta, discover_hwmon, parse_proc_stat, read_telemetry, release_fan,
+    write_curve, write_heartbeat, write_manual_fan, write_no_turbo, write_ownership,
+    write_pl_watts,
 };
 const HW: &str = "/sys/devices/panasonic_ec/hwmon/hwmon0";
 fn hw(name: &str) -> String {
@@ -62,13 +63,13 @@ impl Backend for MockBackend {
     }
     fn write(&mut self, path: &str, value: &str) -> Result<(), String> {
         let mut state = self.state.borrow_mut();
-        if let Some(remaining) = state.fail_writes.get_mut(path) {
-            if *remaining > 0 {
-                if *remaining != usize::MAX {
-                    *remaining -= 1;
-                }
-                return Err(format!("injected write failure: {path}"));
+        if let Some(remaining) = state.fail_writes.get_mut(path)
+            && *remaining > 0
+        {
+            if *remaining != usize::MAX {
+                *remaining -= 1;
             }
+            return Err(format!("injected write failure: {path}"));
         }
         state.files.insert(path.to_string(), value.to_string());
         state.writes.push((path.to_string(), value.to_string()));
@@ -732,18 +733,26 @@ fn daemon_start_tick_reload_drift_and_sensor_loss() {
             (hw("panasonic_ownership"), "managed\n".to_string())
         );
         assert_eq!(writes[1], (hw("panasonic_heartbeat"), "1\n".to_string()));
-        assert!(writes
-            .iter()
-            .any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n"));
-        assert!(writes
-            .iter()
-            .any(|(p, v)| p == &hw("panasonic_pl1_w") && v == "17\n"));
-        assert!(writes
-            .iter()
-            .any(|(p, v)| p == &hw("panasonic_pl2_w") && v == "17\n"));
-        assert!(writes
-            .iter()
-            .any(|(p, v)| p.as_str() == NO_TURBO && v == "0\n"));
+        assert!(
+            writes
+                .iter()
+                .any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n")
+        );
+        assert!(
+            writes
+                .iter()
+                .any(|(p, v)| p == &hw("panasonic_pl1_w") && v == "17\n")
+        );
+        assert!(
+            writes
+                .iter()
+                .any(|(p, v)| p == &hw("panasonic_pl2_w") && v == "17\n")
+        );
+        assert!(
+            writes
+                .iter()
+                .any(|(p, v)| p.as_str() == NO_TURBO && v == "0\n")
+        );
     }
     let st = state_file_json(&paths);
     assert_eq!(as_str(get(&st, "phase")), "managed");
@@ -868,13 +877,17 @@ fn daemon_handback_start_sensor_loss_failure_and_shutdown() {
     state.borrow_mut().clear_writes();
     d.tick_at(1).expect("lost tick");
     let writes = state.borrow().writes.clone();
-    assert!(writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n"));
+    assert!(
+        writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n")
+    );
     assert!(writes.iter().any(|(p, v)| p == &hw("pwm1") && v == "0\n"));
-    assert!(writes
-        .iter()
-        .any(|(p, v)| p.as_str() == NO_TURBO && v == "1\n"));
+    assert!(
+        writes
+            .iter()
+            .any(|(p, v)| p.as_str() == NO_TURBO && v == "1\n")
+    );
     let st = state_file_json(&paths);
     assert_eq!(as_str(get(&st, "fan")), "auto:cool");
     assert_eq!(as_str(get(&st, "curve")), "cool");
@@ -957,11 +970,13 @@ fn daemon_handback_start_sensor_loss_failure_and_shutdown() {
     state.borrow_mut().clear_writes();
     d.reload_at(20).expect("recover reload");
     assert_eq!(d.phase(), Phase::Managed);
-    assert!(state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n"));
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n")
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 #[test]
@@ -1084,9 +1099,11 @@ fn drift_reapplies_manual_fan_and_pl_with_single_drift() {
             1
         );
         assert!(writes.contains(&(hw("panasonic_ownership"), "managed\n".into())));
-        assert!(writes
-            .iter()
-            .any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n"));
+        assert!(
+            writes
+                .iter()
+                .any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n")
+        );
         let en = writes
             .iter()
             .position(|(p, v)| p == &hw("pwm1_enable") && v == "1\n")
@@ -1098,9 +1115,11 @@ fn drift_reapplies_manual_fan_and_pl_with_single_drift() {
         assert!(en < pwm);
         assert!(writes.contains(&(hw("panasonic_pl1_w"), "12\n".into())));
         assert!(writes.contains(&(hw("panasonic_pl2_w"), "12\n".into())));
-        assert!(writes
-            .iter()
-            .any(|(p, v)| p.as_str() == NO_TURBO && v == "0\n"));
+        assert!(
+            writes
+                .iter()
+                .any(|(p, v)| p.as_str() == NO_TURBO && v == "0\n")
+        );
     }
     assert_eq!(as_i64(get(&state_file_json(&paths), "drift_count")), 1);
     assert_eq!(state.borrow().files.get(&hw("pwm1")).unwrap(), "80\n");
@@ -1127,9 +1146,11 @@ fn drift_reapplies_manual_fan_and_pl_with_single_drift() {
             1
         );
         assert!(writes.contains(&(hw("panasonic_ownership"), "managed\n".into())));
-        assert!(writes
-            .iter()
-            .any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n"));
+        assert!(
+            writes
+                .iter()
+                .any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n")
+        );
         assert!(writes.contains(&(hw("pwm1_enable"), "1\n".into())));
         assert!(writes.contains(&(hw("pwm1"), "80\n".into())));
         assert!(writes.contains(&(hw("panasonic_pl1_w"), "12\n".into())));
@@ -1192,13 +1213,17 @@ fn missing_skin_sensor_loss_holds_tier_releases_manual_and_recovers() {
     {
         let s = state.borrow();
         let writes = &s.writes;
-        assert!(writes
-            .iter()
-            .any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n"));
+        assert!(
+            writes
+                .iter()
+                .any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n")
+        );
         assert!(writes.iter().any(|(p, v)| p == &hw("pwm1") && v == "0\n"));
-        assert!(writes
-            .iter()
-            .any(|(p, v)| p.as_str() == NO_TURBO && v == "1\n"));
+        assert!(
+            writes
+                .iter()
+                .any(|(p, v)| p.as_str() == NO_TURBO && v == "1\n")
+        );
     }
     let st = state_file_json(&paths);
     assert_eq!(as_str(get(&st, "fan")), "auto:cool");
@@ -1286,16 +1311,20 @@ fn daemon_start_safety_gate_and_handback_idempotence() {
     state.borrow_mut().clear_writes();
     let d = Daemon::start(backend, paths.clone(), 0).expect("clean exit start");
     assert_eq!(d.phase(), Phase::Managed);
-    assert!(state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n"));
-    assert!(state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n"));
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n")
+    );
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n")
+    );
     cleanup(&dir);
 
     let cases: [(&str, String, &str); 7] = [
@@ -1447,38 +1476,48 @@ fn explicit_sighup_acknowledges_historical_errors_and_changes_hold() {
     state.borrow_mut().clear_writes();
     d.reload_at(10).expect("explicit takeover");
     assert_eq!(d.phase(), Phase::Managed);
-    assert!(state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n"));
-    assert!(state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n"));
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n")
+    );
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n")
+    );
     state.borrow_mut().clear_writes();
     d.tick_at(11).expect("acked tick");
     assert_eq!(d.phase(), Phase::Managed);
-    assert!(state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n"));
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n"));
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_heartbeat") && v == "1\n")
+    );
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n")
+    );
     set_errors(&state, &error_text(1, 0, 1, 2, "ok", Some("thermal")));
     state.borrow_mut().clear_writes();
     let snap = d.tick_at(20).expect("changed errors hold");
     assert_eq!(d.phase(), Phase::Firmware);
     assert_eq!(as_str(get(&snap, "phase")), "firmware");
     let writes = state.borrow().writes.clone();
-    assert!(writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n"));
+    assert!(
+        writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n")
+    );
     assert!(!writes.iter().any(|(p, _)| p == &hw("power1_cap")
         || p == &hw("panasonic_pl1_w")
         || p == &hw("panasonic_pl2_w")
@@ -1509,11 +1548,13 @@ fn explicit_sighup_acknowledges_historical_errors_and_changes_hold() {
             .unwrap(),
         "firmware\n"
     );
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n"));
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n")
+    );
     cleanup(&dir);
 }
 #[test]
@@ -1685,11 +1726,13 @@ fn daemon_dynamic_pl_envelope_backstop_floor_manual_and_failure() {
         "15\n"
     );
     assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 15);
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_pl1_w") || p == &hw("panasonic_pl2_w")));
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_pl1_w") || p == &hw("panasonic_pl2_w"))
+    );
     cleanup(&dir);
 
     let (dir, paths, backend, state) = daemon_fixture("pl-fail", &Config::default());

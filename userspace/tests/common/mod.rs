@@ -60,13 +60,13 @@ impl Backend for MockBackend {
     }
     fn write(&mut self, path: &str, value: &str) -> Result<(), String> {
         let mut state = self.state.borrow_mut();
-        if let Some(remaining) = state.fail_writes.get_mut(path) {
-            if *remaining > 0 {
-                if *remaining != usize::MAX {
-                    *remaining -= 1;
-                }
-                return Err(format!("injected write failure: {path}"));
+        if let Some(remaining) = state.fail_writes.get_mut(path)
+            && *remaining > 0
+        {
+            if *remaining != usize::MAX {
+                *remaining -= 1;
             }
+            return Err(format!("injected write failure: {path}"));
         }
         state.files.insert(path.to_string(), value.to_string());
         state.writes.push((path.to_string(), value.to_string()));

@@ -24,10 +24,10 @@ impl ServiceRunner for MockRunner {
         let call: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         self.calls.push(call);
         let key = args.join(" ");
-        if let Some(needle) = &self.fail_contains {
-            if key.contains(needle.as_str()) {
-                return Err(format!("mock service failure: {key}"));
-            }
+        if let Some(needle) = &self.fail_contains
+            && key.contains(needle.as_str())
+        {
+            return Err(format!("mock service failure: {key}"));
         }
         Ok(self.responses.get(&key).cloned().unwrap_or_default())
     }

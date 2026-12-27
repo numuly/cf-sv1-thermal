@@ -1,10 +1,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use sv::fan::{
-    fan_duty, first_gate, FanController, FanDutyCfg, FanInput, FanStep, Gate, IdleGateCfg,
-    BOOT_GRACE_IDLE_DWELL_S, BOOT_GRACE_S, DIE_TARGET_C, DUTY_MAX, DUTY_MIN, IDLE_DWELL_S,
-    INTEGRAL_ERR_CLAMP_C, KI_CENTI_PCT_C, KP_PCT_C, LOAD_DWELL_S, LOAD_KICK_PCT, RATE_PCT,
-    RELEASE_BLEED_CENTI_PCT, TARGET_C,
+    BOOT_GRACE_IDLE_DWELL_S, BOOT_GRACE_S, DIE_TARGET_C, DUTY_MAX, DUTY_MIN, FanController,
+    FanDutyCfg, FanInput, FanStep, Gate, IDLE_DWELL_S, INTEGRAL_ERR_CLAMP_C, IdleGateCfg,
+    KI_CENTI_PCT_C, KP_PCT_C, LOAD_DWELL_S, LOAD_KICK_PCT, RATE_PCT, RELEASE_BLEED_CENTI_PCT,
+    TARGET_C, fan_duty, first_gate,
 };
 use sv::model::{BootTime, FanTuning};
 

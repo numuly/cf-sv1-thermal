@@ -1,6 +1,6 @@
 //! Continuous PI fan controller (ported from legacy `fan.rs`/`fan_duty`, std-only).
 use crate::model::BootTime;
-use crate::skin_trust::{classify_fan_source, FanSource};
+use crate::skin_trust::{FanSource, classify_fan_source};
 
 pub const BOOT_GRACE_S: u64 = 60;
 pub const BOOT_GRACE_IDLE_DWELL_S: u64 = 5;
@@ -176,11 +176,7 @@ pub fn first_gate(
     let idle = skin_c.is_some_and(|skin| skin <= idle_target_c - deadband_c)
         && die_c < 85
         && power_w.is_none_or(|watts| watts < idle_power_w);
-    if idle {
-        Gate::Idle
-    } else {
-        Gate::Load
-    }
+    if idle { Gate::Idle } else { Gate::Load }
 }
 #[must_use]
 pub fn fan_duty(
@@ -319,20 +315,20 @@ impl FanController {
         cfg: &IdleGateCfg,
     ) -> GateStep {
         let mut initialized = false;
-        if !self.gate_initialized {
-            if let Some(skin) = skin_c {
-                self.gate = first_gate(
-                    power_w,
-                    Some(skin),
-                    die_c,
-                    cfg.idle_target_c,
-                    cfg.deadband_c,
-                    cfg.idle_power_w,
-                );
-                self.gate_initialized = true;
-                self.gate_candidate = None;
-                initialized = true;
-            }
+        if !self.gate_initialized
+            && let Some(skin) = skin_c
+        {
+            self.gate = first_gate(
+                power_w,
+                Some(skin),
+                die_c,
+                cfg.idle_target_c,
+                cfg.deadband_c,
+                cfg.idle_power_w,
+            );
+            self.gate_initialized = true;
+            self.gate_candidate = None;
+            initialized = true;
         }
         let was = self.gate;
         let desired = match power_w {
@@ -835,11 +831,13 @@ mod tests {
             lines.extend(out.warnings.clone());
         }
         assert_eq!(fan.duty(), 0);
-        assert!(!events
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.contains("_FSL acquired")));
+        assert!(
+            !events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("_FSL acquired"))
+        );
         fan.gate_step(Some(15.0), Some(30), 42, BootTime(10), &gate);
         let step = fan.gate_step(Some(15.0), Some(30), 42, BootTime(15), &gate);
         assert_eq!(step.gate, Gate::Load);
@@ -902,10 +900,11 @@ mod tests {
         let out = fan.step(fi, &mut sink);
         assert_eq!(out.step, FanStep::Done);
         assert!(out.events.iter().all(|line| !line.starts_with("_FSL ")));
-        assert!(out
-            .events
-            .iter()
-            .any(|line| line.contains("[dry-run] would set fan duty")));
+        assert!(
+            out.events
+                .iter()
+                .any(|line| line.contains("[dry-run] would set fan duty"))
+        );
     }
 
     /// Mapping old test 10: FanSource matrix.

@@ -3,7 +3,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use sv::backend::{FsBackend, Paths};
 use sv::cli;
-use sv::daemon::{tick_due, Daemon, Phase};
+use sv::daemon::{Daemon, Phase, tick_due};
 
 const START_RETRY_ATTEMPTS: usize = 10;
 const START_RETRY_DELAY_MS: u64 = 500;
@@ -76,11 +76,9 @@ fn run_daemon(paths: Paths) -> i32 {
             }
         }
     }
-    if !precheck_ok {
-        if let Some((code, msg)) = last_precheck_err {
-            eprintln!("{msg}");
-            return code;
-        }
+    if !precheck_ok && let Some((code, msg)) = last_precheck_err {
+        eprintln!("{msg}");
+        return code;
     }
     install_signals();
     let mut daemon = {
@@ -134,10 +132,10 @@ fn run_daemon(paths: Paths) -> i32 {
                 }
             };
         }
-        if RELOAD.swap(false, Ordering::SeqCst) {
-            if let Err(e) = daemon.reload_at(mono) {
-                eprintln!("sv daemon reload failed: {e}");
-            }
+        if RELOAD.swap(false, Ordering::SeqCst)
+            && let Err(e) = daemon.reload_at(mono)
+        {
+            eprintln!("sv daemon reload failed: {e}");
         }
         if daemon.phase() == Phase::Managed {
             daemon.sample_power_at(mono);

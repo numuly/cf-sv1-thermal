@@ -4,27 +4,27 @@ use crate::config::Config;
 use crate::epp::{self, AcEdgeState, CPU_ROOT};
 use crate::fan::{self, FanController, FanInput, FanStep, Gate, IdleGateCfg};
 use crate::intent::{
-    classify_manual_fan, classify_mode, merge_policy, ControlMode, ManualFan, PolicyRead,
+    ControlMode, ManualFan, PolicyRead, classify_manual_fan, classify_mode, merge_policy,
 };
 use crate::json::Json;
 use crate::model::{
-    BootTime, Curve, FanMode, Limits1P2, PlMode, Tier, TierIntent, PL_FAR_VR_C, PL_MIN_W,
-    PL_UP_FAST_S, PL_UP_INTERVAL_S, SAFETY_DIE_MAX_C, SAFETY_SKIN_MAX_C, SAFETY_VR_MAX_C,
+    BootTime, Curve, FanMode, Limits1P2, PL_FAR_VR_C, PL_MIN_W, PL_UP_FAST_S, PL_UP_INTERVAL_S,
+    PlMode, SAFETY_DIE_MAX_C, SAFETY_SKIN_MAX_C, SAFETY_VR_MAX_C, Tier, TierIntent,
 };
 use crate::policy::{
-    applied_pl_fallback_w, applied_pl_limits, battery_failsafe, curve_desired_cfg,
-    desired_no_turbo, effective_fan_plan, effective_pl_w, effective_tier, manual_mode_limits,
-    pl_duty_stable, pl_envelope_step, pl_skin_backstop, AutoTier, FanPlan, TurboGuard,
+    AutoTier, FanPlan, TurboGuard, applied_pl_fallback_w, applied_pl_limits, battery_failsafe,
+    curve_desired_cfg, desired_no_turbo, effective_fan_plan, effective_pl_w, effective_tier,
+    manual_mode_limits, pl_duty_stable, pl_envelope_step, pl_skin_backstop,
 };
 use crate::reassert::{Bootstrap, GapTracker, ReassertSchedule, ResumeGap};
-use crate::skin_trust::{skin_hi_c, SkinSample, SkinTrust};
-use crate::state::{write_state_atomic, STATE_SCHEMA_VERSION};
+use crate::skin_trust::{SkinSample, SkinTrust, skin_hi_c};
+use crate::state::{STATE_SCHEMA_VERSION, write_state_atomic};
 use crate::sysfs::{
-    cpu_busy_delta, discover_hwmon, read_proc_stat, read_telemetry, release_fan, write_curve,
-    write_heartbeat, write_manual_fan, write_no_turbo, write_ownership, write_pl_pair,
-    write_pl_watts, CpuBusy, CpuSample, ErrorInfo, Telemetry, RAPL_ENERGY, RAPL_MAX,
+    CpuBusy, CpuSample, ErrorInfo, RAPL_ENERGY, RAPL_MAX, Telemetry, cpu_busy_delta,
+    discover_hwmon, read_proc_stat, read_telemetry, release_fan, write_curve, write_heartbeat,
+    write_manual_fan, write_no_turbo, write_ownership, write_pl_pair, write_pl_watts,
 };
-use crate::vendor::{wants_vendor_perf, VendorController, VendorInput};
+use crate::vendor::{VendorController, VendorInput, wants_vendor_perf};
 use std::fmt;
 
 /// Production control tick period; 1 s signal polling stays in `main.rs`.
@@ -1148,10 +1148,8 @@ impl<B: Backend> Daemon<B> {
                     tel.die_c,
                     tel.vr_c,
                 );
-                if untrusted {
-                    if let FanPlan::AutoCurve(_) = plan {
-                        plan = FanPlan::AutoCurve(Curve::Cool);
-                    }
+                if untrusted && let FanPlan::AutoCurve(_) = plan {
+                    plan = FanPlan::AutoCurve(Curve::Cool);
                 }
                 match plan {
                     FanPlan::AutoCurve(c) => {

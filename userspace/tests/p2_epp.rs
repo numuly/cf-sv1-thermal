@@ -4,8 +4,8 @@ use std::fs;
 use sv::config::Config;
 use sv::daemon::{Daemon, Phase};
 use sv::epp::{
-    cpu_index, desired_lever, discover_epp_nodes, write_epp_desired, AcEdgeState, CPU_ROOT,
-    EPP_BALANCE, EPP_PERFORMANCE, EPP_POWER, EPP_REL,
+    AcEdgeState, CPU_ROOT, EPP_BALANCE, EPP_PERFORMANCE, EPP_POWER, EPP_REL, cpu_index,
+    desired_lever, discover_epp_nodes, write_epp_desired,
 };
 use sv::intent::{ControlMode as EppControl, PolicySource};
 use sv::model::{Tier, TierIntent, TurboMode};
@@ -298,9 +298,11 @@ fn daemon_writes_epp_nodes_and_failure_failsafe() {
         "cpu1 matched balance_performance; cpu0/cpu10 written"
     );
     assert!(epp_writes.iter().all(|(_, v)| v == "balance_performance\n"));
-    assert!(!writes
-        .iter()
-        .any(|(p, _)| p.contains("cpufreq/") && p.starts_with(&format!("{CPU_ROOT}/cpufreq"))));
+    assert!(
+        !writes
+            .iter()
+            .any(|(p, _)| p.contains("cpufreq/") && p.starts_with(&format!("{CPU_ROOT}/cpufreq")))
+    );
     assert!(!writes.iter().any(|(p, _)| p.contains("cpuidle")));
     let _ = fs::remove_dir_all(&dir);
 
@@ -522,11 +524,13 @@ fn daemon_mode_file_overrides_handback_on_start_reload_and_epp_failure() {
     let w = epp_writes(&state);
     assert_eq!(w.len(), 2);
     assert!(w.iter().all(|(_, v)| v == "balance_performance\n"));
-    assert!(state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n"));
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n")
+    );
     let _ = fs::remove_dir_all(&dir);
 
     // Invalid mode file is conservative System -> handback.

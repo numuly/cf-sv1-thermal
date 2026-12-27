@@ -136,11 +136,13 @@ fn skin_trust_untrusted_fail_safe_cool_envelope_and_recovery() {
         d.fan_duty() > 0,
         "die-envelope estimate drives PI instead of trusting cold 2 C skin"
     );
-    assert!(state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("pwm1") && v != "0\n"));
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("pwm1") && v != "0\n")
+    );
     // Recovery needs 300 s of all-pass with a healthy skin consistent with the die envelope.
     temp_mc(&state, "temp2_input", 33000);
     temp_mc(&state, "temp3_input", 32000);
@@ -263,9 +265,10 @@ fn vendor_daemon_staging_trip_suppression_and_off_failure() {
     state.borrow_mut().clear_writes();
     d.tick_at(9).expect("trip");
     let w = state.borrow().writes.clone();
-    assert!(w
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "off\n"));
+    assert!(
+        w.iter()
+            .any(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "off\n")
+    );
     // Same-tick reassert: leave falls through to normal fan control (no EC auto window).
     assert!(
         w.iter()
@@ -331,11 +334,13 @@ fn vendor_daemon_staging_trip_suppression_and_off_failure() {
     set_load(&state2, 9);
     state2.borrow_mut().clear_writes();
     d2.tick_at(9).expect("off backoff tick");
-    assert!(!state2
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_vendor_perf")));
+    assert!(
+        !state2
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_vendor_perf"))
+    );
     state2
         .borrow_mut()
         .files
@@ -343,11 +348,13 @@ fn vendor_daemon_staging_trip_suppression_and_off_failure() {
     set_load(&state2, 68);
     state2.borrow_mut().clear_writes();
     d2.tick_at(68).expect("off retry");
-    assert!(state2
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "off\n"));
+    assert!(
+        state2
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "off\n")
+    );
     assert_eq!(d2.vendor_mode(), sv::vendor::PlModeInternal::TierEnvelope);
     let _ = fs::remove_dir_all(&dir2);
 }
@@ -413,18 +420,22 @@ fn vendor_daemon_startup_observed_on_leaves_before_controls_and_off_failure_pend
     );
     state2.borrow_mut().clear_writes();
     d2.tick_at(30).expect("backoff tick");
-    assert!(!state2
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_vendor_perf")));
+    assert!(
+        !state2
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_vendor_perf"))
+    );
     state2.borrow_mut().clear_writes();
     d2.tick_at(60).expect("retry off");
-    assert!(state2
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "off\n"));
+    assert!(
+        state2
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "off\n")
+    );
     let _ = fs::remove_dir_all(&dir2);
 }
 
@@ -553,11 +564,13 @@ fn manual_marker_drives_fan_in_auto_and_pi_and_restores() {
     );
     d3.tick_at(1).expect("old boot_id tick");
     assert_ne!(as_str(get(&state_json(&paths3), "fan")), "manual:55");
-    assert!(!state3
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("pwm1") && v == "55\n"));
+    assert!(
+        !state3
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("pwm1") && v == "55\n")
+    );
     assert_ne!(state3.borrow().files.get(&hw("pwm1")).unwrap().trim(), "55");
     state3.borrow_mut().clear_writes();
     state3.borrow_mut().files.insert(
@@ -566,11 +579,13 @@ fn manual_marker_drives_fan_in_auto_and_pi_and_restores() {
     );
     d3.tick_at(2).expect("future boottime tick");
     assert_ne!(as_str(get(&state_json(&paths3), "fan")), "manual:55");
-    assert!(!state3
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("pwm1") && v == "55\n"));
+    assert!(
+        !state3
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("pwm1") && v == "55\n")
+    );
     let _ = fs::remove_dir_all(&dir3);
 }
 
@@ -735,13 +750,15 @@ fn vendor_leave_manual_order_and_off_failure_retry() {
     set_load(&state2, 30);
     state2.borrow_mut().clear_writes();
     d2.tick_at(30).expect("off backoff leave manual");
-    assert!(!state2
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_vendor_perf")
-            || p == &hw("pwm1_enable")
-            || p == &hw("pwm1")));
+    assert!(
+        !state2
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_vendor_perf")
+                || p == &hw("pwm1_enable")
+                || p == &hw("pwm1"))
+    );
     assert_eq!(
         state2
             .borrow()
@@ -883,11 +900,13 @@ fn vendor_staging_requires_actual_duty_and_idle_never_prespin() {
         .insert(PROC_STAT.into(), proc_text(10));
     d2.tick_at(92).expect("idle staging timeout");
     assert_eq!(d2.vendor_mode(), sv::vendor::PlModeInternal::TierEnvelope);
-    assert!(!state2
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "on\n"));
+    assert!(
+        !state2
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "on\n")
+    );
     assert_eq!(
         state2
             .borrow()
@@ -910,13 +929,15 @@ fn bootstrap_45_180_resume_short_suspend_and_drift_reassert() {
     }
     state.borrow_mut().clear_writes();
     d.tick_at(44).expect("44");
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_curve")
-            || p == &hw("panasonic_pl1_w")
-            || p.as_str() == NO_TURBO));
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_curve")
+                || p == &hw("panasonic_pl1_w")
+                || p.as_str() == NO_TURBO)
+    );
     state.borrow_mut().clear_writes();
     d.tick_at(45).expect("45");
     let w = state.borrow().writes.clone();
@@ -925,13 +946,15 @@ fn bootstrap_45_180_resume_short_suspend_and_drift_reassert() {
     assert!(w.iter().any(|(p, _)| p.as_str() == NO_TURBO));
     state.borrow_mut().clear_writes();
     d.tick_at(46).expect("46");
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_curve")
-            || p == &hw("panasonic_pl1_w")
-            || p.as_str() == NO_TURBO));
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_curve")
+                || p == &hw("panasonic_pl1_w")
+                || p.as_str() == NO_TURBO)
+    );
     for t in [60u64, 90, 120, 150, 170] {
         d.tick_at(t).expect("tick");
     }
@@ -942,11 +965,13 @@ fn bootstrap_45_180_resume_short_suspend_and_drift_reassert() {
     assert!(w.iter().any(|(p, _)| p == &hw("panasonic_pl1_w")));
     state.borrow_mut().clear_writes();
     d.tick_at(181).expect("181");
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_curve")));
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_curve"))
+    );
     let _ = fs::remove_dir_all(&dir);
 
     // Short 22 s BOOTTIME/MONOTONIC suspend forces re-assert below gap_reset=30.
@@ -962,11 +987,13 @@ fn bootstrap_45_180_resume_short_suspend_and_drift_reassert() {
     // Ordinary equal-clock slow tick does not force.
     state2.borrow_mut().clear_writes();
     d2.tick_clock_at(3, 28, Some(6)).expect("slow tick");
-    assert!(!state2
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_curve")));
+    assert!(
+        !state2
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_curve"))
+    );
     let _ = fs::remove_dir_all(&dir2);
 
     // Drift on curve, PL pair and no_turbo -> immediate reassert and drift count.
@@ -1548,12 +1575,14 @@ fn invalid_intent_files_surface_additive_policy_errors_without_last_error() {
         other => panic!("policy_errors not array: {other}"),
     };
     assert_eq!(errs.len(), 2);
-    assert!(errs
-        .iter()
-        .any(|e| as_str(e).contains("intent file invalid")));
-    assert!(errs
-        .iter()
-        .any(|e| as_str(e).contains("turbo file invalid")));
+    assert!(
+        errs.iter()
+            .any(|e| as_str(e).contains("intent file invalid"))
+    );
+    assert!(
+        errs.iter()
+            .any(|e| as_str(e).contains("turbo file invalid"))
+    );
     assert_eq!(as_str(get(&st, "effective_tier")), "balanced");
     assert_eq!(state.borrow().files.get(NO_TURBO).unwrap(), "1\n");
     assert!(

@@ -1,8 +1,8 @@
 //! Pure three-state reads and merge for `/var/lib/sv/{tier,mode,turbo}` and the
 //! manual-fan marker (no system paths touched in tests).
 pub use crate::epp::{
-    all_nodes_consistent as lever_nodes_consistent, desired_lever as lever_desired,
     CHECK_NAME as LEVER_CHECK_NAME, CPU_ROOT, EPP_REL as LEVER_REL,
+    all_nodes_consistent as lever_nodes_consistent, desired_lever as lever_desired,
 };
 use crate::model::{Tier, TierIntent, TurboMode};
 
@@ -302,10 +302,10 @@ pub fn classify_manual_fan(
     if boot_id.is_none() {
         return ManualFan::Invalid("no boot_id".to_owned());
     }
-    if let (Some(stamp), Some(current)) = (boot_id.as_deref(), current_boot_id) {
-        if stamp != current {
-            return ManualFan::Inactive;
-        }
+    if let (Some(stamp), Some(current)) = (boot_id.as_deref(), current_boot_id)
+        && stamp != current
+    {
+        return ManualFan::Inactive;
     }
     match speed {
         Some(Ok(speed @ 1..=100)) => ManualFan::Active(speed),

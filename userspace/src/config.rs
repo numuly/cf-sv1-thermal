@@ -1,7 +1,7 @@
 //! Strict, std-only TOML subset parser and atomic writer for `/etc/sv/config.toml`.
 pub use crate::model::Config;
 use crate::model::{
-    FanMode, FanTuning, PlMode, TierIntent, TurboMode, BOOTSTRAP_AT, PL_MAX_W, PL_MIN_W,
+    BOOTSTRAP_AT, FanMode, FanTuning, PL_MAX_W, PL_MIN_W, PlMode, TierIntent, TurboMode,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -352,12 +352,12 @@ impl Config {
                         ConfigError::new(format!("line {}: skin_gate_c out of range 1..=60", raw.1))
                     })?)
                 };
-                if let Some(v) = value {
-                    if !(1..=60).contains(&v) {
-                        return Err(ConfigError::new(format!(
-                            "skin_gate_c {v} out of range 1..=60"
-                        )));
-                    }
+                if let Some(v) = value
+                    && !(1..=60).contains(&v)
+                {
+                    return Err(ConfigError::new(format!(
+                        "skin_gate_c {v} out of range 1..=60"
+                    )));
                 }
                 cfg.skin_gate_c = value;
             }
@@ -833,12 +833,12 @@ impl Config {
         Ok(())
     }
     pub fn set_fan(&mut self, fan: FanMode) -> Result<(), ConfigError> {
-        if let FanMode::Percent(n) = fan {
-            if !(1..=100).contains(&n) {
-                return Err(ConfigError::new(format!(
-                    "fan percent {n} out of range 1..=100"
-                )));
-            }
+        if let FanMode::Percent(n) = fan
+            && !(1..=100).contains(&n)
+        {
+            return Err(ConfigError::new(format!(
+                "fan percent {n} out of range 1..=100"
+            )));
         }
         self.fan = fan;
         Ok(())
@@ -889,7 +889,7 @@ impl fmt::Display for Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
@@ -992,10 +992,12 @@ mod tests {
         assert!(written.contains("version = 1"));
         let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o644);
-        assert!(fs::symlink_metadata(&stale)
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            fs::symlink_metadata(&stale)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         let _ = fs::remove_dir_all(dir);
     }
 

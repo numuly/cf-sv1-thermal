@@ -4,10 +4,10 @@ use std::fs;
 use sv::config::Config;
 use sv::daemon::{Daemon, Phase};
 use sv::model::{
-    Limits1P2, PlMode, Tier, PL_DUTY_STABLE_PCT, PL_FAR_VR_C, PL_ROOM_C, PL_ROOM_HYST_C,
+    Limits1P2, PL_DUTY_STABLE_PCT, PL_FAR_VR_C, PL_ROOM_C, PL_ROOM_HYST_C, PlMode, Tier,
 };
 use sv::policy::{applied_pl_fallback_w, applied_pl_limits, pl_duty_stable};
-use sv::sysfs::{write_pl_pair, write_pl_watts, NO_TURBO, POWER_SUPPLY_ROOT};
+use sv::sysfs::{NO_TURBO, POWER_SUPPLY_ROOT, write_pl_pair, write_pl_watts};
 
 #[test]
 fn applied_pl_limits_examples_and_battery_cap() {
@@ -327,11 +327,13 @@ fn daemon_bootstrap_config_empty_custom_and_reload_points() {
     for t in [5u64, 9] {
         d.tick_at(t).expect("pre custom");
     }
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_curve")));
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_curve"))
+    );
     d.tick_at(10).expect("custom 10");
     let at10 = state
         .borrow()
@@ -344,11 +346,13 @@ fn daemon_bootstrap_config_empty_custom_and_reload_points() {
     for t in [11u64, 20, 30, 39] {
         d.tick_at(t).expect("between custom");
     }
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_curve") || p == &hw("panasonic_pl1_w")));
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_curve") || p == &hw("panasonic_pl1_w"))
+    );
     d.tick_at(40).expect("custom 40");
     let at40 = state
         .borrow()
@@ -359,11 +363,13 @@ fn daemon_bootstrap_config_empty_custom_and_reload_points() {
     assert_eq!(at40, 1, "bootstrap point 40 writes once");
     state.borrow_mut().clear_writes();
     d.tick_at(41).expect("after custom");
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_curve") || p == &hw("panasonic_pl1_w")));
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_curve") || p == &hw("panasonic_pl1_w"))
+    );
     let _ = fs::remove_dir_all(&dir);
 
     // reload_at rebuilds bootstrap from the new config points with origin=now.
@@ -379,17 +385,21 @@ fn daemon_bootstrap_config_empty_custom_and_reload_points() {
     for t in [10u64, 14] {
         d.tick_at(t).expect("pre new point");
     }
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_curve")));
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_curve"))
+    );
     d.tick_at(15).expect("reloaded point due at 5+10");
-    assert!(state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_curve")));
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_curve"))
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -410,18 +420,22 @@ fn daemon_pl_step_interval_and_manual_pl_reassert_timers() {
     state.borrow_mut().clear_writes();
     d.tick_at(20).expect("step interval blocked");
     assert_eq!(as_i64(get(&state_json(&paths), "pl_w")), 17);
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_pl1_w")));
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_pl1_w"))
+    );
     d.tick_at(40).expect("step interval due");
     assert_eq!(as_i64(get(&state_json(&paths), "pl_w")), 16);
-    assert!(state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_pl1_w") && v == "16\n"));
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_pl1_w") && v == "16\n")
+    );
     let _ = fs::remove_dir_all(&dir);
 
     // Manual PL default pl_reassert=60 resends the same pair once at +60.
@@ -437,11 +451,13 @@ fn daemon_pl_step_interval_and_manual_pl_reassert_timers() {
     for t in [30u64, 59] {
         d.tick_at(t).expect("manual pre resend");
     }
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_pl1_w") || p == &hw("panasonic_pl2_w")));
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_pl1_w") || p == &hw("panasonic_pl2_w"))
+    );
     d.tick_at(60).expect("manual default resend");
     let resend: Vec<_> = state
         .borrow()
@@ -471,17 +487,21 @@ fn daemon_pl_step_interval_and_manual_pl_reassert_timers() {
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start manual30");
     state.borrow_mut().clear_writes();
     d.tick_at(15).expect("manual30 pre");
-    assert!(!state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, _)| p == &hw("panasonic_pl1_w")));
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_pl1_w"))
+    );
     d.tick_at(30).expect("manual30 resend");
-    assert!(state
-        .borrow()
-        .writes
-        .iter()
-        .any(|(p, v)| p == &hw("panasonic_pl1_w") && v == "15\n"));
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_pl1_w") && v == "15\n")
+    );
     let _ = fs::remove_dir_all(&dir);
 
     let (dir, paths, backend, state) = daemon_fixture("p2-pl-manual-30-fail", &cfg);

@@ -9,9 +9,9 @@ use std::time::Duration;
 use sv::backend::Paths;
 use sv::config::Config;
 use sv::menu::{
-    display_width, physical_height, process_is_root, read_view, run_ui, spawn_stdin, wait_event,
     DEFAULT_COLS, IDLE_EXIT_NOTE, MENU_HEIGHT, MENU_IDLE_TICKS, MIN_COLS, REFRESH_S,
     RESTORE_CURSOR, RESTORE_CURSOR as RESTORE, RICH_PROMPT, SAVE_CURSOR, TRAY_UNAVAILABLE,
+    display_width, physical_height, process_is_root, read_view, run_ui, spawn_stdin, wait_event,
 };
 use sv::service::ServiceRunner;
 

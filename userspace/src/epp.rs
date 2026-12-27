@@ -115,23 +115,23 @@ impl AcEdgeState {
     ) -> Option<AcEdgeWrite> {
         let previous = self.prev_battery;
         self.prev_battery = battery_now;
-        if let (Some(battery), Some(was)) = (battery_now, previous) {
-            if battery != was && control == ControlMode::Sv {
-                if let Some(intent) = manual_intent {
-                    let (tier, turbo) = if battery {
-                        ("power-saver", "off")
-                    } else {
-                        ("balanced", "on")
-                    };
-                    self.pending = Some(PendingEdge {
-                        intent_name: intent.to_owned(),
-                        tier,
-                        turbo,
-                    });
-                    self.warn_at = None;
-                    self.fail_at = None;
-                }
-            }
+        if let (Some(battery), Some(was)) = (battery_now, previous)
+            && battery != was
+            && control == ControlMode::Sv
+            && let Some(intent) = manual_intent
+        {
+            let (tier, turbo) = if battery {
+                ("power-saver", "off")
+            } else {
+                ("balanced", "on")
+            };
+            self.pending = Some(PendingEdge {
+                intent_name: intent.to_owned(),
+                tier,
+                turbo,
+            });
+            self.warn_at = None;
+            self.fail_at = None;
         }
         let pending = self.pending.clone()?;
         // A successful tier write already flips the intent to the pending target, so both the

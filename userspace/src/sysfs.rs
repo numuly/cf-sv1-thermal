@@ -113,10 +113,10 @@ fn read_thermal_die<B: Backend>(backend: &mut B) -> Option<f32> {
         if kind != "TCPU" && kind != "x86_pkg_temp" {
             continue;
         }
-        if let Some(raw) = read_trimmed(backend, &format!("{base}/temp")) {
-            if let Some(mc) = parse_num::<i32>(&raw) {
-                best = Some(best.map_or(mc, |cur| cur.max(mc)));
-            }
+        if let Some(raw) = read_trimmed(backend, &format!("{base}/temp"))
+            && let Some(mc) = parse_num::<i32>(&raw)
+        {
+            best = Some(best.map_or(mc, |cur| cur.max(mc)));
         }
     }
     best.map(|mc| mc as f32 / 1000.0)
