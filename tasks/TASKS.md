@@ -1957,3 +1957,12 @@
 ## 2026-12-27 UI 收口9：sv help 统一视觉（L1）
 
 > 用户追问 `sv help`。补做统一：去 `Commands:` 冗余层和重复的 7 行 `Dangerous:` 清单，命令行 2 空格缩进，危险操作压成一行，元信息改 `Danger/Flags/Alias/Exit` 对齐块；`sv help <cmd>` 同步 `=== sv help · <cmd>` 标题。JSON/命令/退出码不变。
+
+---
+## 2026-12-27 UI 终审：全命令主题一致性复核（L1）
+
+> 用户要求再审查遗漏并保持主题一致。逐条实机跑了 help/status/doctor/sensors/policy/overview/pl/fan-profile/fan-profile list/preset/autostart status/tier/turbo/firmware/config 及菜单，统一 `=== sv <cmd> · <ctx>` + 两列对齐 + 语义色。
+
+- 补齐最后两处旧风格列表：`sv fan-profile list`（`cool - ...`）、`sv preset`（`key=value` 浓汤）改为 `=== sv ... · list` + `profiles:`/`presets:`/`Current:` 对齐块。
+- 契约保留：`doctor` 首行 `healthy: true`、`config` TOML、`tier/turbo/firmware/autostart` 单行、`probe` 静默、错误 `error:` 前缀与全部 JSON/KV/退出码。
+- 真 TTY 复核每条命令首行与语义色；config sha256 `2131de59...` 未变，doctor 25/25 healthy，fmt/test/clippy/hygiene 全过。

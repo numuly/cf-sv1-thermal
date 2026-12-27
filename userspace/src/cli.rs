@@ -1985,7 +1985,8 @@ fn cmd_fan_profile<B: Backend, F: FnMut() -> Result<(), String>>(
                 ]),
             )]);
             let text =
-                "profiles:\n  cool  - cooler auto curve\n  quiet - quieter auto curve".to_string();
+                "=== sv fan-profile · list\nprofiles:\n  cool    cooler auto curve\n  quiet   quieter auto curve"
+                    .to_string();
             Ok((data, text, 0))
         }
         [one] if one == "quiet" || one == "cool" => {
@@ -2217,7 +2218,7 @@ fn cmd_preset<B: Backend, F: FnMut() -> Result<(), String>>(
                 ),
             ]);
             let text = format!(
-                "presets:\n  quiet tier=balanced fan=quiet\n  cool  tier=balanced fan=cool\n  max   tier=performance fan=cool\ncurrent: tier={} fan={}",
+                "=== sv preset · list\npresets:\n  quiet   tier balanced · fan quiet\n  cool    tier balanced · fan cool\n  max     tier performance · fan cool\n\nCurrent:\n  Tier    {}\n  Fan     {}",
                 cfg.tier.as_str(),
                 cfg.fan.mode_name()
             );
