@@ -215,6 +215,8 @@
 | 上升周期/滞回 | 常规上升 60 s（`PL_UP_INTERVAL_S`），快速 20 s（`PL_UP_FAST_S`，VR 远低于 room）；VR 滞回 2 °C（`PL_ROOM_HYST_C`） | `governor.rs:514-529`；test `the_pl_envelope_loop_watches_vr_and_die` | 实测（旧策略） |
 | skin backstop | `SKIN_BACKSTOP_STEP_W=3` W（仅下压，≥43 °C 触发） | `governor.rs:419-437`、`828-832`；test `the_pl_skin_backstop_only_steps_at_the_line` | 实测（旧策略） |
 
+> **Sensor loss 与 PL**：sensor loss 时 Auto PL 停止升档并走保守路径；显式 manual PL 仍保持固定值（不因 sensor loss 自动降档/改写），安全由温度/critical 保护链路兜底。
+
 ### 8.2 温度线（旧实现值，非新内核结论）
 
 | 线 | 值 | 来源 | 证据等级 |
