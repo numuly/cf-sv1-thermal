@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import argparse,json,os,signal,subprocess,time,datetime,sys,math,glob
-# hard safety stoplines (task limits)
-ABS_SKIN=43.0; ABS_VR=52.0; ABS_DIE=90.0
+# early stop (margin before hard limit to avoid thermal inertia overshoot) + hard emergency
+ABS_SKIN=42.5; ABS_VR=51.5; ABS_DIE=89.0
 HARD_SKIN=43.0; HARD_VR=52.0; HARD_DIE=90.0
 HWMON_GLOB=os.environ.get('SV_HWMON_GLOB','/sys/devices/panasonic_ec/hwmon/hwmon*')
 SV_BIN=os.environ.get('SV_BIN','/usr/bin/sv')
