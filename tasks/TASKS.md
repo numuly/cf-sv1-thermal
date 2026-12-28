@@ -14,7 +14,9 @@
 ## 生命周期/实机验证（连续执行）
 - [x] 短 suspend/resume 多轮（本轮累计 10+ 轮，含 15/20/30/45/60/90/120/180/300s；rtcwake -m mem RTC 自唤醒）。结果：无崩溃、服务全程 active、自愈恢复（drift 递增、hb=true、managed）；过程可见短暂 EPERM 竞态窗口（已自愈，last_error 可短暂残留后清除）。证据：`/tmp/opencode/lifecycle-soak.jsonl`。
 - [x] 带负载挂起（4 worker CPU load 前 suspend，3 轮 30s）。结果：恢复正常，无崩溃。证据：`/tmp/opencode/lifecycle-soak.jsonl` (batch C)。
-- [x] 满载/持续负载 soak 实测（M6-3，结论已定）：当前配置下 30–60min 连续满载不可持续（保护正确）。1w=~375s 触 ABS 51.5C（hard:false, no trip, cleanup_ok）；2w=~101s/64s；4w=~101s。2w 无裕量试验冲到 52.25C 并触发真实 thermal trip（已恢复）→ ABS 51.5 + HARD 52 分层正确，不可缩裕量。若需 30–60min 只能降负载强度/占空比或改善散热。证据：`/tmp/opencode/soak-30m.jsonl`、`soak-30m-2w-v2.jsonl`、`soak-45m-1w-clean.jsonl`。
+- [x] 满载/持续负载 soak 实测（M6-3，结论已定）：当前配置下 30–60min 连续满载不可持续（保护正确）。1w 100% =~375s 触 ABS 51.5C（hard:false,no trip）；2w=~101s/64s；4w=~101s。2w 无裕量试验冲到 52.25C 并触发真实 thermal trip（已恢复）→ ABS 51.5 + HARD 52 分层正确，不可缩裕量。
+- [x] 可持续负载基线（单次实机验证 PASS）：`1-worker / 50% duty-cycle (10s on/10s off) / 30min`，`duration_done` 1802.3s，1669 samples，`peak_vr=50.35C`（<51.5），`final_vr=47.05C`，`managed/managed`，`thermal_trips=0`，84 轮 worker 全部 reaped。证据：`/tmp/opencode/soak-duty-1w50.jsonl`。限定：单次、当前环境；VR 裕量仅 ~1.15C；status_ts 有重复（daemon tick 慢于 1s 采样，已记录）。
+- [ ] 50% duty-cycle 重复验证（同条件）——建议优先做，确认可重复性。
 - [ ] RTC 关机后唤醒（poweroff wake）——未执行（会真实关机；需用户在场确认后执行）：`rtcwake -m off -s 120`（或用户指定时长），唤醒后检查 `sv.service`/`sv doctor`/state。
 - [ ] 超长睡眠/多天多周期 soak——未完成（当前仅分钟级最长 300s）。可继续脚本化循环（见下方命令）；多天需 unattended 计划与用户确认。
 - [ ] AC↔电池实时边沿——**阻塞（物理）**：BAT1=Panasonic CF-VZSU1C 存在(97%, Not charging)，AC online=1；需用户物理拔/插电并观察状态切换。检查命令：`cat /sys/class/power_supply/AC/online /sys/class/power_supply/BAT1/status; sv status --json`。
