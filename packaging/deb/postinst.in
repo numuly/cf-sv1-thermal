@@ -303,18 +303,33 @@ fresh_install_bootstrap() {
   elif [ -f /var/lib/sv/mode ]; then
     echo "sv postinst: note: /var/lib/sv/mode already exists; keeping existing mode intent" >&2
   else
-    # Write in a root-only staging dir, then atomic mv -fT into the
-    # group-writable /var/lib/sv. Never redirect/chown/chmod through /var/lib/sv.
+    # Write in a root-only staging dir, then no-replace hard-link publish
+    # into group-writable /var/lib/sv. Never redirect/chown/chmod through /var/lib/sv.
     mode_staging_dir=""
+    sv_dev="$(LC_ALL=C stat -c '%d' /var/lib/sv 2>/dev/null)" || sv_dev=""
     for d in /var/lib /etc/sv; do
       if [ -L "$d" ] || [ ! -d "$d" ]; then continue; fi
       if ! dperm="$(LC_ALL=C stat -c '%a' "$d" 2>/dev/null)"; then dperm=""; fi
       if ! downer="$(LC_ALL=C stat -c '%u' "$d" 2>/dev/null)"; then downer=""; fi
       case "$dperm" in
-        700|750|755) [ "$downer" = "0" ] && mode_staging_dir="$d" ;;
+        700|750|755) [ "$downer" = "0" ] || continue ;;
+        *) continue ;;
       esac
-      [ -n "$mode_staging_dir" ] && break
+      if [ -z "$sv_dev" ]; then mode_staging_dir="$d"; break; fi
+      ddev="$(LC_ALL=C stat -c '%d' "$d" 2>/dev/null)" || ddev=""
+      if [ "$ddev" = "$sv_dev" ]; then mode_staging_dir="$d"; break; fi
     done
+    if [ -z "$mode_staging_dir" ]; then
+      for d in /var/lib /etc/sv; do
+        if [ -L "$d" ] || [ ! -d "$d" ]; then continue; fi
+        if ! dperm="$(LC_ALL=C stat -c '%a' "$d" 2>/dev/null)"; then dperm=""; fi
+        if ! downer="$(LC_ALL=C stat -c '%u' "$d" 2>/dev/null)"; then downer=""; fi
+        case "$dperm" in
+          700|750|755) [ "$downer" = "0" ] && mode_staging_dir="$d" ;;
+        esac
+        [ -n "$mode_staging_dir" ] && break
+      done
+    fi
     if [ -z "$mode_staging_dir" ]; then
       echo "sv postinst: warning: no root-only staging dir for mode intent (expected /var/lib or /etc/sv); mode intent not set; reboot required" >&2
       mode_ok=0
