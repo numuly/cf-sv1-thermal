@@ -379,7 +379,7 @@ fresh_install_bootstrap() {
         echo "sv post: note: /var/lib/sv/mode already exists; keeping existing mode intent" >&2
     else
         mode_staging_dir=""
-        for d in /etc/sv /var/lib; do
+        for d in /var/lib /etc/sv; do
             if [ -L "$d" ] || [ ! -d "$d" ]; then continue; fi
             if ! dperm="$(LC_ALL=C stat -c '%a' "$d" 2>/dev/null)"; then dperm=""; fi
             if ! downer="$(LC_ALL=C stat -c '%u' "$d" 2>/dev/null)"; then downer=""; fi
@@ -389,7 +389,7 @@ fresh_install_bootstrap() {
             [ -n "$mode_staging_dir" ] && break
         done
         if [ -z "$mode_staging_dir" ]; then
-            echo "sv post: warning: no root-only staging dir for mode intent (expected /etc/sv); mode intent not set; reboot required" >&2
+            echo "sv post: warning: no root-only staging dir for mode intent (expected /var/lib or /etc/sv); mode intent not set; reboot required" >&2
             mode_ok=0
         else
             mode_tmp="$mode_staging_dir/.sv-mode.tmp.$$"
@@ -407,8 +407,13 @@ fresh_install_bootstrap() {
                         echo "sv post: warning: chmod 0664 $mode_tmp failed; mode intent not set; reboot required" >&2
                         rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
                         mode_ok=0
-                    elif ! mv -fT -- "$mode_tmp" /var/lib/sv/mode; then
-                        echo "sv post: warning: atomic rename of mode intent failed; mode intent not set; reboot required" >&2
+                    elif ln -- "$mode_tmp" /var/lib/sv/mode 2>/dev/null; then
+                        rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
+                    elif [ -e /var/lib/sv/mode ] || [ -L /var/lib/sv/mode ]; then
+                        echo "sv post: note: /var/lib/sv/mode appeared during install; keeping existing mode intent" >&2
+                        rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
+                    else
+                        echo "sv post: warning: atomic publish of mode intent failed; mode intent not set; reboot required" >&2
                         rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
                         mode_ok=0
                     fi

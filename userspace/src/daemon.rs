@@ -634,7 +634,7 @@ impl<B: Backend> Daemon<B> {
             self.skin.note_gap(BootTime(now));
             self.reassert.force_resume();
             self.bootstrap.clear_backoff();
-            self.fan.on_resume();
+            self.fan.reset_for_resume();
             self.vendor.reset_for_resume();
         }
         // Ensure RAPL sample is fresh (no-op if already sampled this second).
@@ -685,7 +685,7 @@ impl<B: Backend> Daemon<B> {
                 self.skin.note_gap(BootTime(now));
                 self.reassert.force_resume();
                 self.bootstrap.clear_backoff();
-                self.fan.on_resume();
+                self.fan.reset_for_resume();
                 self.vendor.reset_for_resume();
             }
             self.reset_applied();
@@ -1340,7 +1340,7 @@ impl<B: Backend> Daemon<B> {
                     self.skin.note_gap(BootTime(now));
                     self.reassert.force_resume();
                     self.bootstrap.clear_backoff();
-                    self.fan.on_resume();
+                    self.fan.reset_for_resume();
                     self.vendor.reset_for_resume();
                 }
                 self.reset_applied();

@@ -420,6 +420,20 @@ impl FanController {
     pub fn on_resume(&mut self) {
         self.release_pending = true;
     }
+    /// Suspend/resume/gap: drop stale PI/gate/timers; next tick re-learns and reasserts.
+    pub fn reset_for_resume(&mut self) {
+        self.duty = 0;
+        self.integral = 0;
+        self.release_pending = true;
+        self.refused = 0;
+        self.last_attempt = None;
+        self.fallback_until = None;
+        self.claim_refresh_pending = false;
+        self.hard_until = None;
+        self.gate = Gate::Idle;
+        self.gate_initialized = false;
+        self.gate_candidate = None;
+    }
     /// Vendor/EC owns the fan: drop stale PI/manual state so status doesn't report manual duty.
     pub fn on_vendor_handoff(&mut self) {
         self.duty = 0;
@@ -1079,5 +1093,33 @@ mod tests {
         assert_eq!(fan.duty(), fresh.duty());
         assert_eq!(fan.integral(), fresh.integral());
         assert_eq!(writes_handoff, writes_fresh);
+    }
+
+    #[test]
+    fn reset_for_resume_clears_stale_state_and_reasserts() {
+        let mut fan = owned(60);
+        fan.integral = 900;
+        fan.refused = 1;
+        fan.last_attempt = Some(BootTime(10));
+        fan.fallback_until = Some(BootTime(99));
+        fan.claim_refresh_pending = true;
+        fan.hard_until = Some(BootTime(77));
+        fan.gate = Gate::Load;
+        fan.gate_initialized = true;
+        fan.gate_candidate = Some((Gate::Idle, BootTime(5)));
+
+        fan.reset_for_resume();
+
+        assert_eq!(fan.duty(), 0);
+        assert_eq!(fan.integral(), 0);
+        assert!(fan.release_pending());
+        assert_eq!(fan.refused(), 0);
+        assert_eq!(fan.last_attempt, None);
+        assert_eq!(fan.fallback_until(), None);
+        assert!(!fan.claim_refresh_pending());
+        assert_eq!(fan.hard_until(), None);
+        assert_eq!(fan.gate(), Gate::Idle);
+        assert!(!fan.gate_initialized);
+        assert_eq!(fan.gate_candidate, None);
     }
 }
