@@ -73,14 +73,15 @@ fn idle_gate_has_no_duty_floor() {
     let (dir, paths, backend, state) = daemon_fixture("p6e-floor-idle", &cfg);
     set_temps(&state, 26000, 33000);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
-    for t in 1..=25 {
+    // Unknown power at start => fail-safe Load; known low power + dwell => Idle.
+    for t in 1..=70 {
         set_power_w(&state, t, 0);
         d.tick_at(t).expect("idle tick");
-        assert_eq!(d.fan_duty(), 0, "idle has no floor at tick {t}");
     }
     let st = state_json(&paths);
     assert_eq!(as_str(get(&st, "fan_gate")), "idle");
     assert_eq!(as_i64(get(&st, "fan_duty_pct")), 0);
+    assert_eq!(d.fan_duty(), 0);
     let _ = fs::remove_dir_all(&dir);
 }
 

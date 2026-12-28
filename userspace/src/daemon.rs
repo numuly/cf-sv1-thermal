@@ -494,7 +494,21 @@ impl<B: Backend> Daemon<B> {
         Ok(snapshot)
     }
     fn chk<T>(&mut self, now: u64, r: Result<T, String>) -> Result<T, DaemonError> {
-        r.map_err(|e| DaemonError(self.abort(now, e)))
+        match r {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                let perm = e.contains("Operation not permitted")
+                    || e.contains("Permission denied");
+                let resume_like = matches!(
+                    self.telemetry.errors.last_reason.as_deref(),
+                    Some("resume" | "suspend")
+                );
+                if perm && resume_like {
+                    return Err(DaemonError(format!("resume race: {e}")));
+                }
+                Err(DaemonError(self.abort(now, e)))
+            }
+        }
     }
     fn abort(&mut self, now: u64, msg: String) -> String {
         let hb = write_ownership(&mut self.backend, &self.hwmon, "firmware");
@@ -681,6 +695,7 @@ impl<B: Backend> Daemon<B> {
             self.heartbeat_ok = true;
             tel.ownership = Some("managed".into());
             self.drift_count += 1;
+            self.last_error = None;
             if resume_like {
                 self.skin.note_gap(BootTime(now));
                 self.reassert.force_resume();
@@ -1300,6 +1315,25 @@ impl<B: Backend> Daemon<B> {
         boottime: u64,
         monotonic: Option<u64>,
     ) -> Result<Json, DaemonError> {
+        match self.tick_clock_at_body(now, boottime, monotonic) {
+            Ok(v) => Ok(v),
+            Err(e) if e.0.starts_with("resume race:") => {
+                self.heartbeat_ok = false;
+                self.ownership = None;
+                if self.last_error.is_none() {
+                    self.last_error = Some(e.0.clone());
+                }
+                self.persist(now)
+            }
+            Err(e) => Err(e),
+        }
+    }
+    fn tick_clock_at_body(
+        &mut self,
+        now: u64,
+        boottime: u64,
+        monotonic: Option<u64>,
+    ) -> Result<Json, DaemonError> {
         if self.phase != Phase::Managed {
             return Err("daemon not managed".to_string().into());
         }
@@ -1329,9 +1363,19 @@ impl<B: Backend> Daemon<B> {
                 let r = write_ownership(&mut self.backend, &self.hwmon, "managed")
                     .and_then(|()| write_heartbeat(&mut self.backend, &self.hwmon, 1));
                 if let Err(e2) = r {
-                    return Err(self
-                        .abort(now, format!("heartbeat failed: {e}; reassert failed: {e2}"))
-                        .into());
+                    let msg = format!("heartbeat failed: {e}; reassert failed: {e2}");
+                    let perm = e.contains("Operation not permitted")
+                        || e.contains("Permission denied")
+                        || e2.contains("Operation not permitted")
+                        || e2.contains("Permission denied");
+                    if perm && resume_like {
+                        // Resume/PM race can flip ownership to firmware between writes; recover next tick.
+                        self.heartbeat_ok = false;
+                        self.ownership = None;
+                        self.last_error = Some(msg);
+                        return self.persist(now);
+                    }
+                    return Err(self.abort(now, msg).into());
                 }
                 self.ownership = Some("managed".into());
                 self.drift_count += 1;
@@ -1349,6 +1393,13 @@ impl<B: Backend> Daemon<B> {
             }
         } else {
             self.heartbeat_ok = true;
+            if self
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("heartbeat failed:"))
+            {
+                self.last_error = None;
+            }
         }
         self.apply_clock_at(now, boottime, monotonic)
     }

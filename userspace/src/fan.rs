@@ -175,7 +175,7 @@ pub fn first_gate(
 ) -> Gate {
     let idle = skin_c.is_some_and(|skin| skin <= idle_target_c - deadband_c)
         && die_c < 85
-        && power_w.is_none_or(|watts| watts < idle_power_w);
+        && power_w.is_some_and(|watts| watts < idle_power_w);
     if idle { Gate::Idle } else { Gate::Load }
 }
 #[must_use]
@@ -332,7 +332,8 @@ impl FanController {
         }
         let was = self.gate;
         let desired = match power_w {
-            None => self.gate,
+            // Unknown power cannot prove idle; fail-safe to Load so VR/temp floors remain active.
+            None => Gate::Load,
             Some(power) => {
                 let hot = skin_c.is_some_and(|skin| skin > cfg.idle_target_c + 2);
                 let cold = skin_c.is_some_and(|skin| skin <= cfg.idle_target_c - cfg.deadband_c);
@@ -712,15 +713,26 @@ mod tests {
     #[test]
     fn the_first_valid_tick_is_idle_when_cool_and_idle() {
         let cfg = gate_cfg();
-        for power in [Some(3.0), None] {
-            let mut fan = FanController::default();
-            let step = fan.gate_step(power, Some(30), 42, BootTime(5), &cfg);
-            assert!(step.initialized);
-            assert_eq!(step.gate, Gate::Idle);
-            assert_eq!(step.target_c, 34);
-            assert_eq!(step.kick, None);
-            assert_eq!(step.previous, None);
-        }
+        let mut fan = FanController::default();
+        let step = fan.gate_step(Some(3.0), Some(30), 42, BootTime(5), &cfg);
+        assert!(step.initialized);
+        assert_eq!(step.gate, Gate::Idle);
+        assert_eq!(step.target_c, 34);
+        assert_eq!(step.kick, None);
+        assert_eq!(step.previous, None);
+    }
+
+    #[test]
+    fn unknown_power_fails_safe_to_load_gate() {
+        let cfg = gate_cfg();
+        // unknown power at init: do not claim idle
+        let mut fan = FanController::default();
+        let step = fan.gate_step(None, Some(30), 42, BootTime(5), &cfg);
+        assert!(step.initialized);
+        assert_eq!(step.gate, Gate::Load);
+        // stays Load while power remains unknown (prevents VR-only blind spot)
+        let step = fan.gate_step(None, Some(30), 42, BootTime(20), &cfg);
+        assert_eq!(step.gate, Gate::Load);
     }
 
     /// Mapping old test 3.
@@ -813,16 +825,16 @@ mod tests {
         assert_eq!(step.kick, Some(30));
     }
 
-    /// Mapping old test 7.
+    /// Mapping old test 7 (safety): unknown power cannot prove idle -> fail-safe Load.
     #[test]
-    fn an_unknown_power_reading_never_releases_the_fan() {
+    fn an_unknown_power_reading_fails_safe_to_load() {
         let cfg = gate_cfg();
         let mut fan = FanController::default();
         fan.gate_step(None, Some(30), 42, BootTime(1000), &cfg);
-        assert_eq!(fan.gate(), Gate::Idle);
+        assert_eq!(fan.gate(), Gate::Load);
         let step = fan.gate_step(None, Some(30), 42, BootTime(5000), &cfg);
-        assert_eq!(fan.gate(), Gate::Idle);
-        assert_eq!(step.target_c, 34);
+        assert_eq!(fan.gate(), Gate::Load);
+        assert_eq!(step.target_c, 28);
         assert_eq!(step.kick, None);
         let mut load = FanController::default();
         load.gate_step(Some(12.0), Some(29), 42, BootTime(900), &cfg);

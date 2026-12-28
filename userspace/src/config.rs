@@ -1072,10 +1072,15 @@ mod tests {
             let err = parse_toml_with(v).unwrap_err().to_string();
             assert!(err.contains(k), "{v} -> {err}");
         }
-        let ok = parse_toml_with("gap_reset = 86400").unwrap();
-        assert_eq!(ok.gap_reset, 86_400);
-        let ok = parse_toml_with("idle_dwell_s = 0").unwrap();
-        assert_eq!(ok.fan_tuning.idle_dwell_s, 0);
+        assert_eq!(parse_toml_with("gap_reset = 86400").unwrap().gap_reset, 86_400);
+        assert_eq!(parse_toml_with("reassert_cool = 86400").unwrap().reassert_cool, 86_400);
+        assert_eq!(parse_toml_with("reassert_quiet = 86400").unwrap().reassert_quiet, 86_400);
+        assert_eq!(parse_toml_with("pl_reassert = 86400").unwrap().pl_reassert, 86_400);
+        assert_eq!(parse_toml_with("pl_step_interval = 86400").unwrap().pl_step_interval, 86_400);
+        assert_eq!(parse_toml_with("idle_dwell_s = 86400").unwrap().fan_tuning.idle_dwell_s, 86_400);
+        assert_eq!(parse_toml_with("load_dwell_s = 86400").unwrap().fan_tuning.load_dwell_s, 86_400);
+        assert_eq!(parse_toml_with("idle_dwell_s = 0").unwrap().fan_tuning.idle_dwell_s, 0);
+        assert_eq!(parse_toml_with("load_dwell_s = 0").unwrap().fan_tuning.load_dwell_s, 0);
     }
 
     #[test]

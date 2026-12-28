@@ -2,10 +2,11 @@
 import argparse,json,os,signal,subprocess,time,datetime,sys,math,glob
 ABS_SKIN=42.5; ABS_VR=51.5; ABS_DIE=89.0
 HARD_SKIN=43.0; HARD_VR=52.0; HARD_DIE=90.0
-HWMON_GLOB='/sys/devices/panasonic_ec/hwmon/hwmon*'
+HWMON_GLOB=os.environ.get('SV_HWMON_GLOB','/sys/devices/panasonic_ec/hwmon/hwmon*')
+SV_BIN=os.environ.get('SV_BIN','/usr/bin/sv')
 
 def sv_json(*args):
-    r=subprocess.run(['/usr/bin/sv',*args,'--json'],capture_output=True,text=True)
+    r=subprocess.run([SV_BIN,*args,'--json'],capture_output=True,text=True)
     if r.returncode!=0: return None, r.stderr
     return json.loads(r.stdout), None
 
@@ -54,14 +55,15 @@ print(x)
 """
 
 def start_load(workers, seconds):
-    # Use python workers (stress-ng not required). Own PGID for cleanup.
+    # Use python workers (stress-ng not required). Own PGID per worker for full cleanup.
     procs=[]
+    pgids=[]
     for _ in range(workers):
         p=subprocess.Popen([sys.executable,'-c',WORKER,str(seconds+10)], preexec_fn=os.setsid,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         procs.append(p)
-    pgid=os.getpgid(procs[0].pid)
-    return procs, pgid
+        pgids.append(os.getpgid(p.pid))
+    return procs, pgids
 
 def main():
     ap=argparse.ArgumentParser()
@@ -71,9 +73,14 @@ def main():
     ap.add_argument('--tag',default='')
     args=ap.parse_args()
     hwm=discover_hwmon()
-    procs,pgid=start_load(args.workers,args.seconds)
+    procs,pgids=start_load(args.workers,args.seconds)
     start=time.time()
     samples=[]; stop_reason=None; hard=False
+    stop = {'flag': False}
+    def _stop(*_a):
+        stop['flag'] = True
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
     try:
         while True:
             now=time.time(); elapsed=now-start
@@ -83,6 +90,7 @@ def main():
                  'pwm1':hw.get('pwm1'),'pwm1_enable':hw.get('pwm1_enable')}
             if st_tel is None:
                 row['error']='state_read_failed'
+                stop_reason='state_read_failed'
             else:
                 st,tel=st_tel
                 skin,vr,die=temps_from(st)
@@ -97,25 +105,32 @@ def main():
                     'ppd_maybe':st.get('ppd_maybe'),'on_battery':st.get('on_battery'),
                     'ownership':st.get('ownership'),
                 })
-                if skin is not None and vr is not None and die is not None:
-                    if skin>=HARD_SKIN or vr>=HARD_VR or die>=HARD_DIE:
-                        stop_reason=f'hard: skin={skin} vr={vr} die={die}'; hard=True
-                    elif skin>=ABS_SKIN or vr>=ABS_VR or die>=ABS_DIE:
-                        stop_reason=f'absolute: skin={skin} vr={vr} die={die}'
+                if skin is None or vr is None or die is None:
+                    row['error']='missing_temps'
+                    stop_reason=f'missing_temps: skin={skin} vr={vr} die={die}'
+                elif skin>=HARD_SKIN or vr>=HARD_VR or die>=HARD_DIE:
+                    stop_reason=f'hard: skin={skin} vr={vr} die={die}'; hard=True
+                elif skin>=ABS_SKIN or vr>=ABS_VR or die>=ABS_DIE:
+                    stop_reason=f'absolute: skin={skin} vr={vr} die={die}'
             samples.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
             if stop_reason:
                 print('STOPLINE '+stop_reason, flush=True)
                 break
+            if stop['flag']:
+                stop_reason='signal'
+                print('STOPLINE signal', flush=True)
+                break
             if elapsed >= args.seconds:
                 break
             time.sleep(1)
     finally:
-        kill_pgid(pgid)
+        for pgid in pgids:
+            kill_pgid(pgid)
         for p in procs:
             try: p.wait(timeout=3)
             except Exception: pass
-    alive=pgid_alive(pgid)
+    alive=any(pgid_alive(pgid) for pgid in pgids)
     time.sleep(2)
     st_tel=read_state()
     settle=None
@@ -126,7 +141,7 @@ def main():
     summary={
         'tag':args.tag,'workers':args.workers,'duration_s':args.seconds,
         'samples':len(samples),'stop_reason':stop_reason,'hard':hard,
-        'pgid':pgid,'cleanup_ok':not alive,'pgid_alive':alive,
+        'pgids':pgids,'cleanup_ok':not alive,'pgid_alive':alive,
         'max_skin': max((s.get('skin_c') for s in samples if s.get('skin_c') is not None), default=None),
         'max_vr': max((s.get('vr_c') for s in samples if s.get('vr_c') is not None), default=None),
         'max_die': max((s.get('die_c') for s in samples if s.get('die_c') is not None), default=None),
