@@ -86,13 +86,10 @@ SUPERSEDED by `ec/evidence/p6/upgrade-fix2-module-probe.txt`.
 
 Upgrades (`$2` non-empty) never run this bootstrap.
 
-- **Ordinary users**: after `systemd-sysusers` creates `sv-ctl`, users with
-  UID `1000..65533`, shell not `nologin`/`false` (excluding `sv`/`sv-hw` and
-  system accounts) are idempotently added to `sv-ctl` via `usermod -aG sv-ctl`
-  (fallback `adduser <user> sv-ctl`). A single-user failure prints a clear
-  warning and does not abort configuration; only actually added users get the
-  re-login/`newgrp` hint. Also runs idempotently on upgrade (never changes
-  existing config/mode/disabled choices).
+- **Ordinary users**: `sv-ctl` is opt-in (systemd/sysusers creates the group,
+  no members). Packaging only prints the hint to add desktop users explicitly,
+  e.g. `usermod -aG sv-ctl <user>` (no automatic user-group modification on
+  install or upgrade).
 - **`/etc/default/sv`** is parsed safely (no `source`/`exec`): leading
   whitespace, optional `export ` prefix, optional matching single/double
   quotes, full-line `#` comments, blank lines and CRLF are tolerated; missing

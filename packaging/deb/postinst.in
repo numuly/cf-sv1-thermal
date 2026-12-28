@@ -88,47 +88,6 @@ build_install_dkms() {
   return 0
 }
 
-# Idempotently add ordinary login users (UID 1000..65533, shell not
-# nologin/false, excluding sv/sv-hw) to group sv-ctl. Per-user failures print
-# an explicit warning and never abort package configuration.
-ensure_sv_ctl_members() {
-  gline=""
-  if ! gline="$(getent group sv-ctl 2>/dev/null)"; then gline=""; fi
-  if [ -z "$gline" ]; then
-    echo "sv postinst: warning: group sv-ctl missing; cannot add login users to sv-ctl (run 'systemd-sysusers')" >&2
-    return 0
-  fi
-  members=${gline##*:}
-  passwd_dump=""
-  if ! passwd_dump="$(getent passwd 2>/dev/null)"; then passwd_dump=""; fi
-  while IFS=: read -r uname _ uid _ _ _ shell; do
-    [ -n "$uname" ] || continue
-    case "$uname" in sv|sv-hw) continue ;; esac
-    case "$uid" in ''|*[!0-9]*) continue ;; esac
-    if [ "$uid" -lt 1000 ] || [ "$uid" -gt 65533 ]; then continue; fi
-    case "$shell" in *nologin|*/false|false) continue ;; esac
-    case ",$members," in *",$uname,"*) continue ;; esac
-    if command -v usermod >/dev/null 2>&1; then
-      if usermod -aG sv-ctl "$uname"; then
-        echo "sv postinst: added user $uname to group sv-ctl; log out/in (or 'newgrp sv-ctl') to write intents/manual-fan" >&2
-      else
-        echo "sv postinst: warning: failed to add user $uname to group sv-ctl (non-fatal); run 'usermod -aG sv-ctl $uname' manually" >&2
-      fi
-    elif command -v adduser >/dev/null 2>&1; then
-      if adduser "$uname" sv-ctl; then
-        echo "sv postinst: added user $uname to group sv-ctl; log out/in (or 'newgrp sv-ctl') to write intents/manual-fan" >&2
-      else
-        echo "sv postinst: warning: failed to add user $uname to group sv-ctl (non-fatal); run 'adduser $uname sv-ctl' manually" >&2
-      fi
-    else
-      echo "sv postinst: warning: neither usermod nor adduser available; add login users to group sv-ctl manually" >&2
-      return 0
-    fi
-  done <<EOF
-$passwd_dump
-EOF
-  return 0
-}
 
 # Minimal package-upgrade restart: only when sv.service is active; never on
 # fresh install/inactive. Skips (package configure still succeeds) when the
@@ -456,7 +415,6 @@ case "$1" in
     chmod 2775 /var/lib/sv || fail "chmod 2775 /var/lib/sv failed"
 
     migrate_legacy_config
-    ensure_sv_ctl_members
 
     depmod -a "$kver" || fail "depmod failed"
     systemctl daemon-reload || fail "systemctl daemon-reload failed"

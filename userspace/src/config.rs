@@ -264,10 +264,12 @@ impl Config {
                 cfg.low = n;
             }
             if let Some(v) = get_int(gov, "gap_reset", "governor")? {
-                let n =
-                    u64::try_from(v).map_err(|_| ConfigError::new("gap_reset must be positive"))?;
-                if n == 0 {
-                    return Err(ConfigError::new("gap_reset must be positive"));
+                let n = u64::try_from(v)
+                    .map_err(|_| ConfigError::new("gap_reset out of range 1..=86400"))?;
+                if !(1..=86_400).contains(&n) {
+                    return Err(ConfigError::new(format!(
+                        "gap_reset {n} out of range 1..=86400"
+                    )));
                 }
                 cfg.gap_reset = n;
             }
@@ -279,9 +281,11 @@ impl Config {
             ] {
                 if let Some(v) = get_int(gov, key, "governor")? {
                     let n = u64::try_from(v)
-                        .map_err(|_| ConfigError::new(format!("{key} must be positive")))?;
-                    if n == 0 {
-                        return Err(ConfigError::new(format!("{key} must be positive")));
+                        .map_err(|_| ConfigError::new(format!("{key} out of range 1..=86400")))?;
+                    if !(1..=86_400).contains(&n) {
+                        return Err(ConfigError::new(format!(
+                            "{key} {n} out of range 1..=86400"
+                        )));
                     }
                     *slot = n;
                 }
@@ -507,12 +511,24 @@ impl Config {
                 t.load_kick_pct = n;
             }
             if let Some(v) = get_int(fan, "idle_dwell_s", "fan")? {
-                t.idle_dwell_s = u64::try_from(v)
-                    .map_err(|_| ConfigError::new("idle_dwell_s must be non-negative"))?;
+                let n = u64::try_from(v)
+                    .map_err(|_| ConfigError::new("idle_dwell_s out of range 0..=86400"))?;
+                if n > 86_400 {
+                    return Err(ConfigError::new(format!(
+                        "idle_dwell_s {n} out of range 0..=86400"
+                    )));
+                }
+                t.idle_dwell_s = n;
             }
             if let Some(v) = get_int(fan, "load_dwell_s", "fan")? {
-                t.load_dwell_s = u64::try_from(v)
-                    .map_err(|_| ConfigError::new("load_dwell_s must be non-negative"))?;
+                let n = u64::try_from(v)
+                    .map_err(|_| ConfigError::new("load_dwell_s out of range 0..=86400"))?;
+                if n > 86_400 {
+                    return Err(ConfigError::new(format!(
+                        "load_dwell_s {n} out of range 0..=86400"
+                    )));
+                }
+                t.load_dwell_s = n;
             }
             if let Some(v) = get_f64(fan, "idle_power_w", "fan")? {
                 if !v.is_finite() || v < 0.0 || v > 500.0 {
@@ -1040,6 +1056,26 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("release_bleed_centi_pct"), "{err}");
+    }
+
+    #[test]
+    fn parse_rejects_absurd_time_values() {
+        for (k, v) in [
+            ("gap_reset", "gap_reset = 86401"),
+            ("reassert_cool", "reassert_cool = 86401"),
+            ("reassert_quiet", "reassert_quiet = 86401"),
+            ("pl_reassert", "pl_reassert = 86401"),
+            ("pl_step_interval", "pl_step_interval = 86401"),
+            ("idle_dwell_s", "idle_dwell_s = 86401"),
+            ("load_dwell_s", "load_dwell_s = 86401"),
+        ] {
+            let err = parse_toml_with(v).unwrap_err().to_string();
+            assert!(err.contains(k), "{v} -> {err}");
+        }
+        let ok = parse_toml_with("gap_reset = 86400").unwrap();
+        assert_eq!(ok.gap_reset, 86_400);
+        let ok = parse_toml_with("idle_dwell_s = 0").unwrap();
+        assert_eq!(ok.fan_tuning.idle_dwell_s, 0);
     }
 
     #[test]

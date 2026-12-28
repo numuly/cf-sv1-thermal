@@ -348,16 +348,15 @@ reset_env "CFSV1-2" yes absent
 run_postinst fresh-success 0 fresh
 out_has 'fresh install complete: sv.service enabled; reboot required'
 out_has 'panasonic_ec will load via modules-load.d and sv.service will start after reboot (not started now)'
-out_has 'added user alice to group sv-ctl; log out/in'
-out_has 'added user bob to group sv-ctl; log out/in'
-log_has 'usermod -aG sv-ctl alice'
-log_has 'usermod -aG sv-ctl bob'
-bad_users="$(grep -E '^usermod -aG sv-ctl (root|daemon|sv|sv-hw|nologinuser|falseuser|syshigh|highuid)$' "$LAST_LOG" || true)"
-[ -z "$bad_users" ] || { cat "$LAST_LOG"; fail "fresh-success added filtered users: $bad_users"; }
-[ "$(cat "$FAKE_STATE/group_members")" = "alice,bob" ] || fail "group members unexpected: $(cat "$FAKE_STATE/group_members")"
+out_has 'add desktop user(s) to group sv-ctl'
+log_lacks 'usermod -aG sv-ctl alice'
+log_lacks 'usermod -aG sv-ctl bob'
+log_lacks 'adduser alice sv-ctl'
+log_lacks 'adduser bob sv-ctl'
+[ "$(cat "$FAKE_STATE/group_members")" = "" ] || fail "group members unexpected: $(cat "$FAKE_STATE/group_members")"
 [ "$(mode_content)" = "sv" ] || fail "mode file content: $(mode_content)"
 [ "$(mode_mode)" = "664" ] || fail "mode file mode: $(mode_mode)"
-# item 4: atomic staging+mv, never chown/chmod target in group-writable /var/lib/sv
+# atomic staging+no-replace publish, never chown/chmod target in group-writable /var/lib/sv
 log_lacks 'chown sv:sv-ctl /var/lib/sv/mode'
 log_lacks 'chmod 0664 /var/lib/sv/mode'
 log_has 'systemctl daemon-reload'
@@ -583,36 +582,17 @@ out_has 'fresh install complete: sv.service enabled; reboot required'
 fresh_no_start_or_poll
 echo "PASS fresh-mode-exists"
 
-# ============ ordinary user group add failures / fallbacks ============
+# ============ opt-in sv-ctl: no automatic user-group modification ============
 reset_env "CFSV1-2" yes absent
-run_postinst fresh-usermod-fail 0 fresh "USERMOD_FAIL=bob"
-out_has 'added user alice to group sv-ctl'
-out_has 'failed to add user bob to group sv-ctl (non-fatal)'
-out_has "run 'usermod -aG sv-ctl bob' manually"
-[ "$(cat "$FAKE_STATE/group_members")" = "alice" ] || fail "group members after usermod failure: $(cat "$FAKE_STATE/group_members")"
+run_postinst fresh-no-auto-svctl 0 fresh "USERMOD_FAIL=bob"
+out_has 'add desktop user(s) to group sv-ctl'
+log_lacks 'usermod -aG sv-ctl alice'
+log_lacks 'usermod -aG sv-ctl bob'
+log_lacks 'adduser alice sv-ctl'
+[ "$(cat "$FAKE_STATE/group_members")" = "" ] || fail "sv-ctl must not be auto-granted: $(cat "$FAKE_STATE/group_members")"
 out_has 'fresh install complete: sv.service enabled; reboot required'
 fresh_no_start_or_poll
-echo "PASS fresh-usermod-fail"
-
-mv "$FAKE/usermod" "$WORK/usermod.saved"
-reset_env "CFSV1-2" yes absent
-run_postinst fresh-adduser-fallback 0 fresh
-out_has 'added user alice to group sv-ctl; log out/in'
-log_has 'adduser alice sv-ctl'
-log_has 'adduser bob sv-ctl'
-[ "$(cat "$FAKE_STATE/group_members")" = "alice,bob" ] || fail "adduser fallback membership"
-fresh_no_start_or_poll
-mv "$WORK/usermod.saved" "$FAKE/usermod"
-
-mv "$FAKE/usermod" "$WORK/usermod.saved2"
-mv "$FAKE/adduser" "$WORK/adduser.saved"
-reset_env "CFSV1-2" yes absent
-run_postinst fresh-no-usermod-tools 0 fresh
-out_has 'neither usermod nor adduser available'
-out_has 'fresh install complete: sv.service enabled; reboot required'
-fresh_no_start_or_poll
-mv "$WORK/adduser.saved" "$FAKE/adduser"
-mv "$WORK/usermod.saved2" "$FAKE/usermod"
+echo "PASS fresh-no-auto-svctl"
 
 # ============ non-module hard failure still fails the package configure ============
 reset_env "CFSV1-2" yes absent

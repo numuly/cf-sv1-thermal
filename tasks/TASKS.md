@@ -23,6 +23,9 @@
 - [ ] 真实 `/etc/sv.conf` 在线迁移（当前系统无该文件，仅临时 fixture 与 vfat/exFAT 限制实测）
 - [ ] 失败回滚/恢复演练
 
+### 内核兼容性（deferred）
+- [ ] P1-2：`panasonic_ec_zone_temp()` 用 `thermal_zone_get_zone_by_name()+thermal_zone_get_temp()` 读 die 温区（`kernel/panasonic-ec/panasonic-ec.c`），目标内核 7.0.0-56-generic 无 refcounted lookup/put API；存在第三方 thermal zone 注销与读并发的理论 UAF。`cancel_delayed_work_sync()` 仅保证本模块 work 退出，不解决该竞态。降级边界：die 不可用时进入 `die_degraded`，保留 EC skin/VR 独立保护，但失去独立 die 保护（不是完整替代）。待 thermal core 提供安全引用 API 后迁移（init 存在性检查若拿引用也需释放）。
+
 ### 明确暂缓/不做
 - [ ] `sv-tray`（defer）
 - [ ] 上游 patch 提交

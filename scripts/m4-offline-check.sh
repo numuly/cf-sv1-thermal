@@ -586,9 +586,7 @@ for needle in \
   'systemctl preset sv.service' \
   'systemctl is-enabled --quiet sv.service' \
   'systemctl enable sv.service' \
-  'fresh install complete: sv.service enabled; reboot required' \
-  'ensure_sv_ctl_members' \
-  'adduser "$uname" sv-ctl'; do
+  'fresh install complete: sv.service enabled; reboot required'; do
   grep -Fq "$needle" "$DEB_CTRL/postinst" || fail "postinst missing required logic: $needle"
 done
 deb_fresh="$(awk '/^fresh_install_bootstrap\(\)/{f=1} /^case "\$1" in/{f=0} f' "$DEB_CTRL/postinst")"
