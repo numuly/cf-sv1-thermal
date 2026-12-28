@@ -737,6 +737,23 @@ assert_upgrade_no_enable_start
 out_has 'not active; skipping upgrade try-restart'
 echo "PASS upgrade-inactive"
 
+# upgrade with missing kernel headers/build tree: warn+skip DKMS, rc0, no enable/start/mode write
+# (parallels fresh-headers-missing; upgrade must not fail the package install)
+setup_upgrade_fixture 0 0 "sv" "DISKSRC"
+rm -rf "/lib/modules/$KVER/build"
+run_postinst upgrade-headers-missing 0 upgrade MODINFO_SRC=DISKSRC
+out_has 'kernel headers/build tree missing'
+out_has 'skipping DKMS'
+out_has 'reboot required'
+log_lacks 'dkms add'
+log_lacks 'dkms build'
+log_lacks 'dkms install'
+assert_upgrade_no_enable_start
+[ "$(mode_content)" = "sv" ] || fail "upgrade-headers-missing changed mode"
+[ ! -f "$FAKE_STATE/enabled" ] || fail "upgrade-headers-missing enabled service"
+[ "$(log_count 'systemctl try-restart sv.service')" = 0 ] || fail "upgrade-headers-missing must not try-restart"
+echo "PASS upgrade-headers-missing"
+
 echo "DRIVER: all fresh-install/upgrade/defaults-parsing scenarios passed"
 EOF
 chmod 0755 "$WORK/driver.sh"

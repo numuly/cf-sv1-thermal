@@ -219,6 +219,17 @@ impl VendorController {
     pub fn off_pending(&self) -> bool {
         self.off_pending
     }
+    pub fn reset_for_resume(&mut self) {
+        self.mode = PlModeInternal::TierEnvelope;
+        self.staging_gate_ticks = 0;
+        self.staging_ready_ticks = 0;
+        self.staging_since = None;
+        self.staging_blocked_until = None;
+        self.off_pending = false;
+        self.manual_after_leave = None;
+        self.last_off_attempt = None;
+        self.last_on_attempt = None;
+    }
     pub fn staging(&self) -> bool {
         self.mode == PlModeInternal::Staging
     }
@@ -487,5 +498,131 @@ impl VendorController {
                 Ok(outcome)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::Backend;
+
+    struct MockB {
+        writes: Vec<(String, String)>,
+        fail: bool,
+    }
+    impl MockB {
+        fn ok() -> Self {
+            Self {
+                writes: vec![],
+                fail: false,
+            }
+        }
+    }
+    impl Backend for MockB {
+        fn read(&mut self, _path: &str) -> Result<String, String> {
+            Err("unused".into())
+        }
+        fn write(&mut self, path: &str, value: &str) -> Result<(), String> {
+            if self.fail {
+                return Err("fail".into());
+            }
+            self.writes.push((path.to_string(), value.to_string()));
+            Ok(())
+        }
+        fn exists(&self, _path: &str) -> bool {
+            false
+        }
+        fn list(&mut self, _dir: &str) -> Vec<String> {
+            vec![]
+        }
+        fn remove(&mut self, _path: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn reset_for_resume_clears_staging_pending_and_behaves_like_fresh() {
+        let mut v = VendorController::new();
+        let mut b = MockB::ok();
+        // Drive into staging.
+        let input = VendorInput {
+            min_busy_pct: 0,
+            ..VendorInput::base(10, true)
+        };
+        let out = v.step(&input, &mut b, "hwmon0").unwrap();
+        assert_eq!(out.mode, PlModeInternal::Staging);
+        assert!(v.staging());
+        assert_eq!(v.fan_floor(), Some(100));
+
+        // Drive another controller into off_pending (failed off attempt).
+        let mut v2 = VendorController::new();
+        let mut bok = MockB::ok();
+        let inp = VendorInput {
+            min_busy_pct: 0,
+            ..VendorInput::base(10, true)
+        };
+        v2.step(&inp, &mut bok, "hwmon0").unwrap();
+        let mut bfail = MockB {
+            writes: vec![],
+            fail: true,
+        };
+        let inp2 = VendorInput {
+            observed: Some(true),
+            ..VendorInput::base(20, false)
+        };
+        let out2 = v2.step(&inp2, &mut bfail, "hwmon0").unwrap();
+        assert!(out2.off_pending);
+        assert!(v2.off_pending());
+
+        v2.reset_for_resume();
+        assert_eq!(v2.mode(), PlModeInternal::TierEnvelope);
+        assert!(!v2.off_pending());
+        assert!(!v2.staging());
+        assert_eq!(v2.fan_floor(), None);
+
+        // After reset, step behaves like a fresh controller (counters/timestamps cleared).
+        let mut fresh = VendorController::new();
+        let mut b1 = MockB::ok();
+        let mut b2 = MockB::ok();
+        let inp = VendorInput {
+            min_busy_pct: 0,
+            ..VendorInput::base(30, true)
+        };
+        let out_reset = v2.step(&inp, &mut b1, "hwmon0").unwrap();
+        let out_fresh = fresh.step(&inp, &mut b2, "hwmon0").unwrap();
+        assert_eq!(out_reset.mode, out_fresh.mode);
+        assert_eq!(out_reset.fan_floor, out_fresh.fan_floor);
+        assert_eq!(out_reset.vendor_on, out_fresh.vendor_on);
+        assert_eq!(out_reset.off_pending, out_fresh.off_pending);
+        assert_eq!(out_reset.entered_vendor, out_fresh.entered_vendor);
+        assert_eq!(out_reset.left_vendor, out_fresh.left_vendor);
+
+        // last_off_attempt cleared: a post-reset off attempt is not backed off.
+        let mut v3 = VendorController::new();
+        let mut bok = MockB::ok();
+        let inp = VendorInput {
+            min_busy_pct: 0,
+            ..VendorInput::base(10, true)
+        };
+        v3.step(&inp, &mut bok, "hwmon0").unwrap();
+        let mut bfail = MockB {
+            writes: vec![],
+            fail: true,
+        };
+        let inp = VendorInput {
+            observed: Some(true),
+            ..VendorInput::base(100, false)
+        };
+        let _ = v3.step(&inp, &mut bfail, "hwmon0").unwrap();
+        assert!(v3.off_pending());
+        v3.reset_for_resume();
+        let inp2 = VendorInput {
+            observed: Some(true),
+            ..VendorInput::base(101, false)
+        };
+        let mut bok2 = MockB::ok();
+        let out = v3.step(&inp2, &mut bok2, "hwmon0").unwrap();
+        assert!(!out.off_pending, "reset should clear off-attempt backoff");
+        assert!(out.left_vendor);
     }
 }

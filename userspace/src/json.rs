@@ -188,6 +188,18 @@ impl Parser {
             _ => Err(format!("json: expected '{want}' at {}", self.pos)),
         }
     }
+    fn read_hex4(&mut self) -> Result<u32, String> {
+        let mut code = 0u32;
+        for _ in 0..4 {
+            let h = self
+                .next()
+                .ok_or_else(|| "json: short unicode escape".to_string())?;
+            code = code * 16
+                + h.to_digit(16)
+                    .ok_or_else(|| "json: bad unicode escape".to_string())?;
+        }
+        Ok(code)
+    }
     fn value(&mut self) -> Result<Json, String> {
         self.skip();
         match self.peek() {
@@ -227,16 +239,21 @@ impl Parser {
                         'r' => out.push('\r'),
                         't' => out.push('\t'),
                         'u' => {
-                            let mut code = 0u32;
-                            for _ in 0..4 {
-                                let h = self
-                                    .next()
-                                    .ok_or_else(|| "json: short unicode escape".to_string())?;
-                                code = code * 16
-                                    + h.to_digit(16)
-                                        .ok_or_else(|| "json: bad unicode escape".to_string())?;
-                            }
-                            let c = char::from_u32(code)
+                            let code = self.read_hex4()?;
+                            let cp = if (0xD800..=0xDBFF).contains(&code) {
+                                self.expect('\\')?;
+                                self.expect('u')?;
+                                let low = self.read_hex4()?;
+                                if !(0xDC00..=0xDFFF).contains(&low) {
+                                    return Err("json: invalid unicode surrogate pair".to_string());
+                                }
+                                0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                            } else if (0xDC00..=0xDFFF).contains(&code) {
+                                return Err("json: lone unicode surrogate".to_string());
+                            } else {
+                                code
+                            };
+                            let c = char::from_u32(cp)
                                 .ok_or_else(|| "json: invalid unicode escape".to_string())?;
                             out.push(c);
                         }
@@ -308,5 +325,30 @@ impl Parser {
                 _ => return Err(format!("json: expected ',' or '}}' at {}", self.pos)),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Json;
+
+    #[test]
+    fn unicode_surrogate_pair_round_trip() {
+        let v = Json::Str("😀".to_string());
+        let s = v.to_string();
+        let parsed = Json::parse(&s).unwrap();
+        assert_eq!(parsed, v);
+
+        let parsed = Json::parse("\"\\uD83D\\uDE00\"").unwrap();
+        assert_eq!(parsed, Json::Str("😀".to_string()));
+    }
+
+    #[test]
+    fn lone_surrogate_is_rejected() {
+        assert!(Json::parse("\"\\uD800\"").is_err());
+        assert!(Json::parse("\"\\uDFFF\"").is_err());
+        assert!(Json::parse("\"\\uDC00\"").is_err());
+        assert!(Json::parse("\"\\uD83D\"").is_err());
+        assert!(Json::parse("\"\\uD83D\\u0041\"").is_err());
     }
 }

@@ -178,13 +178,16 @@ Upgrades (`$2` non-empty) never run this bootstrap.
      leaves the firmware safe; configure still succeeds.
 - Debian configure's on-disk module checks (`modinfo` filename/name/vermagic)
   are non-fatal notices (they never abort package configuration); the
-  recorded state is judged in the try-restart step above. Genuine hard
-  failures stay strict on upgrade: missing kernel headers/build tree and
-  `dkms add/build/install` command failures fail configure.
+  recorded state is judged in the try-restart step above. Missing kernel
+  headers/build tree warns and skips DKMS (does not fail package install) on
+  both upgrade and fresh install; `dkms add/build/install` command failures
+  remain strict on upgrade (fresh install non-fatal warning).
 - RPM `%post` (`$1 >= 2`) and Arch `post_upgrade` implement the same fixed
   minimal shell logic (active-only, identity+source checked, one try-restart,
-  skip + `reboot required` + rc0; genuine headers/DKMS failures remain
-  strict). `post_install`/`%post` on first install never try-restarts.
+  skip + `reboot required` + rc0; missing headers/build tree warns+skips
+  DKMS without failing install, same as fresh install; `dkms add/build/install`
+  failures remain strict). `post_install`/`%post` on first install never
+  try-restarts.
 - Kernel/module version changes are **not** hot-swapped by package scripts:
   they require DKMS rebuild via the distro kernel hook and a reboot so
   `modules-load.d` loads the new module before the new userspace starts.

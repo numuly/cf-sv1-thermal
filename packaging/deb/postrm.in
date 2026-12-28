@@ -15,7 +15,7 @@ DKMS_BASE="/var/lib/dkms/$DKMS_PKG"
 case "$1" in
   remove|purge)
     check_current
-    for tool in depmod systemctl udevadm getent rm rmdir; do
+    for tool in depmod systemctl udevadm getent rm rmdir grep; do
       command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
     done
     if [ "$1" = "purge" ]; then
@@ -27,8 +27,11 @@ case "$1" in
     systemctl daemon-reload || fail "systemctl daemon-reload failed"
     udevadm control --reload-rules || fail "udevadm reload-rules failed"
     kver="$(uname -r)"
-    [ -d "/lib/modules/$kver" ] || fail "missing module tree /lib/modules/$kver"
-    depmod -a "$kver" || fail "depmod failed"
+    if [ -d "/lib/modules/$kver" ]; then
+      depmod -a "$kver" || fail "depmod failed"
+    else
+      echo "sv postrm: /lib/modules/$kver missing; skipping depmod" >&2
+    fi
     if [ -d /run/sv ]; then
       rm -rf /run/sv || fail "cannot remove /run/sv"
     fi

@@ -398,3 +398,106 @@ fn reload_clean_resume_recovers_to_managed() {
     });
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn resume_last_reason_ownership_drift_reasserts_and_resumes() {
+    let (dir, paths, backend, state) = daemon_fixture("p6-resume-drift", &Config::default());
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    assert_eq!(d.phase(), Phase::Managed);
+
+    // Simulate suspend/resume ownership drift: firmware took ownership back while
+    // the errors snapshot reports a clean resume reason.
+    state
+        .borrow_mut()
+        .files
+        .insert(hw("panasonic_ownership"), "firmware\n".into());
+    resume_clean_errors(&state, "resume");
+    state.borrow_mut().clear_writes();
+
+    d.tick_at(5).expect("resume drift tick");
+    assert_eq!(d.phase(), Phase::Managed);
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "managed");
+    assert_eq!(as_str(get(&st, "ownership")), "managed");
+    assert_eq!(as_i64(get(&st, "drift_count")), 1);
+    assert!(as_bool(get(&st, "heartbeat_ok")));
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n"),
+        "ownership should be reasserted: {:?}",
+        state.borrow().writes
+    );
+
+    // suspend takes the same resume/drift bundle.
+    state
+        .borrow_mut()
+        .files
+        .insert(hw("panasonic_ownership"), "firmware\n".into());
+    resume_clean_errors(&state, "suspend");
+    state.borrow_mut().clear_writes();
+    d.tick_at(10).expect("suspend drift tick");
+    assert_eq!(d.phase(), Phase::Managed);
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "managed");
+    assert_eq!(as_i64(get(&st, "drift_count")), 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resume_drift_resets_vendor_staging_and_reasserts() {
+    fn proc_text(g: u64) -> String {
+        (0..4)
+            .map(|i| format!("cpu{i} {} 0 0 {} 0 0 0 0\n", g * 80, g * 20))
+            .collect()
+    }
+    let cfg = Config {
+        tier: sv::model::TierIntent::Fixed(sv::model::Tier::Performance),
+        fan: sv::model::FanMode::Auto,
+        vendor_perf: true,
+        ..Config::default()
+    };
+    let (dir, paths, backend, state) = daemon_fixture("p6-resume-vendor", &cfg);
+    state
+        .borrow_mut()
+        .files
+        .insert(sv::sysfs::PROC_STAT.into(), proc_text(1));
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    for t in 1..=7u64 {
+        state
+            .borrow_mut()
+            .files
+            .insert(sv::sysfs::PROC_STAT.into(), proc_text(1 + t));
+        d.tick_at(t).expect("stage tick");
+    }
+    assert_eq!(d.vendor_mode(), sv::vendor::PlModeInternal::Staging);
+
+    state
+        .borrow_mut()
+        .files
+        .insert(hw("panasonic_ownership"), "firmware\n".into());
+    resume_clean_errors(&state, "resume");
+    state.borrow_mut().clear_writes();
+    d.tick_at(8).expect("resume drift tick");
+
+    assert_eq!(d.phase(), Phase::Managed);
+    assert_eq!(d.vendor_mode(), sv::vendor::PlModeInternal::TierEnvelope);
+    assert_eq!(d.fan_duty(), 0);
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "managed");
+    assert_eq!(as_str(get(&st, "ownership")), "managed");
+    assert_eq!(as_str(get(&st, "fan")), "auto:cool");
+    assert!(as_bool(get(&st, "heartbeat_ok")));
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("panasonic_ownership") && v == "managed\n"),
+        "ownership should be reasserted: {:?}",
+        state.borrow().writes
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -420,6 +420,16 @@ impl FanController {
     pub fn on_resume(&mut self) {
         self.release_pending = true;
     }
+    /// Vendor/EC owns the fan: drop stale PI/manual state so status doesn't report manual duty.
+    pub fn on_vendor_handoff(&mut self) {
+        self.duty = 0;
+        self.integral = 0;
+        self.release_pending = false;
+        self.refused = 0;
+        self.last_attempt = None;
+        self.fallback_until = None;
+        self.claim_refresh_pending = false;
+    }
     pub fn mark_release_pending(&mut self) {
         self.release_pending = true;
     }
@@ -1028,5 +1038,46 @@ mod tests {
         assert_eq!(fan.integral(), 0);
         assert_eq!(fan.refused(), 0);
         assert_eq!(fan.fallback_until(), None);
+    }
+
+    #[test]
+    fn on_vendor_handoff_clears_duty_and_pi_state() {
+        let cfg = mkcfg();
+        let mut fan = owned(40);
+        // Wind some integral so we can prove it gets cleared.
+        fan.integral = 1200;
+        fan.release_pending = true;
+        fan.refused = 2;
+        fan.last_attempt = Some(BootTime(99));
+        fan.fallback_until = Some(BootTime(999));
+        fan.claim_refresh_pending = true;
+
+        fan.on_vendor_handoff();
+
+        assert_eq!(fan.duty(), 0);
+        assert_eq!(fan.integral(), 0);
+        assert!(!fan.release_pending());
+        assert_eq!(fan.refused(), 0);
+        assert_eq!(fan.fallback_until(), None);
+        assert!(!fan.claim_refresh_pending());
+
+        // Next step behaves like a fresh controller (starts from duty 0 / integral 0).
+        let mut fresh = FanController::new();
+        let mut writes_handoff = Vec::<u8>::new();
+        let mut writes_fresh = Vec::<u8>::new();
+        let mut fi = input(&cfg, 10);
+        fi.skin = Some(40.0); // hot -> wants positive duty
+        fi.die = 50;
+        fan.step(fi, &mut |d| {
+            writes_handoff.push(d);
+            Ok(())
+        });
+        fresh.step(fi, &mut |d| {
+            writes_fresh.push(d);
+            Ok(())
+        });
+        assert_eq!(fan.duty(), fresh.duty());
+        assert_eq!(fan.integral(), fresh.integral());
+        assert_eq!(writes_handoff, writes_fresh);
     }
 }

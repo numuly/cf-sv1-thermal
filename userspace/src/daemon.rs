@@ -626,15 +626,16 @@ impl<B: Backend> Daemon<B> {
         boot: u64,
         mono: Option<u64>,
     ) -> Result<Json, DaemonError> {
-        if self
+        let gap_detected = self
             .gap
             .observe(boot, mono, self.config.gap_reset)
-            .is_some()
-        {
+            .is_some();
+        if gap_detected {
             self.skin.note_gap(BootTime(now));
             self.reassert.force_resume();
             self.bootstrap.clear_backoff();
             self.fan.on_resume();
+            self.vendor.reset_for_resume();
         }
         // Ensure RAPL sample is fresh (no-op if already sampled this second).
         self.sample_power_at(now);
@@ -667,6 +668,11 @@ impl<B: Backend> Daemon<B> {
                 self.telemetry = tel;
                 return Ok(self.safety_hold(now, own.as_deref(), reason));
             }
+            let resume_like = !gap_detected
+                && matches!(
+                    tel.errors.last_reason.as_deref(),
+                    Some("resume") | Some("suspend")
+                );
             let r = write_ownership(&mut self.backend, &self.hwmon, "managed")
                 .and_then(|()| write_heartbeat(&mut self.backend, &self.hwmon, 1));
             self.chk(now, r)
@@ -675,6 +681,13 @@ impl<B: Backend> Daemon<B> {
             self.heartbeat_ok = true;
             tel.ownership = Some("managed".into());
             self.drift_count += 1;
+            if resume_like {
+                self.skin.note_gap(BootTime(now));
+                self.reassert.force_resume();
+                self.bootstrap.clear_backoff();
+                self.fan.on_resume();
+                self.vendor.reset_for_resume();
+            }
             self.reset_applied();
         } else {
             let errors_ok = match &self.safety_ack {
@@ -890,6 +903,10 @@ impl<B: Backend> Daemon<B> {
         }
         let vendor_on = vout.vendor_on;
         if vout.off_pending || vout.entered_vendor {
+            if vout.entered_vendor {
+                self.fan.on_vendor_handoff();
+                self.last_fan = Some(FanPlan::AutoCurve(self.curve));
+            }
             self.effective_tier = eff_tier;
             self.heartbeat_ok = true;
             return self.persist(now);
@@ -900,6 +917,7 @@ impl<B: Backend> Daemon<B> {
                 self.last_fan = Some(FanPlan::Manual(speed));
             } else {
                 // Vendor released fan to EC auto; reassert this tick (no early return).
+                self.fan.on_vendor_handoff();
                 self.fan.on_resume();
                 self.fan.note_claim_change();
                 self.last_fan = None;
@@ -1304,6 +1322,10 @@ impl<B: Backend> Daemon<B> {
                     self.telemetry = tel;
                     return Ok(self.safety_hold(now, own.as_deref(), reason));
                 }
+                let resume_like = matches!(
+                    tel.errors.last_reason.as_deref(),
+                    Some("resume") | Some("suspend")
+                );
                 let r = write_ownership(&mut self.backend, &self.hwmon, "managed")
                     .and_then(|()| write_heartbeat(&mut self.backend, &self.hwmon, 1));
                 if let Err(e2) = r {
@@ -1311,8 +1333,16 @@ impl<B: Backend> Daemon<B> {
                         .abort(now, format!("heartbeat failed: {e}; reassert failed: {e2}"))
                         .into());
                 }
+                self.ownership = Some("managed".into());
                 self.drift_count += 1;
                 self.heartbeat_ok = true;
+                if resume_like {
+                    self.skin.note_gap(BootTime(now));
+                    self.reassert.force_resume();
+                    self.bootstrap.clear_backoff();
+                    self.fan.on_resume();
+                    self.vendor.reset_for_resume();
+                }
                 self.reset_applied();
             } else {
                 return Err(self.abort(now, format!("heartbeat failed: {e}")).into());

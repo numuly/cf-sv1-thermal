@@ -830,19 +830,17 @@ fn vendor_staging_requires_actual_duty_and_idle_never_prespin() {
         d.tick_at(t).expect("pi refuse tick");
     }
     assert_eq!(d.vendor_mode(), sv::vendor::PlModeInternal::Staging);
-    state
-        .borrow_mut()
-        .files
-        .insert(PROC_STAT.into(), proc_text(50));
-    set_load(&state, 50);
-    d.tick_at(50).expect("staging wait");
+    for t in 11..=50u64 {
+        state.borrow_mut().files.insert(PROC_STAT.into(), proc_text(1 + t));
+        set_load(&state, t);
+        d.tick_at(t).expect("staging wait");
+    }
     assert_eq!(d.vendor_mode(), sv::vendor::PlModeInternal::Staging);
-    state
-        .borrow_mut()
-        .files
-        .insert(PROC_STAT.into(), proc_text(100));
-    set_load(&state, 92);
-    d.tick_at(92).expect("staging timeout");
+    for t in 51..=92u64 {
+        state.borrow_mut().files.insert(PROC_STAT.into(), proc_text(1 + t));
+        set_load(&state, t);
+        d.tick_at(t).expect("staging timeout");
+    }
     assert_eq!(d.vendor_mode(), sv::vendor::PlModeInternal::TierEnvelope);
     assert!(
         !state
@@ -894,11 +892,10 @@ fn vendor_staging_requires_actual_duty_and_idle_never_prespin() {
             .any(|(p, v)| p == &hw("panasonic_vendor_perf") && v == "on\n"),
         "idle staging must not enter vendor"
     );
-    state2
-        .borrow_mut()
-        .files
-        .insert(PROC_STAT.into(), proc_text(10));
-    d2.tick_at(92).expect("idle staging timeout");
+    for t in 8..=92u64 {
+        state2.borrow_mut().files.insert(PROC_STAT.into(), proc_text(1 + t));
+        d2.tick_at(t).expect("idle staging timeout");
+    }
     assert_eq!(d2.vendor_mode(), sv::vendor::PlModeInternal::TierEnvelope);
     assert!(
         !state2

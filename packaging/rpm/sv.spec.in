@@ -238,8 +238,8 @@ fresh_install_bootstrap() {
         mode_staging_dir=""
         for d in /etc/sv /var/lib; do
             if [ -L "$d" ] || [ ! -d "$d" ]; then continue; fi
-            dperm="$(LC_ALL=C stat -c '%a' "$d" 2>/dev/null || true)"
-            downer="$(LC_ALL=C stat -c '%u' "$d" 2>/dev/null || true)"
+            if ! dperm="$(LC_ALL=C stat -c '%a' "$d" 2>/dev/null)"; then dperm=""; fi
+            if ! downer="$(LC_ALL=C stat -c '%u' "$d" 2>/dev/null)"; then downer=""; fi
             case "$dperm" in
                 700|750|755) [ "$downer" = "0" ] && mode_staging_dir="$d" ;;
             esac
@@ -307,30 +307,35 @@ migrate_legacy_config() {
         return 0
     fi
     tmp="/etc/sv/config.toml.migrate.$$"
+    if [ -e "$tmp" ] && [ ! -f "$tmp" ]; then
+        echo "sv post: warning: stale non-regular staging path $tmp; migration skipped; current config retained" >&2
+        return 0
+    fi
+    rm -f -- "$tmp" || { echo "sv post: warning: cannot clear staging path $tmp; migration skipped" >&2; return 0; }
     out=""
     if ! out="$(/usr/bin/sv config migrate --from "$old" --to "$tmp" 2>&1)"; then
         echo "sv post: warning: migration from $old failed (non-fatal); old file and current config retained: $out" >&2
-        rm -f "$tmp" || echo "sv post: warning: cannot remove temporary migration file $tmp" >&2
+        rm -f -- "$tmp" || echo "sv post: warning: cannot remove temporary migration file $tmp" >&2
         return 0
     fi
     if [ ! -f "$tmp" ]; then
         echo "sv post: warning: migration from $old produced no file $tmp (non-fatal); current config retained: $out" >&2
-        rm -f "$tmp" || echo "sv post: warning: cannot remove temporary migration file $tmp" >&2
+        rm -f -- "$tmp" || echo "sv post: warning: cannot remove temporary migration file $tmp" >&2
         return 0
     fi
     if ! chown root:root "$tmp"; then
         echo "sv post: warning: chown of $tmp failed (non-fatal); current config retained" >&2
-        rm -f "$tmp" || echo "sv post: warning: cannot remove temporary migration file $tmp" >&2
+        rm -f -- "$tmp" || echo "sv post: warning: cannot remove temporary migration file $tmp" >&2
         return 0
     fi
     if ! chmod 0644 "$tmp"; then
         echo "sv post: warning: chmod of $tmp failed (non-fatal); current config retained" >&2
-        rm -f "$tmp" || echo "sv post: warning: cannot remove temporary migration file $tmp" >&2
+        rm -f -- "$tmp" || echo "sv post: warning: cannot remove temporary migration file $tmp" >&2
         return 0
     fi
-    if ! mv -f "$tmp" "$new"; then
+    if ! mv -fT -- "$tmp" "$new"; then
         echo "sv post: warning: replacing $new failed (non-fatal); current config retained" >&2
-        rm -f "$tmp" || echo "sv post: warning: cannot remove temporary migration file $tmp" >&2
+        rm -f -- "$tmp" || echo "sv post: warning: cannot remove temporary migration file $tmp" >&2
         return 0
     fi
     echo "sv post: migrated $old -> $new; old file kept (backup $old.bak); review and remove $old manually" >&2
@@ -342,10 +347,7 @@ if [ "${1:-1}" -ge 2 ]; then is_upgrade=1; fi
 kver="$(uname -r)"
 module_ready=1
 if [ ! -d "/lib/modules/$kver/build" ] || [ ! -f "/lib/modules/$kver/build/Makefile" ]; then
-    if [ "$is_upgrade" = 1 ]; then
-        fail "kernel headers/build tree missing: /lib/modules/$kver/build (install kernel headers for $kver)"
-    fi
-    echo "sv post: warning: kernel headers/build tree missing: /lib/modules/$kver/build; skipping DKMS build/install on fresh install; reboot required" >&2
+    echo "sv post: warning: kernel headers/build tree missing: /lib/modules/$kver/build (install kernel headers for $kver); skipping DKMS build/install; reboot required" >&2
     module_ready=0
 fi
 dkms_source_ready=1
@@ -454,6 +456,9 @@ if [ "${1:-0}" -eq 0 ]; then
     if ! systemctl stop sv.service; then
         echo "sv preun: warning: systemctl stop sv.service failed" >&2
     fi
+    if ! systemctl disable sv.service; then
+        echo "sv preun: warning: systemctl disable sv.service failed" >&2
+    fi
     cleanup_all_dkms
 fi
 exit 0
@@ -483,8 +488,11 @@ if [ "${1:-0}" -eq 0 ]; then
     systemctl daemon-reload || fail "systemctl daemon-reload failed"
     udevadm control --reload-rules || fail "udevadm reload-rules failed"
     kver="$(uname -r)"
-    [ -d "/lib/modules/$kver" ] || fail "missing module tree /lib/modules/$kver"
-    depmod -a "$kver" || fail "depmod failed"
+    if [ -d "/lib/modules/$kver" ]; then
+        depmod -a "$kver" || fail "depmod failed"
+    else
+        echo "sv postun: /lib/modules/$kver missing; skipping depmod" >&2
+    fi
     if [ -d /run/sv ]; then
         rm -rf /run/sv || fail "cannot remove /run/sv"
     fi
@@ -520,7 +528,10 @@ else
     systemctl daemon-reload || fail "systemctl daemon-reload failed"
     udevadm control --reload-rules || fail "udevadm reload-rules failed"
     kver="$(uname -r)"
-    [ -d "/lib/modules/$kver" ] || fail "missing module tree /lib/modules/$kver"
-    depmod -a "$kver" || fail "depmod failed"
+    if [ -d "/lib/modules/$kver" ]; then
+        depmod -a "$kver" || fail "depmod failed"
+    else
+        echo "sv postun: /lib/modules/$kver missing; skipping depmod" >&2
+    fi
 fi
 exit 0

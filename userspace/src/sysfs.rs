@@ -155,10 +155,10 @@ impl RaplSampler {
         let delta = if energy >= prev_e {
             energy - prev_e
         } else {
-            self.max_energy_uj
-                .unwrap_or(0)
-                .saturating_sub(prev_e)
-                .saturating_add(energy)
+            let Some(max) = self.max_energy_uj else {
+                return;
+            };
+            max.saturating_sub(prev_e).saturating_add(energy)
         };
         let w = delta as f64 / 1_000_000.0 / dt as f64;
         self.peak_w = Some(self.peak_w.map_or(w, |p| p.max(w)));
@@ -176,10 +176,8 @@ impl RaplSampler {
         let delta = if energy >= prev_energy {
             energy - prev_energy
         } else {
-            self.max_energy_uj
-                .unwrap_or(0)
-                .saturating_sub(prev_energy)
-                .saturating_add(energy)
+            let max = self.max_energy_uj?;
+            max.saturating_sub(prev_energy).saturating_add(energy)
         };
         Some(delta as f64 / 1_000_000.0 / dt as f64)
     }
@@ -682,6 +680,35 @@ mod tests {
         assert_eq!(t.rapl_energy_uj, Some(123));
         assert_eq!(t.rapl_max_uj, Some(999));
         assert_eq!(t.rapl_read_error, None);
+    }
+
+    #[test]
+    fn rapl_sampler_wrap_without_max_skips_safely() {
+        let mut b = Mock::default();
+        let mut s = RaplSampler::default();
+        b.set(RAPL_ENERGY, "5000000");
+        // no RAPL_MAX: decreasing sample must be skipped, not produce bogus peak
+        s.sample(&mut b, 0);
+        b.set(RAPL_ENERGY, "1000000");
+        s.sample(&mut b, 1);
+        assert_eq!(s.take_peak_w(), None);
+        assert_eq!(s.observe_avg(2), None);
+    }
+
+    #[test]
+    fn rapl_sampler_wrap_with_max_computes_delta() {
+        let mut b = Mock::default();
+        let mut s = RaplSampler::default();
+        b.set(RAPL_MAX, "10000000");
+        b.set(RAPL_ENERGY, "8000000");
+        s.sample(&mut b, 0);
+        let _ = s.observe_avg(0); // seed avg anchor
+        b.set(RAPL_ENERGY, "1000000"); // wrap: (10M-8M)+1M = 3M uJ over 1s => 3W
+        s.sample(&mut b, 1);
+        let peak = s.take_peak_w().unwrap();
+        assert!((peak - 3.0).abs() < 0.001, "peak={peak}");
+        let avg = s.observe_avg(1).unwrap();
+        assert!((avg - 3.0).abs() < 0.001, "avg={avg}");
     }
 
     #[derive(Default)]

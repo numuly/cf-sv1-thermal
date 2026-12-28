@@ -3,8 +3,7 @@ use crate::config::Config;
 use crate::model::{FanMode, FanTuning, PlMode};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -593,7 +592,10 @@ pub fn migrate(
         return Err(MigrationError::TargetExists(new_path.to_path_buf()));
     }
     let backup = plan.backup_path.clone();
-    if backup.exists() {
+    if let Ok(meta) = std::fs::symlink_metadata(&backup) {
+        if !meta.file_type().is_file() {
+            return Err(MigrationError::BackupConflict(backup));
+        }
         let existing = fs::read(&backup)
             .map_err(|e| MigrationError::Io(format!("read {}: {e}", backup.display())))?;
         if existing != old_bytes {
@@ -611,21 +613,30 @@ pub fn migrate(
         });
     }
     let mut backup_written = false;
-    if !backup.exists() {
+    if std::fs::symlink_metadata(&backup).is_err() {
         let mode = fs::metadata(old_path)
             .map(|m| m.permissions().mode() & 0o777)
             .unwrap_or(0o644);
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&backup)
-            .map_err(|e| MigrationError::Io(format!("create {}: {e}", backup.display())))?;
-        file.set_permissions(fs::Permissions::from_mode(mode))
-            .map_err(|e| MigrationError::Io(format!("chmod {}: {e}", backup.display())))?;
-        file.write_all(&old_bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|e| MigrationError::Io(format!("write {}: {e}", backup.display())))?;
-        backup_written = true;
+        match crate::backend::atomic_write_file_new(&backup, &old_bytes, mode) {
+            Ok(()) => backup_written = true,
+            Err(e) => match std::fs::symlink_metadata(&backup) {
+                Ok(meta) if meta.file_type().is_file() => {
+                    let existing = fs::read(&backup).map_err(|e| {
+                        MigrationError::Io(format!("read {}: {e}", backup.display()))
+                    })?;
+                    if existing != old_bytes {
+                        return Err(MigrationError::BackupConflict(backup));
+                    }
+                }
+                Ok(_) => return Err(MigrationError::BackupConflict(backup)),
+                Err(_) => {
+                    return Err(MigrationError::Io(format!(
+                        "write {}: {e}",
+                        backup.display()
+                    )));
+                }
+            },
+        }
     }
     if let Err(e) =
         crate::backend::atomic_write_file_new(new_path, plan.config.to_toml().as_bytes(), 0o644)
@@ -646,4 +657,123 @@ pub fn migrate(
         new_written: true,
         plan: Some(plan),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("sv-migrate-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn migrate_noop_when_old_missing() {
+        let dir = temp_dir("noop");
+        let old = dir.join("sv.conf");
+        let new = dir.join("config.toml");
+        let out = migrate(&old, &new, false).unwrap();
+        assert!(out.noop);
+        assert!(!out.applied);
+        assert!(!new.exists());
+    }
+
+    #[test]
+    fn migrate_dry_run_does_not_write() {
+        let dir = temp_dir("dry");
+        let old = dir.join("sv.conf");
+        let new = dir.join("config.toml");
+        std::fs::write(&old, "").unwrap();
+        let out = migrate(&old, &new, true).unwrap();
+        assert!(out.dry_run);
+        assert!(!out.applied);
+        assert!(!new.exists());
+        assert!(!backup_path_for(&old).exists());
+    }
+
+    #[test]
+    fn migrate_writes_backup_and_new_config() {
+        let dir = temp_dir("ok");
+        let old = dir.join("sv.conf");
+        let new = dir.join("config.toml");
+        std::fs::write(&old, "[governor]\nvendor_min_busy_pct=42\n").unwrap();
+        let out = migrate(&old, &new, false).unwrap();
+        assert!(out.applied);
+        assert!(out.backup_written);
+        assert!(out.new_written);
+        assert_eq!(std::fs::read(backup_path_for(&old)).unwrap(), b"[governor]\nvendor_min_busy_pct=42\n");
+        let written = std::fs::read_to_string(&new).unwrap();
+        assert!(written.contains("vendor_min_busy_pct = 42"));
+    }
+
+    #[test]
+    fn migrate_refuses_existing_target() {
+        let dir = temp_dir("exists");
+        let old = dir.join("sv.conf");
+        let new = dir.join("config.toml");
+        std::fs::write(&old, "").unwrap();
+        std::fs::write(&new, "keep\n").unwrap();
+        let err = migrate(&old, &new, false).unwrap_err();
+        assert!(matches!(err, MigrationError::TargetExists(_)));
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "keep\n");
+    }
+
+    #[test]
+    fn migrate_refuses_symlink_backup_path() {
+        let dir = temp_dir("symlink-backup");
+        let old = dir.join("sv.conf");
+        let new = dir.join("config.toml");
+        std::fs::write(&old, "[governor]\nvendor_min_busy_pct=42\n").unwrap();
+        let backup = backup_path_for(&old);
+        std::os::unix::fs::symlink(dir.join("decoy"), &backup).unwrap();
+        let err = migrate(&old, &new, false).unwrap_err();
+        assert!(matches!(err, MigrationError::BackupConflict(_)));
+        assert!(!new.exists());
+    }
+
+    #[test]
+    fn concurrent_migrate_does_not_overwrite_target() {
+        let dir = temp_dir("concurrent");
+        let old = dir.join("sv.conf");
+        let new = dir.join("config.toml");
+        std::fs::write(&old, "[governor]\nvendor_min_busy_pct=55\n").unwrap();
+        let barrier = Arc::new(Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let barrier = barrier.clone();
+            let old = old.clone();
+            let new = new.clone();
+            handles.push(thread::spawn(move || {
+                barrier.wait();
+                migrate(&old, &new, false)
+            }));
+        }
+        let mut ok = 0;
+        let mut refused = 0;
+        for h in handles {
+            match h.join().unwrap() {
+                Ok(out) => {
+                    assert!(out.applied);
+                    ok += 1;
+                }
+                Err(MigrationError::TargetExists(_)) | Err(MigrationError::BackupConflict(_)) => {
+                    refused += 1;
+                }
+                Err(e) => panic!("unexpected error: {e}"),
+            }
+        }
+        assert_eq!(ok, 1);
+        assert_eq!(refused, 1);
+        let written = std::fs::read_to_string(&new).unwrap();
+        assert!(written.contains("vendor_min_busy_pct = 55"));
+        assert_eq!(std::fs::read(backup_path_for(&old)).unwrap(), b"[governor]\nvendor_min_busy_pct=55\n");
+    }
 }
