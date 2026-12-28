@@ -245,6 +245,7 @@ fn read_thermal_die_cached<B: Backend>(backend: &mut B, cache: &mut SysfsCache) 
         for path in paths {
             if let Some(raw) = read_trimmed(backend, path)
                 && let Some(mc) = parse_num::<i32>(&raw)
+                && (-50_000..=200_000).contains(&mc)
             {
                 best = Some(best.map_or(mc, |cur| cur.max(mc)));
             }
@@ -256,6 +257,7 @@ fn read_thermal_die_cached<B: Backend>(backend: &mut B, cache: &mut SysfsCache) 
         for path in &paths {
             if let Some(raw) = read_trimmed(backend, path)
                 && let Some(mc) = parse_num::<i32>(&raw)
+                && (-50_000..=200_000).contains(&mc)
             {
                 best = Some(best.map_or(mc, |cur| cur.max(mc)));
             }
@@ -767,5 +769,38 @@ mod tests {
         let (on_battery2, battery_present2) = read_power_supply_cached(&mut b, &mut cache);
         assert_eq!(on_battery2, Some(false));
         assert!(battery_present2);
+    }
+
+    #[test]
+    fn thermal_die_rejects_invalid_out_of_range_values() {
+        let mut b = ListMock::default();
+        let mut cache = SysfsCache::default();
+        b.set_dir(THERMAL_ROOT, &["thermal_zone0", "thermal_zone1"]);
+        b.set(&format!("{THERMAL_ROOT}/thermal_zone0/type"), "x86_pkg_temp");
+        b.set(&format!("{THERMAL_ROOT}/thermal_zone0/temp"), "-274000"); // THERMAL_TEMP_INVALID
+        b.set(&format!("{THERMAL_ROOT}/thermal_zone1/type"), "TCPU");
+        b.set(&format!("{THERMAL_ROOT}/thermal_zone1/temp"), "55000");
+        let die = read_thermal_die_cached(&mut b, &mut cache);
+        assert_eq!(die, Some(55.0));
+
+        // both invalid => no die
+        let mut b2 = ListMock::default();
+        let mut cache2 = SysfsCache::default();
+        b2.set_dir(THERMAL_ROOT, &["thermal_zone0"]);
+        b2.set(&format!("{THERMAL_ROOT}/thermal_zone0/type"), "x86_pkg_temp");
+        b2.set(&format!("{THERMAL_ROOT}/thermal_zone0/temp"), "-274000");
+        assert_eq!(read_thermal_die_cached(&mut b2, &mut cache2), None);
+
+        // boundaries
+        let mut b3 = ListMock::default();
+        let mut cache3 = SysfsCache::default();
+        b3.set_dir(THERMAL_ROOT, &["thermal_zone0", "thermal_zone1", "thermal_zone2"]);
+        b3.set(&format!("{THERMAL_ROOT}/thermal_zone0/type"), "x86_pkg_temp");
+        b3.set(&format!("{THERMAL_ROOT}/thermal_zone0/temp"), "-50001");
+        b3.set(&format!("{THERMAL_ROOT}/thermal_zone1/type"), "TCPU");
+        b3.set(&format!("{THERMAL_ROOT}/thermal_zone1/temp"), "200001");
+        b3.set(&format!("{THERMAL_ROOT}/thermal_zone2/type"), "x86_pkg_temp");
+        b3.set(&format!("{THERMAL_ROOT}/thermal_zone2/temp"), "-50000");
+        assert_eq!(read_thermal_die_cached(&mut b3, &mut cache3), Some(-50.0));
     }
 }
