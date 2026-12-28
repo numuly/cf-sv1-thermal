@@ -1,33 +1,54 @@
-# sv-next 任务账本（TODO）
+# sv-next 任务账本（TODO / 验证）
 
 ## Baseline
-- `sv-next 2.1.4` (commit fb585f6) is deployed on real CFSV1-2 (doctor 25/25 healthy); vendor-off Core Release 0.2.0-12 historical freeze remains as project record (do not rewrite history elsewhere).
+- `sv-next` master（最新提交见 git log）；已在 CFSV1-2 (Panasonic CF-SV1, 7.0.0-56-generic) 实机部署验证。
+- 历史基线记录（0.2.0-12 / doctor 25/25）不改写。
 
-## Pending TODOs
+## 已完成（本轮）
+- [x] suspend/resume EPERM 竞态崩溃修复：resume_like EPERM 保活+下 tick 恢复；通用 chk/tick resume-race 兜底；恢复后 last_error 清理（`heartbeat failed:`/`resume race:`）。
+- [x] unknown RAPL power (`power_w=None`) 按 Load gate fail-safe（避免 idle 误判）。
+- [x] 6i 负载脚本硬化：SV_BIN/SV_HWMON_GLOB 覆盖、state_read_failed/缺温度/信号 stopline、cleanup_ok。
+- [x] 配置计时器上限（防无穷等待）；Debian sv-ctl 改为 opt-in（与契约/RPM/Arch 一致）。
+- [x] packaging migration/mode publish/systemd RuntimeDirectory 修复；sysfs die 温度范围过滤；json surrogate 处理等（见 git log）。
 
-### 真机现场类（需用户在场与明确条件）
-- [ ] RTC 自唤醒 + suspend/resume（M6-4 waiver）
-- [ ] 多周期 suspend/resume soak（本轮仅做了 1 次 auto-wake suspend，未做多周期）
-- [ ] 真正电池冷启动策略
-- [ ] AC↔电池实时边沿
-- [ ] 30–60 分钟满载 soak（M6-3 waiver）
-- [ ] 更长时间负载 soak（本轮仅做了短时 vendor engage，未做长时间 soak）
-- [ ] 真实 thermal trip/ACPI 失败注入
-- [ ] 真机 vendor 0xFF/staging 8 核触发
+## 生命周期/实机验证（连续执行）
+- [x] 短 suspend/resume 多轮（本轮累计 10+ 轮，含 15/20/30/45/60/90/120/180/300s；rtcwake -m mem RTC 自唤醒）。结果：无崩溃、服务全程 active、自愈恢复（drift 递增、hb=true、managed）；过程可见短暂 EPERM 竞态窗口（已自愈，last_error 可短暂残留后清除）。证据：`/tmp/opencode/lifecycle-soak.jsonl`。
+- [x] 带负载挂起（4 worker CPU load 前 suspend，3 轮 30s）。结果：恢复正常，无崩溃。证据：`/tmp/opencode/lifecycle-soak.jsonl` (batch C)。
+- [ ] 30–60 分钟满载 soak（M6-3）——**进行中**：`onsite-step6i-load-script.py --workers 4 --seconds 2100 --tag soak30`，输出 `/tmp/opencode/soak-30m.jsonl` / `/tmp/opencode/soak-30m.stdout.txt`，stopline=skin43/vr52/die90。需等待完成后记录 SUMMARY/ANALYSIS。
+- [ ] RTC 关机后唤醒（poweroff wake）——未执行（会真实关机；需用户在场确认后执行）：`rtcwake -m off -s 120`（或用户指定时长），唤醒后检查 `sv.service`/`sv doctor`/state。
+- [ ] 超长睡眠/多天多周期 soak——未完成（当前仅分钟级最长 300s）。可继续脚本化循环（见下方命令）；多天需 unattended 计划与用户确认。
+- [ ] AC↔电池实时边沿——**阻塞（物理）**：BAT1=Panasonic CF-VZSU1C 存在(97%, Not charging)，AC online=1；需用户物理拔/插电并观察状态切换。检查命令：`cat /sys/class/power_supply/AC/online /sys/class/power_supply/BAT1/status; sv status --json`。
+- [ ] 真正电池冷启动策略——**阻塞（物理）**：需电池供电冷启动/重启验证默认策略与服务行为。
+- [ ] 真实 thermal trip/ACPI 失败注入——**阻塞（风险/手段）**：不可盲注入；需受控方法（不破坏 EC）。当前仅有自动恢复逻辑与历史证据。
+- [ ] 真机 vendor 0xFF/staging 8 核触发——**未触发**：需满足温度/负载条件；soak 中观察 vendor_seen。不能强行伪造。
 
-### 真机发行版运行态
-- [ ] RPM/Arch 在 CFSV1 真机上的 EC/风扇/温控运行路径验证（目前只在 Q35 Fedora/Arch VM 验证了真实构建、原生安装、DKMS、卸载停服）
+## 真机发行版/安全/迁移（仍待）
+- [ ] RPM/Arch 在 CFSV1 真机上的 EC/风扇/温控运行路径验证（VM 已验证安装/DKMS/卸载）。
+- [ ] Secure Boot 开启下实际 MOK 签名/enrollment（当前 host SecureBoot disabled / SetupMode 1）。
+- [ ] 真实 `/etc/sv.conf` 在线迁移（当前系统无 `/etc/sv.conf`）。
+- [ ] 失败回滚/恢复演练（包/配置/模块）。
 
-### 安全/迁移
-- [ ] Secure Boot 开启下的实际 MOK 签名/enrollment 流程（当前宿主 Secure Boot disabled/SetupMode=1，条件不满足）
-- [ ] 真实 `/etc/sv.conf` 在线迁移（当前系统无该文件，仅临时 fixture 与 vfat/exFAT 限制实测）
-- [ ] 失败回滚/恢复演练
+## 内核兼容性（deferred）
+- [ ] P1-2：`panasonic_ec_zone_temp()` 用 `thermal_zone_get_zone_by_name()+thermal_zone_get_temp()`（`kernel/panasonic-ec/panasonic-ec.c`），目标内核 7.0.0-56-generic 无 refcounted lookup/put API；第三方 thermal zone 注销与读并发存在理论 UAF。`cancel_delayed_work_sync()` 仅保证本模块 work 退出。降级：die 不可用时 `die_degraded`，保留 EC skin/VR 保护（非完整替代）。待 thermal core 安全引用 API 后迁移。
 
-### 内核兼容性（deferred）
-- [ ] P1-2：`panasonic_ec_zone_temp()` 用 `thermal_zone_get_zone_by_name()+thermal_zone_get_temp()` 读 die 温区（`kernel/panasonic-ec/panasonic-ec.c`），目标内核 7.0.0-56-generic 无 refcounted lookup/put API；存在第三方 thermal zone 注销与读并发的理论 UAF。`cancel_delayed_work_sync()` 仅保证本模块 work 退出，不解决该竞态。降级边界：die 不可用时进入 `die_degraded`，保留 EC skin/VR 独立保护，但失去独立 die 保护（不是完整替代）。待 thermal core 提供安全引用 API 后迁移（init 存在性检查若拿引用也需释放）。
-
-### 明确暂缓/不做
+## 明确暂缓/不做
 - [ ] `sv-tray`（defer）
 - [ ] 上游 patch 提交
 - [ ] `cli.rs`/`daemon.rs` 拆分
 - [ ] 旧栈恢复演练（`/root/sv1` 只读保留）
+
+## 可直接执行的续测命令（需用户在场确认风险项）
+```bash
+# 继续多周期 suspend/resume（示例：再 10 轮）
+for s in 60 120 300 60 180 300 60 120 300 600; do rtcwake -m mem -s "$s"; sleep 6; systemctl is-active sv.service; python3 -c "import json; d=json.load(open('/run/sv/state.json')); print(d.get('phase'),d.get('ownership'),d.get('heartbeat_ok'),d.get('last_error'))"; done
+
+# RTC 关机后唤醒（会关机）
+# sudo rtcwake -m off -s 120
+
+# AC/电池边沿（物理拔插电时观察）
+watch -n2 'cat /sys/class/power_supply/AC/online /sys/class/power_supply/BAT1/status; echo ---; python3 -c "import json; d=json.load(open(\"/run/sv/state.json\")); print(d.get(\"on_battery\"),d.get(\"effective_tier\"),d.get(\"fan_gate\"))"'
+
+# soak 结果（完成后）
+tail -n 5 /tmp/opencode/soak-30m.stdout.txt
+python3 -c "import json; lines=open('/tmp/opencode/soak-30m.jsonl').read().strip().split('\n'); print(lines[-1])"
+```

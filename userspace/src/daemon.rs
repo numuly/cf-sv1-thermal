@@ -1393,11 +1393,9 @@ impl<B: Backend> Daemon<B> {
             }
         } else {
             self.heartbeat_ok = true;
-            if self
-                .last_error
-                .as_deref()
-                .is_some_and(|e| e.starts_with("heartbeat failed:"))
-            {
+            if self.last_error.as_deref().is_some_and(|e| {
+                e.starts_with("heartbeat failed:") || e.starts_with("resume race:")
+            }) {
                 self.last_error = None;
             }
         }
