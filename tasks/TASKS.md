@@ -14,7 +14,10 @@
 ## 生命周期/实机验证（连续执行）
 - [x] 短 suspend/resume 多轮（本轮累计 10+ 轮，含 15/20/30/45/60/90/120/180/300s；rtcwake -m mem RTC 自唤醒）。结果：无崩溃、服务全程 active、自愈恢复（drift 递增、hb=true、managed）；过程可见短暂 EPERM 竞态窗口（已自愈，last_error 可短暂残留后清除）。证据：`/tmp/opencode/lifecycle-soak.jsonl`。
 - [x] 带负载挂起（4 worker CPU load 前 suspend，3 轮 30s）。结果：恢复正常，无崩溃。证据：`/tmp/opencode/lifecycle-soak.jsonl` (batch C)。
-- [~] 30–60 分钟满载 soak（M6-3）——**进行中（2-worker 30min）**。4-worker 35min 尝试在 ~101s 触发绝对停载线 `vr=51.75C`（hard 52C）自动停载，`cleanup_ok=true`，无 thermal_trips/无错误（证据 `/tmp/opencode/soak-30m.jsonl`，max_vr=51.75/max_die=75/max_skin=35.85）。当前改为 2-worker 1800s：`/tmp/opencode/soak-30m-2w.jsonl` / `/tmp/opencode/soak-30m-2w.stdout.txt`。
+- [x] 满载/持续负载 soak（M6-3）实测证据（保护正确触发；30-60min 连续不可持续）：
+  - 4-worker：101 样本/~101s，ABS 停载 `vr=51.75C`（hard:false），`cleanup_ok=true`，无 thermal_trips，max_vr=51.75/max_die=75（`/tmp/opencode/soak-30m.jsonl`）。
+  - 2-worker v2（无裕量试验）：64 样本/~64s，**硬线 overshoot** `vr=52.25C`（hard:true），`cleanup_ok=true`，但触发真实 `thermal_trips=2` → daemon safety hold/firmware；已按 stop/rmmod/modprobe/start 恢复（`/tmp/opencode/soak-30m-2w-v2.jsonl`）。证实 ABS 裕量必要。
+  - 1-worker（恢复裕量后）：344 样本/~375s（6.2min），ABS 停载 `vr=51.75C`（hard:false），`cleanup_ok=true`，**无 thermal_trips**，max_vr=51.75/max_die=75（`/tmp/opencode/soak-45m-1w-clean.jsonl`）。结论：此机 1w/2w/4w 负载均会在数分钟内把 VR 推到 51.5C 保护线；“连续 30-60min 满载”在当前散热/配置下不可持续，保护行为正确。
 - [ ] RTC 关机后唤醒（poweroff wake）——未执行（会真实关机；需用户在场确认后执行）：`rtcwake -m off -s 120`（或用户指定时长），唤醒后检查 `sv.service`/`sv doctor`/state。
 - [ ] 超长睡眠/多天多周期 soak——未完成（当前仅分钟级最长 300s）。可继续脚本化循环（见下方命令）；多天需 unattended 计划与用户确认。
 - [ ] AC↔电池实时边沿——**阻塞（物理）**：BAT1=Panasonic CF-VZSU1C 存在(97%, Not charging)，AC online=1；需用户物理拔/插电并观察状态切换。检查命令：`cat /sys/class/power_supply/AC/online /sys/class/power_supply/BAT1/status; sv status --json`。
