@@ -18,6 +18,9 @@
 - [x] 可持续负载基线（重复实机验证 PASS×3）：`1-worker / 50% duty-cycle (10s on/10s off) / 30min`。
 - [x] L1 长稳态 PASS：50% duty-cycle 60min，start 27.25C / peak 47.05C / final 46.55C / 3601.9s / 3335 samples / duration_done / managed+managed / thermal_trips=0 / 174 轮 reaped（`/tmp/opencode/soak-duty-1w50-L1-60m.jsonl`）。
 - [x] L2 长稳态 PASS：50% duty-cycle 120min，start 28.65C / peak 48.95C / final 47.05C / 7215.3s / 6668 samples / duration_done / managed+managed / thermal_trips=0 / 360 轮 worker 全部 reaped（`/tmp/opencode/soak-duty-1w50-L2-120m.jsonl`）。
+- [ ] H1 高环温 30min（等待自然较高室温；不人为加热/堵风道）。
+- [ ] L3 多周期/跨天（需时间窗口）。
+- [ ] 33% duty-cycle（非优先）。
   - r1: start 46.05C / peak 50.35C / final 47.05C / 1802.3s / 1669 samples / trips=0 / 84 reaped（`/tmp/opencode/soak-duty-1w50.jsonl`）
   - r2: start 32.55C / peak 46.55C / final 46.05C / 1820.6s / 1684 samples / trips=0 / 85 reaped（`/tmp/opencode/soak-duty-1w50-r2.jsonl`，起始更冷）
   - r3: start 34.45C / peak 47.05C / final 46.05C / 1813.9s / 1678 samples / trips=0 / 85 reaped（`/tmp/opencode/soak-duty-1w50-r3.jsonl`）
