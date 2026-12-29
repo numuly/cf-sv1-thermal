@@ -1,5 +1,7 @@
 # Panasonic CF-SV1 内核补丁上游通道与提交通道整理（M5 初版 + M6 收尾更新，2026-12-24）
 
+> **Future 项目设计基线（2026-12-29）**：上游架构与 EC 所有权设计见 [`architecture-v3.md`](architecture-v3.md)、[`ec-ownership-matrix.md`](ec-ownership-matrix.md)。仅设计文档、未排期、未实施、Phase 0 未启动、未提交上游 patch、未改控制代码；路线为上游只读遥测 + 粗粒度 `platform_profile`，`sv` 的 PI/精细 PL/曲线/`_FSL` 保留在 DKMS 可选后端；首个上游系列只解决单一硬件所有者与安全只读接口，不携带完整六状态仲裁机。
+
 > **P6-MENU-INT 当前状态（2026-12-24；主仓库集成 FIX2 + P6-MENU 菜单；版本 `0.2.0-9`；最终集成 HEAD `82cafba...` 独立 L2 verifier PASS；Phase 2 真机部署 `0.2.0-9` + 只读 TTY 冒烟已执行并获独立 L2 verifier PASS（复核 HEAD `5ebe1f8...`/父 `5f1e0d2...`/基线 `82cafba...`；A–E PASS、无阻断、低严重度观察；本记录提交 P6-MENU-INT-P 本身待后续历史处理）；live PID 411131/`sv 0.2.0-9`/doctor 25/25/config `8648d4a9...`/`sv-ctl` 仅 `mint`；不宣称 P6 全量/P5 全量/M0–M6 全部通过/旧 waivers 关闭）**：
 > - **基线与集成**：集成父提交 `e422e058ffc4074ded37c4005f4280a44332c6c0`（FIX2 0.2.0-7，verifier PASS）；从隔离克隆 `/root/sv-next-menu`（`p6-menu`，`5bbc0f4...`，只读未改）移植菜单实现；版本统一 `0.2.0-9`（`REVISION=9`/RPM Release 9/Arch pkgrel 9/`build-deb.sh` 默认 `ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`/m4 期望 0.2.0-9；Cargo/`VERSION_LINE` 保持 `0.2.0`/`sv 0.2.0`）；零系统写入/不部署/不联网/不改 live/不改 `/root/sv1/**`/不改 kernel/不改旧证据 raw/旧包/旧仓库/不覆盖隔离 `0.2.0-8` 包。
 > - **FIX2 安全语义保留**：fresh 安装仅 enable + `reboot required`（无自动 modprobe/start/stop/active-managed 轮询）、`/etc/default/sv` 解析边界、升级保留选择且仅 active+模块一致一次 try-restart（skip+`reboot required`+rc0）、`source.sha256`/通用旧 DKMS 清理/主进程 precheck/unit 无 `ExecStartPre`、旧错误 probe 断言已纠正（旧 `upgrade-fix-module-probe.txt` SUPERSEDED）；`packaging/deb/sv.default` 注释修正为 fresh 仅 enable、重启后模块/服务生效（不写 “starts it”）。

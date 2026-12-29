@@ -38,9 +38,15 @@
 ## 内核兼容性（deferred）
 - [ ] P1-2：`panasonic_ec_zone_temp()` 用 `thermal_zone_get_zone_by_name()+thermal_zone_get_temp()`（`kernel/panasonic-ec/panasonic-ec.c`），目标内核 7.0.0-56-generic 无 refcounted lookup/put API；第三方 thermal zone 注销与读并发存在理论 UAF。`cancel_delayed_work_sync()` 仅保证本模块 work 退出。降级：die 不可用时 `die_degraded`，保留 EC skin/VR 保护（非完整替代）。待 thermal core 安全引用 API 后迁移。
 
+## Future 项目（未排期）
+- [ ] Linux 上游化与 EC 所有权设计基线：`docs/architecture-v3.md`、`docs/ec-ownership-matrix.md`（2026-12-29 定稿；仅设计基线，Phase 0 未启动，不改控制代码）。
+  - 路线：上游优先只读遥测 + 粗粒度 `platform_profile`；`sv` 的 PI 风扇闭环、精细 PL/曲线/`_FSL` 保留在 DKMS 可选后端；上游接受厂商控制 ABI 不作为 `sv` 可用前提。
+  - 第一个上游系列：单一硬件所有者 + 安全只读接口；不携带完整六状态仲裁机。
+  - 后续（需单独排期/授权）：Phase 0 方法—调用点—执行上下文清单、DKMS 自动加载防护实现与测试、真机双写者冲突复现、上游 maintainer 沟通。
+
 ## 明确暂缓/不做
 - [ ] `sv-tray`（defer）
-- [ ] 上游 patch 提交
+- [ ] 上游 patch 提交（见 Future 项目）
 - [ ] `cli.rs`/`daemon.rs` 拆分
 - [ ] 旧栈恢复演练（`/root/sv1` 只读保留）
 
