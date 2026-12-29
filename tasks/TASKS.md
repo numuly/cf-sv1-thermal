@@ -17,7 +17,7 @@
 - [x] 满载/持续负载 soak 实测（M6-3，结论已定）：当前配置下 30–60min 连续满载不可持续（保护正确）。1w 100% =~375s 触 ABS 51.5C（hard:false,no trip）；2w=~101s/64s；4w=~101s。2w 无裕量试验冲到 52.25C 并触发真实 thermal trip（已恢复）→ ABS 51.5 + HARD 52 分层正确，不可缩裕量。
 - [x] 可持续负载基线（重复实机验证 PASS×3）：`1-worker / 50% duty-cycle (10s on/10s off) / 30min`。
 - [x] L1 长稳态 PASS：50% duty-cycle 60min，start 27.25C / peak 47.05C / final 46.55C / 3601.9s / 3335 samples / duration_done / managed+managed / thermal_trips=0 / 174 轮 reaped（`/tmp/opencode/soak-duty-1w50-L1-60m.jsonl`）。
-- [ ] L2 长稳态：50% duty-cycle 120min（进行中，`/tmp/opencode/soak-duty-1w50-L2-120m.jsonl`，start VR 28.65C）。
+- [x] L2 长稳态 PASS：50% duty-cycle 120min，start 28.65C / peak 48.95C / final 47.05C / 7215.3s / 6668 samples / duration_done / managed+managed / thermal_trips=0 / 360 轮 worker 全部 reaped（`/tmp/opencode/soak-duty-1w50-L2-120m.jsonl`）。
   - r1: start 46.05C / peak 50.35C / final 47.05C / 1802.3s / 1669 samples / trips=0 / 84 reaped（`/tmp/opencode/soak-duty-1w50.jsonl`）
   - r2: start 32.55C / peak 46.55C / final 46.05C / 1820.6s / 1684 samples / trips=0 / 85 reaped（`/tmp/opencode/soak-duty-1w50-r2.jsonl`，起始更冷）
   - r3: start 34.45C / peak 47.05C / final 46.05C / 1813.9s / 1678 samples / trips=0 / 85 reaped（`/tmp/opencode/soak-duty-1w50-r3.jsonl`）
