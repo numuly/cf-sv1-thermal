@@ -422,8 +422,9 @@ optional DKMS backend.
 
 Deliver:
 
-- `docs/architecture-v3.md` and `docs/ec-ownership-matrix.md` (this
-  future-project design baseline);
+- `docs/future/upstream/architecture-v3.md` and
+  `docs/future/upstream/ec-ownership-matrix.md` (this future-project
+  design baseline);
 - a list of every AML method/register read and write, with call sites
   and execution contexts;
 - a test matrix for firmware mode, managed mode, safety trip, watchdog,
