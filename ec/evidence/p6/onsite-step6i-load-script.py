@@ -5,8 +5,12 @@ ABS_SKIN=42.5; ABS_VR=51.5; ABS_DIE=89.0
 HARD_SKIN=43.0; HARD_VR=52.0; HARD_DIE=90.0
 HWMON_GLOB=os.environ.get('SV_HWMON_GLOB','/sys/devices/panasonic_ec/hwmon/hwmon*')
 SV_BIN=os.environ.get('SV_BIN','/usr/bin/sv')
+SV_JSON_TIMEOUT_S=float(os.environ.get('SV_JSON_TIMEOUT_S','2'))
+MAX_SAMPLE_INTERVAL_S=float(os.environ.get('SV_MAX_SAMPLE_INTERVAL_S','5'))
 
-def sv_json(*args, timeout=10):
+def sv_json(*args, timeout=None):
+    if timeout is None:
+        timeout = SV_JSON_TIMEOUT_S
     try:
         r=subprocess.run([SV_BIN,*args,'--json'],capture_output=True,text=True,timeout=timeout)
     except subprocess.TimeoutExpired as e:
@@ -195,7 +199,11 @@ def main():
     hwm,hwmon_err=discover_hwmon()
     procs=[]; pgids=[]; samples=[]; stop_reason=None; hard=False
     cleanup_errors=[]
-    start=time.monotonic()
+    script_start=time.monotonic()
+    load_start=None
+    load_started_at=None
+    preflight_elapsed_s=None
+    last_progress_at=None
     stop = {'flag': False}
     def _stop(*_a):
         stop['flag'] = True
@@ -208,6 +216,7 @@ def main():
         if not stop_reason:
             # Read-only preflight: never start load on unsafe initial state.
             st_tel,st_err=read_state()
+            preflight_elapsed_s=round(time.monotonic()-script_start,3)
             if st_tel is None:
                 stop_reason=f'state_read_failed:{st_err or "state_read_failed"}'
             else:
@@ -223,11 +232,27 @@ def main():
                     hard = hard or thard
         if not stop_reason:
             procs,pgids=start_load(args.workers,args.seconds)
+            load_start=time.monotonic()
+            load_started_at=datetime.datetime.now().isoformat(timespec='seconds')
+            preflight_elapsed_s=round(load_start-script_start,3)
+            last_progress_at=load_start
         while not stop_reason:
-            now=time.monotonic(); elapsed=now-start
+            now=time.monotonic(); elapsed=now-load_start
+            if elapsed >= args.seconds:
+                break
+            if last_progress_at is not None and (now-last_progress_at) > MAX_SAMPLE_INTERVAL_S:
+                stop_reason=f'sample_interval_exceeded:{round(now-last_progress_at,3)}s>{MAX_SAMPLE_INTERVAL_S}s'
+                print('STOPLINE '+stop_reason, flush=True)
+                break
+            if stop['flag']:
+                stop_reason='signal'
+                print('STOPLINE signal', flush=True)
+                break
+            read_started=time.monotonic()
             st_tel,st_err=read_state()
+            read_elapsed_s=round(time.monotonic()-read_started,3)
             hw=read_hwmon(hwm)
-            row={'i':len(samples),'t':datetime.datetime.now().isoformat(timespec='seconds'),'elapsed_s':round(elapsed,2),'tag':args.tag,'workers':args.workers,
+            row={'i':len(samples),'t':datetime.datetime.now().isoformat(timespec='seconds'),'elapsed_s':round(elapsed,3),'read_elapsed_s':read_elapsed_s,'tag':args.tag,'workers':args.workers,
                  'pwm1':hw.get('pwm1'),'pwm1_enable':hw.get('pwm1_enable')}
             if st_tel is None:
                 row['error']=st_err or 'state_read_failed'
@@ -258,9 +283,14 @@ def main():
                 elif treason:
                     stop_reason = treason
                     hard = hard or thard
+            last_progress_at=time.monotonic()
             samples.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
             if stop_reason:
+                print('STOPLINE '+stop_reason, flush=True)
+                break
+            if read_elapsed_s > MAX_SAMPLE_INTERVAL_S:
+                stop_reason=f'sample_interval_exceeded:read_elapsed_s={read_elapsed_s}s>{MAX_SAMPLE_INTERVAL_S}s'
                 print('STOPLINE '+stop_reason, flush=True)
                 break
             if stop['flag']:
@@ -318,8 +348,18 @@ def main():
     else:
         settle_err=st_err
     pwm1_zero_en2=[s['i'] for s in samples if s.get('pwm1')=='0' and s.get('pwm1_enable')=='2']
+    total_elapsed_s=round(time.monotonic()-script_start,3)
+    load_elapsed_s=(round(time.monotonic()-load_start,3) if load_start is not None else 0.0)
     summary={
-        'tag':args.tag,'workers':args.workers,'duration_s':args.seconds,
+        'tag':args.tag,'workers':args.workers,
+        'duration_s':args.seconds,
+        'requested_duration_s':args.seconds,
+        'preflight_elapsed_s':preflight_elapsed_s,
+        'load_elapsed_s':load_elapsed_s,
+        'total_elapsed_s':total_elapsed_s,
+        'load_started_at':load_started_at,
+        'max_sample_interval_s':MAX_SAMPLE_INTERVAL_S,
+        'sv_json_timeout_s':SV_JSON_TIMEOUT_S,
         'hwmon_path':hwm,'hwmon_error':hwmon_err,
         'samples':len(samples),'stop_reason':stop_reason,'hard':hard,
         'pgids':pgids,'pids':[getattr(p,'pid',None) for p in procs],'cleanup_ok':(not alive and not cleanup_errors),'pgid_alive':alive,'cleanup_errors':cleanup_errors,
