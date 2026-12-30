@@ -81,6 +81,23 @@ def control_state_stop_reason(st):
         return f'control_state:fan_control_mode={mode}'
     return None
 
+def _valid_temp(v):
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)
+            and math.isfinite(float(v)) and -20.0 <= float(v) <= 150.0)
+
+def temp_stop_reason(skin, vr, die):
+    # Returns (reason, hard). reason is None when temps are safe/valid.
+    if skin is None or vr is None or die is None:
+        return f'missing_temps: skin={skin} vr={vr} die={die}', False
+    if not (_valid_temp(skin) and _valid_temp(vr) and _valid_temp(die)):
+        return f'invalid_temps: skin={skin!r} vr={vr!r} die={die!r}', False
+    skin, vr, die = float(skin), float(vr), float(die)
+    if skin>=HARD_SKIN or vr>=HARD_VR or die>=HARD_DIE:
+        return f'hard: skin={skin} vr={vr} die={die}', True
+    if skin>=ABS_SKIN or vr>=ABS_VR or die>=ABS_DIE:
+        return f'absolute: skin={skin} vr={vr} die={die}', False
+    return None, False
+
 def kill_pgid(pgid):
     errors=[]
     for sig in (signal.SIGTERM, signal.SIGKILL):
@@ -197,10 +214,13 @@ def main():
                 st,_tel=st_tel
                 skin,vr,die=temps_from(st)
                 ctrl = control_state_stop_reason(st)
+                treason, thard = temp_stop_reason(skin, vr, die)
                 if ctrl:
                     stop_reason = ctrl
-                elif skin is None or vr is None or die is None:
-                    stop_reason = f'missing_temps: skin={skin} vr={vr} die={die}'
+                    hard = hard or thard
+                elif treason:
+                    stop_reason = treason
+                    hard = hard or thard
         if not stop_reason:
             procs,pgids=start_load(args.workers,args.seconds)
         while not stop_reason:
@@ -228,17 +248,16 @@ def main():
                     'fan_control_mode':st.get('fan_control_mode'),
                     'fan_gate_active':st.get('fan_gate_active'),
                 })
-                if skin is None or vr is None or die is None:
-                    row['error']='missing_temps'
-                    stop_reason=f'missing_temps: skin={skin} vr={vr} die={die}'
-                elif skin>=HARD_SKIN or vr>=HARD_VR or die>=HARD_DIE:
-                    stop_reason=f'hard: skin={skin} vr={vr} die={die}'; hard=True
-                elif skin>=ABS_SKIN or vr>=ABS_VR or die>=ABS_DIE:
-                    stop_reason=f'absolute: skin={skin} vr={vr} die={die}'
-                if stop_reason is None:
-                    ctrl = control_state_stop_reason(st)
-                    if ctrl:
-                        stop_reason = ctrl
+                ctrl = control_state_stop_reason(st)
+                treason, thard = temp_stop_reason(skin, vr, die)
+                if treason and (treason.startswith('missing_temps:') or treason.startswith('invalid_temps:')):
+                    row['error'] = 'missing_temps' if treason.startswith('missing_temps:') else 'invalid_temps'
+                if ctrl:
+                    stop_reason = ctrl
+                    hard = hard or thard
+                elif treason:
+                    stop_reason = treason
+                    hard = hard or thard
             samples.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
             if stop_reason:

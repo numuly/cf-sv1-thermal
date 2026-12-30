@@ -514,6 +514,143 @@ def test_runtime_unsafe_state_change_stops_and_cleans():
             print(f"PASS runtime_unsafe_state_change_stops_and_cleans case={expected_reason}")
 
 
+def test_invalid_or_overlimit_temps_fail_closed():
+    mod = load_module()
+    base = {
+        "skin_c":40.0,"vr_c":45.0,"die_c":60.0,"fan_gate":"CLOSED","power_w":10.0,"phase":"managed","fan_duty_pct":0,
+        "fan":"auto","fan_target_c":55,"fan_gate_kick_pct":100,"effective_tier":"L0",
+        "pl1_w":20,"pl2_w":25,"no_turbo":False,"drift_count":0,"errors":{},
+        "ppd_maybe":None,"on_battery":False,"ownership":"managed",
+        "fan_control_mode":"auto_curve","fan_gate_active": False,
+    }
+
+    def run_preflight(state_overrides, expected_reason, expected_hard=False):
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out.jsonl")
+            start_calls = {"n": 0}
+            def fake_start_load(workers, seconds):
+                start_calls["n"] += 1
+                raise AssertionError("start_load must not be called")
+            mod.start_load = fake_start_load
+            mod.discover_hwmon = lambda: ("/fake/hwmonX", None)
+            mod.read_hwmon = lambda hwm: {"pwm1": "0", "pwm1_enable": "2"}
+            st = dict(base); st.update(state_overrides)
+            mod.read_state = lambda s=st: ((dict(s), {}), None)
+            real_sleep = time.sleep
+            mod.time.sleep = lambda s: None
+            old_argv = sys.argv[:]
+            sys.argv = ["prog", "--workers", "1", "--seconds", "10", "--out", out, "--tag", "t"]
+            try:
+                try:
+                    mod.main()
+                except SystemExit as e:
+                    assert e.code == 2
+            finally:
+                sys.argv = old_argv
+                mod.time.sleep = real_sleep
+            assert start_calls["n"] == 0, ("start_load called", expected_reason)
+            summary = json.loads(open(out).read().strip().splitlines()[-2].removeprefix("SUMMARY "))
+            assert summary["stop_reason"] == expected_reason, (expected_reason, summary["stop_reason"])
+            assert summary["samples"] == 0
+            assert summary["hard"] is expected_hard, (expected_reason, summary["hard"])
+            print(f"PASS invalid_or_overlimit_temps preflight {expected_reason}")
+
+    # NaN/Inf/-Inf/non-number temps rejected before load.
+    nan = float('nan')
+    inf = float('inf')
+    ninf = float('-inf')
+    run_preflight({"skin_c": nan}, f"invalid_temps: skin={nan!r} vr=45.0 die=60.0")
+    run_preflight({"vr_c": inf}, f"invalid_temps: skin=40.0 vr={inf!r} die=60.0")
+    run_preflight({"die_c": ninf}, f"invalid_temps: skin=40.0 vr=45.0 die={ninf!r}")
+    run_preflight({"skin_c": "41.0"}, "invalid_temps: skin='41.0' vr=45.0 die=60.0")
+    run_preflight({"die_c": -50}, "invalid_temps: skin=40.0 vr=45.0 die=-50")
+    run_preflight({"vr_c": 151}, "invalid_temps: skin=40.0 vr=151 die=60.0")
+
+    # Already over limits before load => no load start.
+    run_preflight({"vr_c": 52.0}, "hard: skin=40.0 vr=52.0 die=60.0", expected_hard=True)
+    run_preflight({"skin_c": 43.0}, "hard: skin=43.0 vr=45.0 die=60.0", expected_hard=True)
+    run_preflight({"die_c": 90.0}, "hard: skin=40.0 vr=45.0 die=90.0", expected_hard=True)
+    run_preflight({"vr_c": 51.5}, "absolute: skin=40.0 vr=51.5 die=60.0", expected_hard=False)
+    run_preflight({"skin_c": 42.5}, "absolute: skin=42.5 vr=45.0 die=60.0", expected_hard=False)
+
+    # Runtime: NaN appears mid-run => stop and cleanup.
+    with tempfile.TemporaryDirectory() as td:
+        out = os.path.join(td, "out.jsonl")
+        class FakeProc:
+            def __init__(self, pid): self.pid=pid
+            def poll(self): return 0
+            def wait(self, timeout=None): return 0
+        fake_procs=[FakeProc(111), FakeProc(222)]
+        fake_pgids=[111,222]
+        start_calls={"n":0}
+        def fake_start_load(workers, seconds): start_calls["n"]+=1; return list(fake_procs), list(fake_pgids)
+        seq=[dict(base), dict(base, skin_c=float('nan')), dict(base)]
+        calls={"i":0}
+        def fake_read_state():
+            i=min(calls["i"], len(seq)-1); calls["i"]+=1; return ((dict(seq[i]), {}), None)
+        killed=[]
+        mod.start_load=fake_start_load
+        mod.read_state=fake_read_state
+        mod.discover_hwmon=lambda: ("/fake/hwmonX", None)
+        mod.read_hwmon=lambda hwm: {"pwm1":"0","pwm1_enable":"2"}
+        mod.kill_pgid=lambda pgid: (killed.append(pgid), [])[1]
+        mod.pgid_alive=lambda pgid: False
+        real_sleep=time.sleep; mod.time.sleep=lambda s: None
+        old_argv=sys.argv[:]; sys.argv=["prog","--workers","2","--seconds","10","--out",out,"--tag","t"]
+        try:
+            try: mod.main()
+            except SystemExit as e: assert e.code==2
+        finally:
+            sys.argv=old_argv; mod.time.sleep=real_sleep
+        assert start_calls["n"]==1
+        summary=json.loads(open(out).read().strip().splitlines()[-2].removeprefix("SUMMARY "))
+        assert summary["stop_reason"].startswith("invalid_temps: skin="), summary["stop_reason"]
+        assert "nan" in summary["stop_reason"].lower()
+        assert summary["samples"]>=1
+        assert 111 in killed and 222 in killed
+        print("PASS invalid_or_overlimit_temps runtime_nan_stops_and_cleans")
+
+    # Runtime ordering consistency: bad control state + missing temp => control_state reason (not missing_temps).
+    with tempfile.TemporaryDirectory() as td:
+        out = os.path.join(td, "out.jsonl")
+        class FakeProc:
+            def __init__(self, pid): self.pid=pid
+            def poll(self): return 0
+            def wait(self, timeout=None): return 0
+        fake_procs=[FakeProc(111), FakeProc(222)]
+        fake_pgids=[111,222]
+        start_calls={"n":0}
+        def fake_start_load(workers, seconds): start_calls["n"]+=1; return list(fake_procs), list(fake_pgids)
+        bad=dict(base); bad["fan_control_mode"]="error"; bad["skin_c"]=None
+        seq=[dict(base), bad]
+        calls={"i":0}
+        def fake_read_state():
+            i=min(calls["i"], len(seq)-1); calls["i"]+=1; return ((dict(seq[i]), {}), None)
+        killed=[]
+        mod.start_load=fake_start_load
+        mod.read_state=fake_read_state
+        mod.discover_hwmon=lambda: ("/fake/hwmonX", None)
+        mod.read_hwmon=lambda hwm: {"pwm1":"0","pwm1_enable":"2"}
+        mod.kill_pgid=lambda pgid: (killed.append(pgid), [])[1]
+        mod.pgid_alive=lambda pgid: False
+        real_sleep=time.sleep; mod.time.sleep=lambda s: None
+        old_argv=sys.argv[:]; sys.argv=["prog","--workers","2","--seconds","10","--out",out,"--tag","t"]
+        try:
+            try: mod.main()
+            except SystemExit as e: assert e.code==2
+        finally:
+            sys.argv=old_argv; mod.time.sleep=real_sleep
+        summary=json.loads(open(out).read().strip().splitlines()[-2].removeprefix("SUMMARY "))
+        assert summary["stop_reason"] == "control_state:fan_control_mode=error", summary["stop_reason"]
+        assert summary["samples"]>=1
+        # row still records missing temp evidence
+        lines=open(out).read().strip().splitlines()
+        row=json.loads(lines[0])
+        assert row.get("error") == "missing_temps"
+        assert 111 in killed and 222 in killed
+        print("PASS invalid_or_overlimit_temps runtime_ctrl_precedence_over_missing_temp")
+
+
 def main():
     tests = [
         test_start_load_cleans_partial_on_popen_failure,
@@ -526,6 +663,7 @@ def main():
         test_unsafe_control_mode_stops_load,
         test_preflight_unsafe_initial_state_does_not_start_load,
         test_runtime_unsafe_state_change_stops_and_cleans,
+        test_invalid_or_overlimit_temps_fail_closed,
     ]
     failed = 0
     for t in tests:
