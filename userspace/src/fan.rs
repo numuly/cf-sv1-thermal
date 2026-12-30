@@ -348,25 +348,37 @@ impl FanController {
         };
         let mut kick = None;
         if desired != self.gate {
-            let dwell = if cfg.boot_grace {
+            let unknown_power = power_w.is_none();
+            let dwell = if unknown_power {
+                0
+            } else if cfg.boot_grace {
                 BOOT_GRACE_IDLE_DWELL_S
             } else if desired == Gate::Load {
                 cfg.load_dwell_s
             } else {
                 cfg.idle_dwell_s
             };
-            match self.gate_candidate {
-                Some((candidate, since)) if candidate == desired => {
-                    if now.saturating_since(since) >= dwell {
-                        let was_idle = self.gate == Gate::Idle;
-                        self.gate = desired;
-                        self.gate_candidate = None;
-                        if desired == Gate::Load && was_idle {
-                            kick = Some(cfg.kick_pct);
+            if unknown_power {
+                let was_idle = self.gate == Gate::Idle;
+                self.gate = desired;
+                self.gate_candidate = None;
+                if desired == Gate::Load && was_idle {
+                    kick = Some(cfg.kick_pct);
+                }
+            } else {
+                match self.gate_candidate {
+                    Some((candidate, since)) if candidate == desired => {
+                        if now.saturating_since(since) >= dwell {
+                            let was_idle = self.gate == Gate::Idle;
+                            self.gate = desired;
+                            self.gate_candidate = None;
+                            if desired == Gate::Load && was_idle {
+                                kick = Some(cfg.kick_pct);
+                            }
                         }
                     }
+                    _ => self.gate_candidate = Some((desired, now)),
                 }
-                _ => self.gate_candidate = Some((desired, now)),
             }
         } else {
             self.gate_candidate = None;
