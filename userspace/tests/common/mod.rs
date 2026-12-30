@@ -239,6 +239,16 @@ pub fn as_str(j: &Json) -> &str {
         panic!("not string: {j}")
     }
 }
+pub fn error_text(j: &Json) -> Option<&str> {
+    if let Json::Obj(entries) = j {
+        entries
+            .iter()
+            .find(|(k, _)| k == "last_error")
+            .map(|(_, v)| as_str(v))
+    } else {
+        None
+    }
+}
 pub fn as_bool(j: &Json) -> bool {
     if let Json::Bool(b) = j {
         *b

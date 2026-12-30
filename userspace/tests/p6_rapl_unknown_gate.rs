@@ -15,9 +15,8 @@ fn gate_cfg() -> IdleGateCfg {
     }
 }
 
-/// Repro for audit P1: unknown RAPL power while already Idle should not remain
-/// in Idle gate for the full load dwell when VR/thermal risk is unknown.
-/// Current behavior: desired becomes Load but dwell keeps Idle (bounded window).
+/// Unknown RAPL power while already Idle must immediately move the gate to Load,
+/// so the VR/thermal floors apply without waiting for the load dwell.
 #[test]
 fn unknown_power_after_idle_does_not_hold_idle_gate() {
     let cfg = gate_cfg();

@@ -3,11 +3,12 @@ use common::*;
 use sv::config::Config;
 use sv::model::{BootTime, Tier, TurboMode};
 use sv::policy::desired_no_turbo;
+use sv::sysfs::parse_aml_hex_u64 as parse_aml_hex;
 use sv::vendor::{
     PlModeInternal, ResetProfile, STAGING_BUSY_TICKS, STAGING_READY_DUTY_PCT, STAGING_READY_TICKS,
     STAGING_RETRY_BLOCK_S, STAGING_TIMEOUT_S, VENDOR_VR_EXIT_C, VENDOR_VR_REENTRY_BLOCK_S,
     VENDOR_VR_SHIFT_MAX_C, VENDOR_VR_SOFT_C, VendorController, VendorDecision, VendorInput,
-    VendorTruth, decide_vendor, parse_aml_hex, reset_profile, vendor_vr_exit_c, vendor_vr_target,
+    VendorTruth, decide_vendor, reset_profile, vendor_vr_exit_c, vendor_vr_target,
     wants_vendor_perf,
 };
 

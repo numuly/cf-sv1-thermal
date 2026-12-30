@@ -77,14 +77,6 @@ pub fn reset_profile(truth: VendorTruth, remembered: Option<Tier>) -> ResetProfi
         VendorTruth::Unknown => remembered.map_or(ResetProfile::CurveOnly, ResetProfile::Apply),
     }
 }
-pub fn parse_aml_hex(raw: &str) -> Option<u64> {
-    let text = raw.trim();
-    let digits = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .unwrap_or(text);
-    u64::from_str_radix(digits, 16).ok()
-}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlModeInternal {
     #[default]
@@ -322,9 +314,6 @@ impl VendorController {
                     return Ok(false);
                 }
                 // EPLE confirmed left, or EPLE unavailable (legacy compat): accept off.
-                if matches!(eple_truth, VendorTruth::Unknown) && eple.is_none() {
-                    // no eple signal - fallback to write-success
-                }
                 self.off_pending = false;
                 self.off_pending_since = None;
                 self.mode = PlModeInternal::TierEnvelope;

@@ -123,9 +123,13 @@ fn resume_like_eperm_on_heartbeat_path_recovers_next_tick() {
         .files
         .insert(hw("panasonic_ownership"), "firmware\n".into());
     set_last_reason(&state, "resume");
-    // Heartbeat/reassert writes hit EPERM during the race window.
+    // Heartbeat/reassert writes hit EPERM during the race window; EPLE flips to inside.
     eperm.borrow_mut().insert(hw("panasonic_heartbeat"));
     eperm.borrow_mut().insert(hw("panasonic_ownership"));
+    state
+        .borrow_mut()
+        .files
+        .insert(hw("panasonic_eple"), "0x0\n".into());
 
     // Tick should NOT abort: daemon recovers (degraded) and persists state.
     let snap = d
@@ -144,6 +148,11 @@ fn resume_like_eperm_on_heartbeat_path_recovers_next_tick() {
     assert!(
         last_err.contains("heartbeat failed:") && last_err.contains("Operation not permitted"),
         "last_error records the EPERM: {last_err}"
+    );
+    assert_eq!(
+        as_str(get(&snap, "vendor_truth")),
+        "inside",
+        "degraded race snapshot must report fresh EPLE telemetry, not the previous tick"
     );
 
     // Next tick: race window over, writes succeed again -> daemon reasserts and recovers.

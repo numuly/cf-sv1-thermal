@@ -186,6 +186,11 @@ fn read_policy<B: Backend>(backend: &mut B, path: &str) -> PolicyRead {
 fn mode_is_handback<B: Backend>(backend: &mut B, path: &str, firmware_handback: bool) -> bool {
     classify_mode(read_policy(backend, path), firmware_handback).value == ControlMode::System
 }
+fn is_fan_warning(err: &str) -> bool {
+    err.starts_with("fan:")
+        || err.starts_with("fan duty write")
+        || err.starts_with("fan writes refused")
+}
 const PROC_UPTIME: &str = "/proc/uptime";
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 fn read_marker_clock<B: Backend>(backend: &mut B, boot_fallback: u64) -> (u64, Option<String>) {
@@ -426,6 +431,9 @@ impl<B: Backend> Daemon<B> {
                 .map(|slot| slot.map_or(Json::Null, |mc| Json::Float(f64::from(mc) / 1000.0))),
         );
         let pl_pair = self.last_pl.unwrap_or(Limits1P2::new(0, 0));
+        let sensor_loss = self.telemetry.skin_c.is_none()
+            || self.telemetry.vr_c.is_none()
+            || self.telemetry.die_c.is_none();
         let mut entries: Vec<(&str, Json)> = vec![
             ("schema_version", Json::Num(STATE_SCHEMA_VERSION)),
             ("timestamp", Json::Num(now as i64)),
@@ -455,9 +463,6 @@ impl<B: Backend> Daemon<B> {
             ("rapl_read_error", opt_str(&self.telemetry.rapl_read_error)),
             ("fan_gate", Json::from(self.fan.gate().as_str())),
             ({
-                let sensor_loss = self.telemetry.skin_c.is_none()
-                    || self.telemetry.vr_c.is_none()
-                    || self.telemetry.die_c.is_none();
                 let vendor_on = self.vendor.vendor_on();
                 let off_pending = self.vendor.off_pending();
                 // Phase takes precedence: stopped/error/firmware are not actively managing the fan.
@@ -487,9 +492,6 @@ impl<B: Backend> Daemon<B> {
             (
                 "fan_gate_active",
                 Json::Bool({
-                    let sensor_loss = self.telemetry.skin_c.is_none()
-                        || self.telemetry.vr_c.is_none()
-                        || self.telemetry.die_c.is_none();
                     self.phase == Phase::Managed
                         && self.ownership.as_deref() == Some("managed")
                         && !self.vendor.off_pending()
@@ -574,6 +576,15 @@ impl<B: Backend> Daemon<B> {
             return Err(e.into());
         }
         Ok(snapshot)
+    }
+    fn set_warnings(&mut self, warnings: &[String]) {
+        if warnings.is_empty() {
+            return;
+        }
+        match &self.last_error {
+            Some(e) if e.starts_with("manual-fan marker invalid") || e == epp::AC_EDGE_WARN => {}
+            _ => self.last_error = Some(warnings.join("; ")),
+        }
     }
     fn chk<T>(&mut self, now: u64, r: Result<T, String>) -> Result<T, DaemonError> {
         match r {
@@ -772,6 +783,8 @@ impl<B: Backend> Daemon<B> {
                     tel.errors.last_reason.as_deref(),
                     Some("resume") | Some("suspend")
                 );
+            // Persist fresh telemetry even if the reassert hits a transient resume-race EPERM.
+            self.telemetry = tel.clone();
             let r = write_ownership(&mut self.backend, &self.hwmon, "managed")
                 .and_then(|()| write_heartbeat(&mut self.backend, &self.hwmon, 1));
             self.chk(now, r)
@@ -992,16 +1005,13 @@ impl<B: Backend> Daemon<B> {
             Ok(o) => o,
             Err(e) => return Err(self.abort(now, e).into()),
         };
-        if !vout.warnings.is_empty() {
-            match &self.last_error {
-                Some(e) if e.starts_with("manual-fan marker invalid") || e == epp::AC_EDGE_WARN => {
-                }
-                _ => self.last_error = Some(vout.warnings.join("; ")),
-            }
-        } else if self
-            .last_error
-            .as_deref()
-            .is_some_and(|e| e.starts_with("vendor perf:"))
+        self.set_warnings(&vout.warnings);
+        if vout.warnings.is_empty()
+            && !self.vendor.off_pending()
+            && self
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("vendor perf:"))
         {
             self.last_error = None;
         }
@@ -1161,23 +1171,20 @@ impl<B: Backend> Daemon<B> {
                         release_fan(backend, &hwmon)
                     }
                 });
+                let fan_fault_active = self.fan.refused() > 0
+                    || self.fan.fallback_until().is_some_and(|until| now < until.0);
                 if outcome.step == FanStep::FallbackCool {
                     let ok = write_curve(&mut self.backend, &self.hwmon, Curve::Cool);
                     let fallback_notes = self.fan.note_fallback(ok.is_ok());
                     if ok.is_ok() {
                         self.curve = Curve::Cool;
                         self.last_curve = Some(Curve::Cool);
-                        if !fallback_notes.is_empty() {
-                            match &self.last_error {
-                                Some(e)
-                                    if e.starts_with("manual-fan marker invalid")
-                                        || e == epp::AC_EDGE_WARN => {}
-                                _ => self.last_error = Some(fallback_notes.join("; ")),
-                            }
-                        } else if self
-                            .last_error
-                            .as_deref()
-                            .is_some_and(|e| e.starts_with("fan:"))
+                        let mut notes = outcome.warnings.clone();
+                        notes.extend(fallback_notes);
+                        self.set_warnings(&notes);
+                        if notes.is_empty()
+                            && !fan_fault_active
+                            && self.last_error.as_deref().is_some_and(is_fan_warning)
                         {
                             self.last_error = None;
                         }
@@ -1192,19 +1199,14 @@ impl<B: Backend> Daemon<B> {
                         };
                         return Err(self.abort(now, msg).into());
                     }
-                } else if !outcome.warnings.is_empty() {
-                    match &self.last_error {
-                        Some(e)
-                            if e.starts_with("manual-fan marker invalid")
-                                || e == epp::AC_EDGE_WARN => {}
-                        _ => self.last_error = Some(outcome.warnings.join("; ")),
+                } else {
+                    self.set_warnings(&outcome.warnings);
+                    if outcome.warnings.is_empty()
+                        && !fan_fault_active
+                        && self.last_error.as_deref().is_some_and(is_fan_warning)
+                    {
+                        self.last_error = None;
                     }
-                } else if self
-                    .last_error
-                    .as_deref()
-                    .is_some_and(|e| e.starts_with("fan:"))
-                {
-                    self.last_error = None;
                 }
                 if self.fan.duty() > 0 {
                     self.last_fan = Some(FanPlan::Manual(self.fan.duty()));
@@ -1406,7 +1408,7 @@ impl<B: Backend> Daemon<B> {
     ) -> Result<Json, DaemonError> {
         match self.tick_clock_at_body(now, boottime, monotonic) {
             Ok(v) => Ok(v),
-            Err(e) if e.0.starts_with("resume race:") => {
+            Err(e) if e.0.contains("resume race:") => {
                 self.heartbeat_ok = false;
                 self.ownership = None;
                 if self.last_error.is_none() {
@@ -1434,6 +1436,7 @@ impl<B: Backend> Daemon<B> {
                 &mut self.sysfs_cache,
             );
             self.rapl.fill_telemetry(&mut tel);
+            self.telemetry = tel.clone();
             if tel.ownership.as_deref() != Some("managed") {
                 let own = tel.ownership.clone();
                 if self.safety_ack.is_some() || !auto_safe(&tel) {
@@ -1507,7 +1510,13 @@ impl<B: Backend> Daemon<B> {
         if let Some(hwmon) = discover_hwmon(&mut self.backend) {
             self.hwmon = hwmon;
         }
-        self.last_error = None;
+        // Reload clears stale errors, but never hides an active vendor/fan fault.
+        if !self.vendor.off_pending()
+            && self.fan.refused() == 0
+            && !self.fan.fallback_until().is_some_and(|until| now < until.0)
+        {
+            self.last_error = None;
+        }
         self.policy_errors.clear();
         self.reset_applied();
         self.bootstrap = Bootstrap::new(now, self.config.bootstrap_at.clone());

@@ -180,12 +180,12 @@ fn persistent_off_pending_retries_every_60s_then_escalates_on_timeout() {
         "retry at t=280 must attempt and consume one failure"
     );
 
-    // t=340: one more interval - documents it never escalates (P1).
+    // t=340: still before the 300s timeout (off_pending_since=100), so no escalation yet.
     let fail_before = vendor_perf_fail_writes_remaining(&state);
     let r = d.tick_at(340);
     assert!(
         r.is_ok(),
-        "persistent pending must not escalate to error: {r:?}"
+        "before timeout, pending must not escalate to error: {r:?}"
     );
     let st = state_json(&paths);
     assert_eq!(as_str(get(&st, "fan_control_mode")), "vendor_exit_pending");
@@ -193,7 +193,7 @@ fn persistent_off_pending_retries_every_60s_then_escalates_on_timeout() {
     assert_eq!(
         vendor_perf_fail_writes_remaining(&state),
         Some(fail_before.unwrap() - 1),
-        "retry at t=340 must attempt and consume one failure; never escalates"
+        "retry at t=340 must attempt and consume one failure; timeout is at t=400"
     );
 }
 
@@ -337,4 +337,48 @@ fn eple_inside_blocks_mirror_off_reconcile() {
         mode == "vendor_exit_pending" || mode == "error" || mode == "firmware",
         "EPLE inside must not be treated as left: {mode}"
     );
+}
+
+#[test]
+fn off_pending_warning_persists_during_backoff_and_clears_after_off_succeeds() {
+    let cfg = Config {
+        gap_reset: 1000,
+        ..Config::default()
+    };
+    let (_dir, paths, backend, state) = daemon_fixture("p6-vendor-off-warn-lifecycle", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+
+    {
+        let mut s = state.borrow_mut();
+        s.files.insert(hw("panasonic_vendor_perf"), "on\n".into());
+        s.fail_writes.insert(hw("panasonic_vendor_perf"), 10);
+    }
+
+    d.tick_at(100).expect("first off attempt fails");
+    let st = state_json(&paths);
+    assert!(
+        error_text(&st).unwrap_or("").starts_with("vendor perf:"),
+        "first off failure must be visible: {:?}",
+        error_text(&st)
+    );
+
+    // Within the 60s backoff window no write is attempted, but the fault is still active.
+    d.tick_at(130).expect("backoff tick");
+    let st = state_json(&paths);
+    let err = error_text(&st).unwrap_or("");
+    assert!(
+        err.starts_with("vendor perf:"),
+        "off-pending failure must stay visible during backoff, got: {err}"
+    );
+
+    // Off succeeds on the next retry: transient vendor warning must clear.
+    state.borrow_mut().fail_writes.clear();
+    d.tick_at(160).expect("retry succeeds");
+    let st = state_json(&paths);
+    assert!(
+        error_text(&st).is_none(),
+        "vendor warning must clear after off succeeds: {:?}",
+        error_text(&st)
+    );
+    assert_ne!(as_str(get(&st, "fan_control_mode")), "vendor_exit_pending");
 }

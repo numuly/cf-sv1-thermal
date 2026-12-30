@@ -179,3 +179,34 @@ fn non_resume_eperm_on_curve_write_aborts() {
     let r = d.tick_at(now);
     assert!(r.is_err(), "daemon must stay in error");
 }
+
+#[test]
+fn drift_reassert_resume_race_persists_fresh_telemetry() {
+    let cfg = Config::default();
+    let (_dir, paths, backend, state, eperm) = fixture("p6-eperm-drift-reassert-telemetry", &cfg);
+    seed_temps(&state);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    d.tick_at(5).expect("warmup tick");
+
+    // Ownership drift with last_reason=resume; reassert write hits EPERM.
+    {
+        let mut s = state.borrow_mut();
+        s.files
+            .insert(hw("panasonic_ownership"), "firmware\n".into());
+        s.files.insert(hw("panasonic_errors"), ERR_RESUME.into());
+        s.files.insert(hw("panasonic_eple"), "0x0\n".into());
+    }
+    eperm.borrow_mut().insert(hw("panasonic_ownership"));
+
+    d.tick_at(10).expect("resume race must not abort");
+    let st = state_json(&paths);
+    assert_eq!(
+        as_str(get(&st, "vendor_truth")),
+        "inside",
+        "resume-race snapshot must report fresh EPLE telemetry"
+    );
+    assert!(
+        as_str(get(&st, "last_error")).contains("resume race"),
+        "transient EPERM must be recorded"
+    );
+}
