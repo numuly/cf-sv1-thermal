@@ -169,3 +169,23 @@ fn managed_auto_curve_reports_auto_curve_and_gate_false() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stopped_after_shutdown_reports_stopped_mode() {
+    let cfg = Config {
+        fan: FanMode::Pi,
+        ..Config::default()
+    };
+    let (_dir, paths, backend, _state) = daemon_fixture("p6-phase-stopped", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    let mut now = 0u64;
+    for _ in 0..5 {
+        now += 5;
+        d.tick_at(now).expect("tick");
+    }
+    d.shutdown(now + 5).expect("shutdown");
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "stopped");
+    assert_eq!(as_str(get(&st, "fan_control_mode")), "stopped");
+    assert!(!as_bool(get(&st, "fan_gate_active")), "gate must be inactive when stopped");
+}

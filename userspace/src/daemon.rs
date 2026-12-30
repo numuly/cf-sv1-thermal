@@ -460,8 +460,10 @@ impl<B: Backend> Daemon<B> {
                     || self.telemetry.die_c.is_none();
                 let vendor_on = self.vendor.vendor_on();
                 let off_pending = self.vendor.off_pending();
-                // Phase takes precedence: Error/Firmware are not actively managing the fan.
-                let mode = if self.phase == Phase::Firmware {
+                // Phase takes precedence: stopped/error/firmware are not actively managing the fan.
+                let mode = if self.phase == Phase::Stopped {
+                    "stopped"
+                } else if self.phase == Phase::Firmware {
                     "firmware"
                 } else if self.phase == Phase::Error {
                     "error"

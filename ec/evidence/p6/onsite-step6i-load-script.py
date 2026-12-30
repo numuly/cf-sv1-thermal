@@ -171,8 +171,12 @@ def main():
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     try:
-        procs,pgids=start_load(args.workers,args.seconds)
-        while True:
+        if hwmon_err:
+            # Do not start load when hwmon is missing/ambiguous; record structured result.
+            stop_reason = str(hwmon_err).split(':', 1)[0]
+        if not stop_reason:
+            procs,pgids=start_load(args.workers,args.seconds)
+        while not stop_reason:
             now=time.monotonic(); elapsed=now-start
             st_tel,st_err=read_state()
             hw=read_hwmon(hwm)
@@ -204,6 +208,15 @@ def main():
                     stop_reason=f'hard: skin={skin} vr={vr} die={die}'; hard=True
                 elif skin>=ABS_SKIN or vr>=ABS_VR or die>=ABS_DIE:
                     stop_reason=f'absolute: skin={skin} vr={vr} die={die}'
+                if stop_reason is None:
+                    phase = st.get('phase')
+                    mode = st.get('fan_control_mode')
+                    bad_phase = phase != 'managed'
+                    bad_mode = (not isinstance(mode, str)) or (mode.strip() == '') or (mode in ('unknown', 'firmware', 'error', 'stopped', 'vendor_exit_pending', 'sensor_loss_cool'))
+                    if bad_phase:
+                        stop_reason = f'control_state:phase={phase}'
+                    elif bad_mode:
+                        stop_reason = f'control_state:fan_control_mode={mode}'
             samples.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
             if stop_reason:
