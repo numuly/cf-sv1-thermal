@@ -121,6 +121,14 @@ pub struct RaplSampler {
 }
 
 impl RaplSampler {
+    fn invalidate_after_read_error(&mut self, err: Option<String>) {
+        self.last_energy_uj = None;
+        self.last_sample = None;
+        self.obs_anchor = None;
+        self.peak_w = None;
+        self.read_error = err;
+    }
+
     /// Single RAPL read path. Updates 1s-interval peak; safe to call again at
     /// the same timestamp (no-op, no redundant read).
     pub fn sample<B: Backend>(&mut self, backend: &mut B, now: u64) {
@@ -132,19 +140,32 @@ impl RaplSampler {
             (Some(v), None)
         } else {
             let (v, err) = read_rapl_u64(backend, RAPL_MAX);
-            if let Some(max) = v {
+            if let Some(max) = v.filter(|m| *m > 0) {
                 self.max_energy_uj = Some(max);
             }
             (v, err)
         };
-        self.last_energy_uj = energy;
-        if let Some(max) = max_uj {
-            self.max_energy_uj = Some(max);
-        }
-        self.read_error = energy_err.or(max_err);
+        let err = energy_err.or(max_err.clone());
         let Some(energy) = energy else {
+            self.invalidate_after_read_error(err);
             return;
         };
+        if max_uj == Some(0) {
+            self.invalidate_after_read_error(Some("rapl_max_invalid".to_string()));
+            return;
+        }
+        if let Some(max) = max_uj.filter(|m| *m > 0) {
+            self.max_energy_uj = Some(max);
+        }
+        let max = self.max_energy_uj;
+        if let Some(max) = max
+            && energy > max
+        {
+            self.invalidate_after_read_error(Some("rapl_energy_out_of_range".to_string()));
+            return;
+        }
+        self.last_energy_uj = Some(energy);
+        self.read_error = err;
         let Some((prev_e, prev_t)) = self.last_sample.replace((energy, now)) else {
             return;
         };
@@ -156,11 +177,21 @@ impl RaplSampler {
             energy - prev_e
         } else {
             let Some(max) = self.max_energy_uj else {
+                // Can't compute wrap without a valid max; keep this sample as new baseline.
+                self.obs_anchor = None;
+                self.read_error = Some("rapl_max_missing_for_wrap".to_string());
                 return;
             };
             max.saturating_sub(prev_e).saturating_add(energy)
         };
         let w = delta as f64 / 1_000_000.0 / dt as f64;
+        // Sanity bound: impossible power indicates bad sample/counter; fail closed.
+        const MAX_PLAUSIBLE_W: f64 = 200.0;
+        if !w.is_finite() || w < 0.0 || w > MAX_PLAUSIBLE_W {
+            // Fully invalidate (don't keep suspicious reading as baseline).
+            self.invalidate_after_read_error(Some("rapl_power_implausible".to_string()));
+            return;
+        }
         self.peak_w = Some(self.peak_w.map_or(w, |p| p.max(w)));
     }
 
@@ -776,7 +807,10 @@ mod tests {
         let mut b = ListMock::default();
         let mut cache = SysfsCache::default();
         b.set_dir(THERMAL_ROOT, &["thermal_zone0", "thermal_zone1"]);
-        b.set(&format!("{THERMAL_ROOT}/thermal_zone0/type"), "x86_pkg_temp");
+        b.set(
+            &format!("{THERMAL_ROOT}/thermal_zone0/type"),
+            "x86_pkg_temp",
+        );
         b.set(&format!("{THERMAL_ROOT}/thermal_zone0/temp"), "-274000"); // THERMAL_TEMP_INVALID
         b.set(&format!("{THERMAL_ROOT}/thermal_zone1/type"), "TCPU");
         b.set(&format!("{THERMAL_ROOT}/thermal_zone1/temp"), "55000");
@@ -787,19 +821,31 @@ mod tests {
         let mut b2 = ListMock::default();
         let mut cache2 = SysfsCache::default();
         b2.set_dir(THERMAL_ROOT, &["thermal_zone0"]);
-        b2.set(&format!("{THERMAL_ROOT}/thermal_zone0/type"), "x86_pkg_temp");
+        b2.set(
+            &format!("{THERMAL_ROOT}/thermal_zone0/type"),
+            "x86_pkg_temp",
+        );
         b2.set(&format!("{THERMAL_ROOT}/thermal_zone0/temp"), "-274000");
         assert_eq!(read_thermal_die_cached(&mut b2, &mut cache2), None);
 
         // boundaries
         let mut b3 = ListMock::default();
         let mut cache3 = SysfsCache::default();
-        b3.set_dir(THERMAL_ROOT, &["thermal_zone0", "thermal_zone1", "thermal_zone2"]);
-        b3.set(&format!("{THERMAL_ROOT}/thermal_zone0/type"), "x86_pkg_temp");
+        b3.set_dir(
+            THERMAL_ROOT,
+            &["thermal_zone0", "thermal_zone1", "thermal_zone2"],
+        );
+        b3.set(
+            &format!("{THERMAL_ROOT}/thermal_zone0/type"),
+            "x86_pkg_temp",
+        );
         b3.set(&format!("{THERMAL_ROOT}/thermal_zone0/temp"), "-50001");
         b3.set(&format!("{THERMAL_ROOT}/thermal_zone1/type"), "TCPU");
         b3.set(&format!("{THERMAL_ROOT}/thermal_zone1/temp"), "200001");
-        b3.set(&format!("{THERMAL_ROOT}/thermal_zone2/type"), "x86_pkg_temp");
+        b3.set(
+            &format!("{THERMAL_ROOT}/thermal_zone2/type"),
+            "x86_pkg_temp",
+        );
         b3.set(&format!("{THERMAL_ROOT}/thermal_zone2/temp"), "-50000");
         assert_eq!(read_thermal_die_cached(&mut b3, &mut cache3), Some(-50.0));
     }

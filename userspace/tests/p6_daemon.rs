@@ -210,7 +210,10 @@ fn a4_state_exposes_fan_gate_power_diagnostics() {
         ("temp4_input", 27000),
         ("temp5_input", 24000),
     ] {
-        state.borrow_mut().files.insert(hw(name), format!("{val}\n"));
+        state
+            .borrow_mut()
+            .files
+            .insert(hw(name), format!("{val}\n"));
     }
     state.borrow_mut().files.insert(
         format!("{THERMAL_ROOT}/thermal_zone0/temp"),

@@ -1,15 +1,23 @@
 # sv-next 任务账本（TODO / 验证）
 
 ## Baseline
-- `sv-next` master（HEAD `f29acde`，2026-12-30）；已在 CFSV1-2 (Panasonic CF-SV1, 7.0.0-56-generic) 实机部署验证。
+- `sv-next` master HEAD `b3cc953`（2026-12-30）；本工作区还有未提交修复（文档中标记为 `working tree (post-b3cc953, uncommitted)`）。已在 CFSV1-2 (Panasonic CF-SV1, 7.0.0-56-generic) 实机部署验证历史见下文/证据。
 - 历史基线记录（0.2.0-12 / doctor 25/25）不改写。
 
 ## 已完成（本轮）
 - [x] suspend/resume EPERM 竞态崩溃修复：resume_like EPERM 保活+下 tick 恢复；通用 chk/tick resume-race 兜底；恢复后 last_error 清理（`heartbeat failed:`/`resume race:`）。
 - [x] unknown RAPL power (`power_w=None`) 按 Load gate fail-safe（避免 idle 误判）；修复+回归测试已落地（gate/daemon mock/RaplSampler，离线通过；实机未验证）。
-- [x] 6i 负载脚本硬化：SV_BIN/SV_HWMON_GLOB 覆盖、state_read_failed/缺温度/信号 stopline、cleanup_ok。
+- [x] RAPL sampler 硬化（`working tree (post-b3cc953, uncommitted)`）：读失败清空 `last_sample`/`obs_anchor`/`peak`（恢复后首个成功样本只建新基线，第二个样本才计算恢复后的窗口，避免停读期间大跳变误算）；`>200W`/非有限/负值、`max==0`、`energy>max` fail-closed（unknown power + error）；wrap 无 max 时保留 baseline 但报错。`userspace/tests/p6_rapl_sampler.rs` 更新/新增（11 项通过）。
+- [x] `fan_control_mode` 反映真实控制路径（`working tree (post-b3cc953, uncommitted)`）：`vendor_exit_pending`/`vendor`/`sensor_loss_cool`/`manual`/`pi`/`auto_curve`；非 vendor_on/off_pending 时 sensor_loss 优先于 manual/PI/auto_curve（与实际分支一致）；新增 `fan_gate_active`（仅 PI gate 路径活跃时 true）。修复非 PI sensor-loss 与 off_pending 的 mode 歧义。
+- [x] sensor-loss fail-safe 语义（代码现状）：非 vendor 路径下 sensor-loss 释放 fan override 并强制 Cool curve；vendor off pending 时提前返回（在 vendor off 成功前无法强制 cool curve），并报告 `vendor_exit_pending`。
+- [x] 6i 负载脚本进一步硬化（`working tree (post-b3cc953, uncommitted)`）：`sv status` timeout/结构化错误、JSON/shape 错误记为 stop reason；`pgid_alive` 对 PermissionError/OSError 保守视为存活；参数校验（workers 1..32，seconds 1..86400）；max_samples 保护；异常退出时原子写 result；记录 `settle_error`/`pids`。保留既有 cleanup/startup 加固。`/tmp/opencode/test_6i_cleanup.py` 4/4 PASS；`py_compile` PASS。
 - [x] 配置计时器上限（防无穷等待）；Debian sv-ctl 改为 opt-in（与契约/RPM/Arch 一致）。
 - [x] packaging migration/mode publish/systemd RuntimeDirectory 修复；sysfs die 温度范围过滤；json surrogate 处理等（见 git log）。
+
+## 本轮验证记录（working tree post-b3cc953, uncommitted）
+- 已通过（本轮/已记录）：`userspace/tests/p6_rapl_sampler.rs` 11 PASS；`p6_sensor_loss_combo` 5 PASS；`p6_resume_eperm` 2 PASS；`p6_rapl_unknown_gate` 3 PASS；`p6_rapl_daemon_gate` 2 PASS；`/tmp/opencode/test_6i_cleanup.py` 4/4 PASS；`python3 -m py_compile` 对 6i 脚本 PASS。
+- 未重跑：本轮最终 pass 未重跑完整 `cargo test --offline --locked` / `cargo clippy --offline --locked --all-targets -- -D warnings`（除上述定向测试/脚本检查外）。
+- 未验证（实机）：AC/电池边沿、电池冷启动、RTC poweroff wake、热/ACPI 注入、真实 RAPL 权限丢失、真实 EC cool 保护、真实 vendor 0xFF/sensor-loss 行为；新修复不宣称 real-machine pass。
 
 ## 生命周期/实机验证（连续执行）
 - [x] 短 suspend/resume 多轮（含 Batch D 5/5 PASS：30/60/30/90/30s；本轮累计 10+ 轮，含 15/20/30/45/60/90/120/180/300s；rtcwake -m mem RTC 自唤醒）。结果：无崩溃、服务全程 active、自愈恢复（drift 递增、hb=true、managed）；过程可见短暂 EPERM 竞态窗口（已自愈，last_error 可短暂残留后清除）。证据：`/tmp/opencode/lifecycle-soak.jsonl`（用户环境）。

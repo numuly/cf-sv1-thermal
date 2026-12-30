@@ -625,4 +625,64 @@ mod tests {
         assert!(!out.off_pending, "reset should clear off-attempt backoff");
         assert!(out.left_vendor);
     }
+
+    #[test]
+    fn vendor_perf_want_false_sensor_loss_forced_leaves_not_stuck() {
+        // Model case: daemon forces want=false on sensor loss while controller is in VendorPerf.
+        let mut v = VendorController::new();
+        let mut b = MockB::ok();
+        // Enter staging.
+        let inp = VendorInput {
+            min_busy_pct: 0,
+            ..VendorInput::base(0, true)
+        };
+        let out = v.step(&inp, &mut b, "hwmon0").unwrap();
+        assert_eq!(out.mode, PlModeInternal::Staging);
+        // Reach ready and enter VendorPerf.
+        let mut entered = false;
+        for t in 1..=10 {
+            let inp = VendorInput {
+                min_busy_pct: 0,
+                duty: Some(100),
+                vr: Some(40.0),
+                ..VendorInput::base(t, true)
+            };
+            let out = v.step(&inp, &mut b, "hwmon0").unwrap();
+            if out.entered_vendor {
+                entered = true;
+                break;
+            }
+        }
+        assert!(entered, "should have entered VendorPerf");
+        assert_eq!(v.mode(), PlModeInternal::VendorPerf);
+
+        // Sensor loss: daemon forces want=false. Must leave 0xFF, not stay in vendor.
+        let mut b2 = MockB::ok();
+        let inp = VendorInput {
+            min_busy_pct: 0,
+            duty: Some(100),
+            vr: Some(40.0),
+            observed: Some(true),
+            ..VendorInput::base(20, false) // want=false (sensor-loss forced)
+        };
+        let out = v.step(&inp, &mut b2, "hwmon0").unwrap();
+        assert!(
+            out.left_vendor || out.off_pending,
+            "want=false in VendorPerf must attempt leave: {out:?}"
+        );
+        assert!(!out.vendor_on, "must not remain vendor_on");
+        assert_ne!(
+            v.mode(),
+            PlModeInternal::VendorPerf,
+            "must not stay in VendorPerf"
+        );
+        // Off command was attempted.
+        assert!(
+            b2.writes
+                .iter()
+                .any(|(p, v)| p == "hwmon0/panasonic_vendor_perf" && v == "off\n"),
+            "must write vendor_perf=off: {:?}",
+            b2.writes
+        );
+    }
 }

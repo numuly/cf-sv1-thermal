@@ -6,10 +6,20 @@ HARD_SKIN=43.0; HARD_VR=52.0; HARD_DIE=90.0
 HWMON_GLOB=os.environ.get('SV_HWMON_GLOB','/sys/devices/panasonic_ec/hwmon/hwmon*')
 SV_BIN=os.environ.get('SV_BIN','/usr/bin/sv')
 
-def sv_json(*args):
-    r=subprocess.run([SV_BIN,*args,'--json'],capture_output=True,text=True)
-    if r.returncode!=0: return None, r.stderr
-    return json.loads(r.stdout), None
+def sv_json(*args, timeout=10):
+    try:
+        r=subprocess.run([SV_BIN,*args,'--json'],capture_output=True,text=True,timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        return None, f'sv_timeout:{timeout}s'
+    except Exception as e:
+        return None, f'sv_exec_error:{e}'
+    if r.returncode!=0:
+        err=(r.stderr or r.stdout or '').strip()
+        return None, err or f'sv_exit:{r.returncode}'
+    try:
+        return json.loads(r.stdout), None
+    except Exception as e:
+        return None, f'sv_json_decode:{e}'
 
 def discover_hwmon():
     ds=sorted(glob.glob(HWMON_GLOB))
@@ -27,8 +37,19 @@ def read_hwmon(hwm):
 
 def read_state():
     d,err=sv_json('status')
-    if d is None: return None
-    return d['data']['state'], d['data'].get('telemetry',{})
+    if d is None:
+        return None, err or 'state_read_failed'
+    try:
+        data=d['data']
+        st=data['state']
+        tel=data.get('telemetry',{})
+        if not isinstance(st, dict):
+            return None, 'state_not_object'
+        if not isinstance(tel, dict):
+            tel={}
+        return (st, tel), None
+    except Exception as e:
+        return None, f'state_shape_error:{e}'
 
 def temps_from(st):
     return st.get('skin_c'), st.get('vr_c'), st.get('die_c')
@@ -50,6 +71,12 @@ def pgid_alive(pgid):
         os.killpg(pgid, 0); return True
     except ProcessLookupError:
         return False
+    except PermissionError:
+        # Process exists but we cannot signal it; treat as alive (unsafe to declare clean).
+        return True
+    except OSError:
+        # Unknown OS error: be conservative.
+        return True
 
 WORKER = r"""
 import math, time, sys
@@ -95,6 +122,14 @@ def start_load(workers, seconds):
             print('STARTUP_CLEANUP_ERRORS '+json.dumps(startup_errs, ensure_ascii=False), file=sys.stderr, flush=True)
         raise
 
+def _write_result(out, samples, summary, analysis):
+    tmp = out + '.tmp'
+    with open(tmp,'w') as f:
+        for s in samples: f.write(json.dumps(s,ensure_ascii=False)+'\n')
+        f.write('SUMMARY '+json.dumps(summary,ensure_ascii=False)+'\n')
+        f.write('ANALYSIS '+json.dumps(analysis,ensure_ascii=False)+'\n')
+    os.replace(tmp, out)
+
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--workers',type=int,required=True)
@@ -102,26 +137,33 @@ def main():
     ap.add_argument('--out',required=True)
     ap.add_argument('--tag',default='')
     args=ap.parse_args()
+    if args.workers < 1 or args.workers > 32:
+        print(f'INVALID workers={args.workers} (expected 1..32)', file=sys.stderr)
+        sys.exit(2)
+    if args.seconds < 1 or args.seconds > 86400:
+        print(f'INVALID seconds={args.seconds} (expected 1..86400)', file=sys.stderr)
+        sys.exit(2)
+    max_samples = max(args.seconds + 120, 120)
     hwm=discover_hwmon()
-    procs,pgids=start_load(args.workers,args.seconds)
+    procs=[]; pgids=[]; samples=[]; stop_reason=None; hard=False
+    cleanup_errors=[]
     start=time.time()
-    samples=[]; stop_reason=None; hard=False
     stop = {'flag': False}
     def _stop(*_a):
         stop['flag'] = True
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
-    cleanup_errors=[]
     try:
+        procs,pgids=start_load(args.workers,args.seconds)
         while True:
             now=time.time(); elapsed=now-start
-            st_tel=read_state()
+            st_tel,st_err=read_state()
             hw=read_hwmon(hwm)
             row={'i':len(samples),'t':datetime.datetime.now().isoformat(timespec='seconds'),'elapsed_s':round(elapsed,2),'tag':args.tag,'workers':args.workers,
                  'pwm1':hw.get('pwm1'),'pwm1_enable':hw.get('pwm1_enable')}
             if st_tel is None:
-                row['error']='state_read_failed'
-                stop_reason='state_read_failed'
+                row['error']=st_err or 'state_read_failed'
+                stop_reason=f'state_read_failed:{row["error"]}'
             else:
                 st,tel=st_tel
                 skin,vr,die=temps_from(st)
@@ -154,7 +196,14 @@ def main():
                 break
             if elapsed >= args.seconds:
                 break
+            if len(samples) >= max_samples:
+                stop_reason=f'max_samples_reached:{max_samples}'
+                print('STOPLINE '+stop_reason, flush=True)
+                break
             time.sleep(1)
+    except Exception as e:
+        stop_reason = stop_reason or f'exception:{e}'
+        cleanup_errors.append(f'main_exception:{e}')
     finally:
         for pgid in pgids:
             cleanup_errors.extend(kill_pgid(pgid))
@@ -168,18 +217,31 @@ def main():
                     p.wait(timeout=1)
                 except Exception as e2:
                     cleanup_errors.append(f'wait_kill:{getattr(p,"pid",None)}:{e2}')
+        # final residual check
+        for pgid in pgids:
+            if pgid_alive(pgid):
+                cleanup_errors.append(f'residual_pgid:{pgid}')
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                except Exception as e:
+                    cleanup_errors.append(f'residual_kill:{pgid}:{e}')
     alive=any(pgid_alive(pgid) for pgid in pgids)
     time.sleep(2)
-    st_tel=read_state()
+    st_tel,st_err=read_state()
     settle=None
+    settle_err=None
     if st_tel:
         st,_=st_tel; skin,vr,die=temps_from(st)
         settle={'t':datetime.datetime.now().isoformat(timespec='seconds'),'skin_c':skin,'vr_c':vr,'die_c':die,'gate':st.get('fan_gate'),'power_w':st.get('power_w'),'phase':st.get('phase'),'duty_pct':st.get('fan_duty_pct')}
+    else:
+        settle_err=st_err
     pwm1_zero_en2=[s['i'] for s in samples if s.get('pwm1')=='0' and s.get('pwm1_enable')=='2']
     summary={
         'tag':args.tag,'workers':args.workers,'duration_s':args.seconds,
         'samples':len(samples),'stop_reason':stop_reason,'hard':hard,
-        'pgids':pgids,'cleanup_ok':(not alive and not cleanup_errors),'pgid_alive':alive,'cleanup_errors':cleanup_errors,
+        'pgids':pgids,'pids':[getattr(p,'pid',None) for p in procs],'cleanup_ok':(not alive and not cleanup_errors),'pgid_alive':alive,'cleanup_errors':cleanup_errors,
         'max_skin': max((s.get('skin_c') for s in samples if s.get('skin_c') is not None), default=None),
         'max_vr': max((s.get('vr_c') for s in samples if s.get('vr_c') is not None), default=None),
         'max_die': max((s.get('die_c') for s in samples if s.get('die_c') is not None), default=None),
@@ -196,6 +258,7 @@ def main():
         'pwm1_zero_en2_count': len(pwm1_zero_en2),
         'pwm1_zero_en2_sample_is': pwm1_zero_en2[:20],
         'settle': settle,
+        'settle_error': settle_err,
     }
     analysis={
         'pwm1_values': summary['pwm1_values'],
@@ -205,10 +268,11 @@ def main():
         'vendor_seen': summary['vendor_seen'],
         'samples': summary['samples'],
     }
-    with open(args.out,'w') as f:
-        for s in samples: f.write(json.dumps(s,ensure_ascii=False)+'\n')
-        f.write('SUMMARY '+json.dumps(summary,ensure_ascii=False)+'\n')
-        f.write('ANALYSIS '+json.dumps(analysis,ensure_ascii=False)+'\n')
+    try:
+        _write_result(args.out, samples, summary, analysis)
+    except Exception as e:
+        print('WRITE_FAILED '+str(e), file=sys.stderr)
+        raise
     print('SUMMARY '+json.dumps(summary,ensure_ascii=False))
     print('ANALYSIS '+json.dumps(analysis,ensure_ascii=False))
     print('WROTE '+args.out)

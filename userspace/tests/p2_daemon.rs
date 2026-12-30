@@ -831,13 +831,19 @@ fn vendor_staging_requires_actual_duty_and_idle_never_prespin() {
     }
     assert_eq!(d.vendor_mode(), sv::vendor::PlModeInternal::Staging);
     for t in 11..=50u64 {
-        state.borrow_mut().files.insert(PROC_STAT.into(), proc_text(1 + t));
+        state
+            .borrow_mut()
+            .files
+            .insert(PROC_STAT.into(), proc_text(1 + t));
         set_load(&state, t);
         d.tick_at(t).expect("staging wait");
     }
     assert_eq!(d.vendor_mode(), sv::vendor::PlModeInternal::Staging);
     for t in 51..=92u64 {
-        state.borrow_mut().files.insert(PROC_STAT.into(), proc_text(1 + t));
+        state
+            .borrow_mut()
+            .files
+            .insert(PROC_STAT.into(), proc_text(1 + t));
         set_load(&state, t);
         d.tick_at(t).expect("staging timeout");
     }
@@ -893,7 +899,10 @@ fn vendor_staging_requires_actual_duty_and_idle_never_prespin() {
         "idle staging must not enter vendor"
     );
     for t in 8..=92u64 {
-        state2.borrow_mut().files.insert(PROC_STAT.into(), proc_text(1 + t));
+        state2
+            .borrow_mut()
+            .files
+            .insert(PROC_STAT.into(), proc_text(1 + t));
         d2.tick_at(t).expect("idle staging timeout");
     }
     assert_eq!(d2.vendor_mode(), sv::vendor::PlModeInternal::TierEnvelope);

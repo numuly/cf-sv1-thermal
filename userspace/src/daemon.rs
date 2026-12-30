@@ -455,10 +455,18 @@ impl<B: Backend> Daemon<B> {
             ("rapl_read_error", opt_str(&self.telemetry.rapl_read_error)),
             ("fan_gate", Json::from(self.fan.gate().as_str())),
             ({
-                let sensor_loss = self.telemetry.skin_c.is_none() || self.telemetry.vr_c.is_none() || self.telemetry.die_c.is_none();
-                let mode = if self.vendor.vendor_on() {
+                let sensor_loss = self.telemetry.skin_c.is_none()
+                    || self.telemetry.vr_c.is_none()
+                    || self.telemetry.die_c.is_none();
+                let vendor_on = self.vendor.vendor_on();
+                let off_pending = self.vendor.off_pending();
+                let mode = if off_pending {
+                    "vendor_exit_pending"
+                } else if vendor_on {
                     "vendor"
-                } else if sensor_loss && self.config.fan == crate::model::FanMode::Pi {
+                } else if sensor_loss {
+                    // Actual control path: !vendor_on && sensor_loss => force Cool curve + release.
+                    // This overrides manual/PI/auto_curve regardless of fan config.
                     "sensor_loss_cool"
                 } else if self.manual_active {
                     "manual"
@@ -469,6 +477,19 @@ impl<B: Backend> Daemon<B> {
                 };
                 ("fan_control_mode", Json::from(mode))
             }),
+            (
+                "fan_gate_active",
+                Json::Bool({
+                    let sensor_loss = self.telemetry.skin_c.is_none()
+                        || self.telemetry.vr_c.is_none()
+                        || self.telemetry.die_c.is_none();
+                    !self.vendor.off_pending()
+                        && !self.vendor.vendor_on()
+                        && !sensor_loss
+                        && !self.manual_active
+                        && self.config.fan == crate::model::FanMode::Pi
+                }),
+            ),
             (
                 "fan_target_c",
                 self.fan_target_c
@@ -512,8 +533,7 @@ impl<B: Backend> Daemon<B> {
         match r {
             Ok(v) => Ok(v),
             Err(e) => {
-                let perm = e.contains("Operation not permitted")
-                    || e.contains("Permission denied");
+                let perm = e.contains("Operation not permitted") || e.contains("Permission denied");
                 let resume_like = matches!(
                     self.telemetry.errors.last_reason.as_deref(),
                     Some("resume" | "suspend")

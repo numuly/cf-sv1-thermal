@@ -128,9 +128,18 @@ fn resume_like_eperm_on_heartbeat_path_recovers_next_tick() {
     eperm.borrow_mut().insert(hw("panasonic_ownership"));
 
     // Tick should NOT abort: daemon recovers (degraded) and persists state.
-    let snap = d.tick_at(5).expect("resume-like EPERM must not abort daemon");
-    assert_eq!(d.phase(), Phase::Managed, "daemon stays managed after resume race");
-    assert!(!as_bool(get(&snap, "heartbeat_ok")), "heartbeat marked not ok during race");
+    let snap = d
+        .tick_at(5)
+        .expect("resume-like EPERM must not abort daemon");
+    assert_eq!(
+        d.phase(),
+        Phase::Managed,
+        "daemon stays managed after resume race"
+    );
+    assert!(
+        !as_bool(get(&snap, "heartbeat_ok")),
+        "heartbeat marked not ok during race"
+    );
     let last_err = as_str(get(&snap, "last_error"));
     assert!(
         last_err.contains("heartbeat failed:") && last_err.contains("Operation not permitted"),
@@ -147,7 +156,10 @@ fn resume_like_eperm_on_heartbeat_path_recovers_next_tick() {
     assert_eq!(as_str(get(&snap2, "ownership")), "managed");
     // Recovery clears the transient heartbeat error.
     let err2 = if let sv::json::Json::Obj(entries) = &snap2 {
-        entries.iter().find(|(k, _)| k == "last_error").map(|(_, v)| v.clone())
+        entries
+            .iter()
+            .find(|(k, _)| k == "last_error")
+            .map(|(_, v)| v.clone())
     } else {
         None
     };
@@ -171,16 +183,24 @@ fn non_resume_eperm_on_heartbeat_path_aborts_fail_safe() {
     set_last_reason(&state, "none");
     eperm.borrow_mut().insert(hw("panasonic_heartbeat"));
 
-    let err = d.tick_at(5).expect_err("non-resume EPERM must fail-safe/abort");
+    let err = d
+        .tick_at(5)
+        .expect_err("non-resume EPERM must fail-safe/abort");
     let msg = err.to_string();
     assert!(
         msg.contains("heartbeat failed:") && msg.contains("Operation not permitted"),
         "error surfaces heartbeat EPERM: {msg}"
     );
-    assert_eq!(d.phase(), Phase::Error, "daemon aborts to error phase (fail-safe)");
+    assert_eq!(
+        d.phase(),
+        Phase::Error,
+        "daemon aborts to error phase (fail-safe)"
+    );
 
     // No infinite silent loop: once aborted, further ticks are refused (not silently retried).
-    let err2 = d.tick_at(10).expect_err("aborted daemon must not keep running");
+    let err2 = d
+        .tick_at(10)
+        .expect_err("aborted daemon must not keep running");
     assert!(
         err2.to_string().contains("daemon not managed"),
         "subsequent tick refused after abort: {err2}"

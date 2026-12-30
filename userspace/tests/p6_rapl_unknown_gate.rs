@@ -44,7 +44,11 @@ fn known_low_power_after_unknown_still_uses_idle_dwell() {
     cfg.idle_dwell_s = 30;
     let mut fan = FanController::default();
     // Establish Idle.
-    assert_eq!(fan.gate_step(Some(3.0), Some(30), 42, BootTime(0), &cfg).gate, Gate::Idle);
+    assert_eq!(
+        fan.gate_step(Some(3.0), Some(30), 42, BootTime(0), &cfg)
+            .gate,
+        Gate::Idle
+    );
 
     // Unknown power -> immediate fail-safe Load.
     let step = fan.gate_step(None, Some(30), 42, BootTime(1), &cfg);
@@ -52,11 +56,19 @@ fn known_low_power_after_unknown_still_uses_idle_dwell() {
 
     // Power recovers to known-low while cool: must NOT drop to Idle immediately.
     let step = fan.gate_step(Some(3.0), Some(30), 42, BootTime(2), &cfg);
-    assert_eq!(step.gate, Gate::Load, "must respect idle dwell after recovery");
+    assert_eq!(
+        step.gate,
+        Gate::Load,
+        "must respect idle dwell after recovery"
+    );
     let step = fan.gate_step(Some(3.0), Some(30), 42, BootTime(31), &cfg);
     assert_eq!(step.gate, Gate::Load, "still within idle dwell");
     let step = fan.gate_step(Some(3.0), Some(30), 42, BootTime(32), &cfg);
-    assert_eq!(step.gate, Gate::Idle, "may return to Idle only after idle dwell");
+    assert_eq!(
+        step.gate,
+        Gate::Idle,
+        "may return to Idle only after idle dwell"
+    );
 }
 
 /// unknown power + VR 热时，gate 立即 Load，使 daemon 的 VR floor 路径可生效。
@@ -65,7 +77,11 @@ fn known_low_power_after_unknown_still_uses_idle_dwell() {
 fn unknown_power_immediate_load_enables_vr_floor_path() {
     let cfg = gate_cfg();
     let mut fan = FanController::default();
-    assert_eq!(fan.gate_step(Some(3.0), Some(30), 42, BootTime(0), &cfg).gate, Gate::Idle);
+    assert_eq!(
+        fan.gate_step(Some(3.0), Some(30), 42, BootTime(0), &cfg)
+            .gate,
+        Gate::Idle
+    );
 
     let step = fan.gate_step(None, Some(30), 70, BootTime(1), &cfg); // VR hot in real daemon; gate must be Load
     assert_eq!(step.gate, Gate::Load);
@@ -73,9 +89,13 @@ fn unknown_power_immediate_load_enables_vr_floor_path() {
     let vr_c = Some(48.0_f32);
     let duty_floor = match step.gate {
         Gate::Load => {
-            let vr_floor = if vr_c.is_some_and(|v| v >= 48.0) { 70 }
-                else if vr_c.is_some_and(|v| v >= 45.0) { 45 }
-                else { 0 };
+            let vr_floor = if vr_c.is_some_and(|v| v >= 48.0) {
+                70
+            } else if vr_c.is_some_and(|v| v >= 45.0) {
+                45
+            } else {
+                0
+            };
             Some(cfg.kick_pct.max(vr_floor))
         }
         Gate::Idle => None,
@@ -85,9 +105,13 @@ fn unknown_power_immediate_load_enables_vr_floor_path() {
     let vr_c = Some(45.0_f32);
     let duty_floor_45 = match step.gate {
         Gate::Load => {
-            let vr_floor = if vr_c.is_some_and(|v| v >= 48.0) { 70 }
-                else if vr_c.is_some_and(|v| v >= 45.0) { 45 }
-                else { 0 };
+            let vr_floor = if vr_c.is_some_and(|v| v >= 48.0) {
+                70
+            } else if vr_c.is_some_and(|v| v >= 45.0) {
+                45
+            } else {
+                0
+            };
             Some(cfg.kick_pct.max(vr_floor))
         }
         Gate::Idle => None,

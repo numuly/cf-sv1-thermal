@@ -670,7 +670,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("sv-migrate-{name}-{}-{nanos}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("sv-migrate-{name}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -709,7 +710,10 @@ mod tests {
         assert!(out.applied);
         assert!(out.backup_written);
         assert!(out.new_written);
-        assert_eq!(std::fs::read(backup_path_for(&old)).unwrap(), b"[governor]\nvendor_min_busy_pct=42\n");
+        assert_eq!(
+            std::fs::read(backup_path_for(&old)).unwrap(),
+            b"[governor]\nvendor_min_busy_pct=42\n"
+        );
         let written = std::fs::read_to_string(&new).unwrap();
         assert!(written.contains("vendor_min_busy_pct = 42"));
     }
@@ -774,6 +778,9 @@ mod tests {
         assert_eq!(refused, 1);
         let written = std::fs::read_to_string(&new).unwrap();
         assert!(written.contains("vendor_min_busy_pct = 55"));
-        assert_eq!(std::fs::read(backup_path_for(&old)).unwrap(), b"[governor]\nvendor_min_busy_pct=55\n");
+        assert_eq!(
+            std::fs::read(backup_path_for(&old)).unwrap(),
+            b"[governor]\nvendor_min_busy_pct=55\n"
+        );
     }
 }

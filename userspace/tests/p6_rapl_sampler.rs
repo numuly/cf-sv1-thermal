@@ -16,12 +16,23 @@ impl MockBackend {
 }
 impl Backend for MockBackend {
     fn read(&mut self, path: &str) -> Result<String, String> {
-        self.files.get(path).cloned().unwrap_or_else(|| Err("No such file or directory".into()))
+        self.files
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| Err("No such file or directory".into()))
     }
-    fn write(&mut self, _path: &str, _value: &str) -> Result<(), String> { Ok(()) }
-    fn exists(&self, path: &str) -> bool { self.files.contains_key(path) }
-    fn list(&mut self, _dir: &str) -> Vec<String> { vec![] }
-    fn remove(&mut self, _path: &str) -> Result<(), String> { Ok(()) }
+    fn write(&mut self, _path: &str, _value: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn exists(&self, path: &str) -> bool {
+        self.files.contains_key(path)
+    }
+    fn list(&mut self, _dir: &str) -> Vec<String> {
+        vec![]
+    }
+    fn remove(&mut self, _path: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -121,16 +132,123 @@ fn rapl_dt_zero_returns_no_power() {
 }
 
 #[test]
-fn rapl_large_energy_jump_reports_large_power_no_clamp() {
+fn rapl_large_energy_jump_fails_closed() {
     let mut b = MockBackend::default();
     b.set(RAPL_MAX, "262143328850\n");
     b.set(RAPL_ENERGY, "0\n");
     let mut r = RaplSampler::default();
     r.sample(&mut b, 100);
     assert_eq!(r.observe_avg(100), None);
-    // 500W over 5s = 2_500_000_000 uj (possible on bad reading; sampler does not clamp)
+    // 500W over 5s = 2_500_000_000 uj is physically implausible for this platform.
+    // Sampler must fail closed (unknown power) rather than feeding bad data to gate.
     b.set(RAPL_ENERGY, "2500000000\n");
     r.sample(&mut b, 105);
+    assert_eq!(r.observe_avg(105), None);
+    let mut t = sv::sysfs::Telemetry::default();
+    r.fill_telemetry(&mut t);
+    assert_eq!(t.rapl_read_error.as_deref(), Some("rapl_power_implausible"));
+    // Recovery: next valid interval should work.
+    b.set(RAPL_ENERGY, "2505000000\n"); // +5_000_000 uj over 5s = 1W
+    r.sample(&mut b, 110);
+    assert_eq!(r.observe_avg(110), None); // fresh baseline after invalid sample
+    b.set(RAPL_ENERGY, "2510000000\n");
+    r.sample(&mut b, 115);
+    let w = r.observe_avg(115).unwrap();
+    assert!((w - 1.0).abs() < 0.01, "recovered power={w}");
+}
+
+#[test]
+fn rapl_read_failure_recovery_establishes_fresh_baseline() {
+    let mut b = MockBackend::default();
+    b.set(RAPL_MAX, "262143328850\n");
+    b.set(RAPL_ENERGY, "1000000\n");
+    let mut r = RaplSampler::default();
+    r.sample(&mut b, 100);
+    assert_eq!(r.observe_avg(100), None); // anchor
+    b.set(RAPL_ENERGY, "6000000\n"); // 1W over 5s
+    r.sample(&mut b, 105);
     let w = r.observe_avg(105).unwrap();
-    assert!((w - 500.0).abs() < 0.01, "power={w}");
+    assert!((w - 1.0).abs() < 0.01, "pre-failure power={w}");
+
+    // Failure window: energy jumps a lot while unreadable.
+    b.set_err(RAPL_ENERGY, "Permission denied (os error 13)");
+    r.sample(&mut b, 110);
+    assert_eq!(r.observe_avg(110), None);
+
+    // Recovery: first successful sample must NOT compute power from pre-failure anchor.
+    b.set(RAPL_ENERGY, "90000000\n"); // big jump during outage; must not become a 16.8W spike
+    r.sample(&mut b, 115);
+    assert_eq!(
+        r.observe_avg(115),
+        None,
+        "first recovery sample must be baseline-only"
+    );
+
+    // Second successful sample computes only post-recovery interval.
+    b.set(RAPL_ENERGY, "95000000\n"); // +5_000_000 uj over 5s = 1W
+    r.sample(&mut b, 120);
+    let w = r.observe_avg(120).unwrap();
+    assert!(
+        (w - 1.0).abs() < 0.01,
+        "post-recovery power must use fresh window, got {w}"
+    );
+}
+
+#[test]
+fn rapl_max_zero_fails_closed() {
+    let mut b = MockBackend::default();
+    b.set(RAPL_MAX, "0\n");
+    b.set(RAPL_ENERGY, "1000000\n");
+    let mut r = RaplSampler::default();
+    r.sample(&mut b, 100);
+    assert_eq!(r.observe_avg(105), None);
+    let mut t = sv::sysfs::Telemetry::default();
+    r.fill_telemetry(&mut t);
+    assert_eq!(t.rapl_read_error.as_deref(), Some("rapl_max_invalid"));
+}
+
+#[test]
+fn rapl_energy_exceeds_max_fails_closed() {
+    let mut b = MockBackend::default();
+    b.set(RAPL_MAX, "1000000\n");
+    b.set(RAPL_ENERGY, "2000000\n");
+    let mut r = RaplSampler::default();
+    r.sample(&mut b, 100);
+    assert_eq!(r.observe_avg(105), None);
+    let mut t = sv::sysfs::Telemetry::default();
+    r.fill_telemetry(&mut t);
+    assert_eq!(
+        t.rapl_read_error.as_deref(),
+        Some("rapl_energy_out_of_range")
+    );
+}
+
+#[test]
+fn rapl_wraparound_boundary_just_after_wrap() {
+    let mut b = MockBackend::default();
+    b.set(RAPL_MAX, "1000000\n");
+    b.set(RAPL_ENERGY, "999999\n");
+    let mut r = RaplSampler::default();
+    r.sample(&mut b, 100);
+    assert_eq!(r.observe_avg(100), None);
+    // wrap to 1: delta = (1000000-999999) + 1 = 2 uj over 1s = 0.000002W
+    b.set(RAPL_ENERGY, "1\n");
+    r.sample(&mut b, 101);
+    let w = r.observe_avg(101).unwrap();
+    assert!((w - 0.000002).abs() < 0.0000001, "wrap boundary power={w}");
+}
+
+#[test]
+fn rapl_long_interval_computes_average() {
+    let mut b = MockBackend::default();
+    b.set(RAPL_MAX, "262143328850\n");
+    b.set(RAPL_ENERGY, "0\n");
+    let mut r = RaplSampler::default();
+    r.sample(&mut b, 0);
+    assert_eq!(r.observe_avg(0), None);
+    // 36_000_000 uj over 3600s = 10W
+    b.set(RAPL_ENERGY, "36000000000\n");
+    r.sample(&mut b, 3600);
+    let w = r.observe_avg(3600).unwrap();
+    assert!((w - 10.0).abs() < 0.001, "long interval power={w}");
 }
