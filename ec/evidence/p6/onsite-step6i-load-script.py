@@ -346,8 +346,9 @@ def main():
                     pass
                 except Exception as e:
                     cleanup_errors.append(f'residual_kill:{pgid}:{e}')
-    cleanup_done_at=time.monotonic()
+    worker_cleanup_elapsed_s=round(time.monotonic()-load_end,3) if load_end is not None else 0.0
     alive=any(pgid_alive(pgid) for pgid in pgids)
+    settle_started_at=time.monotonic()
     time.sleep(2)
     st_tel,st_err=read_state()
     settle=None
@@ -357,10 +358,11 @@ def main():
         settle={'t':datetime.datetime.now().isoformat(timespec='seconds'),'skin_c':skin,'vr_c':vr,'die_c':die,'gate':st.get('fan_gate'),'power_w':st.get('power_w'),'phase':st.get('phase'),'duty_pct':st.get('fan_duty_pct')}
     else:
         settle_err=st_err
+    settle_elapsed_s=round(time.monotonic()-settle_started_at,3)
     pwm1_zero_en2=[s['i'] for s in samples if s.get('pwm1')=='0' and s.get('pwm1_enable')=='2']
     total_elapsed_s=round(time.monotonic()-script_start,3)
     load_elapsed_s=(round(load_end-load_start,3) if (load_start is not None and load_end is not None) else 0.0)
-    cleanup_elapsed_s=(round(time.monotonic()-cleanup_done_at,3) if load_start is not None else 0.0)
+    cleanup_elapsed_s=worker_cleanup_elapsed_s
     summary={
         'tag':args.tag,'workers':args.workers,
         'duration_s':args.seconds,
@@ -369,6 +371,8 @@ def main():
         'load_elapsed_s':load_elapsed_s,
         'total_elapsed_s':total_elapsed_s,
         'load_started_at':load_started_at,
+        'worker_cleanup_elapsed_s':worker_cleanup_elapsed_s,
+        'settle_elapsed_s':settle_elapsed_s,
         'cleanup_elapsed_s':cleanup_elapsed_s,
         'max_sample_interval_s':MAX_SAMPLE_INTERVAL_S,
         'sv_json_timeout_s':SV_JSON_TIMEOUT_S,

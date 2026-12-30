@@ -793,6 +793,7 @@ def test_sample_interval_exceeded_stops_and_cleans():
         mod.kill_pgid=lambda pgid: (killed.append(pgid), [])[1]
         mod.pgid_alive=lambda pgid: False
         real_sleep=time.sleep
+        real_mono=time.monotonic
         mod.time.sleep=lambda s: None
         # clock jumps forward after first loop iteration to exceed interval
         t={"v": 1000.0}
@@ -809,7 +810,10 @@ def test_sample_interval_exceeded_stops_and_cleans():
             try: mod.main()
             except SystemExit as e: assert e.code==2
         finally:
-            sys.argv=old_argv; mod.time.sleep=real_sleep; mod.time.monotonic=time.monotonic
+            sys.argv=old_argv
+            mod.time.sleep=real_sleep
+            mod.time.monotonic=real_mono
+        assert time.monotonic is real_mono, "monotonic not restored"
         assert start_calls["n"]==1
         summary=json.loads(open(out).read().strip().splitlines()[-2].removeprefix("SUMMARY "))
         assert str(summary["stop_reason"]).startswith("sample_interval_exceeded"), summary["stop_reason"]
