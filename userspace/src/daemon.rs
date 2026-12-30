@@ -694,6 +694,10 @@ impl<B: Backend> Daemon<B> {
             self.bootstrap.clear_backoff();
             self.fan.reset_for_resume();
             self.vendor.reset_for_resume();
+            // RAPL anchor/peak across a time discontinuity would produce bogus-low power.
+            // Fail closed: force fresh baseline so power is unknown until resampled.
+            self.rapl = RaplSampler::default();
+            self.last_power_w = None;
         }
         // Ensure RAPL sample is fresh (no-op if already sampled this second).
         self.sample_power_at(now);
@@ -746,6 +750,9 @@ impl<B: Backend> Daemon<B> {
                 self.bootstrap.clear_backoff();
                 self.fan.reset_for_resume();
                 self.vendor.reset_for_resume();
+                // Same as gap path: stale RAPL window across suspend/resume is meaningless.
+                self.rapl = RaplSampler::default();
+                self.last_power_w = None;
             }
             self.reset_applied();
         } else {

@@ -171,6 +171,9 @@ impl RaplSampler {
         };
         let dt = now.saturating_sub(prev_t);
         if dt == 0 {
+            // Backwards/non-monotonic timestamp: interval is meaningless.
+            // (Equal timestamp is already handled by the top guard.)
+            self.invalidate_after_read_error(Some("rapl_time_non_monotonic".to_string()));
             return;
         }
         let delta = if energy >= prev_e {
@@ -202,6 +205,9 @@ impl RaplSampler {
         let (prev_energy, prev_at) = prev?;
         let dt = now.saturating_sub(prev_at);
         if dt == 0 {
+            // Non-monotonic clock: anchor would be poisoned; force re-baseline.
+            self.obs_anchor = None;
+            self.read_error = Some("rapl_time_non_monotonic".to_string());
             return None;
         }
         let delta = if energy >= prev_energy {
