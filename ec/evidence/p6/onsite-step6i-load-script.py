@@ -34,10 +34,16 @@ def temps_from(st):
     return st.get('skin_c'), st.get('vr_c'), st.get('die_c')
 
 def kill_pgid(pgid):
+    errors=[]
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        try: os.killpg(pgid, sig)
-        except ProcessLookupError: pass
+        try:
+            os.killpg(pgid, sig)
+        except ProcessLookupError:
+            pass
+        except Exception as e:
+            errors.append(f'killpg_sig{sig}:{pgid}:{e}')
         time.sleep(0.5)
+    return errors
 
 def pgid_alive(pgid):
     try:
@@ -59,12 +65,35 @@ def start_load(workers, seconds):
     # Use python workers (stress-ng not required). Own PGID per worker for full cleanup.
     procs=[]
     pgids=[]
-    for _ in range(workers):
-        p=subprocess.Popen([sys.executable,'-c',WORKER,str(seconds+10)], preexec_fn=os.setsid,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        procs.append(p)
-        pgids.append(os.getpgid(p.pid))
-    return procs, pgids
+    try:
+        for _ in range(workers):
+            p=subprocess.Popen([sys.executable,'-c',WORKER,str(seconds+10)], preexec_fn=os.setsid,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            procs.append(p)
+            pgids.append(os.getpgid(p.pid))
+        return procs, pgids
+    except Exception:
+        startup_errs=[]
+        for pgid in pgids:
+            startup_errs.extend(kill_pgid(pgid))
+        # cover procs whose pgid wasn't recorded (e.g. getpgid failed)
+        for p in procs:
+            try:
+                if p.poll() is None:
+                    try:
+                        os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+                    except Exception:
+                        p.kill()
+            except Exception as e:
+                startup_errs.append(f'proc_kill:{getattr(p,"pid",None)}:{e}')
+        for p in procs:
+            try:
+                p.wait(timeout=3)
+            except Exception as e:
+                startup_errs.append(f'proc_wait:{getattr(p,"pid",None)}:{e}')
+        if startup_errs:
+            print('STARTUP_CLEANUP_ERRORS '+json.dumps(startup_errs, ensure_ascii=False), file=sys.stderr, flush=True)
+        raise
 
 def main():
     ap=argparse.ArgumentParser()
@@ -82,6 +111,7 @@ def main():
         stop['flag'] = True
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
+    cleanup_errors=[]
     try:
         while True:
             now=time.time(); elapsed=now-start
@@ -127,10 +157,17 @@ def main():
             time.sleep(1)
     finally:
         for pgid in pgids:
-            kill_pgid(pgid)
+            cleanup_errors.extend(kill_pgid(pgid))
         for p in procs:
-            try: p.wait(timeout=3)
-            except Exception: pass
+            try:
+                p.wait(timeout=3)
+            except Exception as e:
+                cleanup_errors.append(f'wait:{getattr(p,"pid",None)}:{e}')
+                try:
+                    p.kill()
+                    p.wait(timeout=1)
+                except Exception as e2:
+                    cleanup_errors.append(f'wait_kill:{getattr(p,"pid",None)}:{e2}')
     alive=any(pgid_alive(pgid) for pgid in pgids)
     time.sleep(2)
     st_tel=read_state()
@@ -142,7 +179,7 @@ def main():
     summary={
         'tag':args.tag,'workers':args.workers,'duration_s':args.seconds,
         'samples':len(samples),'stop_reason':stop_reason,'hard':hard,
-        'pgids':pgids,'cleanup_ok':not alive,'pgid_alive':alive,
+        'pgids':pgids,'cleanup_ok':(not alive and not cleanup_errors),'pgid_alive':alive,'cleanup_errors':cleanup_errors,
         'max_skin': max((s.get('skin_c') for s in samples if s.get('skin_c') is not None), default=None),
         'max_vr': max((s.get('vr_c') for s in samples if s.get('vr_c') is not None), default=None),
         'max_die': max((s.get('die_c') for s in samples if s.get('die_c') is not None), default=None),

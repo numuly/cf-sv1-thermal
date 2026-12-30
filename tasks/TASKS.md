@@ -1,20 +1,20 @@
 # sv-next 任务账本（TODO / 验证）
 
 ## Baseline
-- `sv-next` master（最新提交见 git log）；已在 CFSV1-2 (Panasonic CF-SV1, 7.0.0-56-generic) 实机部署验证。
+- `sv-next` master（HEAD `f29acde`，2026-12-30）；已在 CFSV1-2 (Panasonic CF-SV1, 7.0.0-56-generic) 实机部署验证。
 - 历史基线记录（0.2.0-12 / doctor 25/25）不改写。
 
 ## 已完成（本轮）
 - [x] suspend/resume EPERM 竞态崩溃修复：resume_like EPERM 保活+下 tick 恢复；通用 chk/tick resume-race 兜底；恢复后 last_error 清理（`heartbeat failed:`/`resume race:`）。
-- [x] unknown RAPL power (`power_w=None`) 按 Load gate fail-safe（避免 idle 误判）。
+- [x] unknown RAPL power (`power_w=None`) 按 Load gate fail-safe（避免 idle 误判）；修复+回归测试已落地（gate/daemon mock/RaplSampler，离线通过；实机未验证）。
 - [x] 6i 负载脚本硬化：SV_BIN/SV_HWMON_GLOB 覆盖、state_read_failed/缺温度/信号 stopline、cleanup_ok。
 - [x] 配置计时器上限（防无穷等待）；Debian sv-ctl 改为 opt-in（与契约/RPM/Arch 一致）。
 - [x] packaging migration/mode publish/systemd RuntimeDirectory 修复；sysfs die 温度范围过滤；json surrogate 处理等（见 git log）。
 
 ## 生命周期/实机验证（连续执行）
-- [x] 短 suspend/resume 多轮（本轮累计 10+ 轮，含 15/20/30/45/60/90/120/180/300s；rtcwake -m mem RTC 自唤醒）。结果：无崩溃、服务全程 active、自愈恢复（drift 递增、hb=true、managed）；过程可见短暂 EPERM 竞态窗口（已自愈，last_error 可短暂残留后清除）。证据：`/tmp/opencode/lifecycle-soak.jsonl`。
+- [x] 短 suspend/resume 多轮（含 Batch D 5/5 PASS：30/60/30/90/30s；本轮累计 10+ 轮，含 15/20/30/45/60/90/120/180/300s；rtcwake -m mem RTC 自唤醒）。结果：无崩溃、服务全程 active、自愈恢复（drift 递增、hb=true、managed）；过程可见短暂 EPERM 竞态窗口（已自愈，last_error 可短暂残留后清除）。证据：`/tmp/opencode/lifecycle-soak.jsonl`（用户环境）。
 - [x] 带负载挂起（4 worker CPU load 前 suspend，3 轮 30s）。结果：恢复正常，无崩溃。证据：`/tmp/opencode/lifecycle-soak.jsonl` (batch C)。
-- [x] 满载/持续负载 soak 实测（M6-3，结论已定）：当前配置下 30–60min 连续满载不可持续（保护正确）。1w 100% =~375s 触 ABS 51.5C（hard:false,no trip）；2w=~101s/64s；4w=~101s。2w 无裕量试验冲到 52.25C 并触发真实 thermal trip（已恢复）→ ABS 51.5 + HARD 52 分层正确，不可缩裕量。
+- [x] 满载/持续负载 soak 实测（M6-3，已实测，非待做）：当前配置下 30–60min 连续满载不可持续（保护正确）。1w 100% =~375s 触 ABS 51.5C（hard:false,no trip）；2w=~101s/64s；4w=~101s。2w 无裕量试验冲到 52.25C 并触发真实 thermal trip（已恢复）→ ABS 51.5 + HARD 52 分层正确，不可缩裕量。
 - [x] 可持续负载基线（重复实机验证 PASS×3）：`1-worker / 50% duty-cycle (10s on/10s off) / 30min`。
 - [x] L1 长稳态 PASS：50% duty-cycle 60min，start 27.25C / peak 47.05C / final 46.55C / 3601.9s / 3335 samples / duration_done / managed+managed / thermal_trips=0 / 174 轮 reaped（`/tmp/opencode/soak-duty-1w50-L1-60m.jsonl`）。
 - [x] L2 长稳态 PASS：50% duty-cycle 120min，start 28.65C / peak 48.95C / final 47.05C / 7215.3s / 6668 samples / duration_done / managed+managed / thermal_trips=0 / 360 轮 worker 全部 reaped（`/tmp/opencode/soak-duty-1w50-L2-120m.jsonl`）。

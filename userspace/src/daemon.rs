@@ -454,6 +454,21 @@ impl<B: Backend> Daemon<B> {
             ("power_w", self.last_power_w.map_or(Json::Null, Json::Float)),
             ("rapl_read_error", opt_str(&self.telemetry.rapl_read_error)),
             ("fan_gate", Json::from(self.fan.gate().as_str())),
+            ({
+                let sensor_loss = self.telemetry.skin_c.is_none() || self.telemetry.vr_c.is_none() || self.telemetry.die_c.is_none();
+                let mode = if self.vendor.vendor_on() {
+                    "vendor"
+                } else if sensor_loss && self.config.fan == crate::model::FanMode::Pi {
+                    "sensor_loss_cool"
+                } else if self.manual_active {
+                    "manual"
+                } else if self.config.fan == crate::model::FanMode::Pi {
+                    "pi"
+                } else {
+                    "auto_curve"
+                };
+                ("fan_control_mode", Json::from(mode))
+            }),
             (
                 "fan_target_c",
                 self.fan_target_c
