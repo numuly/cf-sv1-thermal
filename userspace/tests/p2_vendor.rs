@@ -23,6 +23,7 @@ fn input(c: &VendorController, now: u64, want: bool) -> VendorInput {
         skin: Some(32.0),
         manual: None,
         observed: None,
+        eple: None,
         min_busy_pct: 50,
         vr_fallback_c: 55,
     }

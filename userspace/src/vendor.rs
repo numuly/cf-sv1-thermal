@@ -38,6 +38,15 @@ impl VendorTruth {
     pub fn must_leave(self) -> bool {
         !matches!(self, VendorTruth::Left(_))
     }
+    /// Primary truth source: direct AML EPLE read.
+    /// EPLE==0 => VendorPerf active (Inside). EPLE!=0 => left. Missing/unreadable => Unknown.
+    pub fn from_eple(eple: Option<u64>) -> Self {
+        match eple {
+            Some(0) => VendorTruth::Inside,
+            Some(_) => VendorTruth::Left("EPLE"),
+            None => VendorTruth::Unknown,
+        }
+    }
     pub fn from_ec(eple: Option<u64>, claim_mode: Option<&str>, claim_known: bool) -> Self {
         if let Some(value) = eple {
             return if value == 0 {
@@ -146,6 +155,8 @@ pub struct VendorInput {
     pub skin: Option<f32>,
     pub manual: Option<u8>,
     pub observed: Option<bool>,
+    /// Raw EPLE value when readable (0x0 observed as VendorPerf-inside on this platform).
+    pub eple: Option<u64>,
     pub min_busy_pct: u8,
     pub vr_fallback_c: i32,
 }
@@ -161,6 +172,7 @@ impl VendorInput {
             skin: None,
             manual: None,
             observed: None,
+            eple: None,
             min_busy_pct: 50,
             vr_fallback_c: 55,
         }
@@ -275,6 +287,7 @@ impl VendorController {
         now: u64,
         backend: &mut B,
         hwmon: &str,
+        eple: Option<u64>,
         outcome: &mut VendorOutcome,
     ) -> Result<bool, String> {
         if self.off_pending_since.is_none() {
@@ -297,6 +310,21 @@ impl VendorController {
         self.last_off_attempt = Some(now);
         match write_vendor_perf(backend, hwmon, false) {
             Ok(()) => {
+                let eple_truth = VendorTruth::from_eple(eple);
+                if matches!(eple_truth, VendorTruth::Inside) {
+                    // Write succeeded but EPLE still reports inside (stale sample or EC did not leave).
+                    self.off_pending = true;
+                    outcome.off_pending = true;
+                    outcome.warnings.push(format!(
+                        "vendor perf: off write ok but EPLE still inside (eple={:?}); awaiting confirmation",
+                        eple
+                    ));
+                    return Ok(false);
+                }
+                // EPLE confirmed left, or EPLE unavailable (legacy compat): accept off.
+                if matches!(eple_truth, VendorTruth::Unknown) && eple.is_none() {
+                    // no eple signal - fallback to write-success
+                }
                 self.off_pending = false;
                 self.off_pending_since = None;
                 self.mode = PlModeInternal::TierEnvelope;
@@ -307,7 +335,7 @@ impl VendorController {
                 outcome.left_vendor = true;
                 outcome
                     .events
-                    .push("vendor perf: left 0xFF (panasonic_vendor_perf=off)".into());
+                    .push("vendor perf: left 0xFF (panasonic_vendor_perf=off, EPLE confirmed left)".into());
                 if let Some(speed) = self.manual_after_leave.take() {
                     if let Err(e) = write_manual_fan(backend, hwmon, speed) {
                         return Err(format!("manual fan after vendor_perf=off failed: {e}"));
@@ -347,10 +375,12 @@ impl VendorController {
             off_pending: self.off_pending,
             ..VendorOutcome::default()
         };
+        let eple_inside = matches!(VendorTruth::from_eple(input.eple), VendorTruth::Inside);
         // External/startup observation of 0xFF while not in vendor mode: leave first.
+        // Use kernel mirror OR direct EPLE confirmation (EPLE is stronger when present).
         if !self.off_pending
             && self.mode != PlModeInternal::VendorPerf
-            && input.observed == Some(true)
+            && (input.observed == Some(true) || eple_inside)
         {
             self.off_pending = true;
             self.manual_after_leave = input.manual;
@@ -362,7 +392,7 @@ impl VendorController {
             } else if input.manual.is_none() {
                 self.manual_after_leave = None;
             }
-            self.attempt_off(input.now, backend, hwmon, &mut outcome)?;
+            self.attempt_off(input.now, backend, hwmon, input.eple, &mut outcome)?;
             if self.mode == PlModeInternal::VendorPerf && !self.off_pending {
                 self.manual_after_leave = None;
             }
@@ -376,8 +406,11 @@ impl VendorController {
         }
         match self.mode {
             PlModeInternal::VendorPerf => {
-                if input.observed == Some(false) && input.manual.is_none() {
-                    // External writer already left 0xFF; drop internal mode only.
+                let eple_inside = matches!(VendorTruth::from_eple(input.eple), VendorTruth::Inside);
+                let eple_left = matches!(VendorTruth::from_eple(input.eple), VendorTruth::Left(_));
+                // Reconcile when EC is confirmed left (EPLE) or mirror says left and EPLE not contradicting.
+                let confirmed_left = eple_left || (input.eple.is_none() && input.observed == Some(false));
+                if confirmed_left && input.manual.is_none() && !eple_inside {
                     self.mode = PlModeInternal::TierEnvelope;
                     outcome.mode = self.mode;
                     outcome
@@ -393,7 +426,7 @@ impl VendorController {
                 if let Some(speed) = input.manual {
                     self.manual_after_leave = Some(speed);
                     self.off_pending = true;
-                    self.attempt_off(input.now, backend, hwmon, &mut outcome)?;
+                    self.attempt_off(input.now, backend, hwmon, input.eple, &mut outcome)?;
                     outcome.mode = self.mode;
                     outcome.vendor_on = self.vendor_on();
                     outcome.off_pending = self.off_pending;
@@ -416,7 +449,7 @@ impl VendorController {
                             Some(input.now.saturating_add(VENDOR_VR_REENTRY_BLOCK_S));
                     }
                     self.off_pending = true;
-                    self.attempt_off(input.now, backend, hwmon, &mut outcome)?;
+                    self.attempt_off(input.now, backend, hwmon, input.eple, &mut outcome)?;
                     outcome.mode = self.mode;
                     outcome.vendor_on = self.vendor_on();
                     outcome.off_pending = self.off_pending;

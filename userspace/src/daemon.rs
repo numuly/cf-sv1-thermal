@@ -515,6 +515,14 @@ impl<B: Backend> Daemon<B> {
                     .off_pending_for_s(now)
                     .map_or(Json::Null, |v| Json::Num(v as i64)),
             ),
+            ("vendor_mirror", opt_bool(self.telemetry.observed_vendor_perf)),
+            ("eple_raw", opt_str(&self.telemetry.observed_eple_raw)),
+            ("eple", self.telemetry.observed_eple.map_or(Json::Null, |v| Json::Num(v as i64))),
+            ("vendor_truth", Json::from(match crate::vendor::VendorTruth::from_eple(self.telemetry.observed_eple) {
+                crate::vendor::VendorTruth::Inside => "inside",
+                crate::vendor::VendorTruth::Left(_) => "left",
+                crate::vendor::VendorTruth::Unknown => "unknown",
+            })),
             (
                 "fan_target_c",
                 self.fan_target_c
@@ -963,6 +971,7 @@ impl<B: Backend> Daemon<B> {
             skin: tel.skin_c,
             manual: manual_speed,
             observed: tel.observed_vendor_perf,
+            eple: tel.observed_eple,
             min_busy_pct: self.config.vendor_min_busy_pct,
             vr_fallback_c: self.config.vendor_vr_fallback_c,
         };

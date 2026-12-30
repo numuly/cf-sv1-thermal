@@ -35,6 +35,8 @@ pub struct Telemetry {
     pub observed_pl1_w: Option<u8>,
     pub observed_pl2_w: Option<u8>,
     pub observed_vendor_perf: Option<bool>,
+    pub observed_eple_raw: Option<String>,
+    pub observed_eple: Option<u64>,
     pub rapl_energy_uj: Option<u64>,
     pub rapl_max_uj: Option<u64>,
     pub rapl_read_error: Option<String>,
@@ -88,6 +90,11 @@ fn read_trimmed<B: Backend>(b: &mut B, path: &str) -> Option<String> {
 }
 fn parse_num<T: std::str::FromStr>(text: &str) -> Option<T> {
     text.trim().parse::<T>().ok()
+}
+pub fn parse_aml_hex_u64(text: &str) -> Option<u64> {
+    let t = text.trim();
+    let digits = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t);
+    u64::from_str_radix(digits, 16).ok()
 }
 fn read_rapl_u64<B: Backend>(backend: &mut B, path: &str) -> (Option<u64>, Option<String>) {
     match backend.read(path) {
@@ -435,6 +442,8 @@ fn read_telemetry_cached_inner<B: Backend>(
                 "off" => Some(false),
                 _ => None,
             });
+        t.observed_eple_raw = read_trimmed(backend, &format!("{root}/panasonic_eple"));
+        t.observed_eple = t.observed_eple_raw.as_deref().and_then(parse_aml_hex_u64);
         if let Ok(text) = backend.read(&format!("{root}/panasonic_errors")) {
             t.errors = parse_panasonic_errors(&text);
         }
