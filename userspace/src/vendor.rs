@@ -333,9 +333,10 @@ impl VendorController {
                 self.staging_since = None;
                 self.last_on_attempt = None;
                 outcome.left_vendor = true;
-                outcome
-                    .events
-                    .push("vendor perf: left 0xFF (panasonic_vendor_perf=off, EPLE confirmed left)".into());
+                outcome.events.push(
+                    "vendor perf: left 0xFF (panasonic_vendor_perf=off, EPLE confirmed left)"
+                        .into(),
+                );
                 if let Some(speed) = self.manual_after_leave.take() {
                     if let Err(e) = write_manual_fan(backend, hwmon, speed) {
                         return Err(format!("manual fan after vendor_perf=off failed: {e}"));
@@ -409,7 +410,8 @@ impl VendorController {
                 let eple_inside = matches!(VendorTruth::from_eple(input.eple), VendorTruth::Inside);
                 let eple_left = matches!(VendorTruth::from_eple(input.eple), VendorTruth::Left(_));
                 // Reconcile when EC is confirmed left (EPLE) or mirror says left and EPLE not contradicting.
-                let confirmed_left = eple_left || (input.eple.is_none() && input.observed == Some(false));
+                let confirmed_left =
+                    eple_left || (input.eple.is_none() && input.observed == Some(false));
                 if confirmed_left && input.manual.is_none() && !eple_inside {
                     self.mode = PlModeInternal::TierEnvelope;
                     outcome.mode = self.mode;

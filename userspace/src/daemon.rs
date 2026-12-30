@@ -515,14 +515,27 @@ impl<B: Backend> Daemon<B> {
                     .off_pending_for_s(now)
                     .map_or(Json::Null, |v| Json::Num(v as i64)),
             ),
-            ("vendor_mirror", opt_bool(self.telemetry.observed_vendor_perf)),
+            (
+                "vendor_mirror",
+                opt_bool(self.telemetry.observed_vendor_perf),
+            ),
             ("eple_raw", opt_str(&self.telemetry.observed_eple_raw)),
-            ("eple", self.telemetry.observed_eple.map_or(Json::Null, |v| Json::Num(v as i64))),
-            ("vendor_truth", Json::from(match crate::vendor::VendorTruth::from_eple(self.telemetry.observed_eple) {
-                crate::vendor::VendorTruth::Inside => "inside",
-                crate::vendor::VendorTruth::Left(_) => "left",
-                crate::vendor::VendorTruth::Unknown => "unknown",
-            })),
+            (
+                "eple",
+                self.telemetry
+                    .observed_eple
+                    .map_or(Json::Null, |v| Json::Num(v as i64)),
+            ),
+            (
+                "vendor_truth",
+                Json::from(
+                    match crate::vendor::VendorTruth::from_eple(self.telemetry.observed_eple) {
+                        crate::vendor::VendorTruth::Inside => "inside",
+                        crate::vendor::VendorTruth::Left(_) => "left",
+                        crate::vendor::VendorTruth::Unknown => "unknown",
+                    },
+                ),
+            ),
             (
                 "fan_target_c",
                 self.fan_target_c
@@ -1575,7 +1588,11 @@ impl<B: Backend> Daemon<B> {
             self.ownership = Some("firmware".into());
         }
         // Preserve Error so post-mortem state is not misreported as a clean stop.
-        self.phase = if was_error { Phase::Error } else { Phase::Stopped };
+        self.phase = if was_error {
+            Phase::Error
+        } else {
+            Phase::Stopped
+        };
         self.heartbeat_ok = false;
         let _ = self.persist(now);
         match fail {

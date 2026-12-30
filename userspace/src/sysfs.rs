@@ -93,7 +93,10 @@ fn parse_num<T: std::str::FromStr>(text: &str) -> Option<T> {
 }
 pub fn parse_aml_hex_u64(text: &str) -> Option<u64> {
     let t = text.trim();
-    let digits = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t);
+    let digits = t
+        .strip_prefix("0x")
+        .or_else(|| t.strip_prefix("0X"))
+        .unwrap_or(t);
     u64::from_str_radix(digits, 16).ok()
 }
 fn read_rapl_u64<B: Backend>(backend: &mut B, path: &str) -> (Option<u64>, Option<String>) {
