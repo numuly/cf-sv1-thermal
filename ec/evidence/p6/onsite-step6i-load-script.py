@@ -175,6 +175,29 @@ def main():
             # Do not start load when hwmon is missing/ambiguous; record structured result.
             stop_reason = str(hwmon_err).split(':', 1)[0]
         if not stop_reason:
+            # Read-only preflight: never start load on unsafe initial state.
+            st_tel,st_err=read_state()
+            if st_tel is None:
+                stop_reason=f'state_read_failed:{st_err or "state_read_failed"}'
+            else:
+                st,_tel=st_tel
+                skin,vr,die=temps_from(st)
+                phase = st.get('phase')
+                ownership = st.get('ownership')
+                mode = st.get('fan_control_mode')
+                bad_phase = phase != 'managed'
+                bad_ownership = ownership != 'managed'
+                allowed_modes = {"pi", "auto_curve", "manual", "vendor"}
+                bad_mode = (not isinstance(mode, str)) or (mode not in allowed_modes)
+                if bad_phase:
+                    stop_reason = f'control_state:phase={phase}'
+                elif bad_ownership:
+                    stop_reason = f'control_state:ownership={ownership}'
+                elif bad_mode:
+                    stop_reason = f'control_state:fan_control_mode={mode}'
+                elif skin is None or vr is None or die is None:
+                    stop_reason = f'missing_temps: skin={skin} vr={vr} die={die}'
+        if not stop_reason:
             procs,pgids=start_load(args.workers,args.seconds)
         while not stop_reason:
             now=time.monotonic(); elapsed=now-start

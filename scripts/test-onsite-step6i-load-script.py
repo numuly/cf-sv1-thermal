@@ -204,11 +204,11 @@ def test_start_failure_writes_result_with_cleanup_info():
 
         mod.start_load = fake_start_load
         mod.discover_hwmon = lambda: ("/fake/hwmonX", None)
-        mod.read_state = lambda: (({"skin_c":40.0,"vr_c":45.0,"die_c":60.0,"fan_gate":"CLOSED","power_w":10.0,"phase":"IDLE","fan_duty_pct":0,
+        mod.read_state = lambda: (({"skin_c":40.0,"vr_c":45.0,"die_c":60.0,"fan_gate":"CLOSED","power_w":10.0,"phase":"managed","fan_duty_pct":0,
                                   "fan":"auto","fan_target_c":55,"fan_gate_kick_pct":100,"effective_tier":"L0",
                                   "pl1_w":20,"pl2_w":25,"no_turbo":False,"drift_count":0,"errors":{},
-                                  "ppd_maybe":None,"on_battery":False,"ownership":None,
-                                  "fan_control_mode":"auto","fan_gate_active":False}, {}), None)
+                                  "ppd_maybe":None,"on_battery":False,"ownership":"managed",
+                                  "fan_control_mode":"auto_curve","fan_gate_active":False}, {}), None)
         mod.read_hwmon = lambda hwm: {"pwm1": None, "pwm1_enable": None}
         real_sleep = time.sleep
         mod.time.sleep = lambda s: None
@@ -295,31 +295,27 @@ def test_hwmon_missing_or_ambiguous_does_not_start_load():
 
 def test_unsafe_control_mode_stops_load():
     mod = load_module()
-    bad_modes = ["vendor_exit_pending", "firmware", "error", "stopped", "sensor_loss_cool", None, "unknown", ""]
-    for bad_mode in bad_modes:
+
+    def run_case(state_overrides, expected_reason, label):
         with tempfile.TemporaryDirectory() as td:
             out = os.path.join(td, "out.jsonl")
-            class FakeProc:
-                def __init__(self, pid): self.pid = pid
-                def poll(self): return 0
-                def wait(self, timeout=None): return 0
-            procs = [FakeProc(333)]
-            pgids = [333]
-            mod.start_load = lambda workers, seconds, _p=procs, _g=pgids: (list(_p), list(_g))
+            start_calls = {"n": 0}
+            def fake_start_load(workers, seconds):
+                start_calls["n"] += 1
+                raise AssertionError("start_load must not be called on preflight failure")
+            mod.start_load = fake_start_load
             mod.discover_hwmon = lambda: ("/fake/hwmonX", None)
             mod.read_hwmon = lambda hwm: {"pwm1": "0", "pwm1_enable": "2"}
-            calls = {"n": 0}
-            def fake_read_state():
-                calls["n"] += 1
-                return (({
-                    "skin_c":40.0,"vr_c":45.0,"die_c":60.0,"fan_gate":"CLOSED","power_w":10.0,"phase":"managed","fan_duty_pct":0,
-                    "fan":"auto","fan_target_c":55,"fan_gate_kick_pct":100,"effective_tier":"L0",
-                    "pl1_w":20,"pl2_w":25,"no_turbo":False,"drift_count":0,"errors":{},
-                    "ppd_maybe":None,"on_battery":False,"ownership":None,
-                    "fan_control_mode": bad_mode,
-                    "fan_gate_active": False,
-                }, {}), None)
-            mod.read_state = fake_read_state
+            base = {
+                "skin_c":40.0,"vr_c":45.0,"die_c":60.0,"fan_gate":"CLOSED","power_w":10.0,"phase":"managed","fan_duty_pct":0,
+                "fan":"auto","fan_target_c":55,"fan_gate_kick_pct":100,"effective_tier":"L0",
+                "pl1_w":20,"pl2_w":25,"no_turbo":False,"drift_count":0,"errors":{},
+                "ppd_maybe":None,"on_battery":False,"ownership":"managed",
+                "fan_control_mode":"auto_curve",
+                "fan_gate_active": False,
+            }
+            base.update(state_overrides)
+            mod.read_state = lambda st=base: ((dict(st), {}), None)
             real_sleep = time.sleep
             mod.time.sleep = lambda s: None
             old_argv = sys.argv[:]
@@ -332,46 +328,103 @@ def test_unsafe_control_mode_stops_load():
             finally:
                 sys.argv = old_argv
                 mod.time.sleep = real_sleep
+            assert start_calls["n"] == 0, (label, start_calls)
             assert os.path.exists(out), "result file not written"
             lines = open(out).read().strip().splitlines()
             summary = json.loads(lines[-2].removeprefix("SUMMARY "))
-            assert summary["stop_reason"].startswith("control_state:"), (bad_mode, summary["stop_reason"])
-            assert "fan_control_mode" in summary["stop_reason"] or "phase" in summary["stop_reason"], (bad_mode, summary["stop_reason"])
-            # should stop on first sample, not run full duration
-            assert summary["samples"] == 1, (bad_mode, summary["samples"])
-            # control mode recorded (summary values filter out None by schema)
-            if bad_mode is None:
-                assert summary["fan_control_mode_values"] == []
-            else:
-                assert summary["fan_control_mode_values"] == [str(bad_mode)]
-            # cleanup was attempted for fake procs (no real processes, but fields present)
-            assert summary["pgids"] == [333]
-            print(f"PASS unsafe_control_mode_stops_load mode={bad_mode!r}")
+            analysis = json.loads(lines[-1].removeprefix("ANALYSIS "))
+            assert summary["stop_reason"] == expected_reason, (label, summary["stop_reason"])
+            assert summary["samples"] == 0, (label, summary["samples"])
+            assert summary["pgids"] == []
+            assert summary["pids"] == []
+            assert analysis["samples"] == 0
+            print(f"PASS unsafe_control_mode_stops_load {label}")
+
+    bad_modes = ["vendor_exit_pending", "firmware", "error", "stopped", "sensor_loss_cool", None, "unknown", "", "banana"]
+    for bad_mode in bad_modes:
+        run_case({"fan_control_mode": bad_mode}, f"control_state:fan_control_mode={bad_mode}", f"mode={bad_mode!r}")
+
+    # missing fan_control_mode key entirely (preflight)
+    with tempfile.TemporaryDirectory() as td:
+        out = os.path.join(td, "out.jsonl")
+        start_calls = {"n": 0}
+        def fake_start_load(workers, seconds):
+            start_calls["n"] += 1
+            raise AssertionError("start_load must not be called on preflight failure")
+        mod.start_load = fake_start_load
+        mod.discover_hwmon = lambda: ("/fake/hwmonX", None)
+        mod.read_hwmon = lambda hwm: {"pwm1": "0", "pwm1_enable": "2"}
+        st = {
+            "skin_c":40.0,"vr_c":45.0,"die_c":60.0,"fan_gate":"CLOSED","power_w":10.0,"phase":"managed","fan_duty_pct":0,
+            "fan":"auto","fan_target_c":55,"fan_gate_kick_pct":100,"effective_tier":"L0",
+            "pl1_w":20,"pl2_w":25,"no_turbo":False,"drift_count":0,"errors":{},
+            "ppd_maybe":None,"on_battery":False,"ownership":"managed",
+            "fan_gate_active": False,
+        }  # fan_control_mode missing
+        mod.read_state = lambda: ((dict(st), {}), None)
+        real_sleep = time.sleep
+        mod.time.sleep = lambda s: None
+        old_argv = sys.argv[:]
+        sys.argv = ["prog", "--workers", "1", "--seconds", "10", "--out", out, "--tag", "t"]
+        try:
+            try:
+                mod.main()
+            except SystemExit as e:
+                assert e.code == 2, e.code
+        finally:
+            sys.argv = old_argv
+            mod.time.sleep = real_sleep
+        assert start_calls["n"] == 0
+        summary = json.loads(open(out).read().strip().splitlines()[-2].removeprefix("SUMMARY "))
+        assert summary["stop_reason"] == "control_state:fan_control_mode=None"
+        assert summary["samples"] == 0
+        print("PASS unsafe_control_mode_stops_load mode=<missing>")
 
     # phase not managed must also stop (even if mode is otherwise benign)
     bad_phases = ["firmware", "error", "stopped", None, "FIRMWARE"]
     for bad_phase in bad_phases:
+        run_case({"phase": bad_phase}, f"control_state:phase={bad_phase}", f"phase={bad_phase!r}")
+
+    # ownership not managed
+    bad_ownerships = [None, "", "not_managed", "firmware", "vendor"]
+    for bad_own in bad_ownerships:
+        run_case({"ownership": bad_own}, f"control_state:ownership={bad_own}", f"ownership={bad_own!r}")
+
+    # missing temps on preflight
+    run_case({"skin_c": None}, "missing_temps: skin=None vr=45.0 die=60.0", "missing_temps_skin")
+    run_case({"vr_c": None}, "missing_temps: skin=40.0 vr=None die=60.0", "missing_temps_vr")
+    run_case({"die_c": None}, "missing_temps: skin=40.0 vr=45.0 die=None", "missing_temps_die")
+
+def test_preflight_unsafe_initial_state_does_not_start_load():
+    # Explicit prompt-required cases: unsafe initial state => no load start, result written, expected stop_reason.
+    mod = load_module()
+    cases = [
+        ({"fan_control_mode": "vendor_exit_pending"}, "control_state:fan_control_mode=vendor_exit_pending"),
+        ({"phase": "firmware"}, "control_state:phase=firmware"),
+        ({"ownership": "not_managed"}, "control_state:ownership=not_managed"),
+        ({"skin_c": None}, "missing_temps: skin=None vr=45.0 die=60.0"),
+        ({"fan_control_mode": None}, "control_state:fan_control_mode=None"),  # missing/null
+    ]
+    for overrides, expected_reason in cases:
         with tempfile.TemporaryDirectory() as td:
             out = os.path.join(td, "out.jsonl")
-            class FakeProc:
-                def __init__(self, pid): self.pid = pid
-                def poll(self): return 0
-                def wait(self, timeout=None): return 0
-            procs = [FakeProc(444)]
-            pgids = [444]
-            mod.start_load = lambda workers, seconds, _p=procs, _g=pgids: (list(_p), list(_g))
+            start_calls = {"n": 0}
+            def fake_start_load(workers, seconds):
+                start_calls["n"] += 1
+                raise AssertionError("start_load must not be called on preflight failure")
+            mod.start_load = fake_start_load
             mod.discover_hwmon = lambda: ("/fake/hwmonX", None)
             mod.read_hwmon = lambda hwm: {"pwm1": "0", "pwm1_enable": "2"}
-            def fake_read_state():
-                return (({
-                    "skin_c":40.0,"vr_c":45.0,"die_c":60.0,"fan_gate":"CLOSED","power_w":10.0,"phase":bad_phase,"fan_duty_pct":0,
-                    "fan":"auto","fan_target_c":55,"fan_gate_kick_pct":100,"effective_tier":"L0",
-                    "pl1_w":20,"pl2_w":25,"no_turbo":False,"drift_count":0,"errors":{},
-                    "ppd_maybe":None,"on_battery":False,"ownership":None,
-                    "fan_control_mode":"auto_curve",
-                    "fan_gate_active": False,
-                }, {}), None)
-            mod.read_state = fake_read_state
+            base = {
+                "skin_c":40.0,"vr_c":45.0,"die_c":60.0,"fan_gate":"CLOSED","power_w":10.0,"phase":"managed","fan_duty_pct":0,
+                "fan":"auto","fan_target_c":55,"fan_gate_kick_pct":100,"effective_tier":"L0",
+                "pl1_w":20,"pl2_w":25,"no_turbo":False,"drift_count":0,"errors":{},
+                "ppd_maybe":None,"on_battery":False,"ownership":"managed",
+                "fan_control_mode":"auto_curve",
+                "fan_gate_active": False,
+            }
+            base.update(overrides)
+            mod.read_state = lambda st=base: ((dict(st), {}), None)
             real_sleep = time.sleep
             mod.time.sleep = lambda s: None
             old_argv = sys.argv[:]
@@ -384,11 +437,13 @@ def test_unsafe_control_mode_stops_load():
             finally:
                 sys.argv = old_argv
                 mod.time.sleep = real_sleep
+            assert start_calls["n"] == 0, (expected_reason, start_calls)
             lines = open(out).read().strip().splitlines()
             summary = json.loads(lines[-2].removeprefix("SUMMARY "))
-            assert summary["stop_reason"] == f"control_state:phase={bad_phase}", (bad_phase, summary["stop_reason"])
-            assert summary["samples"] == 1
-            print(f"PASS unsafe_control_mode_stops_load phase={bad_phase!r}")
+            assert summary["stop_reason"] == expected_reason, (expected_reason, summary["stop_reason"])
+            assert summary["samples"] == 0
+            print(f"PASS preflight_unsafe_initial_state case={expected_reason}")
+
 
 def main():
     tests = [
@@ -400,6 +455,7 @@ def main():
         test_start_failure_writes_result_with_cleanup_info,
         test_hwmon_missing_or_ambiguous_does_not_start_load,
         test_unsafe_control_mode_stops_load,
+        test_preflight_unsafe_initial_state_does_not_start_load,
     ]
     failed = 0
     for t in tests:
