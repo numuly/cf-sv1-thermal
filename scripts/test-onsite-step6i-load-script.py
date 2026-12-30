@@ -820,59 +820,58 @@ def test_sample_interval_exceeded_stops_and_cleans():
 
 def test_signal_stops_and_cleans():
     mod = load_module()
-    with tempfile.TemporaryDirectory() as td:
-        out = os.path.join(td, "out.jsonl")
-        class FakeProc:
-            def __init__(self, pid): self.pid=pid
-            def poll(self): return 0
-            def wait(self, timeout=None): return 0
-        fake_procs=[FakeProc(111)]
-        fake_pgids=[111]
-        start_calls={"n":0}
-        def fake_start_load(workers, seconds): start_calls["n"]+=1; return list(fake_procs), list(fake_pgids)
-        base = {
-            "skin_c":40.0,"vr_c":45.0,"die_c":60.0,"fan_gate":"CLOSED","power_w":10.0,"phase":"managed","fan_duty_pct":0,
-            "fan":"auto","fan_target_c":55,"fan_gate_kick_pct":100,"effective_tier":"L0",
-            "pl1_w":20,"pl2_w":25,"no_turbo":False,"drift_count":0,"errors":{},
-            "ppd_maybe":None,"on_battery":False,"ownership":"managed",
-            "fan_control_mode":"auto_curve","fan_gate_active": False,
-        }
-        calls={"i":0}
-        def fake_read_state():
-            calls["i"]+=1
-            # after first runtime sample, simulate SIGTERM flag
-            if calls["i"] >= 3:
-                mod._test_stop_flag['flag'] = True
-            return ((dict(base), {}), None)
-        killed=[]
-        mod.start_load=fake_start_load
-        mod.read_state=fake_read_state
-        mod.discover_hwmon=lambda: ("/fake/hwmonX", None)
-        mod.read_hwmon=lambda hwm: {"pwm1":"0","pwm1_enable":"2"}
-        mod.kill_pgid=lambda pgid: (killed.append(pgid), [])[1]
-        mod.pgid_alive=lambda pgid: False
-        # capture the stop flag dict by wrapping main via signal handler side effect
-        mod._test_stop_flag = {'flag': False}
-        real_signal = signal.signal
-        def fake_signal(sig, handler):
-            # capture handler but also make it set our test flag reference
-            def wrapped(*a):
-                mod._test_stop_flag['flag'] = True
-                return handler(*a)
-            return real_signal(sig, wrapped)
-        real_sleep=time.sleep; mod.time.sleep=lambda s: None
-        old_argv=sys.argv[:]; sys.argv=["prog","--workers","1","--seconds","60","--out",out,"--tag","t"]
-        try:
-            try: mod.main()
-            except SystemExit as e: assert e.code==2
-        finally:
-            sys.argv=old_argv; mod.time.sleep=real_sleep
-        assert start_calls["n"]==1
-        summary=json.loads(open(out).read().strip().splitlines()[-2].removeprefix("SUMMARY "))
-        # either signal stop_reason or it may be normal depending on timing; but cleanup must be ok
-        assert summary["cleanup_ok"] is True
-        assert 111 in killed
-        print(f"PASS signal_stops_and_cleans reason={summary['stop_reason']}")
+    for sig, name in [(signal.SIGTERM, "SIGTERM"), (signal.SIGINT, "SIGINT")]:
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out.jsonl")
+            class FakeProc:
+                def __init__(self, pid): self.pid=pid
+                def poll(self): return 0
+                def wait(self, timeout=None): return 0
+            start_calls={"n":0}
+            def fake_start_load(workers, seconds):
+                start_calls["n"]+=1
+                return [FakeProc(111)], [111]
+            base = {
+                "skin_c":40.0,"vr_c":45.0,"die_c":60.0,"fan_gate":"CLOSED","power_w":10.0,"phase":"managed","fan_duty_pct":0,
+                "fan":"auto","fan_target_c":55,"fan_gate_kick_pct":100,"effective_tier":"L0",
+                "pl1_w":20,"pl2_w":25,"no_turbo":False,"drift_count":0,"errors":{},
+                "ppd_maybe":None,"on_battery":False,"ownership":"managed",
+                "fan_control_mode":"auto_curve","fan_gate_active": False,
+            }
+            calls={"i":0}
+            def fake_read_state():
+                calls["i"]+=1
+                if calls["i"] == 2:  # first runtime sample
+                    os.kill(os.getpid(), sig)
+                return ((dict(base), {}), None)
+            killed=[]
+            mod.start_load=fake_start_load
+            mod.read_state=fake_read_state
+            mod.discover_hwmon=lambda: ("/fake/hwmonX", None)
+            mod.read_hwmon=lambda hwm: {"pwm1":"0","pwm1_enable":"2"}
+            mod.kill_pgid=lambda pgid: (killed.append(pgid), [])[1]
+            mod.pgid_alive=lambda pgid: False
+            old_sigterm=signal.getsignal(signal.SIGTERM)
+            old_sigint=signal.getsignal(signal.SIGINT)
+            real_sleep=time.sleep
+            mod.time.sleep=lambda s: None
+            old_argv=sys.argv[:]
+            sys.argv=["prog","--workers","1","--seconds","60","--out",out,"--tag","t"]
+            try:
+                try: mod.main()
+                except SystemExit as e: assert e.code==2
+            finally:
+                sys.argv=old_argv
+                mod.time.sleep=real_sleep
+                signal.signal(signal.SIGTERM, old_sigterm)
+                signal.signal(signal.SIGINT, old_sigint)
+            assert start_calls["n"]==1
+            summary=json.loads(open(out).read().strip().splitlines()[-2].removeprefix("SUMMARY "))
+            assert summary["stop_reason"] == "signal", (name, summary["stop_reason"])
+            assert summary["cleanup_ok"] is True
+            assert 111 in killed
+            assert summary["samples"] >= 1
+            print(f"PASS signal_stops_and_cleans {name} reason={summary['stop_reason']}")
 
 
 def main():
@@ -891,6 +890,7 @@ def main():
         test_preflight_delay_does_not_consume_load_duration,
         test_status_timeout_stops_and_cleans,
         test_sample_interval_exceeded_stops_and_cleans,
+        test_signal_stops_and_cleans,
     ]
     failed = 0
     for t in tests:

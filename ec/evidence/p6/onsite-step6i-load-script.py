@@ -204,6 +204,8 @@ def main():
     load_started_at=None
     preflight_elapsed_s=None
     last_progress_at=None
+    load_deadline=None
+    load_end=None
     stop = {'flag': False}
     def _stop(*_a):
         stop['flag'] = True
@@ -233,12 +235,13 @@ def main():
         if not stop_reason:
             procs,pgids=start_load(args.workers,args.seconds)
             load_start=time.monotonic()
+            load_deadline=load_start+args.seconds
             load_started_at=datetime.datetime.now().isoformat(timespec='seconds')
             preflight_elapsed_s=round(load_start-script_start,3)
             last_progress_at=load_start
         while not stop_reason:
             now=time.monotonic(); elapsed=now-load_start
-            if elapsed >= args.seconds:
+            if now >= load_deadline:
                 break
             if last_progress_at is not None and (now-last_progress_at) > MAX_SAMPLE_INTERVAL_S:
                 stop_reason=f'sample_interval_exceeded:{round(now-last_progress_at,3)}s>{MAX_SAMPLE_INTERVAL_S}s'
@@ -297,14 +300,20 @@ def main():
                 stop_reason='signal'
                 print('STOPLINE signal', flush=True)
                 break
-            if elapsed >= args.seconds:
+            now=time.monotonic()
+            if now >= load_deadline:
                 break
             if len(samples) >= max_samples:
                 stop_reason=f'max_samples_reached:{max_samples}'
                 print('STOPLINE '+stop_reason, flush=True)
                 break
-            time.sleep(1)
+            remaining = load_deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(1.0, remaining))
+        load_end=time.monotonic() if load_start is not None else None
     except Exception as e:
+        load_end=time.monotonic() if load_start is not None else load_end
         if getattr(e, 'start_load_cleanup_errors', None) is not None or getattr(e, 'start_load_procs', None) is not None:
             # Preserve partial startup info for evidence; start_load already attempted cleanup.
             procs = list(getattr(e, 'start_load_procs', procs))
@@ -337,6 +346,7 @@ def main():
                     pass
                 except Exception as e:
                     cleanup_errors.append(f'residual_kill:{pgid}:{e}')
+    cleanup_done_at=time.monotonic()
     alive=any(pgid_alive(pgid) for pgid in pgids)
     time.sleep(2)
     st_tel,st_err=read_state()
@@ -349,7 +359,8 @@ def main():
         settle_err=st_err
     pwm1_zero_en2=[s['i'] for s in samples if s.get('pwm1')=='0' and s.get('pwm1_enable')=='2']
     total_elapsed_s=round(time.monotonic()-script_start,3)
-    load_elapsed_s=(round(time.monotonic()-load_start,3) if load_start is not None else 0.0)
+    load_elapsed_s=(round(load_end-load_start,3) if (load_start is not None and load_end is not None) else 0.0)
+    cleanup_elapsed_s=(round(time.monotonic()-cleanup_done_at,3) if load_start is not None else 0.0)
     summary={
         'tag':args.tag,'workers':args.workers,
         'duration_s':args.seconds,
@@ -358,6 +369,7 @@ def main():
         'load_elapsed_s':load_elapsed_s,
         'total_elapsed_s':total_elapsed_s,
         'load_started_at':load_started_at,
+        'cleanup_elapsed_s':cleanup_elapsed_s,
         'max_sample_interval_s':MAX_SAMPLE_INTERVAL_S,
         'sv_json_timeout_s':SV_JSON_TIMEOUT_S,
         'hwmon_path':hwm,'hwmon_error':hwmon_err,
