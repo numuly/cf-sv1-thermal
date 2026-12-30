@@ -1,8 +1,8 @@
 # sv-next 任务账本（TODO / 验证）
 
 ## Baseline
-- `sv-next` master HEAD `43cceaa`（已推送 github+gitea master）+ 未提交工作树修复（文档中标记为 `working tree (post-43cceaa, uncommitted, this round)`）。已在 CFSV1-2 (Panasonic CF-SV1, 7.0.0-56-generic) 实机部署验证历史见下文/证据。
-- 历史基线记录：`8936825`/`6d91445`/`7b234cf`/`bf05214`/`3937446`/`b3cc953`/`7ee35c6` 及 0.2.0-12/doctor 25/25 仅作历史，不改写。
+- `sv-next` master HEAD `c25319a`（已推送 github+gitea master）+ 未提交工作树修复（本文中标记为 `working tree (post-c25319a, uncommitted, this round)`）。已在 CFSV1-2 (Panasonic CF-SV1, 7.0.0-56-generic) 实机部署验证历史见下文/证据。
+- 历史基线记录：`43cceaa`/`8936825`/`6d91445`/`7b234cf`/`bf05214`/`3937446`/`b3cc953`/`7ee35c6` 及 0.2.0-12/doctor 25/25 仅作历史，不改写。
 
 ## 已完成（本轮）
 - [x] suspend/resume EPERM 竞态崩溃修复：resume_like EPERM 保活+下 tick 恢复；通用 chk/tick resume-race 兜底；恢复后 last_error 清理（`heartbeat failed:`/`resume race:`）。
@@ -22,6 +22,12 @@
 - [x] 6i cleanup 计时语义修复（`working tree (post-43cceaa, uncommitted, this round)`）：`worker_cleanup_elapsed_s` 现在度量负载窗口结束后的真实 worker cleanup（kill/wait/residual）；`settle_elapsed_s` 度量 cleanup 后的 settle sleep+state read；`cleanup_elapsed_s` 保留为 `worker_cleanup_elapsed_s` 的兼容别名。此前 `cleanup_elapsed_s` 实际在 cleanup 之后测量，捕获的是 settle 时间（语义错位）。ABS/HARD 不变。
 - [x] 配置计时器上限（防无穷等待）；Debian sv-ctl 改为 opt-in（与契约/RPM/Arch 一致）。
 - [x] packaging migration/mode publish/systemd RuntimeDirectory 修复；sysfs die 温度范围过滤；json surrogate 处理等（见 git log）。`config.rs`/`migrate.rs` 本轮 post-b3cc953 变更为 rustfmt-only（无行为变化）。
+
+## Stage 2 offline audit+fix (2026-12-30, this session, HEAD c25319a pushed + working tree uncommitted)
+- [x] RAPL (code fix + tests, P1/P2 safety): gap-detected / resume-like ownership-drift recovery paths 现 reset `RaplSampler` 与 `last_power_w`（`userspace/src/daemon.rs`），防止 stale RAPL window 产生 bogus-low power 并允许 suspend/gap 后 gate 误初始化为 Idle。backward/non-monotonic RAPL timestamps 现 fail-closed 为 `rapl_time_non_monotonic` 并 rebaseline（`userspace/src/sysfs.rs`）。新测试 `userspace/tests/p6_rapl_audit.rs`（6 PASS）：recovery/error clearing、max-missing edge、cached-max behavior、backward-energy glitch（large real max）、huge forward jump、backward timestamp。既有 RAPL suites 仍通过。
+- [x] Sensor/vendor (audit + tests, no behavior change): 确认安全：sensor_loss + vendor/off_pending 保持 `vendor_exit_pending`（不 unsafe normal control）；同 tick off-success 且 sensor 仍 missing 时 fallthrough 到 `sensor_loss_cool`；非数字/无效 temp 字符串按 missing 处理 => `sensor_loss_cool`。剩余风险/盲区不变：TierEnvelope observed_vendor_perf unknown token（no leave attempt）、off_pending 无限重试/无升级、resume rediscovery 依赖 `observed=="on"`。新测试 `userspace/tests/p6_sensor_vendor_audit.rs`（4 PASS）。
+- 验证 PASS（离线）：`cargo fmt --check`；`cargo clippy --offline --locked --all-targets -- -D warnings`；`cargo test --offline --locked`（全 workspace，0 failed）。
+- 未验证：真实 EC/RAPL permission-fault/resume 硬件行为、真实 vendor observed unknown cases、battery/AC paths。No ABS/HARD changes.
 
 ## 本轮验证记录（HEAD 43cceaa pushed + working tree post-43cceaa uncommitted, this round，2026-12-30 本 session 全量离线 + CFSV1-2 受控短 smoke）
 - 已通过（本轮新增/复核，离线）：`python3 -m py_compile ec/evidence/p6/onsite-step6i-load-script.py` PASS；`scripts/test-onsite-step6i-load-script.py` 15/15 PASS（含 SIGTERM/SIGINT 回归：os.kill self/main handler，断言 stop_reason=="signal"+cleanup_ok+result 写入；sample-interval-exceeded 用例已修复 fake-clock 泄漏；既有 case 仍通过）；`/tmp/opencode/test_6i_cleanup.py` 4/4 PASS；`bash scripts/m4-offline-check.sh` PASS；`bash scripts/p6-fresh-install-tests.sh` PASS；`bash scripts/p6-version-cleanup-tests.sh` PASS。
