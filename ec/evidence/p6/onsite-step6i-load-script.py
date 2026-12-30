@@ -23,7 +23,20 @@ def sv_json(*args, timeout=10):
 
 def discover_hwmon():
     ds=sorted(glob.glob(HWMON_GLOB))
-    return ds[-1] if ds else None
+    matches=[]
+    for d in ds:
+        try:
+            with open(os.path.join(d,'name')) as f:
+                name=f.read().strip()
+        except Exception:
+            name=None
+        if name == 'panasonic_ec':
+            matches.append(d)
+    if len(matches) == 1:
+        return matches[0], None
+    if len(matches) == 0:
+        return None, f'hwmon_not_found:panasonic_ec:glob={HWMON_GLOB}:candidates={ds}'
+    return None, f'hwmon_ambiguous:panasonic_ec:matches={matches}'
 
 def read_hwmon(hwm):
     d={'pwm1':None,'pwm1_enable':None}
@@ -80,9 +93,9 @@ def pgid_alive(pgid):
 
 WORKER = r"""
 import math, time, sys
-end=time.time()+int(sys.argv[1])
+end=time.monotonic()+int(sys.argv[1])
 x=0.0001
-while time.time()<end:
+while time.monotonic()<end:
     for i in range(200000):
         x=math.sin(x)*math.cos(x+0.1)+math.sqrt(abs(x)+1.1)
 print(x)
@@ -99,7 +112,7 @@ def start_load(workers, seconds):
             procs.append(p)
             pgids.append(os.getpgid(p.pid))
         return procs, pgids
-    except Exception:
+    except Exception as e:
         startup_errs=[]
         for pgid in pgids:
             startup_errs.extend(kill_pgid(pgid))
@@ -111,15 +124,19 @@ def start_load(workers, seconds):
                         os.killpg(os.getpgid(p.pid), signal.SIGKILL)
                     except Exception:
                         p.kill()
-            except Exception as e:
-                startup_errs.append(f'proc_kill:{getattr(p,"pid",None)}:{e}')
+            except Exception as e2:
+                startup_errs.append(f'proc_kill:{getattr(p,"pid",None)}:{e2}')
         for p in procs:
             try:
                 p.wait(timeout=3)
-            except Exception as e:
-                startup_errs.append(f'proc_wait:{getattr(p,"pid",None)}:{e}')
+            except Exception as e2:
+                startup_errs.append(f'proc_wait:{getattr(p,"pid",None)}:{e2}')
         if startup_errs:
             print('STARTUP_CLEANUP_ERRORS '+json.dumps(startup_errs, ensure_ascii=False), file=sys.stderr, flush=True)
+        # Attach structured info so main() can record partial startup state in results.
+        e.start_load_procs = list(procs)
+        e.start_load_pgids = list(pgids)
+        e.start_load_cleanup_errors = list(startup_errs)
         raise
 
 def _write_result(out, samples, summary, analysis):
@@ -144,10 +161,10 @@ def main():
         print(f'INVALID seconds={args.seconds} (expected 1..86400)', file=sys.stderr)
         sys.exit(2)
     max_samples = max(args.seconds + 120, 120)
-    hwm=discover_hwmon()
+    hwm,hwmon_err=discover_hwmon()
     procs=[]; pgids=[]; samples=[]; stop_reason=None; hard=False
     cleanup_errors=[]
-    start=time.time()
+    start=time.monotonic()
     stop = {'flag': False}
     def _stop(*_a):
         stop['flag'] = True
@@ -156,7 +173,7 @@ def main():
     try:
         procs,pgids=start_load(args.workers,args.seconds)
         while True:
-            now=time.time(); elapsed=now-start
+            now=time.monotonic(); elapsed=now-start
             st_tel,st_err=read_state()
             hw=read_hwmon(hwm)
             row={'i':len(samples),'t':datetime.datetime.now().isoformat(timespec='seconds'),'elapsed_s':round(elapsed,2),'tag':args.tag,'workers':args.workers,
@@ -177,6 +194,8 @@ def main():
                     'vendor_perf': tel.get('observed_vendor_perf') if isinstance(tel,dict) else None,
                     'ppd_maybe':st.get('ppd_maybe'),'on_battery':st.get('on_battery'),
                     'ownership':st.get('ownership'),
+                    'fan_control_mode':st.get('fan_control_mode'),
+                    'fan_gate_active':st.get('fan_gate_active'),
                 })
                 if skin is None or vr is None or die is None:
                     row['error']='missing_temps'
@@ -202,8 +221,15 @@ def main():
                 break
             time.sleep(1)
     except Exception as e:
-        stop_reason = stop_reason or f'exception:{e}'
-        cleanup_errors.append(f'main_exception:{e}')
+        if getattr(e, 'start_load_cleanup_errors', None) is not None or getattr(e, 'start_load_procs', None) is not None:
+            # Preserve partial startup info for evidence; start_load already attempted cleanup.
+            procs = list(getattr(e, 'start_load_procs', procs))
+            pgids = list(getattr(e, 'start_load_pgids', pgids))
+            cleanup_errors.extend(list(getattr(e, 'start_load_cleanup_errors', [])))
+            stop_reason = stop_reason or f'start_load_failed:{e}'
+        else:
+            stop_reason = stop_reason or f'exception:{e}'
+            cleanup_errors.append(f'main_exception:{e}')
     finally:
         for pgid in pgids:
             cleanup_errors.extend(kill_pgid(pgid))
@@ -240,12 +266,17 @@ def main():
     pwm1_zero_en2=[s['i'] for s in samples if s.get('pwm1')=='0' and s.get('pwm1_enable')=='2']
     summary={
         'tag':args.tag,'workers':args.workers,'duration_s':args.seconds,
+        'hwmon_path':hwm,'hwmon_error':hwmon_err,
         'samples':len(samples),'stop_reason':stop_reason,'hard':hard,
         'pgids':pgids,'pids':[getattr(p,'pid',None) for p in procs],'cleanup_ok':(not alive and not cleanup_errors),'pgid_alive':alive,'cleanup_errors':cleanup_errors,
         'max_skin': max((s.get('skin_c') for s in samples if s.get('skin_c') is not None), default=None),
         'max_vr': max((s.get('vr_c') for s in samples if s.get('vr_c') is not None), default=None),
         'max_die': max((s.get('die_c') for s in samples if s.get('die_c') is not None), default=None),
         'gate_values': sorted(set(str(s.get('gate')) for s in samples if s.get('gate'))),
+        'fan_control_mode_values': sorted(set(str(s.get('fan_control_mode')) for s in samples if s.get('fan_control_mode') is not None)),
+        'fan_control_mode_counts': {k: sum(1 for s in samples if str(s.get('fan_control_mode')) == k) for k in sorted(set(str(s.get('fan_control_mode')) for s in samples if s.get('fan_control_mode') is not None))},
+        'fan_gate_active_values': sorted(set(str(s.get('fan_gate_active')) for s in samples if s.get('fan_gate_active') is not None)),
+        'fan_gate_active_counts': {k: sum(1 for s in samples if str(s.get('fan_gate_active')) == k) for k in sorted(set(str(s.get('fan_gate_active')) for s in samples if s.get('fan_gate_active') is not None))},
         'power_w_nonnull': sum(1 for s in samples if s.get('power_w') is not None),
         'power_w_null': sum(1 for s in samples if s.get('power_w') is None),
         'max_power_w': max((s.get('power_w') for s in samples if s.get('power_w') is not None), default=None),

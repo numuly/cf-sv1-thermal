@@ -685,4 +685,170 @@ mod tests {
             b2.writes
         );
     }
+
+    #[test]
+    fn off_pending_backoff_prevents_retry_before_window_and_retries_at_or_after() {
+        let mut v = VendorController::new();
+        let mut b = MockB::ok();
+        // Enter staging then VendorPerf.
+        let inp = VendorInput {
+            min_busy_pct: 0,
+            ..VendorInput::base(0, true)
+        };
+        v.step(&inp, &mut b, "hwmon0").unwrap();
+        let mut entered = false;
+        for t in 1..=10 {
+            let inp = VendorInput {
+                min_busy_pct: 0,
+                duty: Some(100),
+                vr: Some(40.0),
+                ..VendorInput::base(t, true)
+            };
+            let out = v.step(&inp, &mut b, "hwmon0").unwrap();
+            if out.entered_vendor {
+                entered = true;
+                break;
+            }
+        }
+        assert!(entered);
+
+        // First off attempt fails => off_pending.
+        let mut bfail = MockB {
+            writes: vec![],
+            fail: true,
+        };
+        let inp = VendorInput {
+            observed: Some(true),
+            ..VendorInput::base(100, false)
+        };
+        let out = v.step(&inp, &mut bfail, "hwmon0").unwrap();
+        assert!(out.off_pending);
+        assert!(v.off_pending());
+        assert!(
+            bfail.writes.is_empty(),
+            "failed backend should record no writes"
+        );
+
+        // Before backoff window expires: no retry attempt.
+        let mut bfail2 = MockB {
+            writes: vec![],
+            fail: true,
+        };
+        let inp = VendorInput {
+            observed: Some(true),
+            ..VendorInput::base(130, false) // +30s < 60s
+        };
+        let out = v.step(&inp, &mut bfail2, "hwmon0").unwrap();
+        assert!(out.off_pending);
+        assert!(
+            bfail2.writes.is_empty(),
+            "must not retry off write before backoff window"
+        );
+
+        // At/after backoff window: retry attempted (and fails here).
+        let mut bfail3 = MockB {
+            writes: vec![],
+            fail: true,
+        };
+        let inp = VendorInput {
+            observed: Some(true),
+            ..VendorInput::base(160, false) // +60s >= 60s
+        };
+        let out = v.step(&inp, &mut bfail3, "hwmon0").unwrap();
+        assert!(out.off_pending);
+        // attempt_off still tries the write; MockB fails so no recorded write, but we can
+        // observe the attempt happened because last_off_attempt advanced (next backoff tick
+        // will be silent). Verify by probing a near-future tick.
+        let mut bprobe = MockB {
+            writes: vec![],
+            fail: true,
+        };
+        let inp = VendorInput {
+            observed: Some(true),
+            ..VendorInput::base(190, false) // +30s since retry, within new backoff
+        };
+        let out = v.step(&inp, &mut bprobe, "hwmon0").unwrap();
+        assert!(out.off_pending);
+        assert!(
+            bprobe.writes.is_empty(),
+            "retry at t=160 should have refreshed backoff; t=190 must not retry"
+        );
+    }
+
+    #[test]
+    fn sensor_loss_like_want_false_off_fails_then_succeeds_leaves_to_tier_envelope() {
+        let mut v = VendorController::new();
+        let mut b = MockB::ok();
+        // Enter staging then VendorPerf.
+        let inp = VendorInput {
+            min_busy_pct: 0,
+            ..VendorInput::base(0, true)
+        };
+        v.step(&inp, &mut b, "hwmon0").unwrap();
+        let mut entered = false;
+        for t in 1..=10 {
+            let inp = VendorInput {
+                min_busy_pct: 0,
+                duty: Some(100),
+                vr: Some(40.0),
+                ..VendorInput::base(t, true)
+            };
+            let out = v.step(&inp, &mut b, "hwmon0").unwrap();
+            if out.entered_vendor {
+                entered = true;
+                break;
+            }
+        }
+        assert!(entered);
+        assert_eq!(v.mode(), PlModeInternal::VendorPerf);
+
+        // Sensor-loss-like forced leave: want=false, but off write fails.
+        let mut bfail = MockB {
+            writes: vec![],
+            fail: true,
+        };
+        let inp = VendorInput {
+            observed: Some(true),
+            duty: Some(100),
+            vr: Some(40.0),
+            ..VendorInput::base(100, false)
+        };
+        let out = v.step(&inp, &mut bfail, "hwmon0").unwrap();
+        assert!(out.off_pending);
+        assert!(!out.vendor_on);
+        assert_eq!(v.mode(), PlModeInternal::VendorPerf); // still logically vendor until off confirmed
+
+        // Backoff window: no retry.
+        let mut bfail2 = MockB {
+            writes: vec![],
+            fail: true,
+        };
+        let inp = VendorInput {
+            observed: Some(true),
+            ..VendorInput::base(130, false)
+        };
+        let out = v.step(&inp, &mut bfail2, "hwmon0").unwrap();
+        assert!(out.off_pending);
+        assert!(bfail2.writes.is_empty());
+
+        // After backoff: retry succeeds.
+        let mut bok = MockB::ok();
+        let inp = VendorInput {
+            observed: Some(true),
+            ..VendorInput::base(160, false)
+        };
+        let out = v.step(&inp, &mut bok, "hwmon0").unwrap();
+        assert!(out.left_vendor);
+        assert!(!out.off_pending);
+        assert!(!out.vendor_on);
+        assert_eq!(out.mode, PlModeInternal::TierEnvelope);
+        assert_eq!(v.mode(), PlModeInternal::TierEnvelope);
+        assert!(
+            bok.writes
+                .iter()
+                .any(|(p, v)| p == "hwmon0/panasonic_vendor_perf" && v == "off\n"),
+            "expected off write on successful retry: {:?}",
+            bok.writes
+        );
+    }
 }

@@ -460,7 +460,12 @@ impl<B: Backend> Daemon<B> {
                     || self.telemetry.die_c.is_none();
                 let vendor_on = self.vendor.vendor_on();
                 let off_pending = self.vendor.off_pending();
-                let mode = if off_pending {
+                // Phase takes precedence: Error/Firmware are not actively managing the fan.
+                let mode = if self.phase == Phase::Firmware {
+                    "firmware"
+                } else if self.phase == Phase::Error {
+                    "error"
+                } else if off_pending {
                     "vendor_exit_pending"
                 } else if vendor_on {
                     "vendor"
@@ -483,7 +488,9 @@ impl<B: Backend> Daemon<B> {
                     let sensor_loss = self.telemetry.skin_c.is_none()
                         || self.telemetry.vr_c.is_none()
                         || self.telemetry.die_c.is_none();
-                    !self.vendor.off_pending()
+                    self.phase == Phase::Managed
+                        && self.ownership.as_deref() == Some("managed")
+                        && !self.vendor.off_pending()
                         && !self.vendor.vendor_on()
                         && !sensor_loss
                         && !self.manual_active
