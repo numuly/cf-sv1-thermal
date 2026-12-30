@@ -262,3 +262,39 @@ fn observed_vendor_none_parse_unknown_does_not_trigger_leave_tier_envelope() {
     let st = state_json(&paths);
     assert_eq!(as_str(get(&st, "fan_control_mode")), "pi");
 }
+
+#[test]
+fn vendor_off_timeout_then_shutdown_preserves_error_phase() {
+    let cfg = Config {
+        gap_reset: 1000,
+        ..Config::default()
+    };
+    let (_dir, paths, backend, state) = daemon_fixture("p6-vendor-off-timeout-shutdown", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+
+    {
+        let mut s = state.borrow_mut();
+        s.files.insert(hw("panasonic_vendor_perf"), "on\n".into());
+        s.fail_reads.insert(hw("temp4_input")); // sensor loss keeps want_vendor=false
+        s.fail_writes.insert(hw("panasonic_vendor_perf"), 200);
+    }
+
+    let r = d.tick_at(100);
+    assert!(r.is_ok(), "initial off_pending must not abort: {r:?}");
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "fan_control_mode")), "vendor_exit_pending");
+
+    // Reach timeout (pending_since=100, timeout=300s).
+    let r = d.tick_at(400);
+    assert!(r.is_err(), "timeout must escalate: {r:?}");
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "error");
+
+    // Simulate process exit path: main calls shutdown() after tick error.
+    let sr = d.shutdown(401);
+    assert!(sr.is_ok(), "shutdown after error should still attempt handback: {sr:?}");
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "error", "shutdown must not overwrite Error with Stopped");
+    let last = as_str(get(&st, "last_error"));
+    assert!(last.contains("off still pending") || last.contains("vendor perf"), "original reason preserved: {last}");
+}

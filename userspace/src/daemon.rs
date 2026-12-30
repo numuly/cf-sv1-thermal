@@ -1549,6 +1549,7 @@ impl<B: Backend> Daemon<B> {
     }
     pub fn shutdown(&mut self, now: u64) -> Result<(), DaemonError> {
         let mut fail: Option<String> = None;
+        let was_error = self.phase == Phase::Error;
         if self.phase != Phase::Firmware && self.phase != Phase::Stopped {
             match write_ownership(&mut self.backend, &self.hwmon, "firmware") {
                 Ok(()) => self.ownership = Some("firmware".into()),
@@ -1564,7 +1565,8 @@ impl<B: Backend> Daemon<B> {
         } else if self.phase == Phase::Firmware {
             self.ownership = Some("firmware".into());
         }
-        self.phase = Phase::Stopped;
+        // Preserve Error so post-mortem state is not misreported as a clean stop.
+        self.phase = if was_error { Phase::Error } else { Phase::Stopped };
         self.heartbeat_ok = false;
         let _ = self.persist(now);
         match fail {

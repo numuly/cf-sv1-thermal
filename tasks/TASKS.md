@@ -8,6 +8,7 @@
 
 ### 本轮增量（post-cc2e4f1, uncommitted, this round）— VendorPerf control-handoff hardening
 - [x] VendorPerf control-handoff hardening (code, offline)：新增 `VENDOR_OFF_PENDING_TIMEOUT_S=300s` fail-closed escalation。若 vendor off 仍 pending 超过 timeout，daemon abort 到 `Error`（把所有权交回 firmware，不再声称 managed control），而非无限静默重试。新增 additive 状态可观测字段：`vendor_mode`/`vendor_off_pending`/`vendor_staging`/`vendor_off_pending_for_s`。保留 60s retry backoff。
+- [x] `shutdown()` 修复：若进入前已是 `Phase::Error`，保留 Error（不覆盖为 Stopped），仍尝试 handback 并保留原始错误原因；回归测试覆盖 timeout->abort->shutdown 仍为 Error。
 - [x] 测试更新：`p6_vendor_handoff_audit` persistent-off-pending case 现断言 <300s 持续重试、300s 时 escalation（error）。既有 vendor tests 通过。
 - 验证 PASS（离线）：`cargo test --offline --locked`（全 workspace，0 failed）；`cargo fmt --check` PASS；`cargo clippy --offline --locked --all-targets -- -D warnings` PASS。
 - 风险/未验证：真实 EC 在 vendor off 失败/卡住时行为；若硬件仍停留在 vendor mode，firmware handback 是否足够；observed unknown token 盲区；resume rediscovery 依赖 `observed=="on"`。无 ABS/HARD 变化。不宣称 real-machine pass。

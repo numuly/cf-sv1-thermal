@@ -1937,6 +1937,7 @@ fn no_turbo_write_failure_fails_safe_and_shutdown_preserves_tick_error() {
     let last = as_str(get(&st, "last_error"));
     assert!(last.contains("heartbeat failed"), "{last}");
     assert!(last.contains("shutdown handback failed"), "{last}");
-    assert_eq!(as_str(get(&st, "phase")), "stopped");
+    // Error phase must be preserved for post-mortem (shutdown must not mask it as stopped).
+    assert_eq!(as_str(get(&st, "phase")), "error");
     cleanup(&dir);
 }
