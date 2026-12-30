@@ -73,9 +73,10 @@ fn rapl_wraparound_without_max_yields_no_power() {
     b.set(RAPL_ENERGY, "900000\n");
     let mut r = RaplSampler::default();
     r.sample(&mut b, 100);
+    assert_eq!(r.observe_avg(100), None); // establish anchor
     b.set(RAPL_ENERGY, "100000\n");
     r.sample(&mut b, 105);
-    assert_eq!(r.observe_avg(105), None);
+    assert_eq!(r.observe_avg(105), None); // wrap but no max => cannot compute
 }
 
 #[test]
