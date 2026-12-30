@@ -298,3 +298,29 @@ fn vendor_off_timeout_then_shutdown_preserves_error_phase() {
     let last = as_str(get(&st, "last_error"));
     assert!(last.contains("off still pending") || last.contains("vendor perf"), "original reason preserved: {last}");
 }
+
+#[test]
+fn eple_inside_blocks_mirror_off_reconcile() {
+    // EPLE is the stronger truth: if EPLE says inside, mirror saying off must not reconcile.
+    let cfg = Config::default();
+    let (_dir, paths, backend, state) = daemon_fixture("p6-eple-inside-blocks", &cfg);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    let _ = d.tick_at(1).expect("tick");
+    {
+        let mut s = state.borrow_mut();
+        s.files.insert(hw("panasonic_vendor_perf"), "off\n".into()); // mirror off
+        s.files.insert(hw("panasonic_eple"), "0x0\n".into()); // but EPLE says inside
+        s.files.insert(hw("panasonic_ownership"), "firmware\n".into());
+        s.files.insert(
+            hw("panasonic_errors"),
+            "acpi_errors=0\ninvalid_temp=0\nwatchdog_timeouts=0\nthermal_trips=0\ndie_source=ok\nlast_reason=resume\n".into(),
+        );
+        s.clear_writes();
+    }
+    let r = d.tick_at(2);
+    assert!(r.is_ok(), "tick should not crash: {r:?}");
+    let st = state_json(&paths);
+    // Must not be normal PI/auto_curve as if safely reconciled; should be attempting/blocked on vendor exit.
+    let mode = as_str(get(&st, "fan_control_mode"));
+    assert!(mode == "vendor_exit_pending" || mode == "error" || mode == "firmware", "EPLE inside must not be treated as left: {mode}");
+}
