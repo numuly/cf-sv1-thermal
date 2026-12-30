@@ -445,6 +445,75 @@ def test_preflight_unsafe_initial_state_does_not_start_load():
             print(f"PASS preflight_unsafe_initial_state case={expected_reason}")
 
 
+def test_runtime_unsafe_state_change_stops_and_cleans():
+    mod = load_module()
+    cases = [
+        ({"ownership": "firmware"}, "control_state:ownership=firmware"),
+        ({"fan_control_mode": "banana"}, "control_state:fan_control_mode=banana"),
+    ]
+    for overrides, expected_reason in cases:
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out.jsonl")
+            class FakeProc:
+                def __init__(self, pid):
+                    self.pid = pid
+                def poll(self):
+                    return 0
+                def wait(self, timeout=None):
+                    return 0
+            fake_procs = [FakeProc(111), FakeProc(222)]
+            fake_pgids = [111, 222]
+            start_calls = {"n": 0}
+            def fake_start_load(workers, seconds):
+                start_calls["n"] += 1
+                return list(fake_procs), list(fake_pgids)
+            base = {
+                "skin_c":40.0,"vr_c":45.0,"die_c":60.0,"fan_gate":"CLOSED","power_w":10.0,"phase":"managed","fan_duty_pct":0,
+                "fan":"auto","fan_target_c":55,"fan_gate_kick_pct":100,"effective_tier":"L0",
+                "pl1_w":20,"pl2_w":25,"no_turbo":False,"drift_count":0,"errors":{},
+                "ppd_maybe":None,"on_battery":False,"ownership":"managed",
+                "fan_control_mode":"auto_curve","fan_gate_active": False,
+            }
+            bad = dict(base)
+            bad.update(overrides)
+            seq = [dict(base), dict(bad), dict(bad)]  # preflight ok, then bad
+            calls = {"i": 0}
+            def fake_read_state():
+                i = min(calls["i"], len(seq)-1)
+                calls["i"] += 1
+                return ((dict(seq[i]), {}), None)
+            killed = []
+            def fake_kill_pgid(pgid):
+                killed.append(pgid)
+                return []
+            mod.start_load = fake_start_load
+            mod.read_state = fake_read_state
+            mod.discover_hwmon = lambda: ("/fake/hwmonX", None)
+            mod.read_hwmon = lambda hwm: {"pwm1": "0", "pwm1_enable": "2"}
+            mod.kill_pgid = fake_kill_pgid
+            mod.pgid_alive = lambda pgid: False
+            real_sleep = time.sleep
+            mod.time.sleep = lambda s: None
+            old_argv = sys.argv[:]
+            sys.argv = ["prog", "--workers", "2", "--seconds", "10", "--out", out, "--tag", "t"]
+            try:
+                try:
+                    mod.main()
+                except SystemExit as e:
+                    assert e.code == 2, e.code
+            finally:
+                sys.argv = old_argv
+                mod.time.sleep = real_sleep
+            assert start_calls["n"] == 1, ("start_load should be called once", start_calls, expected_reason)
+            lines = open(out).read().strip().splitlines()
+            summary = json.loads(lines[-2].removeprefix("SUMMARY "))
+            assert summary["stop_reason"] == expected_reason, (expected_reason, summary["stop_reason"])
+            assert summary["samples"] >= 1
+            assert summary["pgids"] == fake_pgids
+            assert 111 in killed and 222 in killed, ("cleanup not attempted", killed, expected_reason)
+            print(f"PASS runtime_unsafe_state_change_stops_and_cleans case={expected_reason}")
+
+
 def main():
     tests = [
         test_start_load_cleans_partial_on_popen_failure,
@@ -456,6 +525,7 @@ def main():
         test_hwmon_missing_or_ambiguous_does_not_start_load,
         test_unsafe_control_mode_stops_load,
         test_preflight_unsafe_initial_state_does_not_start_load,
+        test_runtime_unsafe_state_change_stops_and_cleans,
     ]
     failed = 0
     for t in tests:

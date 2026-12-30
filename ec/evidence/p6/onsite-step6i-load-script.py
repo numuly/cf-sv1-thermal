@@ -67,6 +67,20 @@ def read_state():
 def temps_from(st):
     return st.get('skin_c'), st.get('vr_c'), st.get('die_c')
 
+ALLOWED_CONTROL_MODES = {"pi", "auto_curve", "manual", "vendor"}
+
+def control_state_stop_reason(st):
+    phase = st.get('phase')
+    ownership = st.get('ownership')
+    mode = st.get('fan_control_mode')
+    if phase != 'managed':
+        return f'control_state:phase={phase}'
+    if ownership != 'managed':
+        return f'control_state:ownership={ownership}'
+    if (not isinstance(mode, str)) or (mode not in ALLOWED_CONTROL_MODES):
+        return f'control_state:fan_control_mode={mode}'
+    return None
+
 def kill_pgid(pgid):
     errors=[]
     for sig in (signal.SIGTERM, signal.SIGKILL):
@@ -182,19 +196,9 @@ def main():
             else:
                 st,_tel=st_tel
                 skin,vr,die=temps_from(st)
-                phase = st.get('phase')
-                ownership = st.get('ownership')
-                mode = st.get('fan_control_mode')
-                bad_phase = phase != 'managed'
-                bad_ownership = ownership != 'managed'
-                allowed_modes = {"pi", "auto_curve", "manual", "vendor"}
-                bad_mode = (not isinstance(mode, str)) or (mode not in allowed_modes)
-                if bad_phase:
-                    stop_reason = f'control_state:phase={phase}'
-                elif bad_ownership:
-                    stop_reason = f'control_state:ownership={ownership}'
-                elif bad_mode:
-                    stop_reason = f'control_state:fan_control_mode={mode}'
+                ctrl = control_state_stop_reason(st)
+                if ctrl:
+                    stop_reason = ctrl
                 elif skin is None or vr is None or die is None:
                     stop_reason = f'missing_temps: skin={skin} vr={vr} die={die}'
         if not stop_reason:
@@ -232,14 +236,9 @@ def main():
                 elif skin>=ABS_SKIN or vr>=ABS_VR or die>=ABS_DIE:
                     stop_reason=f'absolute: skin={skin} vr={vr} die={die}'
                 if stop_reason is None:
-                    phase = st.get('phase')
-                    mode = st.get('fan_control_mode')
-                    bad_phase = phase != 'managed'
-                    bad_mode = (not isinstance(mode, str)) or (mode.strip() == '') or (mode in ('unknown', 'firmware', 'error', 'stopped', 'vendor_exit_pending', 'sensor_loss_cool'))
-                    if bad_phase:
-                        stop_reason = f'control_state:phase={phase}'
-                    elif bad_mode:
-                        stop_reason = f'control_state:fan_control_mode={mode}'
+                    ctrl = control_state_stop_reason(st)
+                    if ctrl:
+                        stop_reason = ctrl
             samples.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
             if stop_reason:
