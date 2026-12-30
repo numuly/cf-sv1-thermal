@@ -187,5 +187,8 @@ fn stopped_after_shutdown_reports_stopped_mode() {
     let st = state_json(&paths);
     assert_eq!(as_str(get(&st, "phase")), "stopped");
     assert_eq!(as_str(get(&st, "fan_control_mode")), "stopped");
-    assert!(!as_bool(get(&st, "fan_gate_active")), "gate must be inactive when stopped");
+    assert!(
+        !as_bool(get(&st, "fan_gate_active")),
+        "gate must be inactive when stopped"
+    );
 }

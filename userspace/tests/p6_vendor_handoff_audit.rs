@@ -87,10 +87,10 @@ fn resume_rediscovers_vendor_on_after_drift_reassert() {
 }
 
 #[test]
-fn persistent_off_pending_retries_every_60s_and_never_escalates_p1() {
-    // Case 2: documents current behavior (P1). Observed vendor on + sensor loss,
-    // off write fails persistently. Daemon retries every 60s and never escalates
-    // to error/safety hold; it stays in vendor_exit_pending.
+fn persistent_off_pending_retries_every_60s_then_escalates_on_timeout() {
+    // Case 2: observed vendor on + sensor loss, off write fails persistently.
+    // Daemon retries every 60s with backoff, but escalates to fail-closed error
+    // after VENDOR_OFF_PENDING_TIMEOUT_S (prevents infinite "managed but not controlling").
     // Note: injected write failures are NOT recorded in mock.writes (the mock
     // returns Err without pushing). So retry attempts are proven by the
     // fail_writes remaining counter decrementing.

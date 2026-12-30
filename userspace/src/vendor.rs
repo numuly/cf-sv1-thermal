@@ -8,6 +8,7 @@ pub const STAGING_READY_DUTY_PCT: u8 = 90;
 pub const STAGING_READY_TICKS: u32 = 5;
 pub const STAGING_TIMEOUT_S: u64 = 90;
 pub const STAGING_RETRY_BLOCK_S: u64 = 300;
+pub const VENDOR_OFF_PENDING_TIMEOUT_S: u64 = 300;
 pub const VENDOR_VR_REENTRY_BLOCK_S: u64 = 120;
 pub const VENDOR_VR_EXIT_C: f32 = 48.0;
 pub const VENDOR_VR_SOFT_C: f32 = 48.0;
@@ -187,6 +188,7 @@ pub struct VendorController {
     staging_since: Option<u64>,
     staging_blocked_until: Option<u64>,
     off_pending: bool,
+    off_pending_since: Option<u64>,
     manual_after_leave: Option<u8>,
     last_off_attempt: Option<u64>,
     last_on_attempt: Option<u64>,
@@ -205,6 +207,7 @@ impl VendorController {
             staging_since: None,
             staging_blocked_until: None,
             off_pending: false,
+            off_pending_since: None,
             manual_after_leave: None,
             last_off_attempt: None,
             last_on_attempt: None,
@@ -219,6 +222,9 @@ impl VendorController {
     pub fn off_pending(&self) -> bool {
         self.off_pending
     }
+    pub fn off_pending_for_s(&self, now: u64) -> Option<u64> {
+        self.off_pending_since.map(|s| now.saturating_sub(s))
+    }
     pub fn reset_for_resume(&mut self) {
         self.mode = PlModeInternal::TierEnvelope;
         self.staging_gate_ticks = 0;
@@ -226,6 +232,7 @@ impl VendorController {
         self.staging_since = None;
         self.staging_blocked_until = None;
         self.off_pending = false;
+        self.off_pending_since = None;
         self.manual_after_leave = None;
         self.last_off_attempt = None;
         self.last_on_attempt = None;
@@ -270,6 +277,16 @@ impl VendorController {
         hwmon: &str,
         outcome: &mut VendorOutcome,
     ) -> Result<bool, String> {
+        if self.off_pending_since.is_none() {
+            self.off_pending_since = Some(now);
+        }
+        let pending_for = now.saturating_sub(self.off_pending_since.unwrap_or(now));
+        if pending_for >= VENDOR_OFF_PENDING_TIMEOUT_S {
+            return Err(format!(
+                "vendor perf: off still pending after {pending_for}s (timeout {}s); refusing to claim managed control",
+                VENDOR_OFF_PENDING_TIMEOUT_S
+            ));
+        }
         let backing_off = self
             .last_off_attempt
             .is_some_and(|last| now.saturating_sub(last) < RETRY_BACKOFF_S);
@@ -281,6 +298,7 @@ impl VendorController {
         match write_vendor_perf(backend, hwmon, false) {
             Ok(()) => {
                 self.off_pending = false;
+                self.off_pending_since = None;
                 self.mode = PlModeInternal::TierEnvelope;
                 self.staging_gate_ticks = 0;
                 self.staging_ready_ticks = 0;
@@ -304,6 +322,9 @@ impl VendorController {
             }
             Err(e) => {
                 self.off_pending = true;
+                if self.off_pending_since.is_none() {
+                    self.off_pending_since = Some(now);
+                }
                 outcome.off_pending = true;
                 outcome.warnings.push(format!(
                     "vendor perf: panasonic_vendor_perf=off failed ({e}); keeping pending (retry in {} s)",

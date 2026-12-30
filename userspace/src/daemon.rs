@@ -500,6 +500,22 @@ impl<B: Backend> Daemon<B> {
                 }),
             ),
             (
+                "vendor_mode",
+                Json::from(match self.vendor.mode() {
+                    crate::vendor::PlModeInternal::TierEnvelope => "tier_envelope",
+                    crate::vendor::PlModeInternal::Staging => "staging",
+                    crate::vendor::PlModeInternal::VendorPerf => "vendor_perf",
+                }),
+            ),
+            ("vendor_off_pending", Json::Bool(self.vendor.off_pending())),
+            ("vendor_staging", Json::Bool(self.vendor.staging())),
+            (
+                "vendor_off_pending_for_s",
+                self.vendor
+                    .off_pending_for_s(now)
+                    .map_or(Json::Null, |v| Json::Num(v as i64)),
+            ),
+            (
                 "fan_target_c",
                 self.fan_target_c
                     .map_or(Json::Null, |v| Json::Num(i64::from(v))),
