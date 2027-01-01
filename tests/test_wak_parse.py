@@ -4,6 +4,7 @@ import json
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -690,6 +691,359 @@ def test_dry_run_is_read_only():
     print("PASS dry_run_is_read_only")
 
 
+def run_observe(root, *args, env_extra=None):
+    env = dict(os.environ, WAK_TRACE_ROOT=str(root))
+    if env_extra:
+        env.update(env_extra)
+    return subprocess.run(
+        ["bash", str(OBSERVE_PATH), *args],
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+
+
+def parse_state(path):
+    return dict(
+        line.split("=", 1) for line in path.read_text().splitlines() if "=" in line
+    )
+
+
+def replace_state_line(text, key, value):
+    lines = []
+    found = False
+    for line in text.splitlines():
+        if line.startswith(key + "="):
+            lines.append(f"{key}={value}")
+            found = True
+        else:
+            lines.append(line)
+    assert found, key
+    return "\n".join(lines) + "\n"
+
+
+def setup_capture(td):
+    root = make_fake_tracefs(td)
+    out = Path(td) / "out"
+    proc = run_observe(root, "--enable", "--out", str(out), "--tag", "sec")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    state = parse_state(out / "wakobs_state.env")
+    return root, out, state, state["GROUP"]
+
+
+def assert_stop_rejected(root, out, victim=None, victim_text=None):
+    kp_before = (root / "kprobe_events").read_text()
+    inst_before = sorted(p.name for p in (root / "instances").iterdir())
+    state_path = out / "wakobs_state.env"
+    state_before = None
+    if state_path.is_file() and not state_path.is_symlink():
+        state_before = state_path.read_text()
+    proc = run_observe(root, "--stop", "--out", str(out))
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+    if victim is not None:
+        assert victim.read_text() == victim_text
+    assert (root / "kprobe_events").read_text() == kp_before
+    assert sorted(p.name for p in (root / "instances").iterdir()) == inst_before
+    if state_before is not None:
+        assert state_path.read_text() == state_before
+        assert "STOPPED=1" not in state_before.splitlines()
+
+
+def assert_stop_ok(root, out):
+    proc = run_observe(root, "--stop", "--out", str(out))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "cleanup_verified=yes" in proc.stdout
+    state = (out / "wakobs_state.env").read_text().splitlines()
+    assert "STOPPED=1" in state, state
+    assert "CLEANUP_VERIFIED=yes" in state, state
+    assert (root / "kprobe_events").read_text().strip() == ""
+    assert list((root / "instances").iterdir()) == []
+    assert (out / "trace.txt").is_file()
+
+
+def test_f003_enable_rejects_unsafe_out_paths():
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        victim = Path(td) / "victim"
+        victim.mkdir(mode=0o700)
+        sentinel = victim / "keep.txt"
+        sentinel.write_text("KEEP\n")
+        link = Path(td) / "outlink"
+        link.symlink_to(victim)
+        proc = run_observe(root, "--enable", "--out", str(link), "--tag", "x")
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+        assert sorted(p.name for p in victim.iterdir()) == ["keep.txt"]
+        assert sentinel.read_text() == "KEEP\n"
+        assert (root / "kprobe_events").read_text() == ""
+        assert list((root / "instances").iterdir()) == []
+        link.unlink()
+
+        realparent = Path(td) / "realparent"
+        realparent.mkdir(mode=0o700)
+        mid = Path(td) / "mid"
+        mid.symlink_to(realparent)
+        proc = run_observe(root, "--enable", "--out", str(mid / "out"), "--tag", "x")
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+        assert not (realparent / "out").exists()
+        assert (root / "kprobe_events").read_text() == ""
+        assert list((root / "instances").iterdir()) == []
+        mid.unlink()
+
+        out755 = Path(td) / "out755"
+        out755.mkdir()
+        out755.chmod(0o755)
+        proc = run_observe(root, "--enable", "--out", str(out755), "--tag", "x")
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+        assert not (out755 / "wakobs_state.env").exists()
+        assert list(out755.iterdir()) == []
+        assert (root / "kprobe_events").read_text() == ""
+
+        if os.geteuid() == 0:
+            outown = Path(td) / "outown"
+            outown.mkdir(mode=0o700)
+            os.chown(outown, 65534, 65534)
+            proc = run_observe(root, "--enable", "--out", str(outown), "--tag", "x")
+            assert proc.returncode != 0, proc.stdout + proc.stderr
+            assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+            assert list(outown.iterdir()) == []
+            assert (root / "kprobe_events").read_text() == ""
+
+        outfile = Path(td) / "outfile"
+        outfile.write_text("x")
+        outfile.chmod(0o600)
+        proc = run_observe(root, "--enable", "--out", str(outfile), "--tag", "x")
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+        assert outfile.read_text() == "x"
+
+        amb = Path(td) / "sub" / ".." / "outdots"
+        proc = run_observe(root, "--enable", "--out", str(amb), "--tag", "x")
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+        assert not (Path(td) / "outdots").exists()
+
+        missing = Path(td) / "missing_out"
+        proc = run_observe(root, "--stop", "--out", str(missing))
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+        assert not missing.exists()
+    print("PASS f003_enable_rejects_unsafe_out_paths")
+
+
+def test_f003_new_out_permissions_and_output_files():
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        out = Path(td) / "out"
+        proc = run_observe(root, "--enable", "--out", str(out), "--tag", "perms")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "armed WAK observation" in proc.stdout
+        st = out.lstat()
+        assert stat.S_ISDIR(st.st_mode)
+        assert stat.S_IMODE(st.st_mode) == 0o700, oct(st.st_mode)
+        assert st.st_uid == os.geteuid()
+        for name in ("wakobs_state.env", "pre.txt", "meta.txt"):
+            f = out / name
+            lst = f.lstat()
+            assert stat.S_ISREG(lst.st_mode), name
+            assert not f.is_symlink(), name
+            assert stat.S_IMODE(lst.st_mode) == 0o600, (name, oct(lst.st_mode))
+            assert lst.st_uid == os.geteuid(), name
+            assert lst.st_nlink == 1, name
+        assert list(out.glob(".wakobs.*")) == []
+        assert_stop_ok(root, out)
+        for name in ("wakobs_state.env", "pre.txt", "meta.txt", "trace.txt", "post.txt"):
+            f = out / name
+            lst = f.lstat()
+            assert stat.S_ISREG(lst.st_mode), name
+            assert stat.S_IMODE(lst.st_mode) == 0o600, (name, oct(lst.st_mode))
+            assert lst.st_uid == os.geteuid(), name
+            assert lst.st_nlink == 1, name
+        assert list(out.glob(".wakobs.*")) == []
+    print("PASS f003_new_out_permissions_and_output_files")
+
+
+def test_f003_enable_rejects_symlink_output_targets():
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        victim = Path(td) / "victim"
+        victim.write_text("VICTIM\n")
+        victim.chmod(0o600)
+        for idx, name in enumerate(
+            ("wakobs_state.env", "pre.txt", "meta.txt", "trace.txt", "post.txt")
+        ):
+            out = Path(td) / f"out_{idx}"
+            out.mkdir(mode=0o700)
+            (out / name).symlink_to(victim)
+            proc = run_observe(root, "--enable", "--out", str(out), "--tag", "x")
+            assert proc.returncode != 0, (name, proc.stdout + proc.stderr)
+            assert "wak-observe:" in proc.stderr, (name, proc.stdout + proc.stderr)
+            assert victim.read_text() == "VICTIM\n", name
+            assert sorted(p.name for p in out.iterdir()) == [name], name
+            assert (root / "kprobe_events").read_text() == "", name
+            assert list((root / "instances").iterdir()) == [], name
+
+        out = Path(td) / "out_dangling"
+        out.mkdir(mode=0o700)
+        missing_target = Path(td) / "no_such_victim"
+        (out / "trace.txt").symlink_to(missing_target)
+        proc = run_observe(root, "--enable", "--out", str(out), "--tag", "x")
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+        assert not missing_target.exists()
+        assert sorted(p.name for p in out.iterdir()) == ["trace.txt"]
+        assert (root / "kprobe_events").read_text() == ""
+        assert list((root / "instances").iterdir()) == []
+    print("PASS f003_enable_rejects_symlink_output_targets")
+
+
+def test_f003_stop_rejects_tampered_state():
+    # state is a symlink
+    with tempfile.TemporaryDirectory() as td:
+        root, out, state, _ = setup_capture(td)
+        victim = Path(td) / "victim"
+        victim.write_text("VICTIM\n")
+        victim.chmod(0o600)
+        sf = out / "wakobs_state.env"
+        orig = sf.read_text()
+        sf.unlink()
+        sf.symlink_to(victim)
+        assert_stop_rejected(root, out, victim, "VICTIM\n")
+        sf.unlink()
+        sf.write_text(orig)
+        sf.chmod(0o600)
+        assert_stop_ok(root, out)
+        assert victim.read_text() == "VICTIM\n"
+
+    # state permissions wrong
+    with tempfile.TemporaryDirectory() as td:
+        root, out, _, _ = setup_capture(td)
+        sf = out / "wakobs_state.env"
+        sf.chmod(0o644)
+        assert_stop_rejected(root, out)
+        sf.chmod(0o600)
+        assert_stop_ok(root, out)
+
+    # state replaced by a directory (non-regular)
+    with tempfile.TemporaryDirectory() as td:
+        root, out, _, _ = setup_capture(td)
+        sf = out / "wakobs_state.env"
+        orig = sf.read_text()
+        sf.unlink()
+        sf.mkdir(mode=0o700)
+        assert_stop_rejected(root, out)
+        sf.rmdir()
+        sf.write_text(orig)
+        sf.chmod(0o600)
+        assert_stop_ok(root, out)
+
+    # state OUT_DIR redirects to another directory
+    with tempfile.TemporaryDirectory() as td:
+        root, out, _, _ = setup_capture(td)
+        other = Path(td) / "other"
+        other.mkdir(mode=0o700)
+        sf = out / "wakobs_state.env"
+        orig = sf.read_text()
+        sf.write_text(replace_state_line(orig, "OUT_DIR", str(other)))
+        sf.chmod(0o600)
+        assert_stop_rejected(root, out)
+        sf.write_text(orig)
+        sf.chmod(0o600)
+        assert_stop_ok(root, out)
+
+    # invalid INSTANCE / GROUP / CREATED_PROBES token
+    for key, bad in (
+        ("INSTANCE", "evil_instance"),
+        ("GROUP", "notwakobs_x"),
+        ("CREATED_PROBES", "ec_space ../../escape"),
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            root, out, _, _ = setup_capture(td)
+            sf = out / "wakobs_state.env"
+            orig = sf.read_text()
+            sf.write_text(replace_state_line(orig, key, bad))
+            sf.chmod(0o600)
+            assert_stop_rejected(root, out)
+            sf.write_text(orig)
+            sf.chmod(0o600)
+            assert_stop_ok(root, out)
+            _ = root
+    print("PASS f003_stop_rejects_tampered_state")
+
+
+def test_f003_stop_rejects_unsafe_targets():
+    with tempfile.TemporaryDirectory() as td:
+        root, out, _, _ = setup_capture(td)
+        victim = Path(td) / "victim"
+        victim.write_text("VICTIM\n")
+        victim.chmod(0o600)
+        saved = {}
+        for name in ("meta.txt", "trace.txt", "post.txt"):
+            f = out / name
+            saved[name] = f.read_text() if f.exists() else None
+            if f.exists() or f.is_symlink():
+                f.unlink()
+            f.symlink_to(victim)
+            assert_stop_rejected(root, out, victim, "VICTIM\n")
+            f.unlink()
+            if saved[name] is not None:
+                f.write_text(saved[name])
+                f.chmod(0o600)
+        assert_stop_ok(root, out)
+        assert victim.read_text() == "VICTIM\n"
+
+    with tempfile.TemporaryDirectory() as td:
+        root, out, _, _ = setup_capture(td)
+        for name in ("meta.txt", "trace.txt", "post.txt"):
+            f = out / name
+            original = f.read_text() if f.exists() else None
+            if original is None:
+                f.write_text("")
+            f.chmod(0o644)
+            assert_stop_rejected(root, out)
+            if original is None:
+                f.unlink()
+            else:
+                f.chmod(0o600)
+        assert_stop_ok(root, out)
+
+    # hard-linked meta target (nlink != 1) is also rejected
+    with tempfile.TemporaryDirectory() as td:
+        root, out, _, _ = setup_capture(td)
+        meta = out / "meta.txt"
+        extra_link = Path(td) / "meta-link"
+        os.link(meta, extra_link)
+        assert_stop_rejected(root, out)
+        extra_link.unlink()
+        assert_stop_ok(root, out)
+    print("PASS f003_stop_rejects_unsafe_targets")
+
+
+def test_f003_dry_run_rejects_symlink_out():
+    if platform.machine() != "x86_64":
+        print("SKIP f003_dry_run_rejects_symlink_out (non-x86_64 host)")
+        return
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        victim = Path(td) / "victim"
+        victim.mkdir(mode=0o700)
+        sentinel = victim / "keep"
+        sentinel.write_text("KEEP\n")
+        link = Path(td) / "outlink"
+        link.symlink_to(victim)
+        proc = run_observe(root, "--dry-run", "--out", str(link))
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "symlink" in proc.stderr.lower() or "wak-observe:" in proc.stderr
+        assert sorted(p.name for p in victim.iterdir()) == ["keep"]
+        assert sentinel.read_text() == "KEEP\n"
+        assert (root / "kprobe_events").read_text() == ""
+        assert list((root / "instances").iterdir()) == []
+    print("PASS f003_dry_run_rejects_symlink_out")
+
+
 def main():
     tests = [
         test_complete_transaction_and_timeline,
@@ -707,6 +1061,12 @@ def main():
         test_probe_self_test_in_fake_root_checks_format_and_cleans,
         test_cli_json_output,
         test_dry_run_is_read_only,
+        test_f003_enable_rejects_unsafe_out_paths,
+        test_f003_new_out_permissions_and_output_files,
+        test_f003_enable_rejects_symlink_output_targets,
+        test_f003_stop_rejects_tampered_state,
+        test_f003_stop_rejects_unsafe_targets,
+        test_f003_dry_run_rejects_symlink_out,
     ]
     for test in tests:
         test()

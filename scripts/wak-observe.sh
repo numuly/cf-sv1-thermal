@@ -8,7 +8,8 @@
 # group. --dry-run is purely static/read-only and does not claim kprobe
 # registration is possible; use --probe-self-test for an explicit temporary
 # registration + format check + cleanup pass (no tracing enabled, no suspend).
-set -euo pipefail
+set -Eeuo pipefail
+umask 077
 
 TRACE_ROOT="${WAK_TRACE_ROOT:-/sys/kernel/debug/tracing}"
 MODE=""
@@ -79,26 +80,261 @@ GROUP="wakobs_${RUNID}"
 EVENTS=(ec_space ec_space_ret exec_op exec_op_ret pm_notify)
 CREATED=()
 STATE=""
+TEMP_FILES=()
+
+cleanup_temp_files() {
+  local f
+  for f in "${TEMP_FILES[@]}"; do
+    [ -n "$f" ] || continue
+    rm -f -- "$f" 2>/dev/null || true
+  done
+}
+trap cleanup_temp_files EXIT
+
+resolve_out_path() {
+  local raw="$1" p="" c resolved=""
+  [ -n "$raw" ] || { echo "wak-observe: --out must not be empty" >&2; exit 2; }
+  case "$raw" in
+    *$'\n'*) echo "wak-observe: refusing --out path containing newline" >&2; exit 2 ;;
+  esac
+  if [ "${raw#/}" = "$raw" ]; then
+    p="$(pwd)/${raw}"
+  else
+    p="$raw"
+  fi
+  local -a parts=()
+  local -a raw_parts
+  local IFS='/'
+  read -r -a raw_parts <<< "$p"
+  for c in "${raw_parts[@]}"; do
+    case "$c" in
+      ""|".") continue ;;
+      "..") echo "wak-observe: refusing --out path containing '..': $raw" >&2; exit 2 ;;
+      *) parts+=("$c") ;;
+    esac
+  done
+  if [ "${#parts[@]}" -eq 0 ]; then
+    echo "wak-observe: refusing filesystem root as --out: $raw" >&2
+    exit 2
+  fi
+  for c in "${parts[@]}"; do
+    resolved="$resolved/$c"
+  done
+  OUT="$resolved"
+}
+
+check_out_path_components() {
+  local prefix="" comp
+  local rest="${OUT#/}"
+  local -a parts
+  local IFS='/'
+  read -r -a parts <<< "$rest"
+  for comp in "${parts[@]}"; do
+    [ -n "$comp" ] || continue
+    prefix="$prefix/$comp"
+    if [ -L "$prefix" ]; then
+      echo "wak-observe: refusing symlink in --out path: $prefix" >&2
+      return 1
+    fi
+    if [ -e "$prefix" ]; then
+      if [ ! -d "$prefix" ]; then
+        echo "wak-observe: --out path component is not a directory: $prefix" >&2
+        return 1
+      fi
+    else
+      break
+    fi
+  done
+  return 0
+}
+
+validate_out_dir() {
+  local d="${1:-$OUT}" mode owner
+  if [ -L "$d" ]; then
+    echo "wak-observe: refusing symlink output directory: $d" >&2
+    return 1
+  fi
+  if [ ! -d "$d" ]; then
+    echo "wak-observe: output path is not a directory: $d" >&2
+    return 1
+  fi
+  mode="$(stat -c %a -- "$d" 2>/dev/null)" || {
+    echo "wak-observe: cannot stat output directory: $d" >&2
+    return 1
+  }
+  owner="$(stat -c %u -- "$d" 2>/dev/null)" || {
+    echo "wak-observe: cannot stat output directory owner: $d" >&2
+    return 1
+  }
+  if [ "$owner" != "$(id -u)" ]; then
+    echo "wak-observe: output directory owner mismatch (owner=$owner): $d" >&2
+    return 1
+  fi
+  if [ "$mode" != "700" ]; then
+    echo "wak-observe: output directory must be 0700 (got $mode): $d" >&2
+    return 1
+  fi
+  return 0
+}
+
+# Validate an existing output/state file without following symlinks.
+# mode "600" requires exact 0600; mode "any" requires regular file, current
+# owner, nlink==1, and no group/other permission bits. Missing files are
+# accepted only in "any" mode so callers can decide whether creation is allowed.
+check_output_file_safe() {
+  local f="$1" need_mode="${2:-any}" owner nlink mode perm
+  if [ -L "$f" ]; then
+    echo "wak-observe: refusing symlink output file: $f" >&2
+    return 1
+  fi
+  if [ ! -e "$f" ]; then
+    if [ "$need_mode" = "600" ]; then
+      echo "wak-observe: missing required state/output file: $f" >&2
+      return 1
+    fi
+    return 0
+  fi
+  if [ ! -f "$f" ]; then
+    echo "wak-observe: refusing non-regular output file: $f" >&2
+    return 1
+  fi
+  owner="$(stat -c %u -- "$f" 2>/dev/null)" || {
+    echo "wak-observe: cannot stat output file owner: $f" >&2
+    return 1
+  }
+  nlink="$(stat -c %h -- "$f" 2>/dev/null)" || {
+    echo "wak-observe: cannot stat output file link count: $f" >&2
+    return 1
+  }
+  mode="$(stat -c %a -- "$f" 2>/dev/null)" || {
+    echo "wak-observe: cannot stat output file mode: $f" >&2
+    return 1
+  }
+  if [ "$owner" != "$(id -u)" ]; then
+    echo "wak-observe: output file owner mismatch (owner=$owner): $f" >&2
+    return 1
+  fi
+  if [ "$nlink" != "1" ]; then
+    echo "wak-observe: refusing hard-linked output file (nlink=$nlink): $f" >&2
+    return 1
+  fi
+  if [ "$need_mode" = "600" ]; then
+    if [ "$mode" != "600" ]; then
+      echo "wak-observe: output file must be 0600 (got $mode): $f" >&2
+      return 1
+    fi
+  else
+    perm=$((8#$mode))
+    if (( (perm & 8#077) != 0 )); then
+      echo "wak-observe: output file has group/other permissions (mode=$mode): $f" >&2
+      return 1
+    fi
+  fi
+  return 0
+}
+
+# Install an already-written 0600 temp file at target via atomic rename.
+install_out_temp() {
+  local tmp="$1" target="$2" need_mode="${3:-any}"
+  if [ -L "$target" ]; then
+    echo "wak-observe: refusing symlink output target: $target" >&2
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if [ -e "$target" ]; then
+    if ! check_output_file_safe "$target" "$need_mode"; then
+      rm -f -- "$tmp"
+      return 1
+    fi
+  fi
+  if ! chmod 0600 -- "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if ! mv -f -- "$tmp" "$target"; then
+    echo "wak-observe: failed to install output file: $target" >&2
+    rm -f -- "$tmp"
+    return 1
+  fi
+  return 0
+}
+
+prepare_enable_out() {
+  [ -n "$OUT" ] || { echo "wak-observe: --enable requires --out" >&2; exit 2; }
+  check_out_path_components || exit 1
+  if [ -e "$OUT" ] || [ -L "$OUT" ]; then
+    validate_out_dir "$OUT" || exit 1
+  else
+    local parent
+    parent="$(dirname -- "$OUT")"
+    if [ -L "$parent" ] || [ ! -d "$parent" ]; then
+      echo "wak-observe: refusing --out parent missing or unsafe: $parent" >&2
+      exit 1
+    fi
+    if ! mkdir -m 0700 -- "$OUT"; then
+      echo "wak-observe: failed to create output directory: $OUT" >&2
+      exit 1
+    fi
+    validate_out_dir "$OUT" || exit 1
+  fi
+  local f
+  for f in wakobs_state.env pre.txt meta.txt trace.txt post.txt; do
+    if [ -L "$OUT/$f" ] || [ -e "$OUT/$f" ]; then
+      echo "wak-observe: refusing existing output path for new capture: $OUT/$f" >&2
+      exit 1
+    fi
+  done
+}
+
+prepare_stop_out() {
+  [ -n "$OUT" ] || { echo "wak-observe: --stop requires --out" >&2; exit 2; }
+  check_out_path_components || exit 1
+  if [ ! -e "$OUT" ] && [ ! -L "$OUT" ]; then
+    echo "wak-observe: output directory missing: $OUT" >&2
+    exit 1
+  fi
+  validate_out_dir "$OUT" || exit 1
+}
 
 state_get() {
   local key="$1" file="$2"
   awk -F= -v k="$key" '$1 == k { sub(/^[^=]*=/, ""); v = $0 } END { print v }' "$file"
 }
 
-# Atomically replace one key in the state file (never append duplicate keys).
+# Atomically replace one key in the state file using a verified 0600 temp file.
 state_set() {
   local key="$1" val="$2" tmp
-  tmp="${STATE}.tmp.$$"
-  if [ -f "$STATE" ]; then
-    awk -F= -v k="$key" -v v="$val" '
+  if [ -L "$STATE" ]; then
+    echo "wak-observe: refusing symlink state file: $STATE" >&2
+    return 1
+  fi
+  if [ -e "$STATE" ]; then
+    check_output_file_safe "$STATE" 600 || return 1
+  fi
+  if ! tmp="$(mktemp -- "$OUT/.wakobs.XXXXXX")"; then
+    echo "wak-observe: failed to create secure temp state file in $OUT" >&2
+    return 1
+  fi
+  TEMP_FILES+=("$tmp")
+  if [ -e "$STATE" ]; then
+    if ! awk -F= -v k="$key" -v v="$val" '
       $1 == k { if (!done) { print k "=" v; done = 1 }; next }
       { print }
       END { if (!done) print k "=" v }
-    ' "$STATE" > "$tmp"
+    ' "$STATE" > "$tmp"; then
+      rm -f -- "$tmp"
+      return 1
+    fi
   else
-    printf '%s=%s\n' "$key" "$val" > "$tmp"
+    if ! printf '%s=%s\n' "$key" "$val" > "$tmp"; then
+      rm -f -- "$tmp"
+      return 1
+    fi
   fi
-  mv "$tmp" "$STATE"
+  if ! install_out_temp "$tmp" "$STATE" 600; then
+    return 1
+  fi
+  return 0
 }
 
 is_tracefs() {
@@ -106,25 +342,49 @@ is_tracefs() {
 }
 
 load_state() {
-  [ -n "$OUT" ] || { echo "wak-observe: --stop requires --out" >&2; exit 2; }
   STATE="$OUT/wakobs_state.env"
-  [ -f "$STATE" ] || { echo "wak-observe: state file missing: $STATE" >&2; exit 1; }
-  INSTANCE="$(state_get INSTANCE "$STATE")"
-  GROUP="$(state_get GROUP "$STATE")"
-  OUT="$(state_get OUT_DIR "$STATE")"
-  STATE="$OUT/wakobs_state.env"
-  CREATED=()
-  local line
-  line="$(state_get CREATED_PROBES "$STATE")"
-  if [ -n "$line" ]; then
-    read -r -a CREATED <<< "$line"
+  if [ -L "$STATE" ]; then
+    echo "wak-observe: refusing symlink state file: $STATE" >&2
+    exit 1
   fi
-  if [ -z "$INSTANCE" ] || [ -z "$GROUP" ] || [ -z "$OUT" ]; then
+  if [ ! -e "$STATE" ]; then
+    echo "wak-observe: state file missing: $STATE" >&2
+    exit 1
+  fi
+  check_output_file_safe "$STATE" 600 || exit 1
+  local inst group outdir line tok
+  inst="$(state_get INSTANCE "$STATE")"
+  group="$(state_get GROUP "$STATE")"
+  outdir="$(state_get OUT_DIR "$STATE")"
+  if [ -z "$inst" ] || [ -z "$group" ] || [ -z "$outdir" ]; then
     echo "wak-observe: malformed state file: $STATE" >&2
     exit 1
   fi
-  case "$INSTANCE" in wakobs_*) ;; *) echo "wak-observe: refusing unexpected instance: $INSTANCE" >&2; exit 1 ;; esac
-  case "$GROUP" in wakobs_*) ;; *) echo "wak-observe: refusing unexpected group: $GROUP" >&2; exit 1 ;; esac
+  if [[ ! "$inst" =~ ^wakobs_[A-Za-z0-9_]+$ ]]; then
+    echo "wak-observe: refusing unexpected instance: $inst" >&2
+    exit 1
+  fi
+  if [[ ! "$group" =~ ^wakobs_[A-Za-z0-9_]+$ ]]; then
+    echo "wak-observe: refusing unexpected group: $group" >&2
+    exit 1
+  fi
+  if [ "$outdir" != "$OUT" ]; then
+    echo "wak-observe: refusing state OUT_DIR mismatch: $outdir (expected $OUT)" >&2
+    exit 1
+  fi
+  INSTANCE="$inst"
+  GROUP="$group"
+  CREATED=()
+  line="$(state_get CREATED_PROBES "$STATE")"
+  if [ -n "$line" ]; then
+    read -r -a CREATED <<< "$line"
+    for tok in "${CREATED[@]}"; do
+      case "$tok" in
+        ec_space|ec_space_ret|exec_op|exec_op_ret|pm_notify) ;;
+        *) echo "wak-observe: refusing unexpected CREATED_PROBES token: $tok" >&2; exit 1 ;;
+      esac
+    done
+  fi
 }
 
 probe_defs() {
@@ -206,16 +466,31 @@ dry_run() {
     ok=0
   fi
 
-  if [ -e "$OUT" ]; then
-    if [ ! -d "$OUT" ] || [ ! -w "$OUT" ]; then
-      echo "ERROR: output path not a writable directory: $OUT" >&2
+  if ! check_out_path_components; then
+    echo "ERROR: unsafe output path: $OUT" >&2
+    ok=0
+  fi
+  if [ -L "$OUT" ]; then
+    echo "ERROR: output path is a symlink: $OUT" >&2
+    ok=0
+  elif [ -e "$OUT" ]; then
+    if ! validate_out_dir "$OUT"; then
+      echo "ERROR: unsafe output directory: $OUT" >&2
       ok=0
+    else
+      local f
+      for f in wakobs_state.env pre.txt meta.txt trace.txt post.txt; do
+        if [ -L "$OUT/$f" ]; then
+          echo "ERROR: output file is a symlink: $OUT/$f" >&2
+          ok=0
+        fi
+      done
     fi
   else
     local parent
-    parent="$(dirname "$OUT")"
-    if [ ! -d "$parent" ] || [ ! -w "$parent" ]; then
-      echo "ERROR: output parent missing/not writable: $parent" >&2
+    parent="$(dirname -- "$OUT")"
+    if [ -L "$parent" ] || [ ! -d "$parent" ] || [ ! -w "$parent" ]; then
+      echo "ERROR: output parent missing/unsafe/not writable: $parent" >&2
       ok=0
     fi
   fi
@@ -372,14 +647,19 @@ probe_self_test() {
 snapshot_state() {
   local file="$1" label="$2"
   local hwm=""
-  local d
+  local d tmp
   for d in /sys/devices/panasonic_ec/hwmon/hwmon*; do
     if [ -r "$d/name" ] && [ "$(cat "$d/name" 2>/dev/null || true)" = "panasonic_ec" ]; then
       hwm="$d"
       break
     fi
   done
-  {
+  if ! tmp="$(mktemp -- "$OUT/.wakobs.XXXXXX")"; then
+    echo "wak-observe: failed to create temp snapshot file in $OUT" >&2
+    return 1
+  fi
+  TEMP_FILES+=("$tmp")
+  if ! {
     echo "=== $label $(date -Is) ==="
     if [ -r /sys/class/power_supply/AC/online ]; then
       echo "AC=$(cat /sys/class/power_supply/AC/online)"
@@ -408,11 +688,47 @@ snapshot_state() {
     if [ -r /proc/kallsyms ]; then
       echo "new_symbol=$(grep 'panasonic_ec_suspend_handback' /proc/kallsyms | head -2 | tr '\n' ' ' || true)"
     fi
-  } > "$file"
+  } > "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  install_out_temp "$tmp" "$file" any || return 1
+  return 0
+}
+
+append_lines_to_out_file() {
+  local target="$1" mode="$2"; shift 2
+  if [ -L "$target" ]; then
+    echo "wak-observe: refusing symlink output file: $target" >&2
+    return 1
+  fi
+  if [ -e "$target" ]; then
+    check_output_file_safe "$target" "$mode" || return 1
+  fi
+  local tmp line
+  if ! tmp="$(mktemp -- "$OUT/.wakobs.XXXXXX")"; then
+    echo "wak-observe: failed to create secure temp file in $OUT" >&2
+    return 1
+  fi
+  TEMP_FILES+=("$tmp")
+  if [ -e "$target" ]; then
+    if ! cat -- "$target" > "$tmp"; then
+      rm -f -- "$tmp"
+      return 1
+    fi
+  fi
+  for line in "$@"; do
+    if ! printf '%s\n' "$line" >> "$tmp"; then
+      rm -f -- "$tmp"
+      return 1
+    fi
+  done
+  install_out_temp "$tmp" "$target" "$mode" || return 1
+  return 0
 }
 
 write_daemon_meta() {
-  local meta="$1"
+  local meta="$1" tmp
   local daemon_bin daemon_version daemon_sha daemon_pkg module_file module_version module_srcversion module_vermagic
   daemon_bin="$(command -v sv || true)"
   daemon_version=""
@@ -429,7 +745,12 @@ write_daemon_meta() {
   module_version="$(modinfo -F version panasonic_ec 2>/dev/null || true)"
   module_srcversion="$(modinfo -F srcversion panasonic_ec 2>/dev/null || true)"
   module_vermagic="$(modinfo -F vermagic panasonic_ec 2>/dev/null || true)"
-  {
+  if ! tmp="$(mktemp -- "$OUT/.wakobs.XXXXXX")"; then
+    echo "wak-observe: failed to create temp metadata file in $OUT" >&2
+    return 1
+  fi
+  TEMP_FILES+=("$tmp")
+  if ! {
     echo "tag=${TAG}"
     echo "start_time_wall=$(date +%s.%N)"
     echo "start_monotonic=$(python3 -c 'import time; print("%.6f" % time.monotonic())')"
@@ -446,7 +767,12 @@ write_daemon_meta() {
     echo "module_version=${module_version}"
     echo "module_srcversion=${module_srcversion}"
     echo "module_vermagic=${module_vermagic}"
-  } >> "$meta"
+  } > "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  install_out_temp "$tmp" "$meta" any || return 1
+  return 0
 }
 
 cleanup_partial() {
@@ -481,23 +807,18 @@ register_probe() {
 
 enable_capture() {
   [ -n "$OUT" ] || { echo "wak-observe: --enable requires --out" >&2; exit 2; }
+  prepare_enable_out
   STATE="$OUT/wakobs_state.env"
-  if [ -e "$STATE" ]; then
-    echo "wak-observe: state already exists (use a new --out): $STATE" >&2
-    exit 1
-  fi
-  if [ -e "$TRACE_ROOT/instances/$INSTANCE" ]; then
+  if [ -e "$TRACE_ROOT/instances/$INSTANCE" ] || [ -L "$TRACE_ROOT/instances/$INSTANCE" ]; then
     echo "wak-observe: instance already exists: $INSTANCE" >&2
     exit 1
   fi
 
-  mkdir -p "$OUT"
-  : > "$STATE"
-  state_set OUT_DIR "$OUT"
-  state_set INSTANCE "$INSTANCE"
-  state_set GROUP "$GROUP"
-  state_set CREATED_PROBES ""
-  state_set STOPPED 0
+  state_set OUT_DIR "$OUT" || exit 1
+  state_set INSTANCE "$INSTANCE" || exit 1
+  state_set GROUP "$GROUP" || exit 1
+  state_set CREATED_PROBES "" || exit 1
+  state_set STOPPED 0 || exit 1
 
   trap 'rc=$?; trap - ERR; if [ "$rc" -ne 0 ]; then echo "wak-observe: enable failed; cleaning up created probes/instance" >&2; cleanup_partial; fi; exit "$rc"' ERR
 
@@ -535,11 +856,13 @@ enable_capture() {
   local cal_wall cal_boot
   cal_wall="$(date +%s.%N)"
   cal_boot="$(python3 -c 'import time; print("%.6f" % time.clock_gettime(time.CLOCK_BOOTTIME))')"
-  {
-    echo "trace_clock=$(cat "$itr/trace_clock")"
-    echo "cal_wall=${cal_wall}"
-    echo "cal_boot=${cal_boot}"
-  } >> "$meta"
+  if ! append_lines_to_out_file "$meta" any \
+    "trace_clock=$(cat "$itr/trace_clock")" \
+    "cal_wall=${cal_wall}" \
+    "cal_boot=${cal_boot}"; then
+    echo "wak-observe: failed to append calibration metadata: $meta" >&2
+    return 1
+  fi
   echo "cal wall=${cal_wall} boot=${cal_boot}" > "$itr/trace_marker"
 
   trap - ERR
@@ -554,9 +877,22 @@ enable_capture() {
   echo "next: suspend/resume as authorized, then run: $0 --stop --out $OUT"
 }
 
+validate_stop_targets() {
+  local f
+  for f in meta.txt trace.txt post.txt; do
+    check_output_file_safe "$OUT/$f" any || return 1
+  done
+  return 0
+}
+
 stop_capture() {
+  prepare_stop_out
   load_state
   STATE="$OUT/wakobs_state.env"
+  validate_stop_targets || {
+    echo "wak-observe: refusing unsafe output target(s) in $OUT" >&2
+    exit 1
+  }
   if [ "$(state_get STOPPED "$STATE")" = "1" ]; then
     echo "wak-observe: already stopped: $OUT"
     return 0
@@ -564,22 +900,50 @@ stop_capture() {
 
   local itr="$TRACE_ROOT/instances/$INSTANCE"
   local meta="$OUT/meta.txt"
+  local trace_out="$OUT/trace.txt"
+  local post_out="$OUT/post.txt"
   local stop_wall
   stop_wall="$(date +%s.%N)"
   if ! grep -q '^stop_time_wall=' "$meta" 2>/dev/null; then
-    {
-      echo "stop_time_wall=${stop_wall}"
-      echo "stop_monotonic=$(python3 -c 'import time; print("%.6f" % time.monotonic())')"
-    } >> "$meta"
+    if ! append_lines_to_out_file "$meta" any \
+      "stop_time_wall=${stop_wall}" \
+      "stop_monotonic=$(python3 -c 'import time; print("%.6f" % time.monotonic())')"; then
+      echo "wak-observe: failed to update metadata: $meta" >&2
+      return 1
+    fi
   fi
 
   if [ -d "$itr" ]; then
     echo "stop wall=${stop_wall}" > "$itr/trace_marker" 2>/dev/null || true
     echo 0 > "$itr/tracing_on" 2>/dev/null || true
-    cp "$itr/trace" "$OUT/trace.txt" 2>/dev/null || : > "$OUT/trace.txt"
+    local tmp
+    if ! tmp="$(mktemp -- "$OUT/.wakobs.XXXXXX")"; then
+      echo "wak-observe: failed to create temp trace file in $OUT" >&2
+      return 1
+    fi
+    TEMP_FILES+=("$tmp")
+    if ! cat -- "$itr/trace" > "$tmp" 2>/dev/null; then
+      if ! : > "$tmp"; then
+        rm -f -- "$tmp"
+        return 1
+      fi
+    fi
+    if ! install_out_temp "$tmp" "$trace_out" any; then
+      return 1
+    fi
   else
     # Retry after partial cleanup: keep the already-captured trace.
-    [ -f "$OUT/trace.txt" ] || : > "$OUT/trace.txt"
+    if [ ! -e "$trace_out" ] && [ ! -L "$trace_out" ]; then
+      local tmp
+      if ! tmp="$(mktemp -- "$OUT/.wakobs.XXXXXX")"; then
+        echo "wak-observe: failed to create temp trace file in $OUT" >&2
+        return 1
+      fi
+      TEMP_FILES+=("$tmp")
+      if ! install_out_temp "$tmp" "$trace_out" any; then
+        return 1
+      fi
+    fi
   fi
 
   local ev
@@ -606,13 +970,18 @@ stop_capture() {
     cleanup_ok=0
   fi
 
-  snapshot_state "$OUT/post.txt" "post $TAG"
-  state_set CLEANUP_VERIFIED "$([ "$cleanup_ok" -eq 1 ] && echo yes || echo no)"
+  if ! snapshot_state "$post_out" "post $TAG"; then
+    echo "wak-observe: failed to write post snapshot: $post_out" >&2
+    return 1
+  fi
+  if ! state_set CLEANUP_VERIFIED "$([ "$cleanup_ok" -eq 1 ] && echo yes || echo no)"; then
+    return 1
+  fi
   if [ "$cleanup_ok" -eq 1 ]; then
-    state_set STOPPED 1
+    state_set STOPPED 1 || return 1
   else
     # Keep STOPPED=0 so a later --stop can retry leftover probe/instance cleanup.
-    state_set STOPPED 0
+    state_set STOPPED 0 || return 1
   fi
   echo "=== stopped WAK observation ==="
   echo "out=$OUT"
@@ -625,8 +994,18 @@ stop_capture() {
 }
 
 case "$MODE" in
-  dry-run) dry_run ;;
+  dry-run)
+    [ -n "$OUT" ] || OUT="/tmp/opencode/wakobs-dryrun"
+    resolve_out_path "$OUT"
+    dry_run
+    ;;
   probe-self-test) probe_self_test ;;
-  enable) enable_capture ;;
-  stop) stop_capture ;;
+  enable)
+    resolve_out_path "$OUT"
+    enable_capture
+    ;;
+  stop)
+    resolve_out_path "$OUT"
+    stop_capture
+    ;;
 esac
