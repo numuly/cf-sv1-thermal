@@ -14,6 +14,29 @@ fail() {
 WORK="$(mktemp -d /tmp/p6-try-restart.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 
+# Read-only host /etc isolation baseline (recorded before any namespace work).
+host_path_state() {
+  local p=$1
+  if [ -L "$p" ]; then
+    printf 'SYMLINK:%s\n' "$(readlink "$p")"
+  elif [ -f "$p" ]; then
+    printf 'FILE:%s\n' "$(sha256sum "$p" | awk '{print $1}')"
+  elif [ -e "$p" ]; then
+    printf 'OTHER\n'
+  else
+    printf 'ABSENT\n'
+  fi
+}
+HOST_SV_CONF_STATE="$(host_path_state /etc/sv.conf)"
+HOST_SV_CONF_BAK_STATE="$(host_path_state /etc/sv.conf.bak)"
+HOST_PROBE_STATE="$(host_path_state /etc/.p6-try-restart-isolation-probe)"
+HOST_HAD_SV_CONF=0
+case "$HOST_SV_CONF_STATE" in ABSENT) ;; *) HOST_HAD_SV_CONF=1 ;; esac
+HOST_HAD_SV_CONF_BAK=0
+case "$HOST_SV_CONF_BAK_STATE" in ABSENT) ;; *) HOST_HAD_SV_CONF_BAK=1 ;; esac
+export HOST_HAD_SV_CONF HOST_HAD_SV_CONF_BAK
+echo "HOST /etc pre-state: /etc/sv.conf=$HOST_SV_CONF_STATE /etc/sv.conf.bak=$HOST_SV_CONF_BAK_STATE probe=$HOST_PROBE_STATE"
+
 bash "$ROOT/packaging/deb/build-deb.sh" --render-dir "$WORK/render" >/dev/null
 awk '/^%post -p \/bin\/sh/{f=1;next} /^%preun /{f=0} f' "$ROOT/packaging/rpm/sv.spec" \
   | sed 's/%{version}/2.1.4/g' > "$WORK/rpm-post.sh"
@@ -145,13 +168,58 @@ set -euo pipefail
 RENDER="$1"; KVER="$2"; FAKE="$3"; WORK="$4"
 export WORK KVER FAKE
 mount --make-rprivate /
-for d in /sys /lib/modules /usr/src /var/lib/dkms /var/lib/sv /etc/sv /etc/default /run; do
+for d in /sys /lib/modules /usr/src /var/lib/dkms /var/lib/sv /run; do
   mount -t tmpfs -o mode=0755 tmpfs "$d"
 done
+# Cover the entire /etc with a private tmpfs so host /etc/sv.conf and
+# /etc/sv.conf.bak are not visible and any postinst/migrate write cannot reach
+# the host. Subdirectories live inside this private tmpfs (no separate mounts).
+mount -t tmpfs -o mode=0755 tmpfs /etc
+mkdir -p /etc/sv /etc/default
 fail() { echo "DRIVER FAIL: $*" >&2; exit 1; }
+isolation_check() { # phase
+  local phase=$1
+  [ "$(stat -f -c %T /etc)" = "tmpfs" ] || fail "isolation $phase: /etc is not a tmpfs mount"
+  grep -Eq ' /etc [^ ]+ - tmpfs ' /proc/self/mountinfo \
+    || fail "isolation $phase: /etc tmpfs mount not found in mountinfo"
+  if [ -e /etc/sv.conf ] || [ -L /etc/sv.conf ]; then
+    fail "isolation $phase: /etc/sv.conf visible in namespace"
+  fi
+  if [ -e /etc/sv.conf.bak ] || [ -L /etc/sv.conf.bak ]; then
+    fail "isolation $phase: /etc/sv.conf.bak visible in namespace"
+  fi
+  if [ ! -e /etc/.p6-try-restart-isolation-probe ] || [ -L /etc/.p6-try-restart-isolation-probe ]; then
+    fail "isolation $phase: namespace probe missing"
+  fi
+  if [ -e /proc/1/root/etc/.p6-try-restart-isolation-probe ] || [ -L /proc/1/root/etc/.p6-try-restart-isolation-probe ]; then
+    fail "isolation $phase: namespace probe leaked to host /etc"
+  fi
+  if [ "${HOST_HAD_SV_CONF:-0}" = 1 ]; then
+    if [ ! -e /proc/1/root/etc/sv.conf ] && [ ! -L /proc/1/root/etc/sv.conf ]; then
+      fail "isolation $phase: host /etc/sv.conf no longer present via /proc/1/root"
+    fi
+  else
+    if [ -e /proc/1/root/etc/sv.conf ] || [ -L /proc/1/root/etc/sv.conf ]; then
+      fail "isolation $phase: unexpected host /etc/sv.conf appeared"
+    fi
+  fi
+  if [ "${HOST_HAD_SV_CONF_BAK:-0}" = 1 ]; then
+    if [ ! -e /proc/1/root/etc/sv.conf.bak ] && [ ! -L /proc/1/root/etc/sv.conf.bak ]; then
+      fail "isolation $phase: host /etc/sv.conf.bak no longer present via /proc/1/root"
+    fi
+  else
+    if [ -e /proc/1/root/etc/sv.conf.bak ] || [ -L /proc/1/root/etc/sv.conf.bak ]; then
+      fail "isolation $phase: unexpected host /etc/sv.conf.bak appeared"
+    fi
+  fi
+  echo "ISOLATION OK ($phase): /etc is private tmpfs; /etc/sv.conf and /etc/sv.conf.bak absent in namespace; namespace probe not on host; host /etc/sv.conf* state matches baseline"
+}
+printf 'namespace-isolated\n' > /etc/.p6-try-restart-isolation-probe
+isolation_check start
 reset_fixtures() {
   local loaded_src="$1" loaded_dir="$2"
   rm -rf /sys/module /sys/devices /sys/class /lib/modules/* /usr/src/* /var/lib/dkms/* /var/lib/sv/* /etc/sv/* /etc/default/* /run/* 2>/dev/null || true
+  mkdir -p /etc/sv /etc/default
   mkdir -p /sys/module/panasonic_ec
   if [ "$loaded_src" != "-" ]; then
     printf '%s\n' "$loaded_src" > /sys/module/panasonic_ec/srcversion
@@ -330,10 +398,25 @@ reset_fixtures DISKSRC 1
 run_upgrade deb repeat-1 0 SYST_ACTIVE=1; assert_try_success "repeat 1"
 run_upgrade deb repeat-2 0 SYST_ACTIVE=1; assert_try_success "repeat 2"
 
+isolation_check end
 echo "DRIVER: all try-restart scenarios passed"
 EOF
 chmod 0755 "$WORK/driver.sh"
-FAKE="$FAKE" WORK="$WORK" unshare -m bash "$WORK/driver.sh" "$WORK/render" "$KVER" "$FAKE" "$WORK"
+FAKE="$FAKE" WORK="$WORK" HOST_HAD_SV_CONF="$HOST_HAD_SV_CONF" HOST_HAD_SV_CONF_BAK="$HOST_HAD_SV_CONF_BAK" \
+  unshare -m bash "$WORK/driver.sh" "$WORK/render" "$KVER" "$FAKE" "$WORK"
+
+verify_host_unchanged() { # PATH BEFORE LABEL
+  local p=$1 before=$2 label=$3 after
+  after="$(host_path_state "$p")"
+  if [ "$after" != "$before" ]; then
+    fail "host $label changed during test: before='$before' after='$after'"
+  fi
+  echo "ISOLATION OK host $label unchanged ($after)"
+}
+verify_host_unchanged /etc/sv.conf "$HOST_SV_CONF_STATE" /etc/sv.conf
+verify_host_unchanged /etc/sv.conf.bak "$HOST_SV_CONF_BAK_STATE" /etc/sv.conf.bak
+verify_host_unchanged /etc/.p6-try-restart-isolation-probe "$HOST_PROBE_STATE" /etc/.p6-try-restart-isolation-probe
+echo "ISOLATION OK: host /etc/sv.conf and /etc/sv.conf.bak unchanged after namespace test (pre: sv.conf=$HOST_SV_CONF_STATE sv.conf.bak=$HOST_SV_CONF_BAK_STATE)"
 
 # Static assertions on rendered scripts.
 RPOST="$WORK/render/postinst"
@@ -350,7 +433,7 @@ for f in "$WORK/rpm-post.sh" "$WORK/sv.install"; do
     fail "rendered $f contains forbidden sysfs/EC write or rmmod/insmod"
   fi
   if grep -En 'modprobe' "$f" >/dev/null; then fail "$f must not contain modprobe"; fi
-  bad_sys="$(grep -En 'systemctl[[:space:]]+' "$f" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|stop sv\.service|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
+  bad_sys="$(grep -En 'systemctl[[:space:]]+' "$f" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|stop sv\.service|disable sv\.service|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
   [ -z "$bad_sys" ] || { printf '%s\n' "$bad_sys"; fail "$f contains a disallowed systemctl action"; }
 done
 echo "P6 TRY-RESTART TESTS: OK"
