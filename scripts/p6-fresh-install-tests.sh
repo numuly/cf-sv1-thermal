@@ -35,7 +35,9 @@ REAL_CHMOD="$(command -v chmod)"
 REAL_CHOWN="$(command -v chown)"
 REAL_STAT="$(command -v stat)"
 REAL_MKTEMP="$(command -v mktemp)"
-export WORK KVER REAL_CHMOD REAL_CHOWN REAL_STAT REAL_MKTEMP
+REAL_CAT="$(command -v cat)"
+REAL_MV="$(command -v mv)"
+export WORK KVER REAL_CHMOD REAL_CHOWN REAL_STAT REAL_MKTEMP REAL_CAT REAL_MV
 
 FAKE="$WORK/bin"
 FAKE_STATE="$WORK/state"
@@ -225,7 +227,13 @@ cat > "$FAKE/chown" <<'EOF'
 #!/bin/sh
 echo "chown $*" >> "$CALL_LOG"
 if [ "${CHOWN_FAIL_MODE:-0}" = 1 ]; then
-  case "$*" in *"/etc/sv/.sv-mode."*|*"/etc/sv/mode"*|*"/var/lib/sv/mode"*) exit 1 ;; esac
+  case "$*" in *"/etc/sv/.sv-mode."*|*"/etc/sv/mode"*|*"/var/lib/sv/mode"*|*"/var/lib/.sv-mode-quarantine."*) exit 1 ;; esac
+fi
+if [ "${CHOWN_FAIL_STAGE:-0}" = 1 ]; then
+  case "$*" in *"/etc/sv/.sv-mode."*) exit 1 ;; esac
+fi
+if [ "${CHOWN_FAIL_QUARANTINE:-0}" = 1 ]; then
+  case "$*" in *"/var/lib/.sv-mode-quarantine."*) exit 1 ;; esac
 fi
 exit 0
 EOF
@@ -233,7 +241,13 @@ cat > "$FAKE/chmod" <<EOF
 #!/bin/sh
 echo "chmod \$*" >> "\$CALL_LOG"
 if [ "\${CHMOD_FAIL_MODE:-0}" = 1 ]; then
-  case "\$*" in *"/etc/sv/.sv-mode."*|*"/etc/sv/mode"*|*"/var/lib/sv/mode"*) exit 1 ;; esac
+  case "\$*" in *"/etc/sv/.sv-mode."*|*"/etc/sv/mode"*|*"/var/lib/sv/mode"*|*"/var/lib/.sv-mode-quarantine."*) exit 1 ;; esac
+fi
+if [ "\${CHMOD_FAIL_STAGE:-0}" = 1 ]; then
+  case "\$*" in *"/etc/sv/.sv-mode."*) exit 1 ;; esac
+fi
+if [ "\${CHMOD_FAIL_QUARANTINE:-0}" = 1 ]; then
+  case "\$*" in *"/var/lib/.sv-mode-quarantine."*) exit 1 ;; esac
 fi
 exec "$REAL_CHMOD" "\$@"
 EOF
@@ -243,7 +257,39 @@ echo "mktemp \$*" >> "\$CALL_LOG"
 if [ "\${MKTEMP_FAIL_MODE:-0}" = 1 ]; then
   case "\$*" in *".sv-mode."*) exit 1 ;; esac
 fi
+if [ "\${MKTEMP_FAIL_QUARANTINE:-0}" = 1 ]; then
+  case "\$*" in *".sv-mode-quarantine."*) exit 1 ;; esac
+fi
 exec "$REAL_MKTEMP" "\$@"
+EOF
+cat > "$FAKE/stat" <<EOF
+#!/bin/sh
+if [ -n "\${CALL_LOG:-}" ]; then echo "stat \$*" >> "\$CALL_LOG"; fi
+exec "$REAL_STAT" "\$@"
+EOF
+cat > "$FAKE/cat" <<EOF
+#!/bin/sh
+if [ -n "\${CALL_LOG:-}" ]; then echo "cat \$*" >> "\$CALL_LOG"; fi
+exec "$REAL_CAT" "\$@"
+EOF
+cat > "$FAKE/mv" <<EOF
+#!/bin/sh
+if [ -n "\${CALL_LOG:-}" ]; then echo "mv \$*" >> "\$CALL_LOG"; fi
+last=""
+for a in "\$@"; do last=\$a; done
+case "\$*" in
+  *".sv-mode-quarantine."*"/var/lib/sv/mode"*)
+    if [ "\${MV_BLOCK_RESTORE:-0}" = 1 ] && [ "\$last" = "/var/lib/sv/mode" ]; then
+      printf 'attacker\n' > /var/lib/sv/mode
+      exit 1
+    fi
+    if [ "\${MV_FAIL_QUARANTINE_RESTORE:-0}" = 1 ]; then exit 1; fi
+    ;;
+  *"/var/lib/sv/mode"*".sv-mode-quarantine."*)
+    if [ "\${MV_FAIL_LEGACY_MOVE:-0}" = 1 ]; then exit 1; fi
+    ;;
+esac
+exec "$REAL_MV" "\$@"
 EOF
 cat > "$FAKE/sleep" <<'EOF'
 #!/bin/sh
@@ -290,7 +336,9 @@ assert_no_trap() { # name log: no module load/unload/insert anywhere
 }
 reset_env() { # dmi auto(maybe nofile or raw:...) mode_content(absent|text) [pre_active=0]
   local dmi="$1" auto="$2" mode_content="$3" pre_active="${4:-0}"
-  rm -rf /sys/module /sys/class /lib/modules/* /usr/src/* /var/lib/* /run/* /etc/* 2>/dev/null || true
+  rm -rf /sys/module /sys/class /lib/modules/* /usr/src/* /var/lib/* /var/lib/.[!.]* /run/* /etc/* 2>/dev/null || true
+  "$REAL_CHOWN" 0:0 /var/lib
+  "$REAL_CHMOD" 0755 /var/lib
   mkdir -p /etc/default /etc/sv /var/lib/dkms /var/lib/sv /run/sv /usr/src
   "$REAL_CHOWN" 0:0 /etc/sv
   "$REAL_CHMOD" 0755 /etc/sv
@@ -345,6 +393,17 @@ run_postinst() { # name expected rc mode(fresh|upgrade) ENV...
   if [ "$rc" != "$expected" ]; then echo "$out"; fail "$name rc=$rc expected $expected"; fi
   LAST_NAME=$name; LAST_LOG=$log; LAST_OUT="$WORK/out-$name.log"
   assert_no_trap "$name" "$log"
+  if grep -Eq '^(stat|cat) .*/var/lib/sv/mode( |$)' "$log"; then
+    grep -E '^(stat|cat) .*/var/lib/sv/mode( |$)' "$log" >&2
+    fail "$name inspected/read legacy /var/lib/sv/mode before quarantining"
+  fi
+  local allow_q=0 a
+  for a in "$@"; do
+    if [ "$a" = "ALLOW_QUARANTINE_RESIDUE=1" ]; then allow_q=1; fi
+  done
+  if [ "$allow_q" = 0 ]; then
+    no_quarantine_residue "$name"
+  fi
 }
 out_has() { grep -Fq -- "$1" "$LAST_OUT" || { cat "$LAST_OUT"; fail "$LAST_NAME missing output: $1"; }; }
 out_lacks() { if grep -Fq -- "$1" "$LAST_OUT"; then cat "$LAST_OUT"; fail "$LAST_NAME unexpected output: $1"; fi; }
@@ -373,6 +432,11 @@ no_mode_temp() {
   local leftovers
   leftovers="$(find /etc/sv -maxdepth 1 -name '.sv-mode.*' -print 2>/dev/null || true)"
   [ -z "$leftovers" ] || fail "$1 left mode temp files: $leftovers"
+}
+no_quarantine_residue() { # name
+  local leftovers
+  leftovers="$(find /var/lib -maxdepth 1 -name '.sv-mode-quarantine.*' -print 2>/dev/null || true)"
+  [ -z "$leftovers" ] || fail "$1 left quarantine residue: $leftovers"
 }
 assert_new_mode() { # name content
   [ -f /etc/sv/mode ] && [ ! -L /etc/sv/mode ] || fail "$1 missing regular /etc/sv/mode"
@@ -887,7 +951,7 @@ run_postinst upgrade-legacy-symlink 0 upgrade MODINFO_SRC=DISKSRC
 assert_no_new_mode upgrade-legacy-symlink
 [ ! -e /var/lib/sv/mode ] && [ ! -L /var/lib/sv/mode ] || fail "legacy symlink not removed"
 [ "$(cat /var/lib/sv/legacy-victim)" = "sv" ] || fail "legacy symlink victim changed"
-out_has 'legacy /var/lib/sv/mode is a symlink; not following, not migrating; removing legacy symlink'
+out_has 'legacy /var/lib/sv/mode is a symlink; not following, not migrating; removed legacy symlink'
 echo "PASS upgrade-legacy-symlink-not-followed"
 
 reset_env "CFSV1-2" yes absent
@@ -896,7 +960,7 @@ printf 'keep\n' > /var/lib/sv/mode/keep
 run_postinst upgrade-legacy-directory 0 upgrade MODINFO_SRC=DISKSRC
 assert_no_new_mode upgrade-legacy-directory
 [ -d /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode/keep)" = "keep" ] || fail "legacy dir/contents not preserved"
-out_has 'legacy /var/lib/sv/mode is not a regular file; not following or removing'
+out_has 'legacy /var/lib/sv/mode is not a regular file; not reading/removing; restoring legacy entry'
 echo "PASS upgrade-legacy-directory-preserved"
 
 reset_env "CFSV1-2" yes system
@@ -909,16 +973,88 @@ echo "PASS upgrade-existing-new-mode-kept-legacy-removed"
 
 reset_env "CFSV1-2" yes absent
 legacy_write 'sv\n' 0:0 0644
-run_postinst upgrade-migrate-chown-fail 0 upgrade MODINFO_SRC=DISKSRC "CHOWN_FAIL_MODE=1"
-assert_no_new_mode upgrade-migrate-chown-fail
-[ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "sv" ] || fail "trusted legacy should be retained on migration failure"
+run_postinst upgrade-migrate-publish-chown-fail 0 upgrade MODINFO_SRC=DISKSRC "CHOWN_FAIL_STAGE=1"
+assert_no_new_mode upgrade-migrate-publish-chown-fail
+[ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "sv" ] || fail "trusted legacy should be restored on publish failure"
 out_has 'chown root:root /etc/sv/.sv-mode.'
-out_has 'migration of legacy /var/lib/sv/mode to /etc/sv/mode failed; legacy retained for retry; no partial /etc/sv/mode left'
+out_has 'migration of legacy /var/lib/sv/mode to /etc/sv/mode failed; restoring legacy for retry; no partial /etc/sv/mode left'
 run_postinst upgrade-migrate-retry-after-chown 0 upgrade MODINFO_SRC=DISKSRC
 assert_new_mode upgrade-migrate-retry-after-chown sv
 assert_legacy_absent upgrade-migrate-retry-after-chown
 out_has 'migrated legacy /var/lib/sv/mode -> /etc/sv/mode (sv)'
-echo "PASS upgrade-legacy-migration-failure-no-partial-retryable"
+echo "PASS upgrade-legacy-migration-publish-failure-restored-retryable"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'sv\n' 0:0 0644
+run_postinst upgrade-quarantine-chown-fail 0 upgrade MODINFO_SRC=DISKSRC "CHOWN_FAIL_QUARANTINE=1"
+assert_no_new_mode upgrade-quarantine-chown-fail
+[ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "sv" ] || fail "trusted legacy should remain on quarantine chown failure"
+out_has 'failed; legacy retained; not migrating'
+log_has 'chown root:root /var/lib/.sv-mode-quarantine.'
+echo "PASS upgrade-quarantine-chown-failure-no-move"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'sv\n' 0:0 0644
+run_postinst upgrade-quarantine-chmod-fail 0 upgrade MODINFO_SRC=DISKSRC "CHMOD_FAIL_QUARANTINE=1"
+assert_no_new_mode upgrade-quarantine-chmod-fail
+[ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "sv" ] || fail "trusted legacy should remain on quarantine chmod failure"
+out_has 'failed; legacy retained; not migrating'
+log_has 'chmod 0700 -- /var/lib/.sv-mode-quarantine.'
+echo "PASS upgrade-quarantine-chmod-failure-no-move"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'sv\n' 0:0 0644
+run_postinst upgrade-quarantine-mktemp-fail 0 upgrade MODINFO_SRC=DISKSRC "MKTEMP_FAIL_QUARANTINE=1"
+assert_no_new_mode upgrade-quarantine-mktemp-fail
+[ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "sv" ] || fail "trusted legacy should remain on quarantine mktemp failure"
+out_has 'cannot create quarantine directory for legacy /var/lib/sv/mode; legacy retained; not migrating'
+echo "PASS upgrade-quarantine-mktemp-failure-no-move"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'sv\n' 0:0 0644
+run_postinst upgrade-quarantine-mv-fail 0 upgrade MODINFO_SRC=DISKSRC "MV_FAIL_LEGACY_MOVE=1"
+assert_no_new_mode upgrade-quarantine-mv-fail
+[ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "sv" ] || fail "trusted legacy should remain on quarantine mv failure"
+out_has 'cannot move legacy /var/lib/sv/mode into quarantine; legacy retained; not migrating'
+run_postinst upgrade-quarantine-mv-retry 0 upgrade MODINFO_SRC=DISKSRC
+assert_new_mode upgrade-quarantine-mv-retry sv
+assert_legacy_absent upgrade-quarantine-mv-retry
+echo "PASS upgrade-quarantine-mv-failure-retryable"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'sv\n' 0:0 0644
+"$REAL_CHMOD" 0777 /var/lib
+run_postinst upgrade-var-lib-writable 0 upgrade MODINFO_SRC=DISKSRC
+assert_no_new_mode upgrade-var-lib-writable
+[ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "sv" ] || fail "legacy should be retained when /var/lib is writable"
+out_has 'not a root-owned non-symlink directory with group/other write disabled'
+echo "PASS upgrade-var-lib-writable-refused"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'sv\n' 0:0 0644
+"$REAL_CHOWN" 1000:1000 /var/lib
+run_postinst upgrade-var-lib-owner 0 upgrade MODINFO_SRC=DISKSRC
+assert_no_new_mode upgrade-var-lib-owner
+[ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "sv" ] || fail "legacy should be retained when /var/lib not owned by root"
+out_has 'not a root-owned non-symlink directory with group/other write disabled'
+echo "PASS upgrade-var-lib-owner-refused"
+
+reset_env "CFSV1-2" yes absent
+mkfifo /var/lib/sv/mode
+run_postinst upgrade-legacy-fifo 0 upgrade MODINFO_SRC=DISKSRC
+assert_no_new_mode upgrade-legacy-fifo
+[ -p /var/lib/sv/mode ] || fail "legacy FIFO should be restored without blocking/reading"
+out_has 'legacy /var/lib/sv/mode is not a regular file; not reading/removing; restoring legacy entry'
+echo "PASS upgrade-legacy-fifo-not-read-restored"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'sv\n' 0:0 0644
+run_postinst upgrade-restore-blocked 0 upgrade MODINFO_SRC=DISKSRC "CHOWN_FAIL_STAGE=1" "MV_BLOCK_RESTORE=1" "ALLOW_QUARANTINE_RESIDUE=1"
+assert_no_new_mode upgrade-restore-blocked
+[ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "attacker" ] || fail "restore-blocked injection target missing"
+out_has 'cannot restore quarantined legacy mode to /var/lib/sv/mode (target exists); retained at /var/lib/.sv-mode-quarantine.'
+[ -n "$(find /var/lib -maxdepth 1 -name '.sv-mode-quarantine.*' -print -quit)" ] || fail "restore-blocked quarantine path should be retained with warning"
+echo "PASS upgrade-restore-blocked-warns-quarantine-path"
 
 reset_env "CFSV1-2" yes absent
 legacy_write 'system\n' 0:0 0644
@@ -934,7 +1070,7 @@ legacy_write 'sv\n' 0:0 0644
 run_postinst upgrade-migrate-dir-noncompliant 0 upgrade MODINFO_SRC=DISKSRC
 assert_no_new_mode upgrade-migrate-dir-noncompliant
 [ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "sv" ] || fail "trusted legacy should be retained on noncompliant /etc/sv"
-out_has 'migration skipped; legacy retained for retry'
+out_has 'restoring legacy for retry'
 "$REAL_CHMOD" 0755 /etc/sv
 run_postinst upgrade-migrate-dir-retry 0 upgrade MODINFO_SRC=DISKSRC
 assert_new_mode upgrade-migrate-dir-retry sv
@@ -979,7 +1115,7 @@ run_postinst fresh-legacy-symlink 0 fresh
 assert_new_mode fresh-legacy-symlink sv
 [ ! -e /var/lib/sv/mode ] && [ ! -L /var/lib/sv/mode ] || fail "fresh legacy symlink not removed"
 [ "$(cat /var/lib/sv/legacy-victim)" = "sv" ] || fail "fresh legacy symlink victim changed"
-out_has 'legacy /var/lib/sv/mode is a symlink; not following, not migrating'
+out_has 'legacy /var/lib/sv/mode is a symlink; not following, not migrating; removed legacy symlink'
 echo "PASS fresh-legacy-symlink-not-followed"
 
 reset_env "CFSV1-2" yes absent
@@ -988,7 +1124,7 @@ printf 'keep\n' > /var/lib/sv/mode/keep
 run_postinst fresh-legacy-directory 0 fresh
 assert_new_mode fresh-legacy-directory sv
 [ -d /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode/keep)" = "keep" ] || fail "fresh legacy dir not preserved"
-out_has 'legacy /var/lib/sv/mode is not a regular file; not following or removing'
+out_has 'legacy /var/lib/sv/mode is not a regular file; not reading/removing; restoring legacy entry'
 echo "PASS fresh-legacy-directory-preserved"
 
 echo "DRIVER: all fresh-install/upgrade/defaults-parsing scenarios passed"

@@ -110,7 +110,7 @@ if grep -RnE 'std::net|UnixListener|TcpListener|UdpSocket|TcpStream|UnixStream|s
 fi
 echo "  network/socket APIs: none"
 cmd_hits="$(grep -Rn 'Command::new' "$ROOT/userspace/src" "$ROOT/userspace/tests" || true)"
-if [ -z "$cmd_hits" ] || [ "$(printf '%s\n' "$cmd_hits" | wc -l)" -ne 1 ] || ! printf '%s\n' "$cmd_hits" | grep -Fq 'Command::new("systemctl")' || ! printf '%s\n' "$cmd_hits" | grep -Fq '/userspace/src/service.rs:'; then
+if [ -z "$cmd_hits" ] || [ "$(printf '%s\n' "$cmd_hits" | wc -l)" -ne 1 ] || ! grep -Fq -- 'Command::new("systemctl")' <<< "$cmd_hits" || ! grep -Fq -- '/userspace/src/service.rs:' <<< "$cmd_hits"; then
   fail "Command::new must be only systemctl in userspace/src/service.rs"
 fi
 echo "  external command: only $cmd_hits (controlled userspace/src/service.rs)"
@@ -175,10 +175,10 @@ fi
 grep -Fq 'precheck runs inside the main process' "$ROOT/systemd/sv.service" || fail "unit comment does not document main-process precheck semantics"
 echo "  sv.service directives: required set present; no ExecStartPre (main-process daemon precheck + RestartPreventExitStatus=2); no silence Condition; ProtectKernelTunables absent"
 active_rules="$(grep -v '^[[:space:]]*#' "$ROOT/systemd/70-panasonic-ec.rules" | grep -v '^[[:space:]]*$')"
-if printf '%s\n' "$active_rules" | grep -Eq 'ATTR\{[^}]+\}=([^=]|$)'; then
+if grep -Eq 'ATTR\{[^}]+\}=([^=]|$)' <<< "$active_rules"; then
   fail "udev rule contains an ATTR value write"
 fi
-if printf '%s\n' "$active_rules" | grep -Eq 'PROGRAM|IMPORT|ENV\{|ENV\+=|RUN\+="[^"]*(/bin/sh|ba''sh|py''thon|systemctl|acpi|/proc)'; then
+if grep -Eq 'PROGRAM|IMPORT|ENV\{|ENV\+=|RUN\+="[^"]*(/bin/sh|ba''sh|py''thon|systemctl|acpi|/proc)' <<< "$active_rules"; then
   fail "udev rule contains forbidden script/service/EC action"
 fi
 while IFS= read -r run_cmd; do
@@ -190,12 +190,12 @@ while IFS= read -r run_cmd; do
 done < <(printf '%s\n' "$active_rules" | grep -o 'RUN+="[^"]*"' | sed 's/^RUN+="//; s/"$//')
 epp_rule="$(printf '%s\n' "$active_rules" | grep -F 'cpufreq/energy_performance_preference')"
 [ -n "$epp_rule" ] || fail "EPP permission rule missing from udev rules"
-printf '%s\n' "$epp_rule" | grep -Fq 'SUBSYSTEM=="cpu"' || fail "EPP rule subsystem mismatch"
-printf '%s\n' "$epp_rule" | grep -Fq 'ACTION=="add|change"' || fail "EPP rule action mismatch"
-printf '%s\n' "$epp_rule" | grep -Fq 'KERNEL=="cpu[0-9]*"' || fail "EPP rule glob must be cpu[0-9]*"
-printf '%s\n' "$epp_rule" | grep -Fq 'RUN+="/usr/bin/chgrp sv /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference"' || fail "EPP rule missing chgrp sv RUN"
-printf '%s\n' "$epp_rule" | grep -Fq 'RUN+="/usr/bin/chmod 0664 /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference"' || fail "EPP rule missing chmod 0664 RUN"
-if printf '%s\n' "$epp_rule" | grep -Eq 'ATTR\{|TEST|PROGRAM|IMPORT|ENV\{|/bin/sh|py''thon|systemctl'; then
+grep -Fq -- 'SUBSYSTEM=="cpu"' <<< "$epp_rule" || fail "EPP rule subsystem mismatch"
+grep -Fq -- 'ACTION=="add|change"' <<< "$epp_rule" || fail "EPP rule action mismatch"
+grep -Fq -- 'KERNEL=="cpu[0-9]*"' <<< "$epp_rule" || fail "EPP rule glob must be cpu[0-9]*"
+grep -Fq -- 'RUN+="/usr/bin/chgrp sv /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference"' <<< "$epp_rule" || fail "EPP rule missing chgrp sv RUN"
+grep -Fq -- 'RUN+="/usr/bin/chmod 0664 /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference"' <<< "$epp_rule" || fail "EPP rule missing chmod 0664 RUN"
+if grep -Eq 'ATTR\{|TEST|PROGRAM|IMPORT|ENV\{|/bin/sh|py''thon|systemctl' <<< "$epp_rule"; then
   fail "EPP rule contains forbidden value write/test/script/service"
 fi
 if grep -REn 'energy_performance_preference' "$ROOT/systemd" | grep -Eq 'ATTR\{[^}]*\}[[:space:]]*(=|!=)|TEST[[:space:]]*=='; then
@@ -250,11 +250,11 @@ fi
 grep -Fq 'if [ "$is_upgrade" = 1 ]; then' "$ROOT/packaging/deb/postinst.in" || fail "postinst missing upgrade/fresh split around fresh bootstrap"
 fresh_block="$(awk '/^fresh_install_bootstrap\(\)/{f=1} /^case "\$1" in/{f=0} f' "$ROOT/packaging/deb/postinst.in")"
 [ -n "$fresh_block" ] || fail "postinst missing fresh_install_bootstrap"
-if printf '%s\n' "$fresh_block" | grep -Eq 'systemctl[[:space:]]+(start|stop|is-active)([[:space:]]|$)|"phase":"managed"|/run/sv/state\.json|(^|[;&|[:space:]])mod''probe([[:space:]]|$)'; then
+if grep -Eq 'systemctl[[:space:]]+(start|stop|is-active)([[:space:]]|$)|"phase":"managed"|/run/sv/state\.json|(^|[;&|[:space:]])mod''probe([[:space:]]|$)' <<< "$fresh_block"; then
   fail "fresh_install_bootstrap must not load modules, start/stop service, or poll active/managed state (enable + reboot required only)"
 fi
 for needle in 'systemctl preset sv.service' 'systemctl enable sv.service' 'reboot required' 'fresh install complete: sv.service enabled; reboot required'; do
-  printf '%s\n' "$fresh_block" | grep -Fq "$needle" || fail "fresh_install_bootstrap missing required reboot-only logic: $needle"
+  grep -Fq -- "$needle" <<< "$fresh_block" || fail "fresh_install_bootstrap missing required reboot-only logic: $needle"
 done
 if grep -RnE 'systemctl[[:space:]]+start([[:space:]]|$)' \
   "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in"; then
@@ -362,6 +362,14 @@ for f in \
   "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/rpm/sv.spec.in" "$ROOT/packaging/arch/sv.install.in" \
   "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; do
   grep -Fq 'migrate_legacy_mode' "$f" || fail "mode migration missing in $f"
+  grep -Fq 'mode_quarantine_parent_ok' "$f" || fail "legacy quarantine parent validation missing in $f"
+  grep -Fq 'mktemp -d -- /var/lib/.sv-mode-quarantine.XXXXXX' "$f" || fail "legacy mode quarantine dir missing in $f"
+  grep -Fq 'mv -T -- "$ml_legacy" "$ml_qdir/mode"' "$f" || fail "atomic legacy quarantine move missing in $f"
+  grep -Fq 'mode_quarantine_restore' "$f" || fail "legacy quarantine restore path missing in $f"
+  grep -Fq 'mode_quarantine_discard' "$f" || fail "legacy quarantine discard path missing in $f"
+  if grep -Eq '(^|[^[:alnum:]_])(stat|cat|head|dd)[^#]*\$ml_legacy' "$f"; then
+    fail "mode migration still stats/reads legacy path in group-writable dir: $f"
+  fi
   grep -Fq 'mktemp -- /etc/sv/.sv-mode.XXXXXX' "$f" || fail "unpredictable /etc/sv mode staging missing in $f"
   grep -Fq 'chown root:root "$msp_tmp"' "$f" || fail "root:root mode staging chown missing in $f"
   grep -Fq 'chmod 0644 -- "$msp_tmp"' "$f" || fail "0644 mode staging chmod missing in $f"
@@ -385,10 +393,10 @@ grep -Fq 'upgrade_try_restart' "$ROOT/packaging/rpm/sv.spec" || fail "rpm %post 
 grep -Fq 'upgrade_try_restart' "$ROOT/packaging/arch/sv.install" || fail "arch post_upgrade upgrade_try_restart missing"
 grep -Fq 'if [ -n "${2:-}" ]; then' "$ROOT/packaging/deb/postinst.in" || fail "deb postinst upgrade-only guard missing"
 grep -Fq 'if [ "${1:-1}" -ge 2 ]; then' "$ROOT/packaging/rpm/sv.spec" || fail "rpm %post upgrade-only guard missing"
-if awk '/^post_install\(\)/{f=1} /^post_upgrade\(\)/{f=0} f' "$ROOT/packaging/arch/sv.install" | grep -Fq 'upgrade_try_restart'; then
+if grep -Fq -- 'upgrade_try_restart' <<< "$(awk '/^post_install\(\)/{f=1} /^post_upgrade\(\)/{f=0} f' "$ROOT/packaging/arch/sv.install")"; then
   fail "arch post_install must not try-restart (upgrade-only)"
 fi
-printf '%s\n' "$(awk '/^post_upgrade\(\)/{f=1} /^pre_remove\(\)/{f=0} f' "$ROOT/packaging/arch/sv.install")" | grep -Fq 'upgrade_try_restart' || fail "arch post_upgrade missing try-restart"
+grep -Fq -- 'upgrade_try_restart' <<< "$(awk '/^post_upgrade\(\)/{f=1} /^pre_remove\(\)/{f=0} f' "$ROOT/packaging/arch/sv.install")" || fail "arch post_upgrade missing try-restart"
 if grep -RFn 'sv-upgrade-restart' "$ROOT/packaging"; then
   fail "complex upgrade helper reference present in packaging"
 fi
@@ -506,12 +514,12 @@ for path in \
   "./etc/sv/config.toml" \
   "./usr/share/doc/sv/README.md" \
   "./usr/share/doc/sv/config.toml.default"; do
-  printf '%s\n' "$deb_list" | grep -Fq "$path" || fail "deb missing payload file: $path"
+  grep -Fq -- "$path" <<< "$deb_list" || fail "deb missing payload file: $path"
 done
-if printf '%s\n' "$deb_list" | grep -Eq 'panasonic-ec-0\.1\.0|0\.1\.0'; then
+if grep -Eq 'panasonic-ec-0\.1\.0|0\.1\.0' <<< "$deb_list"; then
   fail "deb payload still references 0.1.0"
 fi
-if printf '%s\n' "$deb_list" | grep -Eq 'sv-upgrade-restart|/usr/lib/sv/|\./lib/modules|extra/panasonic-ec\.ko|\.ko($|\.zst)'; then
+if grep -Eq 'sv-upgrade-restart|/usr/lib/sv/|\./lib/modules|extra/panasonic-ec\.ko|\.ko($|\.zst)' <<< "$deb_list"; then
   fail "deb contains static kernel module or complex upgrade helper payload"
 fi
 payload_count="$(printf '%s\n' "$deb_list" | grep -c '^-' || true)"
@@ -601,6 +609,13 @@ for needle in \
   '/var/lib/sv/mode' \
   '/etc/sv/mode' \
   'migrate_legacy_mode' \
+  'mode_quarantine_parent_ok' \
+  'mode_quarantine_restore' \
+  'mode_quarantine_discard' \
+  'mktemp -d -- /var/lib/.sv-mode-quarantine.XXXXXX' \
+  'mv -T -- "$ml_legacy" "$ml_qdir/mode"' \
+  "stat -c '%u' \"\$ml_qfile\"" \
+  'cat -- "$ml_qfile"' \
   'mode_stage_publish' \
   'mktemp -- /etc/sv/.sv-mode.XXXXXX' \
   'chown root:root "$msp_tmp"' \
@@ -620,9 +635,15 @@ for bad in \
     fail "rendered postinst still grants sv-ctl/0664 mode write: $bad"
   fi
 done
+if grep -Eq '(^|[^[:alnum:]_])(stat|cat|head|dd)[^#]*\$ml_legacy' "$DEB_CTRL/postinst"; then
+  fail "rendered postinst stats/reads legacy mode path before quarantining"
+fi
+if ! grep -Fq 'mode_quarantine_parent_ok' "$DEB_CTRL/postinst" || ! grep -Fq 'mktemp -d -- /var/lib/.sv-mode-quarantine.XXXXXX' "$DEB_CTRL/postinst" || ! grep -Fq 'mv -T -- "$ml_legacy" "$ml_qdir/mode"' "$DEB_CTRL/postinst" || ! grep -Fq "stat -c '%u' \"\$ml_qfile\"" "$DEB_CTRL/postinst" || ! grep -Fq 'cat -- "$ml_qfile"' "$DEB_CTRL/postinst"; then
+  fail "rendered postinst missing quarantine-before-validation migration checks"
+fi
 deb_fresh="$(awk '/^fresh_install_bootstrap\(\)/{f=1} /^case "\$1" in/{f=0} f' "$DEB_CTRL/postinst")"
 [ -n "$deb_fresh" ] || fail "rendered postinst missing fresh_install_bootstrap"
-if printf '%s\n' "$deb_fresh" | grep -Eq 'systemctl[[:space:]]+(start|stop|is-active)([[:space:]]|$)|"phase":"managed"|/run/sv/state\.json|(^|[;&|[:space:]])mod''probe([[:space:]]|$)'; then
+if grep -Eq 'systemctl[[:space:]]+(start|stop|is-active)([[:space:]]|$)|"phase":"managed"|/run/sv/state\.json|(^|[;&|[:space:]])mod''probe([[:space:]]|$)' <<< "$deb_fresh"; then
   fail "rendered fresh_install_bootstrap must not load modules/start/stop/poll active/managed (reboot required only)"
 fi
 if grep -Fq 'systemctl reset-failed' "$DEB_CTRL/postinst"; then
