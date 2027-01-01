@@ -264,7 +264,7 @@
 | 21 | 传感器/RAPL/PPD/平台只读展示与 `sensors` | `sv-client/src/{sensors,snapshot,platform_profile,ppd}.rs`；`crates/sv/src/host.rs` | 部分（内部读取已有；`sensors` 命令与完整展示缺） | P3/P5 | CLI/JSON 契约测试 + 授权真机只读对照 |
 | 22 | Deb/RPM/Arch 打包、DKMS-only、升级/回滚、无重复/歧义模块 | `debian/`、`packaging/`（旧依赖 python/bash/acpi-call）；新栈 `packaging/{deb,rpm,arch,dkms}`、`sv 0.1.0-2` | 部分（Deb `0.1.0-2` DKMS-only 已验；RPM/Arch 仅静态骨架；新版本/新功能打包待做） | P4/P5 | 离线构建/静态 + 授权真机安装/卸载/升级/回退 + 包内容检查 |
 | 23 | 13 条旧 trace/18 场景行为语料与仿真 | `crates/sv-sim/{traces,scenarios}`（13 trace、18 scenario、89 tests）；`tests/behavior/corpus.json` | 部分（M0 语料 39 cases；无新仿真 crate；旧 trace 仅参考） | P2/P5 | 旧 trace 对照审阅（不直接当新 ABI 验收）+ 新契约/场景测试 + diff 记录 |
-| 24 | 长时 soak/满载热变化/suspend+RTC/cold boot/内核升级/回滚/故障演练 | 旧 `GATES.md`/`ROADMAP.md`/`bench`；新栈 `docs/gates.md`、`ec/evidence/m6`、保留 waivers | 部分（56 cold boot 时序已验；M6-3 soak 未达时长、M6-4 RTC 未验证；新功能未真机） | P5（真机按授权） | 授权真机分阶段证据 + 停止线/回滚 + 独立 verifier；waivers 逐项如实保留 |
+| 24 | 长时 soak/满载热变化/suspend+RTC/cold boot/内核升级/回滚/故障演练 | 旧 `GATES.md`/`ROADMAP.md`/`bench`；新栈 `docs/gates.md`、`ec/evidence/m6`、保留 waivers | 部分（历史旧版本 56 cold boot 时序已验；当前 2.1.4 发布包/udev（含 no_turbo/EPP）cold-boot 时序 UNVERIFIED；M6-3 soak 未达时长、M6-4 RTC 未验证；新功能未真机） | P5（真机按授权） | 授权真机分阶段证据 + 停止线/回滚 + 独立 verifier；waivers 逐项如实保留 |
 | 25 | 安全硬事实：临界保护 skin≥43/VR≥52/die≥90×3/1 s、PL 3..20/EPLT 0x0A/拒绝 0/0xFF、曲线 cool/quiet、`_FSL` 0/1..100、DMI `CFSV1*` fail-closed、单一 EC 写者、先读后写、fail-safe | `docs/contract.md §7/§8.4/§9.1`、`docs/abi.md`、旧 `platform.rs`/`governor.rs` | 已有（模块已有既验实现；扩展不得放宽） | P1 起全程不变 | 模块 host/静态回归 + 授权真机低风险观察 + 独立 verifier |
 | 26 | `sv-tray` 托盘 | `crates/sv-tray/src/main.rs`（3,646 行/47 tests） | **不保留**（唯一明确不保留的旧功能；GUI/DBus 依赖不引入，状态/控制由 CLI/菜单/意图文件提供） | — | 归档为只读历史；无新实现/无测试要求 |
 | 27 | 旧行数/门禁与 UI 行为断言 | 旧 `check-*.sh`/`present/tests.rs`；旧行数硬检查 | 计划目标/监控（非硬门禁）；展示文案断言不逐字锁；行为断言保留 | P0/P5 | 报告行数目标；静态/行为断言扩展；不得因行数删功能/降安全 |
@@ -282,7 +282,7 @@
 
 **sv-next 既有证据**：
 - 文档：`docs/contract.md`、`docs/abi.md`、`docs/daemon.md`、`docs/cli.md`、`docs/gates.md`、`docs/test-report.md`、`docs/upstream.md`、`docs/authorization.md`。
-- 证据目录：`ec/evidence/m0`–`m5`（历史）、`ec/evidence/m6`（49 文件，保持不动）；M0–M6 各阶段结果/waivers（M6-3 NOT MET、M6-4 PARTIAL、历史旧版本 cold boot 时序 waiver 关闭（当前 2.1.4 发布包/udev cold-boot `no_turbo` 时序 UNVERIFIED）等）。
+- 证据目录：`ec/evidence/m0`–`m5`（历史）、`ec/evidence/m6`（49 文件，保持不动）；M0–M6 各阶段结果/waivers（M6-3 NOT MET、M6-4 PARTIAL、历史旧版本 cold boot 时序 waiver 仅旧版本历史（`0.1.0-2`/0.2.0）关闭；当前 2.1.4 发布包/udev（含 `no_turbo`/EPP）cold-boot 时序 UNVERIFIED，不计为已关闭 waiver等）。
 - 代码/测试：当前 `kernel/panasonic-ec/`（M1–M3 阻断/安全机制）、`userspace/`（31 测试）、`tests/behavior/corpus.json`（39 cases）、`tests/m{1,2,3}`、`scripts/m{1,2,3,4}-offline-check.sh`。
 
 ### 6.2 限制（必须如实对待）
