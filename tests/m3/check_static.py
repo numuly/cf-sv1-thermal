@@ -382,6 +382,21 @@ check("panasonic_ec_handback_retry_step(&panasonic_ec_state" in wd_body and
 check("last_reason" not in retry_body and
       "PANASONIC_EC_OWNER_MANAGED" not in retry_body,
       "handback retry must not change last_reason or restore MANAGED")
+
+# 6a-1) Defensive NULL handling for pure helpers (no deref/side effects).
+check("if (!st)\n\t\treturn;" in body_fs or "if (!st)" in body_fs,
+      "fail_safe must guard NULL state")
+ep_body_null = func_body(h, "panasonic_ec_exec_plan") or ""
+check("if (!plan)\n\t\treturn PANASONIC_EC_RET_EIO;" in ep_body_null or
+      ("if (!plan)" in ep_body_null and "return PANASONIC_EC_RET_EIO" in ep_body_null),
+      "exec_plan must reject NULL plan with -EIO")
+check("plan->count <= 0" in ep_body_null,
+      "exec_plan must keep <=0 count as zero-op success")
+shb_body_null = func_body(h, "panasonic_ec_suspend_handback") or ""
+check("if (!st)" in shb_body_null,
+      "suspend_handback must guard NULL state")
+mf_body_null = func_body(h, "panasonic_ec_mark_firmware") or ""
+check("if (!st)" in mf_body_null, "mark_firmware must guard NULL state")
 wo_body = func_body(h, "panasonic_ec_write_ownership") or ""
 pe_body = func_body(h, "panasonic_ec_write_pwm_enable") or ""
 check("panasonic_ec_handback_confirm(st)" in wo_body and

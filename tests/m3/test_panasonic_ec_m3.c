@@ -842,6 +842,94 @@ static void test_handback_never_failed_and_confirmation_paths(void)
 		   PANASONIC_EC_REASON_RESUME);
 }
 
+static void test_defensive_null_pointers(void)
+{
+	struct panasonic_ec_state st;
+	struct panasonic_ec_plan plan;
+	struct panasonic_ec_plan empty;
+	struct mock m;
+	unsigned long errors;
+	int ret;
+
+	/* fail_safe(NULL) must be a no-op: zero exec and zero error changes. */
+	memset(&m, 0, sizeof(m));
+	errors = 7;
+	panasonic_ec_fail_safe(NULL, mock_exec, &m, &errors);
+	expect_int("null fail_safe zero calls", m.calls, 0);
+	expect_int("null fail_safe errors unchanged", (int)errors, 7);
+	panasonic_ec_fail_safe(NULL, NULL, NULL, &errors);
+	expect_int("null fail_safe null exec errors unchanged", (int)errors, 7);
+	panasonic_ec_mark_firmware(NULL); /* must not crash */
+
+	/* Non-null state with !exec still counts each failed op and arms retry. */
+	panasonic_ec_state_init(&st);
+	errors = 0;
+	panasonic_ec_fail_safe(&st, NULL, NULL, &errors);
+	expect_int("fail_safe no exec errors", (int)errors, 4);
+	expect_int("fail_safe no exec pending", st.handback_pending, 1);
+
+	/* exec_plan(st, NULL) returns -EIO with no deref/call/error/state change. */
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	{
+		struct panasonic_ec_state before = st;
+		int before_calls;
+		memset(&m, 0, sizeof(m));
+		before_calls = m.calls;
+		errors = 0;
+		ret = panasonic_ec_exec_plan(&st, NULL, mock_exec, &m, &errors);
+		expect_int("exec_plan null plan ret", ret, PANASONIC_EC_RET_EIO);
+		expect_int("exec_plan null plan calls", m.calls, before_calls);
+		expect_int("exec_plan null plan errors", (int)errors, 0);
+		expect_int("exec_plan null plan state unchanged",
+			   memcmp(&before, &st, sizeof(before)) == 0, 1);
+	}
+
+	/* exec_plan(NULL, NULL) returns -EIO with no side effects. */
+	memset(&m, 0, sizeof(m));
+	errors = 5;
+	ret = panasonic_ec_exec_plan(NULL, NULL, mock_exec, &m, &errors);
+	expect_int("exec_plan null both ret", ret, PANASONIC_EC_RET_EIO);
+	expect_int("exec_plan null both calls", m.calls, 0);
+	expect_int("exec_plan null both errors", (int)errors, 5);
+
+	/* Empty plan returns 0 even with NULL state, zero calls/errors. */
+	empty.count = 0;
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	ret = panasonic_ec_exec_plan(NULL, &empty, mock_exec, &m, &errors);
+	expect_int("exec_plan empty ret", ret, 0);
+	expect_int("exec_plan empty calls", m.calls, 0);
+	expect_int("exec_plan empty errors", (int)errors, 0);
+
+	/* exec_plan(NULL, plan) success never dereferences state. */
+	expect_int("null state plan build",
+		   panasonic_ec_plan_handback(&plan), 0);
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	ret = panasonic_ec_exec_plan(NULL, &plan, mock_exec, &m, &errors);
+	expect_int("exec_plan null state ret", ret, 0);
+	expect_int("exec_plan null state calls", m.calls, 4);
+	check_handback("exec_plan null state", &m, 0);
+	expect_int("exec_plan null state errors", (int)errors, 0);
+
+	/* Failure with NULL state: fail_safe(NULL) runs safely (no fallback ops). */
+	memset(&m, 0, sizeof(m));
+	m.fail_mask = 1ULL << 0;
+	errors = 0;
+	ret = panasonic_ec_exec_plan(NULL, &plan, mock_exec, &m, &errors);
+	expect_int("exec_plan null state fail ret", ret, PANASONIC_EC_RET_EIO);
+	expect_int("exec_plan null state fail calls", m.calls, 1);
+	expect_int("exec_plan null state fail errors", (int)errors, 1);
+
+	/* suspend_handback(NULL) is a no-op. */
+	memset(&m, 0, sizeof(m));
+	errors = 9;
+	panasonic_ec_suspend_handback(NULL, mock_exec, &m, &errors);
+	expect_int("null suspend_handback calls", m.calls, 0);
+	expect_int("null suspend_handback errors unchanged", (int)errors, 9);
+}
+
 int main(void)
 {
 	test_heartbeat();
@@ -853,6 +941,7 @@ int main(void)
 	test_handback_pending_retry_success();
 	test_handback_retry_bounded();
 	test_handback_never_failed_and_confirmation_paths();
+	test_defensive_null_pointers();
 	if (failures) {
 		fprintf(stderr, "panasonic-ec M3 selftest: %d failure(s)\n", failures);
 		return 1;

@@ -487,6 +487,8 @@ static inline int panasonic_ec_plan_vendor_off(struct panasonic_ec_plan *p,
  */
 static inline void panasonic_ec_mark_firmware(struct panasonic_ec_state *st)
 {
+	if (!st)
+		return;
 	st->ownership = PANASONIC_EC_OWNER_FIRMWARE;
 	st->pwm_mode = PANASONIC_EC_PWM_FIRMWARE;
 	st->curve = PANASONIC_EC_CURVE_COOL;
@@ -520,6 +522,8 @@ static inline void panasonic_ec_fail_safe(struct panasonic_ec_state *st,
 	struct panasonic_ec_plan plan;
 	int i;
 	int failed = 0;
+	if (!st)
+		return;
 	panasonic_ec_mark_firmware(st);
 	if (panasonic_ec_plan_handback(&plan) != 0) {
 		st->handback_pending = 1;
@@ -591,6 +595,10 @@ static inline int panasonic_ec_exec_plan(struct panasonic_ec_state *st,
 						 unsigned long *errors)
 {
 	int i;
+	if (!plan)
+		return PANASONIC_EC_RET_EIO;
+	if (plan->count <= 0)
+		return 0;
 	for (i = 0; i < plan->count; i++) {
 		if (!exec || exec(&plan->ops[i], ctx) != 0) {
 			if (errors)
@@ -661,6 +669,8 @@ static inline void panasonic_ec_suspend_handback(struct panasonic_ec_state *st,
 	struct panasonic_ec_plan plan;
 	int i;
 
+	if (!st)
+		return;
 	if (panasonic_ec_plan_suspend_handback(&plan) != 0) {
 		panasonic_ec_fail_safe(st, exec, ctx, errors);
 		return;
