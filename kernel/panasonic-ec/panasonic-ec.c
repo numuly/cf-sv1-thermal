@@ -281,6 +281,8 @@ static void panasonic_ec_watchdog_workfn(struct work_struct *work)
 	if (atomic_read(&panasonic_ec_exiting))
 		return;
 	mutex_lock(&panasonic_ec_lock);
+	panasonic_ec_handback_retry_step(&panasonic_ec_state,
+					 panasonic_ec_exec_op, NULL, &errors);
 	if (panasonic_ec_heartbeat_expired(&panasonic_ec_state, jiffies))
 		panasonic_ec_watchdog_timeout_event(&panasonic_ec_state,
 						    panasonic_ec_exec_op,
@@ -703,6 +705,8 @@ static ssize_t panasonic_errors_show(struct device *dev,
 				     char *buf)
 {
 	unsigned long long acpi_errors, invalid_temp, watchdog, thermal;
+	unsigned int handback_retries;
+	int handback_pending;
 	const char *die_src, *reason;
 	(void)dev;
 	(void)attr;
@@ -713,11 +717,13 @@ static ssize_t panasonic_errors_show(struct device *dev,
 	thermal = panasonic_ec_state.thermal_trips;
 	die_src = panasonic_ec_die_source_name(panasonic_ec_state.die_degraded);
 	reason = panasonic_ec_reason_name(panasonic_ec_state.last_reason);
+	handback_pending = panasonic_ec_state.handback_pending;
+	handback_retries = panasonic_ec_state.handback_retries;
 	mutex_unlock(&panasonic_ec_lock);
 	return sysfs_emit(buf,
-			 "acpi_errors=%llu\ninvalid_temp=%llu\nwatchdog_timeouts=%llu\nthermal_trips=%llu\ndie_source=%s\nlast_reason=%s\n",
+			 "acpi_errors=%llu\ninvalid_temp=%llu\nwatchdog_timeouts=%llu\nthermal_trips=%llu\ndie_source=%s\nlast_reason=%s\nhandback_pending=%d\nhandback_retries=%u\n",
 			 acpi_errors, invalid_temp, watchdog, thermal,
-			 die_src, reason);
+			 die_src, reason, handback_pending, handback_retries);
 }
 
 static DEVICE_ATTR(panasonic_ownership, 0664, panasonic_ownership_show,

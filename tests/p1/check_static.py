@@ -336,12 +336,19 @@ check("panasonic_ec_plan_handback(&plan)" in body_fs and
       "shared fail_safe must keep full handback, not recurse into suspend plan, "
       "and preserve last_reason")
 
-# 6) Errors format unchanged (six fields), no new params, whitelist only.
+# 6) Errors format: first six fields unchanged, additive handback fields appended.
 err_body = func_body(c, "panasonic_errors_show") or ""
 err_keys = re.findall(r'(?:"|\\n)([a-z_]+)=%', err_body)
 check(err_keys == ["acpi_errors", "invalid_temp", "watchdog_timeouts",
-                   "thermal_trips", "die_source", "last_reason"],
-      f"panasonic_errors must keep exactly six fields, got {err_keys}")
+                   "thermal_trips", "die_source", "last_reason",
+                   "handback_pending", "handback_retries"],
+      f"panasonic_errors must keep first six fields unchanged and append "
+      f"handback_pending/handback_retries, got {err_keys}")
+check("acpi_errors=%llu\\ninvalid_temp=%llu\\nwatchdog_timeouts=%llu\\n"
+      "thermal_trips=%llu\\ndie_source=%s\\nlast_reason=%s\\n"
+      "handback_pending=%d\\nhandback_retries=%u\\n" in c,
+      "panasonic_errors format must keep old six-line prefix and append "
+      "handback_pending/handback_retries")
 params = re.findall(r"\bmodule_param(?:_named)?\s*\(", c)
 check(len(params) == 1, f"only heartbeat_timeout param allowed, got {len(params)}")
 check("module_param_named(heartbeat_timeout" in c, "heartbeat_timeout param missing")
@@ -450,6 +457,6 @@ print(f"C lines: {c_lines} + header {h_lines} = {total_lines} "
       f"(plan target 1500, report only)")
 print("P1 attributes: panasonic_pl1_w/panasonic_pl2_w/panasonic_vendor_perf 0664")
 print("PL pair/vendor on/off plans: order, no Fsl where forbidden, no 0/0xFF PL")
-print("P1 fail-safe/lifecycle, six-field errors, whitelist/params: OK")
+print("P1 fail-safe/lifecycle, first-six errors + appended handback fields, whitelist/params: OK")
 print("docs/abi.md P1 offline status + historical tokens: OK")
 print("P1 STATIC CHECKS: OK")

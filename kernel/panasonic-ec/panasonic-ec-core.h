@@ -26,6 +26,8 @@
 #define PANASONIC_EC_HEARTBEAT_MAX_S	30
 #define PANASONIC_EC_HEARTBEAT_DEFAULT_S	15
 #define PANASONIC_EC_THERMAL_STREAK	3
+#define PANASONIC_EC_HANDBACK_RETRY_MAX	5
+#define PANASONIC_EC_HANDBACK_RETRY_WAIT	5
 #define PANASONIC_EC_SKIN_CRIT_MC	43000L
 #define PANASONIC_EC_VR_CRIT_MC	52000L
 #define PANASONIC_EC_DIE_CRIT_MC	90000L
@@ -81,6 +83,9 @@ struct panasonic_ec_state {
 	int die_streak;
 	int die_degraded;
 	int last_reason;
+	int handback_pending;
+	unsigned int handback_retries;
+	unsigned int handback_retry_wait;
 };
 
 struct panasonic_ec_op {
@@ -153,6 +158,9 @@ static inline void panasonic_ec_state_init(struct panasonic_ec_state *st)
 	st->die_streak = 0;
 	st->die_degraded = 0;
 	st->last_reason = PANASONIC_EC_REASON_NONE;
+	st->handback_pending = 0;
+	st->handback_retries = 0;
+	st->handback_retry_wait = 0;
 }
 
 /* Trim at most one trailing newline; reject empty/embedded NUL lengths. */
@@ -491,21 +499,89 @@ static inline void panasonic_ec_mark_firmware(struct panasonic_ec_state *st)
 	st->die_streak = 0;
 }
 
-/* Execute a best-effort handback once; each failed op is counted. */
+/* Confirm the hardware handback landed: drop any pending retry state. */
+static inline void panasonic_ec_handback_confirm(struct panasonic_ec_state *st)
+{
+	if (!st)
+		return;
+	st->handback_pending = 0;
+	st->handback_retries = 0;
+	st->handback_retry_wait = 0;
+}
+
+/* Execute a best-effort handback once; each failed op is counted. Any
+ * failure keeps a pending retry marker for the watchdog work to retry with
+ * a bounded count instead of issuing unbounded AML writes.
+ */
 static inline void panasonic_ec_fail_safe(struct panasonic_ec_state *st,
 					   panasonic_ec_exec_fn exec,
 					   void *ctx, unsigned long *errors)
 {
 	struct panasonic_ec_plan plan;
 	int i;
+	int failed = 0;
 	panasonic_ec_mark_firmware(st);
-	if (panasonic_ec_plan_handback(&plan) != 0)
+	if (panasonic_ec_plan_handback(&plan) != 0) {
+		st->handback_pending = 1;
+		st->handback_retries = 0;
+		st->handback_retry_wait = PANASONIC_EC_HANDBACK_RETRY_WAIT;
 		return;
+	}
 	for (i = 0; i < plan.count; i++) {
 		if (!exec || exec(&plan.ops[i], ctx) != 0) {
 			if (errors)
 				(*errors)++;
+			failed = 1;
 		}
+	}
+	if (failed) {
+		st->handback_pending = 1;
+		st->handback_retries = 0;
+		st->handback_retry_wait = PANASONIC_EC_HANDBACK_RETRY_WAIT;
+	} else {
+		panasonic_ec_handback_confirm(st);
+	}
+}
+
+/* Bounded watchdog retry of a failed handback. Never restores MANAGED or
+ * changes last_reason; never writes when nothing is pending or the retry
+ * budget is exhausted. The first retry runs once the countdown reaches zero.
+ */
+static inline void panasonic_ec_handback_retry_step(struct panasonic_ec_state *st,
+						     panasonic_ec_exec_fn exec,
+						     void *ctx,
+						     unsigned long *errors)
+{
+	struct panasonic_ec_plan plan;
+	int i;
+	int failed = 0;
+	if (!st || !st->handback_pending)
+		return;
+	if (st->handback_retries >= PANASONIC_EC_HANDBACK_RETRY_MAX)
+		return;
+	if (st->handback_retry_wait > 0) {
+		st->handback_retry_wait--;
+		return;
+	}
+	if (panasonic_ec_plan_handback(&plan) != 0) {
+		st->handback_retries++;
+		st->handback_retry_wait = PANASONIC_EC_HANDBACK_RETRY_WAIT;
+		st->handback_pending = 1;
+		return;
+	}
+	for (i = 0; i < plan.count; i++) {
+		if (!exec || exec(&plan.ops[i], ctx) != 0) {
+			if (errors)
+				(*errors)++;
+			failed = 1;
+		}
+	}
+	if (failed) {
+		st->handback_retries++;
+		st->handback_retry_wait = PANASONIC_EC_HANDBACK_RETRY_WAIT;
+		st->handback_pending = 1;
+	} else {
+		panasonic_ec_handback_confirm(st);
 	}
 }
 
@@ -654,6 +730,7 @@ static inline int panasonic_ec_write_ownership(struct panasonic_ec_state *st,
 	ret = panasonic_ec_exec_plan(st, &plan, exec, ctx, errors);
 	if (ret)
 		return ret;
+	panasonic_ec_handback_confirm(st);
 	if (owner == PANASONIC_EC_OWNER_MANAGED) {
 		st->ownership = PANASONIC_EC_OWNER_MANAGED;
 		st->pwm_mode = PANASONIC_EC_PWM_AUTO;
@@ -708,6 +785,7 @@ static inline int panasonic_ec_write_pwm_enable(struct panasonic_ec_state *st,
 	ret = panasonic_ec_exec_plan(st, &plan, exec, ctx, errors);
 	if (ret)
 		return ret;
+	panasonic_ec_handback_confirm(st);
 	panasonic_ec_mark_firmware(st);
 	return 0;
 }

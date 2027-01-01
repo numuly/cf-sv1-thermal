@@ -255,6 +255,9 @@ static void test_thermal_trip_and_failures(void)
 	check_handback("thermal trip", &m, 0);
 	expect_int("thermal trip errors", (int)errors, 0);
 	expect_int("thermal trip state firmware", st.ownership, PANASONIC_EC_OWNER_FIRMWARE);
+	expect_int("thermal trip success confirms pending", st.handback_pending, 0);
+	expect_int("thermal trip success retries", (int)st.handback_retries, 0);
+	expect_int("thermal trip success wait", (int)st.handback_retry_wait, 0);
 	expect_int("thermal trip override cleared", st.override_pct, 0);
 	expect_int("thermal trip pl cleared", st.pl_active, 0);
 	expect_int("thermal trip count", (int)st.thermal_trips, 1);
@@ -270,6 +273,10 @@ static void test_thermal_trip_and_failures(void)
 	expect_int("thermal firmware handback calls", m.calls, 4);
 	expect_int("thermal firmware failures counted", (int)errors, 2);
 	expect_int("thermal firmware remains firmware", st.ownership, PANASONIC_EC_OWNER_FIRMWARE);
+	expect_int("thermal firmware failure keeps pending", st.handback_pending, 1);
+	expect_int("thermal firmware failure retries reset", (int)st.handback_retries, 0);
+	expect_int("thermal firmware failure wait set",
+		   (int)st.handback_retry_wait, PANASONIC_EC_HANDBACK_RETRY_WAIT);
 	expect_int("thermal firmware trips", (int)st.thermal_trips, 1);
 	expect_int("thermal firmware reason", st.last_reason, PANASONIC_EC_REASON_THERMAL);
 }
@@ -331,6 +338,7 @@ static void test_suspend_resume_reboot_exit(void)
 		   PANASONIC_EC_REASON_SUSPEND);
 	expect_int("suspend fail1 last_pl_w kept", st.last_pl_w, 12);
 	expect_int("suspend fail1 heartbeat clear", (int)st.heartbeat_deadline, 0);
+	expect_int("suspend fail1 fallback confirmed", st.handback_pending, 0);
 
 	/* second suspend step failure => error + complete four-op fallback */
 	panasonic_ec_state_init(&st);
@@ -396,6 +404,10 @@ static void test_suspend_resume_reboot_exit(void)
 		   st.last_pl_w, 12);
 	expect_int("suspend sepl-fail+fallback-fail heartbeat clear",
 		   (int)st.heartbeat_deadline, 0);
+	expect_int("suspend sepl-fail+fallback-fail pending",
+		   st.handback_pending, 1);
+	expect_int("suspend sepl-fail+fallback-fail wait",
+		   (int)st.handback_retry_wait, PANASONIC_EC_HANDBACK_RETRY_WAIT);
 
 	/* unknown vendor_perf value is not treated as OFF: full four-op
 	 * fail-safe handback, never the suspend two-op path.
@@ -465,6 +477,9 @@ static void test_suspend_resume_reboot_exit(void)
 	expect_int("watchdog count", (int)st.watchdog_timeouts, 1);
 	expect_int("watchdog reason", st.last_reason, PANASONIC_EC_REASON_WATCHDOG);
 	expect_int("watchdog state firmware", st.ownership, PANASONIC_EC_OWNER_FIRMWARE);
+	expect_int("watchdog failures keep pending", st.handback_pending, 1);
+	expect_int("watchdog failures wait", (int)st.handback_retry_wait,
+		   PANASONIC_EC_HANDBACK_RETRY_WAIT);
 	expect_int("watchdog not expired after handback", panasonic_ec_heartbeat_expired(&st, 200), 0);
 
 	/* exit handback once only, failure count, second call zero writes */
@@ -479,8 +494,10 @@ static void test_suspend_resume_reboot_exit(void)
 	check_handback("exit", &m, 0);
 	expect_int("exit errors", (int)errors, 1);
 	expect_int("exit firmware", st.ownership, PANASONIC_EC_OWNER_FIRMWARE);
+	expect_int("exit failure keeps pending", st.handback_pending, 1);
 	panasonic_ec_exit_handback(&st, 1, mock_exec, &m, &errors);
 	expect_int("exit second call no writes", m.calls, 4);
+	expect_int("exit second call keeps pending", st.handback_pending, 1);
 	deadline_keep = st.heartbeat_deadline;
 	expect_int("exit heartbeat cleared", (int)deadline_keep, 0);
 }
@@ -511,6 +528,7 @@ static void test_aml_failure_injection(void)
 			   m.calls, i + 1 + 4);
 		check_handback("aml fail fallback", &m, i + 1);
 		expect_int("aml fail firmware", st.ownership, PANASONIC_EC_OWNER_FIRMWARE);
+		expect_int("aml fail fallback success clears pending", st.handback_pending, 0);
 		expect_int("aml fail mode", st.pwm_mode, PANASONIC_EC_PWM_FIRMWARE);
 		expect_int("aml fail curve", st.curve, PANASONIC_EC_CURVE_COOL);
 		expect_int("aml fail override clear", st.override_pct, 0);
@@ -534,6 +552,294 @@ static void test_aml_failure_injection(void)
 	expect_int("fallback failure count", (int)errors, 3);
 	expect_int("fallback failure calls", m.calls, 1 + 4);
 	expect_int("fallback failure reason", st.last_reason, PANASONIC_EC_REASON_ACPI_FAIL);
+	expect_int("fallback failure keeps pending", st.handback_pending, 1);
+	expect_int("fallback failure wait", (int)st.handback_retry_wait,
+		   PANASONIC_EC_HANDBACK_RETRY_WAIT);
+}
+
+static void test_handback_pending_retry_success(void)
+{
+	struct panasonic_ec_state st;
+	struct mock m;
+	unsigned long errors;
+	int i;
+
+	/* Failed handback keeps software FIRMWARE and schedules bounded retries. */
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	st.pwm_mode = PANASONIC_EC_PWM_MANUAL;
+	st.curve = PANASONIC_EC_CURVE_QUIET;
+	st.override_pct = 60;
+	st.pl_active = 1;
+	st.last_pl_w = 12;
+	memset(&m, 0, sizeof(m));
+	m.fail_mask = (1ULL << 0) | (1ULL << 2);
+	errors = 0;
+	panasonic_ec_thermal_trip(&st, mock_exec, &m, &errors);
+	expect_int("retry setup calls", m.calls, 4);
+	expect_int("retry setup errors", (int)errors, 2);
+	expect_int("retry setup firmware", st.ownership,
+		   PANASONIC_EC_OWNER_FIRMWARE);
+	expect_int("retry setup pending", st.handback_pending, 1);
+	expect_int("retry setup retries", (int)st.handback_retries, 0);
+	expect_int("retry setup wait",
+		   (int)st.handback_retry_wait, PANASONIC_EC_HANDBACK_RETRY_WAIT);
+	expect_int("retry setup reason", st.last_reason,
+		   PANASONIC_EC_REASON_THERMAL);
+	expect_int("retry setup mode", st.pwm_mode, PANASONIC_EC_PWM_FIRMWARE);
+	expect_int("retry setup curve", st.curve, PANASONIC_EC_CURVE_COOL);
+	expect_int("retry setup override", st.override_pct, 0);
+	expect_int("retry setup pl", st.pl_active, 0);
+	expect_int("retry setup last_pl_w kept", st.last_pl_w, 12);
+
+	/* Five idle ticks count down without any EC write or error count. */
+	for (i = 0; i < PANASONIC_EC_HANDBACK_RETRY_WAIT; i++) {
+		int before_calls = m.calls;
+		errors = 0;
+		panasonic_ec_handback_retry_step(&st, mock_exec, &m, &errors);
+		expect_int("retry wait tick zero calls", m.calls, before_calls);
+		expect_int("retry wait tick zero errors", (int)errors, 0);
+		expect_int("retry wait tick decrements",
+			   (int)st.handback_retry_wait,
+			   PANASONIC_EC_HANDBACK_RETRY_WAIT - i - 1);
+		expect_int("retry wait tick still pending", st.handback_pending, 1);
+		expect_int("retry wait tick retries unchanged",
+			   (int)st.handback_retries, 0);
+	}
+
+	/* Sixth call (wait already zero) executes one full four-op retry. */
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	panasonic_ec_handback_retry_step(&st, mock_exec, &m, &errors);
+	expect_int("retry due calls", m.calls, 4);
+	check_handback("retry due", &m, 0);
+	expect_int("retry due errors", (int)errors, 0);
+	expect_int("retry due clears pending", st.handback_pending, 0);
+	expect_int("retry due retries", (int)st.handback_retries, 0);
+	expect_int("retry due wait", (int)st.handback_retry_wait, 0);
+	expect_int("retry due keeps firmware", st.ownership,
+		   PANASONIC_EC_OWNER_FIRMWARE);
+	expect_int("retry due keeps reason", st.last_reason,
+		   PANASONIC_EC_REASON_THERMAL);
+
+	/* Confirmed handback means subsequent ticks never write again. */
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	for (i = 0; i < 10; i++)
+		panasonic_ec_handback_retry_step(&st, mock_exec, &m, &errors);
+	expect_int("confirmed no exec", m.calls, 0);
+	expect_int("confirmed errors", (int)errors, 0);
+	expect_int("confirmed pending zero", st.handback_pending, 0);
+	expect_int("confirmed retries zero", (int)st.handback_retries, 0);
+	expect_int("confirmed wait zero", (int)st.handback_retry_wait, 0);
+}
+
+static void test_handback_retry_bounded(void)
+{
+	struct panasonic_ec_state st;
+	struct mock m;
+	unsigned long errors;
+	int i, j;
+
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	memset(&m, 0, sizeof(m));
+	m.fail_mask = 0xFULL; /* first four ops fail */
+	errors = 0;
+	panasonic_ec_watchdog_timeout_event(&st, mock_exec, &m, &errors);
+	expect_int("bounded initial calls", m.calls, 4);
+	expect_int("bounded initial errors", (int)errors, 4);
+	expect_int("bounded initial pending", st.handback_pending, 1);
+	expect_int("bounded initial wait",
+		   (int)st.handback_retry_wait, PANASONIC_EC_HANDBACK_RETRY_WAIT);
+
+	for (i = 0; i < PANASONIC_EC_HANDBACK_RETRY_MAX; i++) {
+		/* Countdown ticks do not write. */
+		for (j = 0; j < PANASONIC_EC_HANDBACK_RETRY_WAIT; j++) {
+			int before = m.calls;
+			errors = 0;
+			panasonic_ec_handback_retry_step(&st, mock_exec, &m,
+							 &errors);
+			expect_int("bounded countdown no calls", m.calls, before);
+			expect_int("bounded countdown no errors", (int)errors, 0);
+		}
+		/* Next tick executes retry attempt; make every op fail. */
+		m.fail_mask = ~0ULL;
+		errors = 0;
+		panasonic_ec_handback_retry_step(&st, mock_exec, &m, &errors);
+		expect_int("bounded retry calls", m.calls, 4 + (i + 1) * 4);
+		expect_int("bounded retry errors", (int)errors, 4);
+		expect_int("bounded retry count", (int)st.handback_retries,
+			   i + 1);
+		expect_int("bounded retry wait reset",
+			   (int)st.handback_retry_wait,
+			   PANASONIC_EC_HANDBACK_RETRY_WAIT);
+		expect_int("bounded retry pending kept",
+			   st.handback_pending, 1);
+		expect_int("bounded retry firmware kept", st.ownership,
+			   PANASONIC_EC_OWNER_FIRMWARE);
+	}
+	expect_int("bounded hits max", (int)st.handback_retries,
+		   PANASONIC_EC_HANDBACK_RETRY_MAX);
+
+	/* At the limit even zero-wait calls perform no further AML writes. */
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	for (i = 0; i < 20; i++)
+		panasonic_ec_handback_retry_step(&st, mock_exec, &m, &errors);
+	expect_int("bounded max no more calls", m.calls, 0);
+	expect_int("bounded max no errors", (int)errors, 0);
+	expect_int("bounded max pending observable", st.handback_pending, 1);
+	expect_int("bounded max retries unchanged", (int)st.handback_retries,
+		   PANASONIC_EC_HANDBACK_RETRY_MAX);
+	expect_int("bounded max wait unchanged", (int)st.handback_retry_wait,
+		   PANASONIC_EC_HANDBACK_RETRY_WAIT);
+}
+
+static void test_handback_never_failed_and_confirmation_paths(void)
+{
+	struct panasonic_ec_state st;
+	struct mock m;
+	unsigned long errors;
+	int ret, i;
+
+	/* Never failed: retry helper is a no-op across many ticks. */
+	panasonic_ec_state_init(&st);
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	for (i = 0; i < 10; i++)
+		panasonic_ec_handback_retry_step(&st, mock_exec, &m, &errors);
+	expect_int("never failed zero calls", m.calls, 0);
+	expect_int("never failed zero errors", (int)errors, 0);
+	expect_int("never failed pending", st.handback_pending, 0);
+	expect_int("never failed retries", (int)st.handback_retries, 0);
+	expect_int("never failed wait", (int)st.handback_retry_wait, 0);
+
+	/* Successful fail_safe confirms and clears stale pending bookkeeping. */
+	st.handback_pending = 1;
+	st.handback_retries = 3;
+	st.handback_retry_wait = 2;
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	panasonic_ec_fail_safe(&st, mock_exec, &m, &errors);
+	expect_int("fail_safe success calls", m.calls, 4);
+	expect_int("fail_safe success errors", (int)errors, 0);
+	expect_int("fail_safe success clears pending", st.handback_pending, 0);
+	expect_int("fail_safe success clears retries", (int)st.handback_retries, 0);
+	expect_int("fail_safe success clears wait", (int)st.handback_retry_wait, 0);
+
+	/* write_ownership firmware confirms pending on successful handback. */
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	st.handback_pending = 1;
+	st.handback_retries = 2;
+	st.handback_retry_wait = 3;
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	ret = panasonic_ec_write_ownership(&st, 1, "firmware\n", 9,
+					   mock_exec, &m, &errors);
+	expect_int("ownership firmware ret", ret, 0);
+	expect_int("ownership firmware confirms pending", st.handback_pending, 0);
+	expect_int("ownership firmware clears retries", (int)st.handback_retries, 0);
+	expect_int("ownership firmware clears wait", (int)st.handback_retry_wait, 0);
+
+	/* write_ownership managed takeover confirms after handback. */
+	panasonic_ec_state_init(&st);
+	st.handback_pending = 1;
+	st.handback_retries = 2;
+	st.handback_retry_wait = 3;
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	ret = panasonic_ec_write_ownership(&st, 1, "managed\n", 8,
+					   mock_exec, &m, &errors);
+	expect_int("ownership managed ret", ret, 0);
+	expect_int("ownership managed state", st.ownership,
+		   PANASONIC_EC_OWNER_MANAGED);
+	expect_int("ownership managed confirms pending", st.handback_pending, 0);
+
+	/* pwm1_enable=3 confirms pending. */
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	st.handback_pending = 1;
+	st.handback_retries = 1;
+	st.handback_retry_wait = 4;
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	ret = panasonic_ec_write_pwm_enable(&st, 1, "3\n", 2,
+					    mock_exec, &m, &errors);
+	expect_int("pwm enable 3 ret", ret, 0);
+	expect_int("pwm enable 3 confirms pending", st.handback_pending, 0);
+
+	/* exit_handback success confirms pending via fail_safe. */
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	st.handback_pending = 1;
+	st.handback_retries = 1;
+	st.handback_retry_wait = 4;
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	panasonic_ec_exit_handback(&st, 1, mock_exec, &m, &errors);
+	expect_int("exit success calls", m.calls, 4);
+	expect_int("exit success confirms pending", st.handback_pending, 0);
+
+	/* Two-step suspend success and mark_firmware/resume must not clear
+	 * an existing pending handback marker (retry remains armed).
+	 */
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	st.vendor_perf = PANASONIC_EC_VENDOR_OFF;
+	st.handback_pending = 1;
+	st.handback_retries = 2;
+	st.handback_retry_wait = 3;
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	panasonic_ec_suspend_enter(&st, mock_exec, &m, &errors);
+	expect_int("suspend two-step calls", m.calls, 2);
+	expect_int("suspend two-step keeps pending", st.handback_pending, 1);
+	expect_int("suspend two-step keeps retries", (int)st.handback_retries, 2);
+	expect_int("suspend two-step keeps wait", (int)st.handback_retry_wait, 3);
+	panasonic_ec_resume_state(&st);
+	expect_int("resume keeps pending", st.handback_pending, 1);
+	expect_int("resume keeps retries", (int)st.handback_retries, 2);
+	expect_int("resume keeps wait", (int)st.handback_retry_wait, 3);
+
+	/* Non-pending FIRMWARE suspend still performs zero EC writes. */
+	panasonic_ec_state_init(&st);
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	panasonic_ec_suspend_enter(&st, mock_exec, &m, &errors);
+	expect_int("non-pending firmware suspend no writes", m.calls, 0);
+	expect_int("non-pending firmware suspend no pending", st.handback_pending, 0);
+
+	/* Suspend failure: two-step failure plus failed fallback leaves
+	 * pending armed so post-resume watchdog ticks can retry.
+	 */
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	st.vendor_perf = PANASONIC_EC_VENDOR_OFF;
+	st.curve = PANASONIC_EC_CURVE_QUIET;
+	memset(&m, 0, sizeof(m));
+	m.fail_mask = (1ULL << 0) | (1ULL << 1) | (1ULL << 3);
+	errors = 0;
+	panasonic_ec_suspend_enter(&st, mock_exec, &m, &errors);
+	expect_int("suspend fail pending", st.handback_pending, 1);
+	expect_int("suspend fail retries reset", (int)st.handback_retries, 0);
+	expect_int("suspend fail wait",
+		   (int)st.handback_retry_wait,
+		   PANASONIC_EC_HANDBACK_RETRY_WAIT);
+	panasonic_ec_resume_state(&st);
+	expect_int("resume after fail keeps pending", st.handback_pending, 1);
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	for (i = 0; i < PANASONIC_EC_HANDBACK_RETRY_WAIT; i++)
+		panasonic_ec_handback_retry_step(&st, mock_exec, &m, &errors);
+	expect_int("post-resume countdown no calls", m.calls, 0);
+	panasonic_ec_handback_retry_step(&st, mock_exec, &m, &errors);
+	expect_int("post-resume retry calls", m.calls, 4);
+	check_handback("post-resume retry", &m, 0);
+	expect_int("post-resume retry clears pending", st.handback_pending, 0);
+	expect_int("post-resume retry keeps reason", st.last_reason,
+		   PANASONIC_EC_REASON_RESUME);
 }
 
 int main(void)
@@ -544,6 +850,9 @@ int main(void)
 	test_thermal_trip_and_failures();
 	test_suspend_resume_reboot_exit();
 	test_aml_failure_injection();
+	test_handback_pending_retry_success();
+	test_handback_retry_bounded();
+	test_handback_never_failed_and_confirmation_paths();
 	if (failures) {
 		fprintf(stderr, "panasonic-ec M3 selftest: %d failure(s)\n", failures);
 		return 1;

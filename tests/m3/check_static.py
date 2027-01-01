@@ -238,8 +238,14 @@ for tok in ["PANASONIC_EC_SKIN_CRIT_MC", "PANASONIC_EC_VR_CRIT_MC",
     check(tok in step_body, f"thermal step missing: {tok}")
 err_body = func_body(c, "panasonic_errors_show") or ""
 for tok in ["acpi_errors=", "invalid_temp=", "watchdog_timeouts=",
-            "thermal_trips=", "die_source=", "last_reason="]:
+            "thermal_trips=", "die_source=", "last_reason=",
+            "handback_pending=", "handback_retries="]:
     check(tok in err_body, f"panasonic_errors extended key missing: {tok}")
+check(err_body.find("last_reason=") < err_body.find("handback_pending=") <
+      err_body.find("handback_retries="),
+      "panasonic_errors must append handback_pending/handback_retries after last_reason")
+check("handback_pending=%d\\nhandback_retries=%u\\n" in c,
+      "panasonic_errors appended handback format missing")
 for reason in ["none", "watchdog", "thermal", "suspend", "resume",
                "acpi_fail", "reboot", "exit"]:
     check(f'"{reason}"' in h, f"last_reason name missing: {reason}")
@@ -336,6 +342,62 @@ check("panasonic_ec_mark_firmware(st)" in body_fs and
       "panasonic_ec_plan_handback(&plan)" in body_fs and
       "(*errors)++" in body_fs,
       "fail-safe must mark firmware and attempt handback once with error count")
+
+# 6a-0) F-005 bounded handback retry state machine (watchdog-driven).
+for name, value in [("PANASONIC_EC_HANDBACK_RETRY_MAX", "5"),
+                    ("PANASONIC_EC_HANDBACK_RETRY_WAIT", "5")]:
+    check(re.search(r"#define\s+" + name + r"\s+" + re.escape(value) + r"\b", h)
+          is not None, f"missing/incorrect retry constant: {name} == {value}")
+for field in ["int handback_pending;",
+              "unsigned int handback_retries;",
+              "unsigned int handback_retry_wait;"]:
+    check(field in h, f"handback retry state field missing: {field}")
+init_h_body = func_body(h, "panasonic_ec_state_init") or ""
+for field in ["st->handback_pending = 0;",
+              "st->handback_retries = 0;",
+              "st->handback_retry_wait = 0;"]:
+    check(field in init_h_body, f"state_init must clear retry state: {field}")
+confirm_body = func_body(h, "panasonic_ec_handback_confirm") or ""
+for tok in ["st->handback_pending = 0;", "st->handback_retries = 0;",
+            "st->handback_retry_wait = 0;"]:
+    check(tok in confirm_body, f"handback_confirm must clear retry state: {tok}")
+for tok in ["st->handback_pending = 1;", "st->handback_retries = 0;",
+            "st->handback_retry_wait = PANASONIC_EC_HANDBACK_RETRY_WAIT;",
+            "panasonic_ec_handback_confirm(st);"]:
+    check(tok in body_fs, f"fail_safe must set/confirm retry state: {tok}")
+retry_body = func_body(h, "panasonic_ec_handback_retry_step") or ""
+for tok in ["!st || !st->handback_pending",
+            "st->handback_retries >= PANASONIC_EC_HANDBACK_RETRY_MAX",
+            "st->handback_retry_wait > 0",
+            "st->handback_retry_wait--",
+            "panasonic_ec_plan_handback(&plan)",
+            "(*errors)++",
+            "st->handback_retries++",
+            "st->handback_retry_wait = PANASONIC_EC_HANDBACK_RETRY_WAIT;",
+            "panasonic_ec_handback_confirm(st);"]:
+    check(tok in retry_body, f"handback_retry_step missing: {tok}")
+check("panasonic_ec_handback_retry_step(&panasonic_ec_state" in wd_body and
+      "panasonic_ec_exec_op" in wd_body,
+      "watchdog work must call bounded handback retry under lock")
+check("last_reason" not in retry_body and
+      "PANASONIC_EC_OWNER_MANAGED" not in retry_body,
+      "handback retry must not change last_reason or restore MANAGED")
+wo_body = func_body(h, "panasonic_ec_write_ownership") or ""
+pe_body = func_body(h, "panasonic_ec_write_pwm_enable") or ""
+check("panasonic_ec_handback_confirm(st)" in wo_body and
+      wo_body.find("panasonic_ec_exec_plan") <
+      wo_body.find("panasonic_ec_handback_confirm(st)"),
+      "write_ownership success must confirm pending handback")
+check(pe_body.count("panasonic_ec_handback_confirm(st)") == 1 and
+      pe_body.find("panasonic_ec_plan_handback") <
+      pe_body.find("panasonic_ec_handback_confirm(st)") <
+      pe_body.find("panasonic_ec_mark_firmware(st)"),
+      "pwm1_enable mode 3 success must confirm pending handback before mark")
+mark_fw_body = func_body(h, "panasonic_ec_mark_firmware") or ""
+check("handback_pending" not in mark_fw_body and
+      "handback_retries" not in mark_fw_body and
+      "handback_retry_wait" not in mark_fw_body,
+      "mark_firmware/suspend/resume must not clear existing pending retry state")
 
 # 6a) Stage A suspend-only handback: exact two-step plan/fallback/dispatch.
 body_splan = func_body(h_code, "panasonic_ec_plan_suspend_handback") or ""
@@ -472,6 +534,9 @@ for token in ["Stage A", "Fsl(0)→SEPL(1)", "SEFM(0)", "0x79",
               "observed_vendor_perf", "WAK/resume",
               "PM_SUSPEND_PREPARE", "PM_POST_SUSPEND", "三个窗口"]:
     check(token in abi, f"docs/abi.md missing Stage A token {token!r}")
+for token in ["handback_pending=", "handback_retries=",
+              "PANASONIC_EC_HANDBACK_RETRY_MAX", "PANASONIC_EC_HANDBACK_RETRY_WAIT"]:
+    check(token in abi, f"docs/abi.md missing F-005 token {token!r}")
 
 c_lines = len(c.splitlines())
 h_lines = len(h.splitlines())
