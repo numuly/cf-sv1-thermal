@@ -30,6 +30,11 @@ use std::fmt;
 
 /// Production control tick period; 1 s signal polling stays in `main.rs`.
 pub const DAEMON_TICK_S: u64 = 5;
+/// Bounded immediate retries inside one tick for the PM_POST_SUSPEND/daemon
+/// takeover race. The kernel resume notifier can reset ownership to FIRMWARE
+/// after the first daemon write; retrying immediately avoids waiting a full
+/// 5 s control tick while preserving the existing non-resume fail-safe path.
+const RESUME_RACE_RETRIES: usize = 2;
 /// Whether the next control tick is due (first tick at 5 s, then every 5 s).
 pub fn tick_due(last_tick: u64, now: u64) -> bool {
     now.saturating_sub(last_tick) >= DAEMON_TICK_S
@@ -1406,17 +1411,39 @@ impl<B: Backend> Daemon<B> {
         boottime: u64,
         monotonic: Option<u64>,
     ) -> Result<Json, DaemonError> {
-        match self.tick_clock_at_body(now, boottime, monotonic) {
-            Ok(v) => Ok(v),
-            Err(e) if e.0.contains("resume race:") => {
-                self.heartbeat_ok = false;
-                self.ownership = None;
-                if self.last_error.is_none() {
-                    self.last_error = Some(e.0.clone());
+        let mut retries = 0usize;
+        loop {
+            match self.tick_clock_at_body(now, boottime, monotonic) {
+                Ok(v) => {
+                    let retry_heartbeat_failure = retries < RESUME_RACE_RETRIES
+                        && self
+                            .last_error
+                            .as_deref()
+                            .is_some_and(|e| e.starts_with("heartbeat failed:"))
+                        && matches!(
+                            self.telemetry.errors.last_reason.as_deref(),
+                            Some("resume" | "suspend")
+                        );
+                    if retry_heartbeat_failure {
+                        retries += 1;
+                        continue;
+                    }
+                    return Ok(v);
                 }
-                self.persist(now)
+                Err(e) if e.0.contains("resume race:") => {
+                    if retries < RESUME_RACE_RETRIES {
+                        retries += 1;
+                        continue;
+                    }
+                    self.heartbeat_ok = false;
+                    self.ownership = None;
+                    if self.last_error.is_none() {
+                        self.last_error = Some(e.0.clone());
+                    }
+                    return self.persist(now);
+                }
+                Err(e) => return Err(e),
             }
-            Err(e) => Err(e),
         }
     }
     fn tick_clock_at_body(
