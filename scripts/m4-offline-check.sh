@@ -147,11 +147,12 @@ if [ -n "$unsafe_hits" ]; then
   if printf '%s\n' "$unsafe_hits" \
     | grep -vE '^.*/userspace/src/main\.rs:[0-9]+:' \
     | grep -vE '^.*/userspace/src/tty\.rs:[0-9]+:(unsafe extern "C" \{|[[:space:]]*let rc = unsafe \{ ioctl\(0, TIOCGWINSZ, &mut ws as \*mut WinSize\) \};)$' \
-    | grep -vE '^.*/userspace/tests/broken_pipe\.rs:[0-9]+:(unsafe extern "C" \{|[[:space:]]*let rc = unsafe \{ (pipe\(fds\.as_mut_ptr\(\)\)|close\(fds\[0\]\)) \};|[[:space:]]*let write_end = unsafe \{ OwnedFd::from_raw_fd\(fds\[1\]\) \};)$'; then
-    fail "unsafe outside the main.rs signal / tty.rs ioctl / broken_pipe test allowlist"
+    | grep -vE '^.*/userspace/tests/broken_pipe\.rs:[0-9]+:(unsafe extern "C" \{|[[:space:]]*let rc = unsafe \{ (pipe\(fds\.as_mut_ptr\(\)\)|close\(fds\[0\]\)) \};|[[:space:]]*let write_end = unsafe \{ OwnedFd::from_raw_fd\(fds\[1\]\) \};)$' \
+    | grep -vE '^.*/userspace/tests/f002_safe_read\.rs:[0-9]+:(unsafe extern "C" \{|[[:space:]]*let rc = unsafe \{ mkfifo\(c\.as_ptr\(\), 0o600\) \};)$'; then
+    fail "unsafe outside the main.rs signal / tty.rs ioctl / broken_pipe test / f002_safe_read test allowlist"
   fi
 fi
-echo "  unsafe: main.rs (signal/timerfd/poll/read/close FFI allowlist), tty.rs read-only ioctl allowlist and broken_pipe test pipe/close FFI only"
+echo "  unsafe: main.rs (signal/timerfd/poll/read/close FFI allowlist), tty.rs read-only ioctl allowlist, broken_pipe test pipe/close FFI and f002_safe_read test mkfifo FFI only"
 # systemd unit/rule safety and sysusers/tmpfiles/modules-load config
 for needle in \
   'After=systemd-modules-load.service systemd-sysusers.service systemd-tmpfiles-setup.service' \

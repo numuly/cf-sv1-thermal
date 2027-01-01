@@ -1,5 +1,7 @@
 //! Non-privileged daemon policy loop (time is injected for tests).
-use crate::backend::{Backend, Paths};
+use crate::backend::{
+    Backend, BoundedRead, MAX_INTENT_BYTES, MAX_MARKER_BYTES, Paths, bounded_reason,
+};
 use crate::config::Config;
 use crate::epp::{self, AcEdgeState, CPU_ROOT};
 use crate::fan::{self, FanController, FanInput, FanStep, Gate, IdleGateCfg};
@@ -188,13 +190,7 @@ fn safety_reason(t: &Telemetry) -> String {
     "safety hold: errors not acceptable".into()
 }
 fn read_policy<B: Backend>(backend: &mut B, path: &str) -> PolicyRead {
-    if !backend.exists(path) {
-        return PolicyRead::Missing;
-    }
-    match backend.read(path) {
-        Ok(text) => PolicyRead::from_text(&text),
-        Err(e) => PolicyRead::Invalid(e),
-    }
+    PolicyRead::from_bounded(backend.read_bounded(path, MAX_INTENT_BYTES))
 }
 fn mode_is_handback<B: Backend>(backend: &mut B, path: &str, firmware_handback: bool) -> bool {
     classify_mode(read_policy(backend, path), firmware_handback).value == ControlMode::System
@@ -226,12 +222,10 @@ fn read_manual_fan<B: Backend>(
     marker_now: u64,
     current_boot_id: Option<&str>,
 ) -> ManualFan {
-    if !backend.exists(path) {
-        return classify_manual_fan(None, current_boot_id, marker_now);
-    }
-    match backend.read(path) {
-        Ok(text) => classify_manual_fan(Some(&text), current_boot_id, marker_now),
-        Err(_) => classify_manual_fan(None, current_boot_id, marker_now),
+    match backend.read_bounded(path, MAX_MARKER_BYTES) {
+        BoundedRead::Missing => classify_manual_fan(None, current_boot_id, marker_now),
+        BoundedRead::Invalid(reason) => ManualFan::Invalid(bounded_reason(&reason)),
+        BoundedRead::Value(text) => classify_manual_fan(Some(&text), current_boot_id, marker_now),
     }
 }
 pub struct Daemon<B: Backend> {

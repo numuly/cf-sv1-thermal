@@ -1,5 +1,7 @@
 //! Offline-capable CLI: command table, read-only views, writes, service controls.
-use crate::backend::{Backend, FsBackend, Paths};
+use crate::backend::{
+    Backend, BoundedRead, FsBackend, MAX_INTENT_BYTES, MAX_MARKER_BYTES, Paths, bounded_reason,
+};
 use crate::config::Config;
 use crate::intent::{
     ControlMode, ControlRead, LEVER_CHECK_NAME, ManualFan, PolicyRead, PolicySource, TierRead,
@@ -471,13 +473,7 @@ fn read_config_for_write<B: Backend>(backend: &mut B, paths: &Paths) -> Result<C
     }
 }
 fn read_policy_file<B: Backend>(backend: &mut B, path: &str) -> PolicyRead {
-    if !backend.exists(path) {
-        return PolicyRead::Missing;
-    }
-    match backend.read(path) {
-        Ok(text) => PolicyRead::from_text(&text),
-        Err(e) => PolicyRead::Invalid(e),
-    }
+    PolicyRead::from_bounded(backend.read_bounded(path, MAX_INTENT_BYTES))
 }
 fn read_uptime<B: Backend>(backend: &mut B) -> Option<u64> {
     backend.read(PROC_UPTIME).ok().and_then(|text| {
@@ -494,17 +490,19 @@ fn read_uptime<B: Backend>(backend: &mut B) -> Option<u64> {
     })
 }
 fn read_manual_fan<B: Backend>(backend: &mut B, path: &str) -> ManualFan {
-    if !backend.exists(path) {
-        return classify_manual_fan(None, None, 0);
+    match backend.read_bounded(path, MAX_MARKER_BYTES) {
+        BoundedRead::Missing => classify_manual_fan(None, None, 0),
+        BoundedRead::Invalid(reason) => ManualFan::Invalid(bounded_reason(&reason)),
+        BoundedRead::Value(text) => {
+            let boot_id = backend
+                .read(BOOT_ID)
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let now = read_uptime(backend).unwrap_or(0);
+            classify_manual_fan(Some(&text), boot_id.as_deref(), now)
+        }
     }
-    let text = backend.read(path).unwrap_or_default();
-    let boot_id = backend
-        .read(BOOT_ID)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let now = read_uptime(backend).unwrap_or(0);
-    classify_manual_fan(Some(&text), boot_id.as_deref(), now)
 }
 fn manual_fan_json(m: &ManualFan) -> Json {
     let state = match m {
@@ -1233,11 +1231,10 @@ fn intent_files_healthy<B: Backend>(backend: &mut B, paths: &Paths) -> bool {
         (&paths.mode_file, 1),
         (&paths.turbo_file, 2),
     ] {
-        if !backend.exists(path) {
-            continue;
-        }
-        let Ok(text) = backend.read(path) else {
-            return false;
+        let text = match backend.read_bounded(path, MAX_INTENT_BYTES) {
+            BoundedRead::Missing => continue,
+            BoundedRead::Invalid(_) => return false,
+            BoundedRead::Value(text) => text,
         };
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -1881,7 +1878,7 @@ fn cmd_pl<B: Backend, F: FnMut() -> Result<(), String>>(
         if clear {
             cfg.vendor_perf = false;
         }
-        let marker_present = backend.exists(&paths.manual_fan_file);
+        let marker_present = backend.exists_no_follow(&paths.manual_fan_file);
         let (mut marker_cleared, mut vendor_perf_cleared) = (false, false);
         if !dry_run {
             cfg.write_atomic(&paths.config).map_err(config_write_err)?;
@@ -2022,7 +2019,7 @@ fn cmd_fan_profile<B: Backend, F: FnMut() -> Result<(), String>>(
                 )
             } else {
                 cfg.write_atomic(&paths.config).map_err(config_write_err)?;
-                marker_cleared = backend.exists(&paths.manual_fan_file);
+                marker_cleared = backend.exists_no_follow(&paths.manual_fan_file);
                 backend
                     .remove(&paths.manual_fan_file)
                     .map_err(|e| CliError::io(format!("marker remove failed: {e}")))?;
@@ -2252,7 +2249,7 @@ fn cmd_preset<B: Backend, F: FnMut() -> Result<(), String>>(
             cfg.set_fan(fan)
                 .map_err(|e| CliError::invalid(e.to_string()))?;
             let tier_intent = tier.as_str();
-            let marker_cleared = !dry_run && backend.exists(&paths.manual_fan_file);
+            let marker_cleared = !dry_run && backend.exists_no_follow(&paths.manual_fan_file);
             let mut intent_written = false;
             let text = if dry_run {
                 format!("dry-run: would apply preset {name}\n{}", cfg.to_toml())

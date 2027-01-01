@@ -9,7 +9,9 @@
 //! input, narrow-terminal fallback (<64 cols: too-narrow + read-only
 //! overview), 60 idle ticks auto-exit, q/EOF exit 0 with a trailing newline,
 //! and no raw mode/termios/signals installed.
-use crate::backend::{Backend, Paths};
+use crate::backend::{
+    Backend, BoundedRead, MAX_INTENT_BYTES, MAX_MARKER_BYTES, Paths, bounded_reason,
+};
 use crate::cli::{CliError, CliResult, execute_with_runner};
 use crate::config::Config;
 use crate::intent::{PolicyRead, classify_manual_fan, merge_policy};
@@ -285,13 +287,7 @@ pub struct MenuView {
 }
 
 fn read_policy_value<B: Backend>(backend: &mut B, path: &str) -> PolicyRead {
-    if !backend.exists(path) {
-        return PolicyRead::Missing;
-    }
-    match backend.read(path) {
-        Ok(text) => PolicyRead::from_text(&text),
-        Err(err) => PolicyRead::Invalid(err),
-    }
+    PolicyRead::from_bounded(backend.read_bounded(path, MAX_INTENT_BYTES))
 }
 
 fn json_str<'a>(value: Option<&'a Json>, key: &str) -> Option<&'a str> {
@@ -406,16 +402,17 @@ pub fn read_view<B: Backend>(backend: &mut B, paths: &Paths) -> MenuView {
         .filter(|value| value.is_finite() && *value >= 0.0)
         .map(|value| value.floor() as u64)
         .unwrap_or(0);
-    let marker_text = if backend.exists(&paths.manual_fan_file) {
-        backend.read(&paths.manual_fan_file).ok()
-    } else {
-        None
+    let manual = match backend.read_bounded(&paths.manual_fan_file, MAX_MARKER_BYTES) {
+        BoundedRead::Missing => classify_manual_fan(None, boot_id.as_deref(), now),
+        BoundedRead::Invalid(reason) => crate::intent::ManualFan::Invalid(bounded_reason(&reason)),
+        BoundedRead::Value(text) => classify_manual_fan(Some(&text), boot_id.as_deref(), now),
     };
-    let manual = classify_manual_fan(marker_text.as_deref(), boot_id.as_deref(), now);
     let manual_fan = match &manual {
         crate::intent::ManualFan::Active(speed) => format!("active:{speed}"),
         crate::intent::ManualFan::Inactive => "inactive".to_string(),
-        crate::intent::ManualFan::Invalid(reason) => format!("invalid:{reason}"),
+        crate::intent::ManualFan::Invalid(reason) => {
+            format!("invalid:{}", bounded_reason(reason))
+        }
     };
 
     let state_text = if backend.exists(&paths.state) {

@@ -1,5 +1,8 @@
 //! Pure three-state reads and merge for `/var/lib/sv/{tier,mode,turbo}` and the
 //! manual-fan marker (no system paths touched in tests).
+use crate::backend::{
+    BoundedRead, MAX_INTENT_BYTES, bounded_reason, invalid_value_message, read_bounded_regular,
+};
 pub use crate::epp::{
     CHECK_NAME as LEVER_CHECK_NAME, CPU_ROOT, EPP_REL as LEVER_REL,
     all_nodes_consistent as lever_nodes_consistent, desired_lever as lever_desired,
@@ -44,7 +47,14 @@ impl PolicyRead {
         }
     }
     pub fn from_path(path: &std::path::Path) -> Self {
-        Self::from_io(std::fs::read_to_string(path))
+        Self::from_bounded(read_bounded_regular(path, MAX_INTENT_BYTES))
+    }
+    pub fn from_bounded(read: BoundedRead) -> Self {
+        match read {
+            BoundedRead::Missing => PolicyRead::Missing,
+            BoundedRead::Value(text) => Self::from_text(&text),
+            BoundedRead::Invalid(reason) => PolicyRead::Invalid(bounded_reason(&reason)),
+        }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +105,7 @@ pub fn classify_tier(read: PolicyRead) -> TierRead {
         PolicyRead::Invalid(reason) => TierRead {
             value: TierIntent::Fixed(Tier::Balanced),
             source: PolicySource::Invalid,
-            error: Some(format!("intent file invalid: {reason}")),
+            error: Some(bounded_reason(&format!("intent file invalid: {reason}"))),
         },
         PolicyRead::Value(raw) => match TierIntent::parse(&raw) {
             Some(value) => TierRead {
@@ -106,7 +116,7 @@ pub fn classify_tier(read: PolicyRead) -> TierRead {
             None => TierRead {
                 value: TierIntent::Fixed(Tier::Balanced),
                 source: PolicySource::Invalid,
-                error: Some(format!("intent file invalid: {raw:?}")),
+                error: Some(invalid_value_message("intent file invalid", &raw)),
             },
         },
     }
@@ -126,7 +136,7 @@ pub fn classify_mode(read: PolicyRead, firmware_handback: bool) -> ControlRead {
         PolicyRead::Invalid(reason) => ControlRead {
             value: ControlMode::System,
             source: PolicySource::Invalid,
-            error: Some(format!("mode file invalid: {reason}")),
+            error: Some(bounded_reason(&format!("mode file invalid: {reason}"))),
         },
         PolicyRead::Value(raw) => match ControlMode::parse(&raw) {
             Some(value) => ControlRead {
@@ -137,7 +147,7 @@ pub fn classify_mode(read: PolicyRead, firmware_handback: bool) -> ControlRead {
             None => ControlRead {
                 value: ControlMode::System,
                 source: PolicySource::Invalid,
-                error: Some(format!("mode file invalid: {raw:?}")),
+                error: Some(invalid_value_message("mode file invalid", &raw)),
             },
         },
     }
@@ -152,7 +162,7 @@ pub fn classify_turbo(read: PolicyRead, config_turbo: TurboMode) -> TurboRead {
         PolicyRead::Invalid(reason) => TurboRead {
             value: TurboMode::Off,
             source: PolicySource::Invalid,
-            error: Some(format!("turbo file invalid: {reason}")),
+            error: Some(bounded_reason(&format!("turbo file invalid: {reason}"))),
         },
         PolicyRead::Value(raw) => match TurboMode::parse(&raw) {
             Some(value) => TurboRead {
@@ -163,7 +173,7 @@ pub fn classify_turbo(read: PolicyRead, config_turbo: TurboMode) -> TurboRead {
             None => TurboRead {
                 value: TurboMode::Off,
                 source: PolicySource::Invalid,
-                error: Some(format!("turbo file invalid: {raw:?}")),
+                error: Some(invalid_value_message("turbo file invalid", &raw)),
             },
         },
     }
@@ -243,7 +253,9 @@ impl ManualFan {
     }
     pub fn warning(&self) -> Option<String> {
         match self {
-            ManualFan::Invalid(reason) => Some(format!("manual-fan marker invalid: {reason}")),
+            ManualFan::Invalid(reason) => Some(bounded_reason(&format!(
+                "manual-fan marker invalid: {reason}"
+            ))),
             _ => None,
         }
     }

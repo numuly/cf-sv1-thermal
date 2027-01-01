@@ -1,10 +1,21 @@
 //! Minimal filesystem abstraction for sysfs/state/config testability.
 use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::io::{Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Intent files (`tier`/`mode`/`turbo`) must be tiny; anything larger is rejected.
+pub const MAX_INTENT_BYTES: usize = 64;
+/// Manual-fan marker (`boottime=`/`boot_id=`/`speed=`) fits easily in 256 bytes.
+pub const MAX_MARKER_BYTES: usize = 256;
+/// Upper bound for sanitized error/reason strings (ASCII chars, so also bytes).
+pub const MAX_ERROR_CHARS: usize = 160;
+// Linux asm-generic / x86_64 fcntl.h values (std-only; no crate constants).
+const O_NOFOLLOW: i32 = 0o400000;
+const O_NONBLOCK: i32 = 0o4000;
+const ELOOP: i32 = 40;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -93,6 +104,124 @@ pub fn atomic_write_file_new(path: &Path, value: &[u8], mode: u32) -> Result<(),
 pub fn atomic_write_file_no_sync(path: &Path, value: &[u8], mode: u32) -> Result<(), String> {
     atomic_write_file_inner(path, value, mode, false, true)
 }
+/// Result of a bounded, non-following read for intent/marker files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoundedRead {
+    Missing,
+    Value(String),
+    Invalid(String),
+}
+
+/// Sanitize a reason/error string to printable ASCII and `MAX_ERROR_CHARS` chars.
+/// Never used to carry raw file contents.
+pub fn bounded_reason(raw: &str) -> String {
+    raw.chars()
+        .take(MAX_ERROR_CHARS)
+        .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
+        .collect()
+}
+
+/// Bounded printable preview for invalid values (max 24 chars, ASCII only).
+pub fn safe_value_preview(raw: &str) -> String {
+    let mut out = String::new();
+    for (idx, ch) in raw.chars().enumerate() {
+        if idx >= 24 {
+            out.push_str("...");
+            break;
+        }
+        if (' '..='~').contains(&ch) && ch != '"' && ch != '\\' {
+            out.push(ch);
+        } else {
+            out.push('?');
+        }
+    }
+    out
+}
+
+/// Bounded error text describing a bad intent value without echoing raw payloads.
+pub fn invalid_value_message(prefix: &str, raw: &str) -> String {
+    let preview = safe_value_preview(raw);
+    bounded_reason(&format!(
+        "{prefix}: invalid value (len={}, preview=\"{preview}\")",
+        raw.len()
+    ))
+}
+
+fn bounded_path(path: &Path) -> String {
+    path.display().to_string()
+}
+
+fn bounded_invalid(path: &Path, reason: &str) -> BoundedRead {
+    BoundedRead::Invalid(bounded_reason(&format!("{}: {reason}", bounded_path(path))))
+}
+
+/// Read at most `max_bytes` from a regular file opened read-only with
+/// `O_NOFOLLOW | O_NONBLOCK`, then verify the opened descriptor via fstat.
+/// Symlinks, directories, FIFOs, devices, oversized files and non-UTF-8 input
+/// are rejected without blocking or retaining file content in the error.
+pub fn read_bounded_regular(path: &Path, max_bytes: usize) -> BoundedRead {
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW | O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return BoundedRead::Missing,
+        Err(e) => {
+            let reason = if e.raw_os_error() == Some(ELOOP) {
+                "symlink rejected".to_string()
+            } else {
+                format!(
+                    "open failed ({:?}, os error {})",
+                    e.kind(),
+                    e.raw_os_error().unwrap_or(-1)
+                )
+            };
+            return bounded_invalid(path, &reason);
+        }
+    };
+    let meta = match file.metadata() {
+        Ok(meta) => meta,
+        Err(e) => {
+            return bounded_invalid(
+                path,
+                &format!(
+                    "fstat failed ({:?}, os error {})",
+                    e.kind(),
+                    e.raw_os_error().unwrap_or(-1)
+                ),
+            );
+        }
+    };
+    if !meta.file_type().is_file() {
+        let kind = if meta.is_dir() {
+            "directory"
+        } else {
+            "special file"
+        };
+        return bounded_invalid(path, &format!("not a regular file ({kind})"));
+    }
+    let limit = (max_bytes as u64).saturating_add(1);
+    let mut buf = Vec::new();
+    if let Err(e) = file.take(limit).read_to_end(&mut buf) {
+        return bounded_invalid(
+            path,
+            &format!(
+                "read failed ({:?}, os error {})",
+                e.kind(),
+                e.raw_os_error().unwrap_or(-1)
+            ),
+        );
+    }
+    if buf.len() > max_bytes {
+        return bounded_invalid(path, &format!("too large (> {max_bytes} bytes)"));
+    }
+    match String::from_utf8(buf) {
+        Ok(text) => BoundedRead::Value(text),
+        Err(_) => bounded_invalid(path, "not valid UTF-8"),
+    }
+}
+
 pub trait Backend {
     fn read(&mut self, path: &str) -> Result<String, String>;
     fn write(&mut self, path: &str, value: &str) -> Result<(), String>;
@@ -101,6 +230,29 @@ pub trait Backend {
         self.write(path, value)
     }
     fn exists(&self, path: &str) -> bool;
+    // Bounded safe read for intent/marker files. Mock/in-memory backends get an
+    // equivalent in-memory bound; FsBackend overrides with a real fd-based read.
+    fn read_bounded(&mut self, path: &str, max_bytes: usize) -> BoundedRead {
+        if !self.exists(path) {
+            return BoundedRead::Missing;
+        }
+        match self.read(path) {
+            Ok(text) => {
+                if text.len() > max_bytes {
+                    BoundedRead::Invalid(bounded_reason(&format!(
+                        "{path}: too large (> {max_bytes} bytes)"
+                    )))
+                } else {
+                    BoundedRead::Value(text)
+                }
+            }
+            Err(e) => BoundedRead::Invalid(bounded_reason(&format!("{path}: {e}"))),
+        }
+    }
+    // Existence check that must not follow a final symlink.
+    fn exists_no_follow(&self, path: &str) -> bool {
+        self.exists(path)
+    }
     fn list(&mut self, dir: &str) -> Vec<String>;
     fn remove(&mut self, path: &str) -> Result<(), String>;
 }
@@ -147,6 +299,12 @@ impl FsBackend {
 impl Backend for FsBackend {
     fn read(&mut self, path: &str) -> Result<String, String> {
         fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
+    }
+    fn read_bounded(&mut self, path: &str, max_bytes: usize) -> BoundedRead {
+        read_bounded_regular(Path::new(path), max_bytes)
+    }
+    fn exists_no_follow(&self, path: &str) -> bool {
+        fs::symlink_metadata(path).is_ok()
     }
     fn write(&mut self, path: &str, value: &str) -> Result<(), String> {
         fs::write(path, value).map_err(|e| format!("{path}: {e}"))
