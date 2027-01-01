@@ -254,7 +254,9 @@ static void test_suspend_resume_reboot_exit(void)
 	memset(&m, 0, sizeof(m));
 	errors = 0;
 	panasonic_ec_suspend_enter(&st, mock_exec, &m, &errors);
-	expect_int("suspend calls", m.calls, 4);
+	expect_int("suspend calls", m.calls, 2);
+	check_op("suspend normal op0", &m, 0, op_fsl(0));
+	check_op("suspend normal op1", &m, 1, op_sepl(1));
 	expect_int("suspend errors", (int)errors, 0);
 	expect_int("suspend firmware", st.ownership, PANASONIC_EC_OWNER_FIRMWARE);
 	expect_int("suspend mode firmware", st.pwm_mode, PANASONIC_EC_PWM_FIRMWARE);
@@ -265,6 +267,113 @@ static void test_suspend_resume_reboot_exit(void)
 	expect_int("suspend streak clear", st.skin_streak | st.vr_streak | st.die_streak, 0);
 	expect_int("suspend reason", st.last_reason, PANASONIC_EC_REASON_SUSPEND);
 	expect_int("suspend last_pl_w kept", st.last_pl_w, 12);
+
+	/* first suspend step failure => error + complete four-op fallback */
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	st.curve = PANASONIC_EC_CURVE_QUIET;
+	st.pl_active = 1;
+	st.last_pl_w = 12;
+	panasonic_ec_heartbeat_touch(&st, 100, 15);
+	memset(&m, 0, sizeof(m));
+	m.fail_mask = 1ULL << 0;
+	errors = 0;
+	panasonic_ec_suspend_enter(&st, mock_exec, &m, &errors);
+	expect_int("suspend fail1 calls", m.calls, 5);
+	expect_int("suspend fail1 errors", (int)errors, 1);
+	check_op("suspend fail1 op0", &m, 0, op_fsl(0));
+	check_handback("suspend fail1 fallback", &m, 1);
+	expect_int("suspend fail1 firmware", st.ownership,
+		   PANASONIC_EC_OWNER_FIRMWARE);
+	expect_int("suspend fail1 reason", st.last_reason,
+		   PANASONIC_EC_REASON_SUSPEND);
+	expect_int("suspend fail1 last_pl_w kept", st.last_pl_w, 12);
+	expect_int("suspend fail1 heartbeat clear", (int)st.heartbeat_deadline, 0);
+
+	/* second suspend step failure => error + complete four-op fallback */
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	st.curve = PANASONIC_EC_CURVE_QUIET;
+	st.pl_active = 1;
+	st.last_pl_w = 12;
+	panasonic_ec_heartbeat_touch(&st, 100, 15);
+	memset(&m, 0, sizeof(m));
+	m.fail_mask = 1ULL << 1;
+	errors = 0;
+	panasonic_ec_suspend_enter(&st, mock_exec, &m, &errors);
+	expect_int("suspend fail2 calls", m.calls, 6);
+	expect_int("suspend fail2 errors", (int)errors, 1);
+	check_op("suspend fail2 op0", &m, 0, op_fsl(0));
+	check_op("suspend fail2 op1", &m, 1, op_sepl(1));
+	check_handback("suspend fail2 fallback", &m, 2);
+	expect_int("suspend fail2 firmware", st.ownership,
+		   PANASONIC_EC_OWNER_FIRMWARE);
+	expect_int("suspend fail2 reason", st.last_reason,
+		   PANASONIC_EC_REASON_SUSPEND);
+	expect_int("suspend fail2 last_pl_w kept", st.last_pl_w, 12);
+	expect_int("suspend fail2 heartbeat clear", (int)st.heartbeat_deadline, 0);
+
+	/* first step and fallback failure are counted separately */
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	st.curve = PANASONIC_EC_CURVE_QUIET;
+	memset(&m, 0, sizeof(m));
+	m.fail_mask = (1ULL << 0) | (1ULL << 1);
+	errors = 0;
+	panasonic_ec_suspend_enter(&st, mock_exec, &m, &errors);
+	expect_int("suspend double-fail calls", m.calls, 5);
+	expect_int("suspend double-fail errors", (int)errors, 2);
+	check_op("suspend double-fail op0", &m, 0, op_fsl(0));
+	check_handback("suspend double-fail fallback", &m, 1);
+	expect_int("suspend double-fail reason", st.last_reason,
+		   PANASONIC_EC_REASON_SUSPEND);
+
+	/* second suspend step and a fallback step fail: no recursion, each
+	 * failed op is counted once, and the full four-op fallback still runs.
+	 */
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	st.curve = PANASONIC_EC_CURVE_QUIET;
+	st.pl_active = 1;
+	st.last_pl_w = 12;
+	panasonic_ec_heartbeat_touch(&st, 100, 15);
+	memset(&m, 0, sizeof(m));
+	m.fail_mask = (1ULL << 1) | (1ULL << 3);
+	errors = 0;
+	panasonic_ec_suspend_enter(&st, mock_exec, &m, &errors);
+	expect_int("suspend sepl-fail+fallback-fail calls", m.calls, 6);
+	expect_int("suspend sepl-fail+fallback-fail errors", (int)errors, 2);
+	check_op("suspend sepl-fail+fallback-fail op0", &m, 0, op_fsl(0));
+	check_op("suspend sepl-fail+fallback-fail op1", &m, 1, op_sepl(1));
+	check_handback("suspend sepl-fail+fallback-fail", &m, 2);
+	expect_int("suspend sepl-fail+fallback-fail firmware", st.ownership,
+		   PANASONIC_EC_OWNER_FIRMWARE);
+	expect_int("suspend sepl-fail+fallback-fail reason", st.last_reason,
+		   PANASONIC_EC_REASON_SUSPEND);
+	expect_int("suspend sepl-fail+fallback-fail last_pl_w kept",
+		   st.last_pl_w, 12);
+	expect_int("suspend sepl-fail+fallback-fail heartbeat clear",
+		   (int)st.heartbeat_deadline, 0);
+
+	/* unknown vendor_perf value is not treated as OFF: full four-op
+	 * fail-safe handback, never the suspend two-op path.
+	 */
+	panasonic_ec_state_init(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	st.curve = PANASONIC_EC_CURVE_QUIET;
+	st.vendor_perf = 99;
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	panasonic_ec_suspend_enter(&st, mock_exec, &m, &errors);
+	expect_int("suspend unknown-vendor calls", m.calls, 4);
+	expect_int("suspend unknown-vendor errors", (int)errors, 0);
+	check_handback("suspend unknown-vendor fallback", &m, 0);
+	expect_int("suspend unknown-vendor firmware", st.ownership,
+		   PANASONIC_EC_OWNER_FIRMWARE);
+	expect_int("suspend unknown-vendor vendor off", st.vendor_perf,
+		   PANASONIC_EC_VENDOR_OFF);
+	expect_int("suspend unknown-vendor reason", st.last_reason,
+		   PANASONIC_EC_REASON_SUSPEND);
 
 	panasonic_ec_resume_state(&st);
 	expect_int("resume stays firmware", st.ownership, PANASONIC_EC_OWNER_FIRMWARE);

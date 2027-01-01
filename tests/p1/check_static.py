@@ -271,6 +271,71 @@ for fn in ["panasonic_ec_watchdog_timeout_event", "panasonic_ec_thermal_trip",
               "panasonic_ec_mark_firmware" in body,
               f"{fn} must clear vendor through fail-safe/mark_firmware")
 
+# 5a) Stage A suspend-only handback: exact two-step plan/fallback/dispatch.
+body_splan = func_body(h_code, "panasonic_ec_plan_suspend_handback") or ""
+splan_order = [body_splan.find("panasonic_ec_plan_fsl(p, 0)"),
+               body_splan.find("PANASONIC_EC_OP_SEPL")]
+check(all(x >= 0 for x in splan_order) and splan_order == sorted(splan_order),
+      "Stage A suspend plan must be Fsl(0)->SEPL(1) in order")
+check(re.search(r"PANASONIC_EC_OP_SEPL,\s*1\b", body_splan) is not None and
+      re.search(r"PANASONIC_EC_OP_SEPL,\s*0\b", body_splan) is None,
+      "Stage A suspend plan must write SEPL(1) only")
+for bad in ["PANASONIC_EC_OP_SEFM", "PANASONIC_EC_OP_EC88",
+            "PANASONIC_EC_CURVE_REG", "PANASONIC_EC_CURVE_COOL",
+            "panasonic_ec_plan_ec88", "PANASONIC_EC_PL1_REG",
+            "PANASONIC_EC_PL2_REG", "0x79"]:
+    check(bad not in body_splan,
+          f"Stage A suspend plan must not contain {bad}")
+
+body_shb = func_body(h_code, "panasonic_ec_suspend_handback") or ""
+body_shb_body = body_shb.split("{", 1)[1] if "{" in body_shb else ""
+check("panasonic_ec_plan_suspend_handback(&plan)" in body_shb,
+      "Stage A suspend handback must use two-step plan")
+check(body_shb.count("(*errors)++") == 1 and
+      body_shb.count("panasonic_ec_fail_safe(st, exec, ctx, errors)") == 2 and
+      body_shb.find("(*errors)++") <
+      body_shb.rfind("panasonic_ec_fail_safe(st, exec, ctx, errors)"),
+      "Stage A suspend failure must count failed op once then run fail-safe once "
+      "(plan failure also falls back to fail-safe)")
+check(body_shb.count("panasonic_ec_mark_firmware(st)") == 1 and
+      body_shb.find("panasonic_ec_mark_firmware(st)") >
+      body_shb.find("panasonic_ec_fail_safe(st, exec, ctx, errors)"),
+      "Stage A suspend success must mark firmware once after the two-op loop")
+for bad in ["panasonic_ec_suspend_handback", "panasonic_ec_suspend_enter",
+            "panasonic_ec_plan_handback", "panasonic_ec_exec_plan",
+            "PANASONIC_EC_REASON_ACPI_FAIL"]:
+    check(bad not in body_shb_body,
+          f"Stage A suspend handback must not contain {bad}")
+
+body_se = func_body(h_code, "panasonic_ec_suspend_enter") or ""
+check("PANASONIC_EC_REASON_SUSPEND" in body_se and
+      body_se.find("PANASONIC_EC_REASON_SUSPEND") <
+      body_se.find("PANASONIC_EC_OWNER_MANAGED"),
+      "suspend_enter must set reason suspend before dispatch")
+dispatch_re = re.compile(
+    r"if\s*\(\s*st->ownership\s*==\s*PANASONIC_EC_OWNER_MANAGED\s*\)\s*\{\s*"
+    r"if\s*\(\s*st->vendor_perf\s*==\s*PANASONIC_EC_VENDOR_OFF\s*\)\s+"
+    r"panasonic_ec_suspend_handback\(\s*st,\s*exec,\s*ctx,\s*errors\s*\);\s*"
+    r"else\s+panasonic_ec_fail_safe\(\s*st,\s*exec,\s*ctx,\s*errors\s*\);\s*"
+    r"\}\s*else\s*\{\s*panasonic_ec_mark_firmware\(\s*st\s*\);\s*\}\s*"
+    r"st->heartbeat_deadline\s*=\s*0;", re.S)
+check(dispatch_re.search(body_se) is not None,
+      "suspend_enter dispatch must be MANAGED+vendor_off=>two-step, "
+      "else MANAGED=>fail-safe, non-MANAGED=>mark_firmware, then clear heartbeat")
+check(body_se.count("panasonic_ec_suspend_handback(") == 1 and
+      body_se.count("panasonic_ec_fail_safe(") == 1 and
+      body_se.count("panasonic_ec_mark_firmware(") == 1,
+      "suspend_enter must have one two-step call, one fail-safe call, one firmware mark")
+check("panasonic_ec_exec_plan" not in body_se,
+      "suspend_enter must not use exec_plan (would overwrite suspend reason)")
+body_fs = func_body(h_code, "panasonic_ec_fail_safe") or ""
+check("panasonic_ec_plan_handback(&plan)" in body_fs and
+      "suspend_handback" not in body_fs and
+      "plan_suspend_handback" not in body_fs and
+      "last_reason" not in body_fs,
+      "shared fail_safe must keep full handback, not recurse into suspend plan, "
+      "and preserve last_reason")
+
 # 6) Errors format unchanged (six fields), no new params, whitelist only.
 err_body = func_body(c, "panasonic_errors_show") or ""
 err_keys = re.findall(r'(?:"|\\n)([a-z_]+)=%', err_body)
@@ -345,6 +410,11 @@ old_tokens = [
     "0xFFFF", "0x1088", "0x0AAC", "0x0B10", "millidegC"]
 for tok in old_tokens:
     check(tok in abi, f"docs/abi.md lost historical token {tok!r}")
+for tok in ["Stage A", "Fsl(0)→SEPL(1)", "SEFM(0)", "0x79",
+            "curve=cool", "软件状态", "不证明", "off_pending",
+            "observed_vendor_perf", "WAK/resume",
+            "PM_SUSPEND_PREPARE", "PM_POST_SUSPEND", "三个窗口"]:
+    check(tok in abi, f"docs/abi.md missing Stage A token {tok!r}")
 
 # 8) Offline gate integration and report-only line budgets.
 for tok in ["tests/p1/test_panasonic_ec_p1.c", "tests/p1/check_static.py",

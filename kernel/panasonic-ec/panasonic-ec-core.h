@@ -382,6 +382,19 @@ static inline int panasonic_ec_plan_handback(struct panasonic_ec_plan *p)
 				      PANASONIC_EC_CURVE_COOL, 0);
 }
 
+/* Normal suspend handback: release _FSL then return bounded PL.
+ * No SEFM(0) and no 0x79 write; failures fall back to full handback.
+ */
+static inline int panasonic_ec_plan_suspend_handback(struct panasonic_ec_plan *p)
+{
+	if (!p)
+		return -1;
+	p->count = 0;
+	if (panasonic_ec_plan_fsl(p, 0) != 0)
+		return -1;
+	return panasonic_ec_plan_add(p, PANASONIC_EC_OP_SEPL, 1, 0, 0, 0);
+}
+
 /* PL pair write keeps manual _FSL override: no Fsl(0). */
 static inline int panasonic_ec_plan_pl(struct panasonic_ec_plan *p, int curve,
 				       int pl1_w, int pl2_w)
@@ -450,6 +463,9 @@ static inline int panasonic_ec_plan_vendor_off(struct panasonic_ec_plan *p,
 	return 0;
 }
 
+/* Software firmware-owned state. Setting curve=cool here is kernel bookkeeping
+ * only: it does not write 0x79 and is not proof the EC curve became COOL.
+ */
 static inline void panasonic_ec_mark_firmware(struct panasonic_ec_state *st)
 {
 	st->ownership = PANASONIC_EC_OWNER_FIRMWARE;
@@ -547,15 +563,45 @@ static inline void panasonic_ec_thermal_trip(struct panasonic_ec_state *st, pana
 	panasonic_ec_fail_safe(st, exec, ctx, errors);
 }
 
+/* Stage A normal suspend: try Fsl(0)->SEPL(1) only. On any failure count the
+ * failed op once and run the unchanged four-op fail-safe once; success updates
+ * software state only (curve=cool here is not a 0x79 write).
+ */
+static inline void panasonic_ec_suspend_handback(struct panasonic_ec_state *st,
+						  panasonic_ec_exec_fn exec,
+						  void *ctx, unsigned long *errors)
+{
+	struct panasonic_ec_plan plan;
+	int i;
+
+	if (panasonic_ec_plan_suspend_handback(&plan) != 0) {
+		panasonic_ec_fail_safe(st, exec, ctx, errors);
+		return;
+	}
+	for (i = 0; i < plan.count; i++) {
+		if (!exec || exec(&plan.ops[i], ctx) != 0) {
+			if (errors)
+				(*errors)++;
+			panasonic_ec_fail_safe(st, exec, ctx, errors);
+			return;
+		}
+	}
+	panasonic_ec_mark_firmware(st);
+}
+
 static inline void panasonic_ec_suspend_enter(struct panasonic_ec_state *st, panasonic_ec_exec_fn exec, void *ctx, unsigned long *errors)
 {
 	if (!st)
 		return;
 	st->last_reason = PANASONIC_EC_REASON_SUSPEND;
-	if (st->ownership == PANASONIC_EC_OWNER_MANAGED)
-		panasonic_ec_fail_safe(st, exec, ctx, errors);
-	else
+	if (st->ownership == PANASONIC_EC_OWNER_MANAGED) {
+		if (st->vendor_perf == PANASONIC_EC_VENDOR_OFF)
+			panasonic_ec_suspend_handback(st, exec, ctx, errors);
+		else
+			panasonic_ec_fail_safe(st, exec, ctx, errors);
+	} else {
 		panasonic_ec_mark_firmware(st);
+	}
 	st->heartbeat_deadline = 0;
 }
 

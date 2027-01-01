@@ -1133,6 +1133,66 @@ static void test_lifecycle_vendor_on(void)
 		   PANASONIC_EC_REASON_SUSPEND);
 	expect_int("vendor suspend heartbeat clear", (int)st.heartbeat_deadline, 0);
 
+	/* vendor-on suspend fallback failure: first op fails; one error counted,
+	 * all four fallback ops still attempted once in original order.
+	 */
+	setup_vendor_on(&st);
+	st.heartbeat_deadline = 500;
+	st.skin_streak = 2;
+	st.vr_streak = 2;
+	st.die_streak = 2;
+	memset(&m, 0, sizeof(m));
+	m.fail_mask = 1ULL << 0;
+	errors = 0;
+	panasonic_ec_suspend_enter(&st, mock_exec, &m, &errors);
+	expect_int("vendor suspend fail0 calls", m.calls, 4);
+	expect_int("vendor suspend fail0 errors", (int)errors, 1);
+	check_handback("vendor suspend fail0 fallback", &m, 0);
+	expect_int("vendor suspend fail0 state", st.ownership,
+		   PANASONIC_EC_OWNER_FIRMWARE);
+	expect_int("vendor suspend fail0 mode", st.pwm_mode,
+		   PANASONIC_EC_PWM_FIRMWARE);
+	expect_int("vendor suspend fail0 curve", st.curve,
+		   PANASONIC_EC_CURVE_COOL);
+	expect_int("vendor suspend fail0 override", st.override_pct, 0);
+	expect_int("vendor suspend fail0 pl_active", st.pl_active, 0);
+	expect_int("vendor suspend fail0 vendor off", st.vendor_perf,
+		   PANASONIC_EC_VENDOR_OFF);
+	expect_int("vendor suspend fail0 pair1", st.pl1_w, 7);
+	expect_int("vendor suspend fail0 pair2", st.pl2_w, 9);
+	expect_int("vendor suspend fail0 reason", st.last_reason,
+		   PANASONIC_EC_REASON_SUSPEND);
+	expect_int("vendor suspend fail0 heartbeat clear",
+		   (int)st.heartbeat_deadline, 0);
+	expect_int("vendor suspend fail0 streak clear",
+		   st.skin_streak | st.vr_streak | st.die_streak, 0);
+
+	/* vendor-on suspend fallback with multiple failed ops: each failed op
+	 * counted once, exact four-op order, no retry/recursion.
+	 */
+	setup_vendor_on(&st);
+	st.heartbeat_deadline = 500;
+	st.skin_streak = 2;
+	st.vr_streak = 2;
+	st.die_streak = 2;
+	memset(&m, 0, sizeof(m));
+	m.fail_mask = (1ULL << 1) | (1ULL << 3);
+	errors = 0;
+	panasonic_ec_suspend_enter(&st, mock_exec, &m, &errors);
+	expect_int("vendor suspend failmulti calls", m.calls, 4);
+	expect_int("vendor suspend failmulti errors", (int)errors, 2);
+	check_handback("vendor suspend failmulti fallback", &m, 0);
+	expect_int("vendor suspend failmulti state", st.ownership,
+		   PANASONIC_EC_OWNER_FIRMWARE);
+	expect_int("vendor suspend failmulti vendor off", st.vendor_perf,
+		   PANASONIC_EC_VENDOR_OFF);
+	expect_int("vendor suspend failmulti pair1", st.pl1_w, 7);
+	expect_int("vendor suspend failmulti pair2", st.pl2_w, 9);
+	expect_int("vendor suspend failmulti reason", st.last_reason,
+		   PANASONIC_EC_REASON_SUSPEND);
+	expect_int("vendor suspend failmulti heartbeat clear",
+		   (int)st.heartbeat_deadline, 0);
+
 	/* resume state forces firmware and vendor off, zero EC writes */
 	setup_vendor_on(&st);
 	st.heartbeat_deadline = 500;
