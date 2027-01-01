@@ -562,3 +562,12 @@ P5-3B/P5-3B-2（2026-12-24，新栈真机 reboot/cold boot 验收；L2 真机；
 - **当前 live 最终态（只读核实，未回退）**：boot `702e5fdc-7eb1-4d33-b4b0-a342c5dbef9a`、PID **411131** `/usr/bin/sv daemon`、`sv 0.2.0-9` installed、`/usr/bin/sv --version`=`sv 0.2.0`、config `/etc/sv/config.toml` sha `8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126`/150 B/0644 root:root、`/etc/sv.conf` 不存在、`/etc/default/sv` 859 B 0644 root sha `94408b54...` + `/usr/lib/systemd/system-preset/50-sv.preset` 0644 root sha `ada77b52...` + `/usr/src/panasonic-ec-0.2.0/source.sha256` 318 B sha `be56d923...` 安装、`/var/lib/sv`+`/run/sv-sentinel` 空、state managed/balanced/17/17/auto:quiet/quiet/vendor off/no_turbo=0/errors clean/trips=0/hb true/on_battery=false、`sv doctor --json` **25/25 healthy** hints={}、`sv-ctl:x:973:mint`、模块 zst `a738f1a0...`/解压 `8e23f064...`/srcversion `7B7E06B9...`/DKMS `panasonic-ec/0.2.0` 56、AC=1、EPP `balance_performance`、无 acpi_call/EBUSY/外部负载；TTY 只读冒烟已通过、未回退；旧仓库 clean `4b517f6f...`、隔离 clone clean `5bbc0f4...`。
 - **本轮 P6-MENU-INT-P 范围/红线**：纯文档/证据记录；零系统写入/不部署/不重启/不改 live/源码/打包/kernel/旧包/旧证据 raw/旧仓库/隔离 clone；新增 `ec/evidence/p6/menu-int-phase2-verifier-pass.txt`，append-only 刷新 `menu-int-live-{git-check,final-state}.txt` 与重新生成 `menu-int-live-sha256sum.txt`（旧段保留）；`docs/authorization.md` 仅文末 append（相对 `3dba230` 0 deletions）；`tasks/TASKS.md` 由 lead 预写原样纳入未编辑；独立 commit（父 `5ebe1f8...`）+ 非 force push。
 - **声明边界**：不宣称 P6 全量/P5 全量/M0–M6 全部通过/旧 waivers 关闭；本记录提交本身待后续历史处理，不宣称已获独立 verifier 复核；保留全部历史/waivers/未验证项（真机 fresh install/reboot modules-load、真实内核升级 DKMS 自动重建/reboot、Secure Boot/MOK、真实交互写/危险 confirm/root-only 跨用户真机、RPM/Arch 实际构建、真实 `/etc/sv.conf` 迁移、真机 vendor 0xFF/staging、RTC/电池/边沿/soak、加热/ACPI/PL 边界/live A/B/旧栈/acpi-call/额外内核/cli-daemon 拆分等）。
+
+## security-2027-01-02 批次 1 当前状态增量（2027-01-02，离线、未真机/未独立 verifier 复核）
+
+> 本节为当前增量说明；前文历史时点的描述（含 errors 字段集合/心跳节拍）保留为历史记录，不改写已验证事实。
+
+- `panasonic_errors` 前六行顺序/格式保持不变，additive 追加 `handback_pending=`/`handback_retries=`（F-005）；旧消费者按 key 解析兼容。
+- 内核唯一参数 `heartbeat_timeout` 5–30/默认 15 与 1 s watchdog tick 不变；daemon 1 s 轮询在非控制 tick 轮次写 `panasonic_heartbeat=1`，控制 tick 仍 5 s，合法最小 `heartbeat_timeout=5` 下有 ≥4 s 余量。
+- 安全阈值 43/52/90°C（用户态 42.5/51.5/89.0 及 ABS/HARD）、AML 白名单/5 次调用、PL/曲线/风扇策略不变；`fail_safe` 失败后待在 watchdog 有界重试（最多 5 次、间隔 5 tick），达到上限后不再 AML 写；`fail_safe(NULL)`/`exec_plan(st,NULL)` 等防御性空指针安全处理。
+- reboot notifier 的 `paused=1` 边界：关终端动作后保持 paused 直到卸载/重载或关机完成；内核无取消/恢复回调，不自动恢复；关机中止时安全状态下 `rmmod`/`modprobe` 重新启用保护（未真机验证）。

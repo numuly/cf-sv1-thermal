@@ -686,3 +686,30 @@ exit=0
 - **当前 live 最终态（只读核实，未回退）**：boot `702e5fdc-7eb1-4d33-b4b0-a342c5dbef9a`、PID **411131** `/usr/bin/sv daemon`、`sv 0.2.0-9` installed、`/usr/bin/sv --version`=`sv 0.2.0`、config `/etc/sv/config.toml` sha `8648d4a953d1c8dc290356f90120bfb66b6203c096e925805e82c40310ba0126`/150 B/0644 root:root、`/etc/sv.conf` 不存在、`/etc/default/sv` 859 B 0644 root sha `94408b54...` + `/usr/lib/systemd/system-preset/50-sv.preset` 0644 root sha `ada77b52...` + `/usr/src/panasonic-ec-0.2.0/source.sha256` 318 B sha `be56d923...` 安装、`/var/lib/sv`+`/run/sv-sentinel` 空、state managed/balanced/17/17/auto:quiet/quiet/vendor off/no_turbo=0/errors clean/trips=0/hb true/on_battery=false、`sv doctor --json` **25/25 healthy** hints={}、`sv-ctl:x:973:mint`、模块 zst `a738f1a0...`/解压 `8e23f064...`/srcversion `7B7E06B9...`/DKMS `panasonic-ec/0.2.0` 56、AC=1、EPP `balance_performance`、无 acpi_call/EBUSY/外部负载；TTY 只读冒烟已通过、未回退；旧仓库 clean `4b517f6f...`、隔离 clone clean `5bbc0f4...`。
 - **本轮 P6-MENU-INT-P 范围/红线**：纯文档/证据记录；零系统写入/不部署/不重启/不改 live/源码/打包/kernel/旧包/旧证据 raw/旧仓库/隔离 clone；新增 `ec/evidence/p6/menu-int-phase2-verifier-pass.txt`，append-only 刷新 `menu-int-live-{git-check,final-state}.txt` 与重新生成 `menu-int-live-sha256sum.txt`（旧段保留）；`docs/authorization.md` 仅文末 append（相对 `3dba230` 0 deletions）；`tasks/TASKS.md` 由 lead 预写原样纳入未编辑；独立 commit（父 `5ebe1f8...`）+ 非 force push。
 - **声明边界**：不宣称 P6 全量/P5 全量/M0–M6 全部通过/旧 waivers 关闭；本记录提交本身待后续历史处理，不宣称已获独立 verifier 复核；保留全部历史/waivers/未验证项（真机 fresh install/reboot modules-load、真实内核升级 DKMS 自动重建/reboot、Secure Boot/MOK、真实交互写/危险 confirm/root-only 跨用户真机、RPM/Arch 实际构建、真实 `/etc/sv.conf` 迁移、真机 vendor 0xFF/staging、RTC/电池/边沿/soak、加热/ACPI/PL 边界/live A/B/旧栈/acpi-call/额外内核/cli-daemon 拆分等）。
+
+## security-2027-01-02 批次 1 当前门禁记录（2027-01-02，纯离线；未真机/未加载模块/未写 EC/sysfs/未部署/未 push；尚无独立 L2 verifier 复核）
+
+> 本节仅记录本轮 L2 离线实现/门禁/证据；不修改历史里程碑/已验证事实/waivers；不宣称真机 PASS 或 verifier PASS。
+
+- **提交链（基线 `c5f5f4190badfb91f524b591c1a7ea71965abb07`；不 amend/rebase/push）**：
+  - `27acb75` Item 1 F-005 内核 fail-safe 失败后有界 watchdog handback 重试（`panasonic-ec-core.h`/`panasonic-ec.c`/m3 自检/静态检查/ABI/README/哈希台账）
+  - `a7ecef9` Item 2 daemon 1 s 心跳余量（`heartbeat_at`/`HEARTBEAT_INTERVAL_S=1`/main 非控制 tick 心跳/测试/`docs/daemon.md`/ABI）
+  - `5508ba3` Item 3 防御性空指针（`fail_safe(NULL)`/`exec_plan(st,NULL)`/`suspend_handback(NULL)`/`mark_firmware(NULL)` + m3 自检/静态 + 哈希台账精确更新）
+  - `f8b174c` Item 4 VendorPerf EPLE 不可读文案区分（`vendor.rs` + `p2_vendor` 测试 + ABI）
+  - `8222c42` Item 5 sensor_loss release 仅在状态转换时写一次（`sensor_loss_release_needed` + `sensor_loss_released` + helper/FanController 单测 + manual 仲裁端到端回归）
+  - `03b3896` 测试 clippy 常量断言修复（`userspace/tests/security_b1.rs`，不改变实现语义；使 clippy `-D warnings` 通过）
+  - Item 6 文档收尾 commit（`docs/abi.md`/`docs/contract.md`/`docs/daemon.md`/`kernel/panasonic-ec/README.md`/`docs/decisions/2027-01-02-security-batch1.md`/`docs/gates.md`）：本提交本身哈希见 `git log --oneline` 与 `ec/evidence/security-2027-01-02/security-b1-git-check.txt`（不在文件内自引用）。
+- **ABI additive（内核模块）**：`panasonic_errors` 前六行顺序/格式完全兼容（`acpi_errors`/`invalid_temp`/`watchdog_timeouts`/`thermal_trips`/`die_source`/`last_reason`），其后追加 `handback_pending=%d\n`（0/1）与 `handback_retries=%u\n`；读不重置；旧消费者按 key 解析兼容。`docs/abi.md` 新当前节明确 additive，历史“六字段/不新增 errors 字段”保留为历史时点表述。`heartbeat_timeout` 5–30/默认 15、43/52/90°C（用户态 42.5/51.5/89.0/ABS/HARD）、AML 白名单/5 次调用、PL/曲线/风扇策略均未改变；无新依赖（std-only，`Cargo.lock` 仅 `sv`）、无新 socket/IPC/运行时脚本/放宽参数。
+- **Item 5 可达性（如实）**：F-001 之后常规 `Managed` tick/start/reload 在 sensor_loss 前已因 `temps_safe` 失败进入 firmware safety hold，`sensor_loss` 控制分支为防御性/常规 tick 不可达路径；未为测试放宽 F-001。测试覆盖模块内 `sensor_loss_release_needed`/`FanController` 状态转换单测（首次写一次/后续不重复/失败保持重试/resume `release_pending` 且 `duty==0` 清 pending）及端到端 manual 仲裁回归（传感器丢失 F-001 hold 保留 marker、无 pwm1 写、恢复 reload 后 manual:55 重写）；不宣称 sensor_loss 分支端到端直写覆盖。
+- **Item 6 reboot notifier `paused=1` 边界**：仅响应 `SYS_POWER_OFF`/`SYS_HALT`/`SYS_RESTART` 终端动作；触发后置 `paused=1`、取消 watchdog/thermal work 并交还（MANAGED）；模块保持 paused（watchdog/thermal 与 F-005 pending handback 重试均停止）直到卸载/重载或关机完成。内核 reboot notifier 无取消/失败恢复回调，关机阶段停止 AML 写是正确的 fail-safe 方向，不实现自动恢复；关机被中止且模块仍在内存时，操作者/服务应在安全状态下 `rmmod`/`modprobe`（或重载）重新启用保护。真机 reboot notifier 未验证，不宣称自动恢复已修复；未改变现有 notifier 行为/`paused` 语义/顺序。
+- **最终离线门禁（工作树 + docs-only commit 后复跑，原始输出见 `ec/evidence/security-2027-01-02/security-b1-gates*.txt` 与分项日志）**：
+  - `cd userspace && cargo fmt --check` → exit 0
+  - `cd userspace && cargo test --offline --locked` → exit 0；**369 passed / 0 failed**（44 suites；含新增 `security_b1` 5 项、`p2_vendor` 新增 1 项、`daemon.rs` 新增 2 项单测）
+  - `cd userspace && cargo clippy --offline --locked --all-targets -- -D warnings` → exit 0
+  - `cd userspace && cargo build --offline --locked --release` → exit 0
+  - `bash scripts/m3-offline-check.sh` → exit 0；module build OK、M1/M2/M3/P1 host selftests OK、m3/p1 static OK、udev verify OK、modinfo OK；末行精确 `M3 OFFLINE CHECK: OK`
+  - `bash scripts/m4-offline-check.sh` → exit 0；kernel C/header/ko 哈希匹配、userspace 静态/unsafe allowlist、离线 deb（Version `2.1.4`/Depends `systemd, dkms`/16 payload）通过；末行精确 `M4 OFFLINE CHECK: OK`
+  - `git -C /root/sv-next diff --check`（工作树与提交范围）→ exit 0
+- **最终哈希台账**：`panasonic-ec.c` sha256 `0d34ebce2545098fbc1655c3ff4ed2979e6870acf33a8c218c35125a5f3f442e`；`panasonic-ec-core.h` sha256 `c721d0bdebe5815cedb63fdb7ba507209a799ad32c035d3e494d0d7a2239f228`；仓库就地 `.ko` sha256 `5992b34bf71463a66bcef3c5dae94cad77a58b7544a6f2615cbc318e265d5807`（与 `packaging/dkms/source.sha256` 两行及 `scripts/m4-offline-check.sh` 的 C/H/ko 期望一致；Makefile/dkms.conf 行未改，clean-copy 与其他规则未放宽）。
+- **证据路径**（git ignored，不提交）：`ec/evidence/security-2027-01-02/security-b1-{precheck,item1-core,item2-heartbeat,item3-null,item4-vendor,item5-sensor-loss,item6-docs,gates,cargo-test,git-check,notes}.txt` 以及分项日志 `security-b1-{fmt,clippy,build,m3,m4}.txt`；未覆盖既有 `f001-*`/`f002-*`。
+- **未验证项/限制**：纯离线，未真机验证、未加载/卸载模块、未读/写真实 EC/ACPI/AML/sysfs/`/etc`/`/var`、未启停服务、未部署、未 push；无真实 ACPI 失败注入/真实 reboot notifier/真实 watchdog 重试硬件验证；Item 5 sensor_loss 分支常规 tick 不可达（仅 helper/单测 + manual 仲裁端到端回归）；尚无独立 L2 verifier 复核；不宣称 verifier PASS/真机 PASS/关闭任何历史 waivers。
