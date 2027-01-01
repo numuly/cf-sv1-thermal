@@ -88,12 +88,12 @@
 
    `safety_ack` 仅在显式 SIGHUP 接管非 clean 历史错误时记录 `Some(ErrorInfo)`（clean 接管不设置）；不持久化，daemon 重启后自动重新要求安全检查/显式确认。接管后自动 tick 只要 errors 快照与 ack 完全一致且 managed 即保持运行；errors 快照变化（计数增/reason 变/新告警）或 ownership 被外部改回 firmware 时自动 tick 必须重新拦截/进入 FIRMWARE，不自动覆盖，需再次显式 SIGHUP。无 ack 的 clean 运行中 ownership 外部漂移且 errors clean、温度安全时仍允许自动重声明（保持既有 drift 行为）。
 
-### 3.2 生产 5 秒控制 tick（`DAEMON_TICK_S=5`；`main` 1 s 轮询信号，仅 `tick_due(last_tick, now)` 时调 `tick_at(now)`；`now` 为 daemon 启动后单调秒数）
+### 3.2 生产控制 tick（`DAEMON_TICK_S=5`）与 1 s 心跳（`HEARTBEAT_INTERVAL_S=1`；`main` 1 s 轮询信号：`Managed` 且未到控制 tick 的轮次调用 `heartbeat_at(now)` 仅写 `panasonic_heartbeat=1`，`tick_due(last_tick, now)` 时调 `tick_at(now)`；`now` 为 daemon 启动后单调秒数）
 
-> 历史 M4 为每秒 tick；P2 起控制节拍对齐 PI/PL 5 s 标定（首次 tick 在 5 s，之后每 5 s；1 s 轮询保留 SIGHUP/SIGTERM/SIGINT ≤1 s 响应，未到 tick 的轮次不写 heartbeat）。heartbeat 每 5 s 一次，远小于默认 `heartbeat_timeout=15 s`（模块参数若改为 5 s 等更短值需相应缩短周期，默认安全）。`tick_clock_at(now,boottime,mono)` 保持可注入时钟供测试。
+> 历史 M4 为每秒 tick；P2 起控制节拍对齐 PI/PL 5 s 标定（首次 tick 在 5 s，之后每 5 s；1 s 轮询保留 SIGHUP/SIGTERM/SIGINT ≤1 s 响应）。生产 `main` 在 1 s 轮询且 `Phase::Managed` 时：到控制 tick 调用 `tick_clock_at(...)`（tick 内仍先写一次 heartbeat），未到 tick 的轮次调用 `heartbeat_at(now)` 仅写 `panasonic_heartbeat=1`，因此心跳间隔约 1 s；合法最小 `heartbeat_timeout=5 s` 下仍有 ≥4 s 余量（5x 间隔比），默认 15 s 余量更大。`heartbeat_at` 失败不 panic、不写控制：置 `heartbeat_ok=false`、有界记录 `last_error`（`heartbeat failed: ...`），由下一次 5 s 控制 tick 既有 resume-race/abort 逻辑恢复或安全处理；成功置 `heartbeat_ok=true` 并清理对应 heartbeat 错误。`tick_clock_at(now,boottime,mono)` 保持可注入时钟供测试。
 
 - 仅 `phase==managed` 时运行；否则 Err。
-- 先写 `heartbeat=1`。写失败：读 telemetry；若 ownership != managed，则受同一安全 gate 约束（有 `safety_ack` 或非 auto-safe → 安全保持 FIRMWARE 返回 `Ok`；否则 clean+safe 才可写回 managed+heartbeat，drift_count+1、重置已应用缓存）。若 ownership 仍 managed → abort（best-effort firmware、phase=error、返回 Err）。
+- 控制 tick 先写 `heartbeat=1`（未到控制 tick 的 1 s `heartbeat_at` 已单独刷新同一属性；tick 内错误恢复/resume-race/abort 逻辑不变）。写失败：读 telemetry；若 ownership != managed，则受同一安全 gate 约束（有 `safety_ack` 或非 auto-safe → 安全保持 FIRMWARE 返回 `Ok`；否则 clean+safe 才可写回 managed+heartbeat，drift_count+1、重置已应用缓存）。若 ownership 仍 managed → abort（best-effort firmware、phase=error、返回 Err）。
 - 读 telemetry/CPU（`/proc/stat` 相邻拍 delta；每核 busy% >50 的核数；首拍/缺失 hold）。
 - 安全检查（apply_at）：
   - ownership != managed（漂移）：若存在 `safety_ack` → 安全保持 FIRMWARE（需显式 SIGHUP）；否则要求 auto-safe（clean errors + 三温度 present 且 <43/<52/90），不满足 → 安全保持 FIRMWARE（已 firmware 不写 ownership；否则 best-effort 写 firmware），不写 managed/心跳/控制；满足 → 写 managed+heartbeat、drift_count+1、重置已应用与 PL 包络状态，再重施控制。
@@ -121,7 +121,7 @@
 ### 3.4 关闭（`shutdown(now)`）与 main 退出码
 
 - 若 phase 不是 firmware/stopped：best-effort 写 `ownership=firmware`；若原 `last_error` 已存在（如 tick 原始错误）则 handback 失败时**追加** `; shutdown handback failed: ...`，不覆盖首个原因；成功时保留原 last_error。phase=stopped、heartbeat_ok=false，写 state 并返回 Err（若 handback 失败）或 Ok。
-- `main`：SIGHUP/SIGINT/SIGTERM 用 `main.rs` 中唯一 allowed unsafe `signal` 设置 atomic flag；1 s sleep 循环（信号/退出/重载响应 ≤1 s），仅 `Phase::Managed` 且 `tick_due(last_tick, now)` 时调 `tick_at(now)`（`DAEMON_TICK_S=5`，首次在 5 s，之后每 5 s；heartbeat 每 5 s 写，默认看门狗 15 s）；启动失败/正常信号 shutdown 失败/tick 失败均退出码 **2**（配合 `RestartPreventExitStatus=2` 防止失败重启振荡）；正常信号 shutdown 退出 0；reload 失败只记录继续等待。
+- `main`：SIGHUP/SIGINT/SIGTERM 用 `main.rs` 中唯一 allowed unsafe `signal` 设置 atomic flag；1 s sleep 循环（信号/退出/重载响应 ≤1 s）；仅 `Phase::Managed` 时：`tick_due(last_tick, now)` 调 `tick_at(now)`（`DAEMON_TICK_S=5`，首次在 5 s，之后每 5 s），未到 tick 的轮次调 `heartbeat_at(now)` 仅写 `panasonic_heartbeat=1`（1 s 心跳；最小合法 `heartbeat_timeout=5 s` 余量 ≥4 s，默认看门狗 15 s）；启动失败/正常信号 shutdown 失败/tick 失败均退出码 **2**（配合 `RestartPreventExitStatus=2` 防止失败重启振荡）；正常信号 shutdown 退出 0；reload 失败只记录继续等待。
 
 ## 4. state JSON（`schema_version=1`）
 
@@ -186,7 +186,7 @@
 - **配置定时**：`Bootstrap` 来自 `config.bootstrap_at`（空禁用、自定义点、start/reload 重建 origin=now）；PL 步进用 `config.pl_step_interval`（默认 20）；`PlMode::Manual` 按 `config.pl_reassert`（默认 60）周期重发（`pl_last_send`，reload/drift 重置，写失败仍 abort）。
 - **PL duty 稳定门控**：`PL_DUTY_STABLE_PCT=2`、`PL_ROOM_C=47`、`PL_ROOM_HYST_C=2`、`PL_FAR_VR_C=43=47−2×2`；`allow_up = rate_ok && (duty_stable || far)`；连续/PI 单侧未知不稳定、`(None,None)` 不阻塞。
 - **外部 vendor on + manual marker**：外部/启动观测 on 且有效 marker 时记录 `manual_after_leave`；off 成功后严格 off→`pwm1_enable=1`→`pwm1=N`；off 失败保持 on/pending 60 s 重试、不写手动、不伪装 manual；手动写失败 abort fail-safe 不标 manual。
-- **生产 tick**：`DAEMON_TICK_S=5`（`<15` 默认 heartbeat_timeout 余量）、`tick_due` 首次 5 s 后每 5 s；main 保留 1 s 信号轮询。
+- **生产 tick 与 1 s 心跳**：控制 tick `DAEMON_TICK_S=5`（`<15` 默认 heartbeat_timeout 余量；首次 5 s 后每 5 s）、`tick_due` 不变；main 保留 1 s 信号轮询并在 `Managed` 非 tick 轮次调用 `heartbeat_at(now)` 仅写 `panasonic_heartbeat=1`（`HEARTBEAT_INTERVAL_S=1`，最小合法 `heartbeat_timeout=5 s` 下有 ≥4 s 余量；失败有界记录并交下一控制 tick 既有逻辑恢复/安全处理）。
 - **reload settle**：SIGHUP 合法 managed 接管调用 `skin.note_gap(BootTime(now))` 重开 120 s settle；settle 内坏读数不投票，之后仍按 debounce/规则失信任并 fail-safe cool。
 - **意图错误/mode 覆盖**：`merge_policy.errors` 仅非空时写入 additive state `policy_errors`（不覆盖 last_error）；start/reload 以 `/var/lib/sv/mode` 有效 Mode 决定 handback（sv 覆盖接管、system 交还、missing 用 config、invalid 保守 system），进入 handback 前有 cpuN 节点时写一次 neutral `balance_performance`（失败 abort/交还 firmware），运行时 managed-System 仍仅 transition 写一次中性 EPP、PPD 只读。
 

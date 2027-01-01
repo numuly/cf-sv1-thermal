@@ -32,6 +32,10 @@ use std::fmt;
 
 /// Production control tick period; 1 s signal polling stays in `main.rs`.
 pub const DAEMON_TICK_S: u64 = 5;
+/// Daemon heartbeat cadence on the 1 s signal/timerfd loop. Keeps a 1 s
+/// heartbeat interval well inside the minimum legal kernel 5 s
+/// `heartbeat_timeout` (>=4 s margin) while control ticks stay at 5 s.
+pub const HEARTBEAT_INTERVAL_S: u64 = 1;
 /// Bounded immediate retries inside one tick for the PM_POST_SUSPEND/daemon
 /// takeover race. The kernel resume notifier can reset ownership to FIRMWARE
 /// after the first daemon write; retrying immediately avoids waiting a full
@@ -409,6 +413,12 @@ impl<B: Backend> Daemon<B> {
     }
     pub fn fan_duty(&self) -> u8 {
         self.fan.duty()
+    }
+    pub fn heartbeat_ok(&self) -> bool {
+        self.heartbeat_ok
+    }
+    pub fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
     }
     fn reset_applied(&mut self) {
         self.last_fan = None;
@@ -1402,6 +1412,33 @@ impl<B: Backend> Daemon<B> {
             Err(e) => {
                 let msg = self.abort(now, format!("state write failed: {e}"));
                 Err(msg.into())
+            }
+        }
+    }
+    /// Lightweight heartbeat for 1 s main-loop ticks between control ticks.
+    /// Writes only `panasonic_heartbeat=1` while Managed. Failures are
+    /// recorded (bounded) without panic or control writes; the next 5 s
+    /// control tick's existing resume-race/abort logic handles recovery.
+    pub fn heartbeat_at(&mut self, now: u64) -> Result<(), DaemonError> {
+        let _ = now;
+        if self.phase != Phase::Managed {
+            return Ok(());
+        }
+        match write_heartbeat(&mut self.backend, &self.hwmon, 1) {
+            Ok(()) => {
+                self.heartbeat_ok = true;
+                if self.last_error.as_deref().is_some_and(|e| {
+                    e.starts_with("heartbeat failed:") || e.starts_with("resume race:")
+                }) {
+                    self.last_error = None;
+                }
+                Ok(())
+            }
+            Err(e) => {
+                self.heartbeat_ok = false;
+                let msg = bounded_reason(&format!("heartbeat failed: {e}"));
+                self.last_error = Some(msg.clone());
+                Err(DaemonError(msg))
             }
         }
     }

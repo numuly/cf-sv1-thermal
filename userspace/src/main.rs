@@ -270,16 +270,19 @@ fn run_daemon(paths: Paths) -> i32 {
         }
         if daemon.phase() == Phase::Managed {
             daemon.sample_power_at(mono);
-        }
-        // 1 s timerfd ticks keep SIGHUP/SIGTERM/SIGINT responsive; control ticks stay on the
-        // 5 s calibration cadence (heartbeat every 5 s vs default 15 s watchdog).
-        if daemon.phase() == Phase::Managed && tick_due(last_tick, mono) {
-            if let Err(e) = daemon.tick_clock_at(mono, boot, Some(mono)) {
-                eprintln!("sv daemon tick failed: {e}");
-                let _ = daemon.shutdown(mono);
-                return 2;
+            // 1 s timerfd ticks keep SIGHUP/SIGTERM/SIGINT responsive and refresh the
+            // heartbeat every 1 s (>=4 s margin at the minimum heartbeat_timeout=5 s);
+            // control ticks stay on the 5 s calibration cadence.
+            if tick_due(last_tick, mono) {
+                if let Err(e) = daemon.tick_clock_at(mono, boot, Some(mono)) {
+                    eprintln!("sv daemon tick failed: {e}");
+                    let _ = daemon.shutdown(mono);
+                    return 2;
+                }
+                last_tick = mono;
+            } else if let Err(e) = daemon.heartbeat_at(mono) {
+                eprintln!("sv daemon heartbeat failed: {e}");
             }
-            last_tick = mono;
         }
     }
 }
