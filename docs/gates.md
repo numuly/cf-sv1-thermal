@@ -726,7 +726,8 @@ exit=0
   - `20169fe4811f52aad67c9d8a6ca454d8d1e00eb3`（父 `e83afe8`）`feat(security): move mode intent to root-only /etc/sv/mode with safe legacy migration`（userspace `backend/cli/fan`、`tests/security_b2.rs`、systemd 注释、packaging 模板+渲染、p6/m4 脚本）
   - `dbb4883438ca0d9446d5127bd9428f1ade39ce0a`（父 `20169fe`）`docs(security): document root-only mode boundary, migration and batch2 consistency fixes`（README/packaging README/docs/决策文档）
   - `157f4e82f26846626895a2ba534c1e42da7e41ba`（父 `dbb4883`）`docs(security): record batch2 commit hashes in decision and gates`
-  - docs-only 补充（父 `157f4e8`；`docs/daemon.md` PI 描述 `release_bleed`/`rate_pct` 语义与台账同步；自身 hash 见 git log/evidence，不在本节自引用）
+  - `ad09dbd5f64039329e3ba2a3a1062906c5b56e39`（父 `157f4e8`）docs-only 补充：`docs/daemon.md` PI 描述 `release_bleed`/`rate_pct` 语义与台账同步
+  - lead 复核 docs-only 修正（父 `ad09dbd5f64039329e3ba2a3a1062906c5b56e39`）：`docs/daemon.md` 目录权限 `0775`→`2775 sv:sv-ctl`（文件 `0664`）；`docs/wak-observe.md`/决策文档临时文件模板 `$TMPDIR/...`→`${TMPDIR:-/tmp}/wakobs-kprobe.XXXXXX`（默认 `/tmp`，成功/失败清理表述保持）；同步本文件；自身 hash 见 git log/evidence，不在本节自引用
 - **离线门禁结果（实际执行；原始输出见 `ec/evidence/security-2027-01-02/security-b2-*`）**：
   - `cargo fmt --check` → exit0；`cargo test --offline --locked` → exit0 **375 passed / 0 failed**（45 suites；新增 `security_b2` 6）；`cargo clippy --offline --locked --all-targets -- -D warnings` → exit0；`cargo build --offline --locked --release` → exit0。
   - `scripts/m3-offline-check.sh` → exit0 末行 `M3 OFFLINE CHECK: OK`（kernel C/H/ko sha `0d34ebce...`/`c721d0bd...`/`5992b34b...` 不变）；`scripts/m4-offline-check.sh` → exit0 末行 `M4 OFFLINE CHECK: OK`（kernel hash 不变、payload 16、静态规则加强不弱化）；`scripts/check-versions.sh` → `check-versions: OK (2.1.4)`；`scripts/render-packaging.sh --check` → `render-packaging: OK`；`python3 tests/test_wak_parse.py` → 35 tests PASS。

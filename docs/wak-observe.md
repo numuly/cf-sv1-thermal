@@ -24,7 +24,7 @@
 - `--stop` 在修改 tracefs/状态前先校验 `--out`、state 文件以及将被触达的 `meta.txt`/`trace.txt`/`post.txt` 目标（存在的必须合规）；不满足则拒绝且不改 victim、不删除探针、不改 `STOPPED`。
 - state 文件 `wakobs_state.env` 在 `--stop` 加载时必须是普通文件、非符号链接、owner 为当前有效 uid、权限 `0600`、`nlink == 1`。
 - state 中的 `OUT_DIR` 必须与本次 `--stop --out` 解析后的目录完全一致（防止状态重定向）；`INSTANCE`/`GROUP` 必须匹配 `^wakobs_[A-Za-z0-9_]+$`；`CREATED_PROBES` 的 token 必须在已知事件白名单（`ec_space`、`ec_space_ret`、`exec_op`、`exec_op_ret`、`pm_notify`）内。
-- `state_set` 保持原子替换语义，但改用已验证目录内的 `mktemp -- "$OUT/.wakobs.XXXXXX"` 安全临时文件（`0600`），成功/失败路径清理，不残留 `.wakobs.*` 临时文件；tracefs `kprobe_events` 写回使用 `$TMPDIR/wakobs-kprobe.XXXXXX` 临时文件并在成功/失败路径移除，不残留 `wakobs-kprobe.*`；旧 `*.tmp.*` 命名不再使用。
+- `state_set` 保持原子替换语义，但改用已验证目录内的 `mktemp -- "$OUT/.wakobs.XXXXXX"` 安全临时文件（`0600`），成功/失败路径清理，不残留 `.wakobs.*` 临时文件；tracefs `kprobe_events` 写回使用 `${TMPDIR:-/tmp}/wakobs-kprobe.XXXXXX` 临时文件（未设置 `TMPDIR` 时默认 `/tmp`）并在成功/失败路径移除，不残留 `wakobs-kprobe.*`；旧 `*.tmp.*` 命名不再使用。
 
 ## tracefs 根校验与显式 fake 模式（F-005）
 
