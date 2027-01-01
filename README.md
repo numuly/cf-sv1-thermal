@@ -2,7 +2,7 @@
 
 面向 Panasonic CF-SV1（`CFSV1*`）的 Linux 热/功耗治理主线（2.x 重写）：out-of-tree `panasonic_ec` hwmon 内核模块 + 单一 Rust `sv` 二进制（daemon + CLI）+ systemd/udev 集成 + Debian/RPM/Arch 打包骨架。
 
-本仓库继承原 `CF-SV1 Thermal` / `sv-next` 主仓库名；旧版（1.x）完整快照保留在 `CF-SV1 Thermal old/`（仅归档，不作为当前主线）。为保持 0.2.0-12 → 2.1.4 升级兼容，包名/二进制/服务名/配置路径仍为 `sv` / `sv.service` / `/usr/bin/sv` / `/etc/sv` / DKMS `panasonic-ec`（不做破坏升级的全量改名）。
+本仓库继承原 `CF-SV1 Thermal` / `sv-next` 主仓库名；2.1.3 及更早版本的历史源码与发行资料保留在 `CF-SV1 Thermal old/`（仅归档，仅供追溯，不参与当前 2.x 主线的构建和发行）。为保持 0.2.0-12 → 2.1.4 升级兼容，包名/二进制/服务名/配置路径仍为 `sv` / `sv.service` / `/usr/bin/sv` / `/etc/sv` / DKMS `panasonic-ec`（不做破坏升级的全量改名）。
 
 当前主线不是旧 `sv` 的换壳：没有 `acpi_call`、没有 `sv-hw` 独立 EC 执行器、没有 sentinel/timer、没有 `sv-acpi-guard`、没有 `sv-tray`。EC/风扇/PL 边界由内核模块暴露并约束，用户态 `sv` 守护进程只通过模块 sysfs 做策略控制。
 
