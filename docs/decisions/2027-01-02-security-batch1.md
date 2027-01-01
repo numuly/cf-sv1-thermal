@@ -76,7 +76,9 @@
 - `5508ba3` 防御性空指针（Item 3；含哈希台账精确更新）
 - `f8b174c` VendorPerf EPLE 文案区分（Item 4）
 - `8222c42` sensor_loss release 状态转换（Item 5）
-- 收尾 docs-only commit（Item 6 文档/边界 + `docs/gates.md` + 本决策）：见 `git log --oneline` 与 `ec/evidence/security-2027-01-02/security-b1-git-check.txt`（提交自身哈希不能写入自身）。
+- `03b3896` 测试 clippy 常量断言修复（`userspace/tests/security_b1.rs`，不改变实现语义；使 `clippy -D warnings` 通过）
+- `48b2259` 收尾 docs-only commit（Item 6 文档/边界 + `docs/gates.md` + 本决策）
+- 本文件提交链补记（docs-only 修正；提交自身哈希见 `git log --oneline` 与 `ec/evidence/security-2027-01-02/security-b1-git-check.txt`）。
 
 ## 最终哈希台账（收尾时）
 
