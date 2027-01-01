@@ -4,6 +4,7 @@ use std::fs;
 use sv::backend::MAX_ERROR_CHARS;
 use sv::config::Config;
 use sv::daemon::{DAEMON_TICK_S, Daemon, HEARTBEAT_INTERVAL_S, Phase};
+use sv::model::FanMode;
 
 #[test]
 fn heartbeat_interval_margin_against_min_kernel_timeout() {
@@ -20,6 +21,66 @@ fn heartbeat_interval_margin_against_min_kernel_timeout() {
         "1 s heartbeat keeps >=4 s margin at heartbeat_timeout=5"
     );
     assert_eq!(DAEMON_TICK_S % HEARTBEAT_INTERVAL_S, 0);
+}
+
+#[test]
+fn manual_marker_arbitration_survives_sensor_loss_hold_and_restores() {
+    let mut cfg = Config {
+        fan: FanMode::Auto,
+        vendor_perf: false,
+        ..Config::default()
+    };
+    cfg.set_fan(FanMode::Auto).unwrap();
+    let (dir, paths, backend, state) = daemon_fixture("b1-manual-arb", &cfg);
+    state.borrow_mut().files.insert(
+        paths.manual_fan_file.clone(),
+        "boottime=0\nboot_id=boot\nspeed=55\n".to_string(),
+    );
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start manual");
+    assert_eq!(as_str(get(&state_json(&paths), "fan")), "manual:55");
+    assert_eq!(state.borrow().files.get(&hw("pwm1")).unwrap(), "55\n");
+
+    // Missing sensors keep the F-001 firmware safety hold; marker stays and
+    // no manual/PI/PWM control write is emitted.
+    state.borrow_mut().files.remove(&hw("temp2_input"));
+    state.borrow_mut().files.remove(&hw("temp3_input"));
+    state.borrow_mut().clear_writes();
+    d.tick_at(1).expect("sensor loss hold tick");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert!(
+        state.borrow().files.contains_key(&paths.manual_fan_file),
+        "manual marker preserved during sensor loss hold"
+    );
+    assert!(
+        !state.borrow().writes.iter().any(|(p, _)| p == &hw("pwm1")),
+        "no pwm1 write during sensor loss hold: {:?}",
+        state.borrow().writes
+    );
+
+    // Restoring temps and reloading returns to manual arbitration and rewrites
+    // the stored manual duty.
+    state
+        .borrow_mut()
+        .files
+        .insert(hw("temp2_input"), "40000\n".to_string());
+    state
+        .borrow_mut()
+        .files
+        .insert(hw("temp3_input"), "41000\n".to_string());
+    state.borrow_mut().clear_writes();
+    d.reload_at(2).expect("reload after sensor restore");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert_eq!(as_str(get(&state_json(&paths), "fan")), "manual:55");
+    assert_eq!(state.borrow().files.get(&hw("pwm1")).unwrap(), "55\n");
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| p == &hw("pwm1") && v == "55\n"),
+        "manual duty restored after sensor recovery"
+    );
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -45,6 +45,19 @@ const RESUME_RACE_RETRIES: usize = 2;
 pub fn tick_due(last_tick: u64, now: u64) -> bool {
     now.saturating_sub(last_tick) >= DAEMON_TICK_S
 }
+/// Sensor-loss override release decision: write pwm1=0 once on entering the
+/// loss state (manual marker/state, non-zero duty, or pending release), then
+/// stay quiet on subsequent identical ticks. A pending release (resume/gap
+/// reset or a failed write) always forces another attempt.
+fn sensor_loss_release_needed(
+    manual_marker: bool,
+    last_fan_manual: bool,
+    duty: u8,
+    release_pending: bool,
+    sensor_loss_released: bool,
+) -> bool {
+    duty > 0 || release_pending || last_fan_manual || (manual_marker && !sensor_loss_released)
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonError(pub String);
 impl fmt::Display for DaemonError {
@@ -276,6 +289,7 @@ pub struct Daemon<B: Backend> {
     fan_gate_kick_pct: Option<u8>,
     fan_gate_initialized: bool,
     manual_active: bool,
+    sensor_loss_released: bool,
     sysfs_cache: SysfsCache,
     epp_cache: epp::EppNodeCache,
 }
@@ -346,6 +360,7 @@ impl<B: Backend> Daemon<B> {
             fan_gate_kick_pct: None,
             fan_gate_initialized: false,
             manual_active: false,
+            sensor_loss_released: false,
             sysfs_cache: SysfsCache::default(),
             epp_cache: None,
         };
@@ -421,6 +436,7 @@ impl<B: Backend> Daemon<B> {
         self.last_error.as_deref()
     }
     fn reset_applied(&mut self) {
+        self.sensor_loss_released = false;
         self.last_fan = None;
         self.last_curve = None;
         self.last_pl = None;
@@ -913,6 +929,9 @@ impl<B: Backend> Daemon<B> {
         }
         self.manual_active = manual_active;
         let sensor_loss = sensor_loss_of(&tel);
+        if !sensor_loss {
+            self.sensor_loss_released = false;
+        }
         let manual = match merged.tier {
             TierIntent::Fixed(t) => Some(t),
             TierIntent::Auto => None,
@@ -1077,14 +1096,18 @@ impl<B: Backend> Daemon<B> {
                     let r = write_curve(&mut self.backend, &self.hwmon, Curve::Cool);
                     self.chk(now, r)?;
                 }
-                let had_manual =
-                    manual_speed.is_some() || matches!(self.last_fan, Some(FanPlan::Manual(_)));
-                if had_manual || self.fan.duty() > 0 || self.fan.release_pending() {
+                let last_fan_manual = matches!(self.last_fan, Some(FanPlan::Manual(_)));
+                if sensor_loss_release_needed(
+                    manual_speed.is_some(),
+                    last_fan_manual,
+                    self.fan.duty(),
+                    self.fan.release_pending(),
+                    self.sensor_loss_released,
+                ) {
                     let r = release_fan(&mut self.backend, &self.hwmon);
                     self.chk(now, r)?;
-                }
-                if had_manual || self.fan.duty() > 0 {
                     self.fan.on_system_release(true);
+                    self.sensor_loss_released = true;
                 }
                 self.curve = Curve::Cool;
                 self.last_curve = Some(Curve::Cool);
@@ -1787,5 +1810,133 @@ mod tests {
         assert!(sensor_loss_of(&tel(Some(40.0), Some(-1.0), Some(40.0))));
         assert!(sensor_loss_of(&tel(Some(40.0), Some(40.0), Some(f32::NAN))));
         assert!(sensor_loss_of(&tel(Some(40.0), Some(40.0), None)));
+    }
+
+    #[test]
+    fn b1_sensor_loss_release_transition_is_once_and_failed_keeps_pending() {
+        // First loss tick while manual is applied: release required.
+        let mut fan = FanController::new();
+        fan.note_manual_retake(55);
+        assert_eq!(fan.duty(), 55);
+        assert!(!fan.release_pending());
+        let mut released = false;
+        assert!(sensor_loss_release_needed(
+            true,
+            true,
+            fan.duty(),
+            fan.release_pending(),
+            released
+        ));
+        // Simulated successful release: pending cleared and marker no longer
+        // forces repeated writes on identical loss ticks.
+        fan.on_system_release(true);
+        released = true;
+        assert_eq!(fan.duty(), 0);
+        assert!(!fan.release_pending());
+        assert!(!sensor_loss_release_needed(
+            true,
+            false,
+            fan.duty(),
+            fan.release_pending(),
+            released
+        ));
+        // Marker appears before any applied manual write on first loss tick.
+        fan.on_released();
+        assert!(sensor_loss_release_needed(
+            true,
+            false,
+            fan.duty(),
+            fan.release_pending(),
+            false
+        ));
+        // Duty > 0 alone requires release even without a marker.
+        let mut fan2 = FanController::new();
+        fan2.note_manual_retake(30);
+        assert!(sensor_loss_release_needed(
+            false,
+            false,
+            fan2.duty(),
+            fan2.release_pending(),
+            true
+        ));
+        // Applied Manual state requires release even if duty reports 0.
+        assert!(sensor_loss_release_needed(false, true, 0, false, true));
+        // Failed release keeps release_pending and retries next tick.
+        let mut fan3 = FanController::new();
+        fan3.note_manual_retake(55);
+        fan3.reset_for_resume();
+        let released3 = true; // stale released flag must not mask pending
+        assert!(fan3.release_pending());
+        assert_eq!(fan3.duty(), 0);
+        assert!(sensor_loss_release_needed(
+            true,
+            false,
+            fan3.duty(),
+            fan3.release_pending(),
+            released3
+        ));
+        // Simulated failure: do not call on_system_release(true), pending stays.
+        assert!(fan3.release_pending());
+        assert!(sensor_loss_release_needed(
+            true,
+            false,
+            fan3.duty(),
+            fan3.release_pending(),
+            false
+        ));
+        // Retry success clears pending exactly once; next call no release.
+        fan3.on_system_release(true);
+        assert!(!fan3.release_pending());
+        assert!(!sensor_loss_release_needed(
+            true,
+            false,
+            fan3.duty(),
+            fan3.release_pending(),
+            true
+        ));
+        // All-clear state performs no release.
+        assert!(!sensor_loss_release_needed(false, false, 0, false, true));
+    }
+
+    #[test]
+    fn b1_resume_release_pending_duty_zero_clears_after_one_release() {
+        let mut fan = FanController::new();
+        fan.reset_for_resume();
+        assert_eq!(fan.duty(), 0);
+        assert!(fan.release_pending());
+        assert!(sensor_loss_release_needed(
+            false,
+            false,
+            fan.duty(),
+            fan.release_pending(),
+            true
+        ));
+        fan.on_system_release(true);
+        assert!(!fan.release_pending());
+        assert!(!sensor_loss_release_needed(
+            false,
+            false,
+            fan.duty(),
+            fan.release_pending(),
+            true
+        ));
+        // A second resume resets pending again and permits exactly one more.
+        fan.reset_for_resume();
+        assert!(sensor_loss_release_needed(
+            false,
+            false,
+            fan.duty(),
+            fan.release_pending(),
+            true
+        ));
+        fan.on_system_release(true);
+        assert!(!fan.release_pending());
+        assert!(!sensor_loss_release_needed(
+            false,
+            false,
+            fan.duty(),
+            fan.release_pending(),
+            true
+        ));
     }
 }
