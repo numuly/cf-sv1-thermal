@@ -772,7 +772,11 @@ fn f002_menu_read_view_safe_marker_and_intents_bounded() {
         view.manual_fan
     );
     assert_bounded_ascii(&view.manual_fan, 200);
-    assert!(!view.manual_fan.contains("61"));
+    // Reject marker payload/state without matching short substrings such as
+    // "61", which can occur in random temp-dir paths (pid/nanos).
+    assert!(!view.manual_fan.contains("speed=61"));
+    assert!(!view.manual_fan.contains("boot-test"));
+    assert!(!view.manual_fan.contains("active:"));
     assert_eq!(fs::read_to_string(&target).unwrap(), active);
 
     // Symlink intent yields bounded policy errors with no payload echo.
