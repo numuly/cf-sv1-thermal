@@ -313,7 +313,9 @@ impl VendorController {
                     ));
                     return Ok(false);
                 }
-                // EPLE confirmed left, or EPLE unavailable (legacy compat): accept off.
+                // EPLE confirmed left, or EPLE unavailable (legacy accept): both accept
+                // off, but report the distinction explicitly (never claim confirmed left
+                // when EPLE could not be read).
                 self.off_pending = false;
                 self.off_pending_since = None;
                 self.mode = PlModeInternal::TierEnvelope;
@@ -322,10 +324,16 @@ impl VendorController {
                 self.staging_since = None;
                 self.last_on_attempt = None;
                 outcome.left_vendor = true;
-                outcome.events.push(
-                    "vendor perf: left 0xFF (panasonic_vendor_perf=off, EPLE confirmed left)"
-                        .into(),
-                );
+                outcome.events.push(match eple_truth {
+                    VendorTruth::Left(_) => {
+                        "vendor perf: left 0xFF (panasonic_vendor_perf=off, EPLE confirmed left)"
+                            .into()
+                    }
+                    _ => {
+                        "vendor perf: left 0xFF (panasonic_vendor_perf=off, EPLE unavailable, legacy accept)"
+                            .into()
+                    }
+                });
                 if let Some(speed) = self.manual_after_leave.take() {
                     if let Err(e) = write_manual_fan(backend, hwmon, speed) {
                         return Err(format!("manual fan after vendor_perf=off failed: {e}"));

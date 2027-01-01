@@ -692,6 +692,86 @@ fn manual_priority_leave_order_and_off_failure_never_writes_manual() {
 }
 
 #[test]
+fn vendor_off_event_distinguishes_eple_confirmed_left_and_unavailable() {
+    // EPLE unavailable (None): accept off via legacy path but never claim confirmed left.
+    let (mut b, state) = mock_base();
+    let mut c = VendorController::new();
+    state.borrow_mut().clear_writes();
+    let mut i = input(&c, 0, false);
+    i.observed = Some(true);
+    i.eple = None;
+    let out = c.step(&i, &mut b, HW).expect("legacy off");
+    assert!(out.left_vendor);
+    assert!(!out.off_pending);
+    assert_eq!(out.mode, PlModeInternal::TierEnvelope);
+    assert!(
+        out.events
+            .iter()
+            .any(|e| e.contains("EPLE unavailable") && e.contains("legacy accept")),
+        "off event must mark EPLE unavailable/legacy: {:?}",
+        out.events
+    );
+    assert!(
+        !out.events.iter().any(|e| e.contains("EPLE confirmed left")),
+        "must not claim EPLE confirmed left when unavailable: {:?}",
+        out.events
+    );
+    assert_eq!(
+        state.borrow().writes,
+        vec![(hw("panasonic_vendor_perf"), "off\n".to_string())],
+        "off write must happen exactly once"
+    );
+
+    // EPLE non-zero (Left): keep the existing confirmed-left wording.
+    let (mut b2, state2) = mock_base();
+    let mut c2 = VendorController::new();
+    state2.borrow_mut().clear_writes();
+    let mut i = input(&c2, 0, false);
+    i.observed = Some(true);
+    i.eple = Some(1);
+    let out = c2.step(&i, &mut b2, HW).expect("eple left off");
+    assert!(out.left_vendor);
+    assert!(!out.off_pending);
+    assert_eq!(out.mode, PlModeInternal::TierEnvelope);
+    assert!(
+        out.events.iter().any(|e| e.contains("EPLE confirmed left")),
+        "Left EPLE keeps confirmed-left wording: {:?}",
+        out.events
+    );
+    assert_eq!(
+        state2.borrow().writes,
+        vec![(hw("panasonic_vendor_perf"), "off\n".to_string())]
+    );
+
+    // EPLE zero (Inside): off write succeeds but must stay pending/warning, not left.
+    let (mut b3, state3) = mock_base();
+    let mut c3 = VendorController::new();
+    state3.borrow_mut().clear_writes();
+    let mut i = input(&c3, 0, false);
+    i.eple = Some(0);
+    let out = c3.step(&i, &mut b3, HW).expect("eple inside off");
+    assert!(out.off_pending);
+    assert!(c3.off_pending());
+    assert!(!out.left_vendor);
+    assert!(!out.vendor_on);
+    assert_eq!(out.mode, PlModeInternal::TierEnvelope);
+    assert!(
+        out.warnings.iter().any(|w| w.contains("EPLE still inside")),
+        "inside EPLE keeps pending warning: {:?}",
+        out.warnings
+    );
+    assert!(
+        !out.events.iter().any(|e| e.contains("left 0xFF")),
+        "must not report left when EPLE still inside: {:?}",
+        out.events
+    );
+    assert_eq!(
+        state3.borrow().writes,
+        vec![(hw("panasonic_vendor_perf"), "off\n".to_string())]
+    );
+}
+
+#[test]
 fn vendor_truth_decision_table_helpers() {
     assert!(VendorTruth::Inside.must_leave());
     assert!(VendorTruth::Unknown.must_leave());
