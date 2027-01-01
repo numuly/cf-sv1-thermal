@@ -17,9 +17,10 @@
 
 按约定顺序：AC 先测，再电池；两次均有操作者在场，各完成 2 个 suspend/resume 周期。
 
-- 采集脚本（归档于 `capture/`）：`stageB_arm.sh <ac|battery>` 挂 ftrace kprobe（`pm_notify`、`exec_op`、`exec_op_ret`），启动 `arecord -D plughw:0,6 -f S16_LE -r 48000 -c 1 -t raw` 录内部 DMIC；`stageB_stop.sh` 停止并保存 trace、前后状态和 journal。
+- 方法（脚本归档于 `capture/`，版本说明见 `capture/README.md`）：`stageB_arm.sh <ac|battery>` 挂 ftrace kprobe（`pm_notify`、`exec_op`、`exec_op_ret`），启动 `arecord -D plughw:0,6 -f S16_LE -r 48000 -c 1 -t raw` 录内部 DMIC；`stageB_stop.sh` 停止并保存 trace、前后状态和 journal。
+- 采集脚本版本差异：归档的 `capture/stageB_arm.sh` 是**电池采集时**的最终版本（含 `echo boot > trace_clock` 和 `cal_wall/cal_boot` + `trace_marker` 校准块）；AC 采集使用的是较早版本（默认 `local` 时钟、无校准 marker），原件未单独留存。`capture/stageB_arm_ac.sh` 是依据 `ac_pre.txt`（`trace_clock=[local]`）、`ac_meta.txt`（无 `cal_*`）、`ac_trace.txt`（无 `tracing_mark_write` 标记）重建的版本，**不是逐字节原件**；AC 实际产物以 `ac_meta.txt`/`ac_trace.txt`/`ac_arecord.log` 为准。
 - 电池采集 ftrace 使用 `boot` 时钟并写入校准标记：`cal wall=1798803063.975220 boot=12658.886778`（`wall-boot` 偏移 `1798790405.088442 s`）。
-- AC 采集 ftrace 仍为默认 `local` 时钟（per-CPU；跨 CPU/跨 suspend 的绝对时间与间隔只有近似值，约 ±0.7 s 量级），**精确 wall 对齐以电池采集为准**；AC 音频窗口用 arecord 重连日志和 journal PM entry/exit 锚定。
+- AC 采集 ftrace 为默认 `local` 时钟（per-CPU；跨 CPU/跨 suspend 的绝对时间与间隔只有近似值，约 ±0.7 s 量级），**精确 wall 对齐与毫秒耗时以电池采集为准**；AC 音频窗口用 arecord 重连日志和 journal PM entry/exit 锚定。
 - AC 电源状态说明：`ac_pre.txt` 是 16:51:18 的快照，当时仍为 `AC=0 / Discharging`；UPower 历史（`upower_power_timeline.txt`）显示 16:52:23 接上适配器、16:52:34 以 `18.580 W` charging，早于第 1 次 `PM: suspend entry`（16:52:36.749571）；第 2 次 suspend 也在 charging；`ac_post.txt` 为 `AC=1 BAT=Charging`。因此两个 AC 周期实际均在 AC 供电下完成，初始 pre 快照只是插电前旧值。
 - 电池采集前后均为 `AC=0 / Discharging`（容量 100%），无 AC 供电。
 
@@ -30,12 +31,14 @@
 
 | 采集/周期 | `PM_SUSPEND_PREPARE` action=3 | 两步交还实际耗时 | `PM_POST_SUSPEND` action=4 | daemon resume 写入完成（首个 `write_pl2` 批次末） |
 |---|---|---|---|---|
-| AC cycle 1 | trace(local) `3152.019910`；≈16:52:36.760 | FSL(0) `ret=0` 15.630 ms；SEPL(1) `ret=0`，总计 45.917 ms | trace(local) `3174.806406`（≈16:52:58.826） | trace(local) `3176.121546`；≈1.315 s 后（local/跨 CPU 近似） |
-| AC cycle 2 | trace(local) `3199.804765`；≈16:53:23.848 | FSL(0) `ret=0` 14.285 ms；SEPL(1) `ret=0`，总计 64.321 ms | trace(local) `3213.411944`（≈16:53:37.915） | trace(local) `3219.147095`；≈5.735 s 后（local/跨 CPU 近似） |
+| AC cycle 1 | trace(local) `3152.019910`；≈16:52:36.760 | FSL(0) `ret=0`；SEPL(1) `ret=0`；总计约 46 ms（`local` 跨 CPU 近似，仅量级参考） | trace(local) `3174.806406`（≈16:52:58.826） | trace(local) `3176.121546`；约 1.3 s 后（local/跨 CPU 近似） |
+| AC cycle 2 | trace(local) `3199.804765`；≈16:53:23.848 | FSL(0) `ret=0`；SEPL(1) `ret=0`；总计约 64 ms（`local` 跨 CPU 近似，仅量级参考） | trace(local) `3213.411944`（≈16:53:37.915） | trace(local) `3219.147095`；约 5.7 s 后（local/跨 CPU 近似） |
 | 电池 cycle 1 | wall `19:31:27.394311`；trace(boot) `12682.305869` | FSL(0) `ret=0` 20.232 ms；SEPL(1) `ret=0`，总计 46.615 ms | wall `19:31:43.969318`；trace `12698.880876` | wall `19:31:49.609278`；trace `12704.520836`；+5.640 s |
 | 电池 cycle 2 | wall `19:32:00.620142`；trace(boot) `12715.531700` | FSL(0) `ret=0` 12.234 ms；SEPL(1) `ret=0`，总计 37.616 ms | wall `19:32:08.889861`；trace `12723.801419` | wall `19:32:10.268428`；trace `12725.179986`；+1.379 s |
 
-基线旧模块对照（`baseline_battery_trace.txt`，旧 `fail_safe`）：`PM_SUSPEND_PREPARE` 执行完整四步 `[(0,0),(1,0),(2,1),(3,181/EC88 0x79)]`，总计 `54.993 ms`。Stage B 新路径确实只写两步，不含 `SEPL` 之外的 `SEFM`/`EC88`。
+基线旧模块对照（`baseline_battery_trace.txt`，旧 `fail_safe`）：`PM_SUSPEND_PREPARE` 执行完整四步 `[(0,0),(1,0),(2,1),(3,181/EC88 0x79)]`，总计约 55 ms（基线 trace 为 `local`/未校准时钟，仅近似）。Stage B 新路径确实只写两步，不含 `SEPL` 之外的 `SEFM`/`EC88`。
+
+> AC trace 使用默认 `local` per-CPU 时钟，`ac_pre.txt` 也记录了 `trace_clock=[local]`；归档的最终 `stageB_arm.sh` 虽然含 `boot` 设置，但那是电池采集前修改后的版本，不能反推 AC 当时使用该版本（详见 `capture/README.md`）。因此上表 AC 的耗时/段间隔为近似值，不得当作精确测量；操作类型、顺序、参数和返回码仍可直接核对。
 
 daemon 在 `PM_POST_SUSPEND` 附近的 resume 写入（`write_ownership`/`write_curve`/`write_pl1`/`write_pl2`，全部 `ret=0`）在上表最后一列完成；其中电池 cycle 1 有 3 个 sv 操作在 `action=4` 前 122 ms 记录、AC cycle 2 有 6 个在 `action=4` 前 195 ms 记录（属 resume 路径，不是 suspend handback；已单列，不混入 Stage A 结论）。
 
@@ -60,6 +63,17 @@ daemon 在 `PM_POST_SUSPEND` 附近的 resume 写入（`write_ownership`/`write_
 
 **结论边界**：Stage A 两步交还的“无声学爆音”证据链 = `ftrace` 精确两步/无 `SEFM`/`EC88`/全 `ret=0` + 在场操作者无爆音听感 + 代理尾窗（有限）。不得把本内部 DMIC raw 表述为完整录到了 handback 声学区间；后续若要直接声学采样，需要更小 ALSA period/外接独立录音设备（本轮未做）。
 
+**证据分级（固定口径）**：
+
+| 结论 | 证据等级 |
+|---|---|
+| 四次真实 suspend 均只执行两步 handback `FSL(0)→SEPL(1)` | 直接 ftrace 证据 |
+| 两步均成功、无 `SEFM(0)`/`EC88(0x79)`/fallback，错误计数为 0 | 直接 ftrace 证据 + 前后 sysfs 状态 |
+| 四次现场均未听到此前的风扇爆音 | 操作者现场观察（人工听感） |
+| handback 精确区间没有声学爆风 | 尚无直接 DMIC 覆盖（raw 未覆盖该 37.6–64.3 ms 区间） |
+| resume/WAK 的 `REFM` 曲线切换已修复 | 未验证（本轮不宣称） |
+| daemon 接管曲线的瞬态已修复 | 未验证（本轮不宣称） |
+
 ### 窗口 2（`PM_POST_SUSPEND` → daemon 接管）与窗口 3（接管后稳态）
 
 | 采集/周期 | W2 时长/RMS/峰值/max10ms/>3k 事件数 | W3 时长/RMS/峰值/max10ms/>3k 事件数 |
@@ -82,8 +96,8 @@ W2/W3 仍有高能量声学事件（多与开关盖/搬动等现场动作时段�
 - `ac_*` / `battery_*`：pre/post 状态、meta、stop meta、arecord 日志、trace、raw 音频。
 - `baseline_*`：旧模块（完整四步）基线 trace/meta/raw，用于 A/B 对照（基线时钟/arecord 启停时间戳不完整，绝对对齐仅为近似）。
 - `upower_power_timeline.txt`：AC 插入/充电和电池放电时间线。
-- `capture/`：采集脚本原样归档。
-- `analyze.py` + `analysis.txt`：可复现分析（需要 numpy；trace/状态断言失败会非零退出；末行 `ALL STAGE B TRACE/STATE ASSERTIONS: OK`）。
+- `capture/`：采集脚本与 `capture/README.md`（`stageB_arm.sh` 为电池最终版；`stageB_arm_ac.sh` 为依据实际 AC 产物重建的 AC 时版本，非逐字节原件；`stageB_stop.sh`/`stageB_mic_wrapper.py` 共用）。
+- `analyze.py` + `analysis.txt`：可复现分析（需要 numpy；trace/状态断言失败会非零退出；末行 `ALL STAGE B TRACE/STATE ASSERTIONS: OK`；AC/旧基线耗时只打印近似值）。
 - `sha256sum.txt`：本目录文件校验（不含自身）。
 
 ```sh

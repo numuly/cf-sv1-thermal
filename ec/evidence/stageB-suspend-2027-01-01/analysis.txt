@@ -5,7 +5,7 @@ TRACE: suspend handback and daemon resume
 battery trace clock: boot; cal wall-boot offset=1798790405.088442s
 battery trace exec_op_ret count=40; all ret=0
 AC trace clock: local (per-CPU; cross-CPU/absolute times approximate); ret count=76; all ret=0
-baseline trace handback ops: [(0, 0), (1, 0), (2, 1), (3, 181)] duration=54.993 ms (old full four-step)
+baseline trace handback ops: [(0, 0), (1, 0), (2, 1), (3, 181)] duration≈55 ms (old full four-step; local uncalibrated clock, approximate)
 
 [battery cycle 1]
   PM_SUSPEND_PREPARE action=3 wall=2027-01-01 19:31:27.394 trace=12682.305869 (cpu 3)
@@ -30,21 +30,21 @@ baseline trace handback ops: [(0, 0), (1, 0), (2, 1), (3, 181)] duration=54.993 
 
 [AC cycle 1]
   PM_SUSPEND_PREPARE action=3 trace(local)=3152.019910 (cpu 2)
-  handback end        trace(local)=3152.065827 (cpu 7); duration=45.917 ms
-  PM_POST_SUSPEND     trace(local)=3174.806406 (cpu 2); action3->action4=22.786496s (local-approx)
-  daemon takeover end trace(local)=3176.121546; action4->takeover=1.315140s (cross-CPU local-approx)
-    handback op kind=0 arg=0 ret=0 start=0.004ms ret_at=15.630ms symbol=suspend_handback
-    handback op kind=2 arg=1 ret=0 start=15.632ms ret_at=45.917ms symbol=suspend_handback
+  handback end        trace(local)=3152.065827 (cpu 7); duration≈46 ms (local per-CPU clock; approximate only, not a precise timing measurement)
+  PM_POST_SUSPEND     trace(local)=3174.806406 (cpu 2); action3->action4≈22.8s (local-approx)
+  daemon takeover end trace(local)=3176.121546; action4->takeover≈1.3s (cross-CPU local-approx)
+    handback op kind=0 arg=0 ret=0 start≈0ms ret_at≈16ms (local-clock approximate) symbol=suspend_handback
+    handback op kind=2 arg=1 ret=0 start≈16ms ret_at≈46ms (local-clock approximate) symbol=suspend_handback
     SEFM/EC88 check: kinds=[0, 2] regs=[0, 0] -> no kind=1/EC88(0x79) in prepare
     daemon writes: ['write_ownership', 'write_curve', 'write_pl1', 'write_pl2'] ops=16 all ret=0
 
 [AC cycle 2]
   PM_SUSPEND_PREPARE action=3 trace(local)=3199.804765 (cpu 4)
-  handback end        trace(local)=3199.869086 (cpu 6); duration=64.321 ms
-  PM_POST_SUSPEND     trace(local)=3213.411944 (cpu 4); action3->action4=13.607179s (local-approx)
-  daemon takeover end trace(local)=3219.147095; action4->takeover=5.735151s (cross-CPU local-approx)
-    handback op kind=0 arg=0 ret=0 start=19.856ms ret_at=34.141ms symbol=suspend_handback
-    handback op kind=2 arg=1 ret=0 start=34.144ms ret_at=64.321ms symbol=suspend_handback
+  handback end        trace(local)=3199.869086 (cpu 6); duration≈64 ms (local per-CPU clock; approximate only, not a precise timing measurement)
+  PM_POST_SUSPEND     trace(local)=3213.411944 (cpu 4); action3->action4≈13.6s (local-approx)
+  daemon takeover end trace(local)=3219.147095; action4->takeover≈5.7s (cross-CPU local-approx)
+    handback op kind=0 arg=0 ret=0 start≈20ms ret_at≈34ms (local-clock approximate) symbol=suspend_handback
+    handback op kind=2 arg=1 ret=0 start≈34ms ret_at≈64ms (local-clock approximate) symbol=suspend_handback
     SEFM/EC88 check: kinds=[0, 2] regs=[0, 0] -> no kind=1/EC88(0x79) in prepare
     daemon writes: ['write_ownership', 'write_curve', 'write_pl1', 'write_pl2'] ops=22 all ret=0
     note: 6 sv resume op(s) logged 195 ms before action=4 (resume path, not suspend handback)
@@ -96,7 +96,7 @@ AUDIO WINDOWS: AC
 ==============================================================================
 
 [AC cycle 1]
-  W1 PM_SUSPEND_PREPARE handback: 2027-01-01 16:52:36.760 .. 2027-01-01 16:52:36.806 (trace 45.917 ms)
+  W1 PM_SUSPEND_PREPARE handback: 2027-01-01 16:52:36.760 .. 2027-01-01 16:52:36.806 (trace≈46 ms, local clock approximate)
      raw pre-suspend segment ends at 2027-01-01 16:52:36.696; ends 64.2 ms BEFORE action=3
      NOTE: arecord/ALSA buffering stops before userspace freeze; the actual EC handback interval is not present in the raw file.
      W1 proxy last 50 ms [raw 78.2008-78.2508s, wall 2027-01-01 16:52:36.646..2027-01-01 16:52:36.696]: dur=0.050s rms=1087.0 peak=3700 median10ms=862.7 p95_10ms=1621.2 max10ms=1775.7 clip=0.0000
@@ -110,7 +110,7 @@ AUDIO WINDOWS: AC
     >3k RMS 10ms events=45: 16:53:00.141-16:53:00.261 max10=15737 peak=32768, 16:53:00.281-16:53:00.301 max10=4477 peak=10746, 16:53:00.311-16:53:00.331 max10=4754 peak=11376, 16:53:00.391-16:53:00.401 max10=3084 peak=8481, 16:53:00.411-16:53:00.441 max10=5834 peak=11231, 16:53:00.691-16:53:00.751 max10=17856 peak=31336 ...
 
 [AC cycle 2]
-  W1 PM_SUSPEND_PREPARE handback: 2027-01-01 16:53:23.848 .. 2027-01-01 16:53:23.912 (trace 64.321 ms)
+  W1 PM_SUSPEND_PREPARE handback: 2027-01-01 16:53:23.848 .. 2027-01-01 16:53:23.912 (trace≈64 ms, local clock approximate)
      raw pre-suspend segment ends at 2027-01-01 16:53:23.705; ends 142.5 ms BEFORE action=3
      NOTE: arecord/ALSA buffering stops before userspace freeze; the actual EC handback interval is not present in the raw file.
      W1 proxy last 50 ms [raw 103.0337-103.0837s, wall 2027-01-01 16:53:23.655..2027-01-01 16:53:23.705]: dur=0.050s rms=5399.9 peak=24398 median10ms=1433.5 p95_10ms=9421.9 max10ms=10294.0 clip=0.0000
@@ -127,7 +127,7 @@ AUDIO WINDOWS: AC
 ==============================================================================
 AUDIO WINDOWS: OLD BASELINE PROXY (approximate alignment)
 ==============================================================================
-baseline handback trace duration=54.993 ms; ops=[(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 181, 0)]
+baseline handback trace duration≈55 ms (local uncalibrated clock, approximate); ops=[(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 181, 0)]
 baseline pre-suspend raw segment ends at 2027-01-01 16:15:28.914 (approx; baseline metadata has no arecord ready timestamp)
   baseline proxy last 50 ms [raw 44.1528-44.2028s, wall 2027-01-01 16:15:28.864..2027-01-01 16:15:28.914]: dur=0.050s rms=5173.3 peak=17342 median10ms=2964.0 p95_10ms=8913.1 max10ms=10019.5 clip=0.0000
     >3k events: 16:15:28.864-16:15:28.884 max10=10019 peak=17342

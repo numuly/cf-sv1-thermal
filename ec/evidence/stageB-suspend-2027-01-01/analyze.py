@@ -383,7 +383,8 @@ def main() -> int:
     print(f"battery trace exec_op_ret count={b_ret_count}; all ret=0")
     print(f"AC trace clock: local (per-CPU; cross-CPU/absolute times approximate); ret count={a_ret_count}; all ret=0")
     print(f"baseline trace handback ops: {[(o['kind'], o['arg']) for o in oldops]} "
-          f"duration={(oldops[-1]['ret_ts'] - oldcycles[0]['action3']['ts']) * 1000:.3f} ms (old full four-step)")
+          f"duration≈{(oldops[-1]['ret_ts'] - oldcycles[0]['action3']['ts']) * 1000:.0f} ms "
+          f"(old full four-step; local uncalibrated clock, approximate)")
 
     def summarize_trace(label, cycles, offset=None):
         for i, c in enumerate(cycles, 1):
@@ -421,21 +422,32 @@ def main() -> int:
                 )
                 print(
                     f"  handback end        trace(local)={end:.6f} "
-                    f"(cpu {ops[-1]['cpu_ret']}); duration={dur:.3f} ms"
+                    f"(cpu {ops[-1]['cpu_ret']}); duration≈{dur:.0f} ms "
+                    f"(local per-CPU clock; approximate only, not a precise timing measurement)"
                 )
                 print(
                     f"  PM_POST_SUSPEND     trace(local)={a4:.6f} "
-                    f"(cpu {c['action4']['cpu']}); action3->action4={(a4 - a3):.6f}s (local-approx)"
+                    f"(cpu {c['action4']['cpu']}); action3->action4≈{(a4 - a3):.1f}s (local-approx)"
                 )
                 print(
                     f"  daemon takeover end trace(local)={info['takeover']:.6f}; "
-                    f"action4->takeover={(info['takeover'] - a4):.6f}s (cross-CPU local-approx)"
+                    f"action4->takeover≈{(info['takeover'] - a4):.1f}s (cross-CPU local-approx)"
                 )
             for op in ops:
+                if offset is not None:
+                    timing = (
+                        f"start={(op['start'] - a3) * 1000:.3f}ms "
+                        f"ret_at={(op['ret_ts'] - a3) * 1000:.3f}ms"
+                    )
+                else:
+                    timing = (
+                        f"start≈{(op['start'] - a3) * 1000:.0f}ms "
+                        f"ret_at≈{(op['ret_ts'] - a3) * 1000:.0f}ms "
+                        f"(local-clock approximate)"
+                    )
                 print(
                     f"    handback op kind={op['kind']} arg={op['arg']} ret={op['ret']} "
-                    f"start={(op['start'] - a3) * 1000:.3f}ms "
-                    f"ret_at={(op['ret_ts'] - a3) * 1000:.3f}ms "
+                    f"{timing} "
                     f"symbol={'suspend_handback' if 'panasonic_ec_suspend_handback' in op['symbol'] else op['symbol']}"
                 )
             print(
@@ -541,10 +553,15 @@ def main() -> int:
             b_start = starts[0] + bounds[0] / SR if i == 1 else starts[1] + (bounds[1] - bounds[0]) / SR
             gap_ms = (cyc["a3"] - b_start) * 1000
             print(f"\n[{label} cycle {i}]")
+            dur_txt = (
+                f"trace {cyc['trace_hb_ms']:.3f} ms"
+                if label == "battery"
+                else f"trace≈{cyc['trace_hb_ms']:.0f} ms, local clock approximate"
+            )
             print(
                 f"  W1 PM_SUSPEND_PREPARE handback: "
                 f"{fmt_wall(cyc['a3'])} .. {fmt_wall(cyc['hb_end'])} "
-                f"(trace {cyc['trace_hb_ms']:.3f} ms)"
+                f"({dur_txt})"
             )
             print(
                 f"     raw pre-suspend segment ends at {fmt_wall(b_start)}; "
@@ -603,7 +620,8 @@ def main() -> int:
     section("AUDIO WINDOWS: OLD BASELINE PROXY (approximate alignment)")
     ostart = 1798791284.657036 + 0.055
     print(
-        f"baseline handback trace duration={(oldops[-1]['ret_ts'] - oldcycles[0]['action3']['ts'])*1000:.3f} ms; "
+        f"baseline handback trace duration≈{(oldops[-1]['ret_ts'] - oldcycles[0]['action3']['ts'])*1000:.0f} ms "
+        f"(local uncalibrated clock, approximate); "
         f"ops={[(o['kind'], o['arg'], o['lo']) for o in oldops]}"
     )
     print(
