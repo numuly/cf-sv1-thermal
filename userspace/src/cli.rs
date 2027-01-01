@@ -1,6 +1,7 @@
 //! Offline-capable CLI: command table, read-only views, writes, service controls.
 use crate::backend::{
-    Backend, BoundedRead, FsBackend, MAX_INTENT_BYTES, MAX_MARKER_BYTES, Paths, bounded_reason,
+    Backend, BoundedRead, FsBackend, INTENT_FILE_MODE, MAX_INTENT_BYTES, MAX_MARKER_BYTES, Paths,
+    ROOT_ONLY_MODE_FILE_MODE, bounded_reason,
 };
 use crate::config::Config;
 use crate::intent::{
@@ -832,6 +833,7 @@ fn write_intent_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
     action: WriteAction,
     intent_path: &str,
     intent_value: &str,
+    intent_mode: u32,
     strict: bool,
     reload: &mut F,
 ) -> Cmd {
@@ -861,14 +863,14 @@ fn write_intent_cmd<B: Backend, F: FnMut() -> Result<(), String>>(
         })?;
         config_updated = true;
         backend
-            .write_atomic(intent_path, &format!("{intent_value}\n"))
+            .write_atomic_with_mode(intent_path, &format!("{intent_value}\n"), intent_mode)
             .map_err(intent_write_err)?;
         intent_written = true;
         reload().map_err(|e| CliError::reload(format!("reload failed: {e}")))?;
         text = format!("updated {}\n{}", action.name(), cfg.to_toml());
     } else {
         backend
-            .write_atomic(intent_path, &format!("{intent_value}\n"))
+            .write_atomic_with_mode(intent_path, &format!("{intent_value}\n"), intent_mode)
             .map_err(intent_write_err)?;
         intent_written = true;
         match cfg.write_atomic(&paths.config) {
@@ -1033,6 +1035,7 @@ fn cmd_firmware<B: Backend, F: FnMut() -> Result<(), String>>(
                 WriteAction::Firmware(on),
                 &paths.mode_file,
                 mode_value,
+                ROOT_ONLY_MODE_FILE_MODE,
                 true,
                 reload,
             )?;
@@ -2162,7 +2165,7 @@ fn cmd_restore<B: Backend, F: FnMut() -> Result<(), String>>(
             .write_atomic(&paths.tier_file, "auto\n")
             .map_err(|e| CliError::io(format!("tier {}", intent_write_err(e).msg)))?;
         backend
-            .write_atomic(&paths.mode_file, "system\n")
+            .write_atomic_with_mode(&paths.mode_file, "system\n", ROOT_ONLY_MODE_FILE_MODE)
             .map_err(|e| CliError::io(format!("mode {}", intent_write_err(e).msg)))?;
         backend
             .write_atomic(&paths.turbo_file, "auto\n")
@@ -3070,6 +3073,7 @@ pub fn execute_with_runner<B: Backend, F: FnMut() -> Result<(), String>, R: Serv
                         WriteAction::Tier(v),
                         &paths.tier_file,
                         v.as_str(),
+                        INTENT_FILE_MODE,
                         false,
                         reload,
                     )
@@ -3090,6 +3094,7 @@ pub fn execute_with_runner<B: Backend, F: FnMut() -> Result<(), String>, R: Serv
                         WriteAction::Turbo(v),
                         &paths.turbo_file,
                         v.as_str(),
+                        INTENT_FILE_MODE,
                         false,
                         reload,
                     )

@@ -350,6 +350,197 @@ read_auto_enable() {
     done < /etc/default/sv
     return 0
 }
+# Canonical root-only mode intent: /etc/sv/mode (0644 root:root).
+# /etc/sv must be a real root-owned directory with group/other write disabled.
+mode_warn() { echo "sv post: warning: $*" >&2; }
+
+mode_dir_ok() {
+  md_dir=/etc/sv
+  if [ -L "$md_dir" ] || [ ! -d "$md_dir" ]; then
+    return 1
+  fi
+  if ! md_perm="$(LC_ALL=C stat -c '%a' "$md_dir" 2>/dev/null)"; then
+    return 1
+  fi
+  if ! md_owner="$(LC_ALL=C stat -c '%u' "$md_dir" 2>/dev/null)"; then
+    return 1
+  fi
+  [ "$md_owner" = "0" ] || return 1
+  case "$md_perm" in
+    ''|*[!0-7]*) return 1 ;;
+  esac
+  [ $((0$md_perm & 0022)) -eq 0 ] || return 1
+  return 0
+}
+
+# Stage in /etc/sv with mktemp (unpredictable, 0600), then chown root:root +
+# chmod 0644 and publish with no-replace hard link. Never replaces an existing
+# target, never follows symlinks and always removes the temporary file.
+mode_stage_publish() {
+  msp_content="$1"
+  if ! msp_tmp="$(mktemp -- /etc/sv/.sv-mode.XXXXXX 2>/dev/null)"; then
+    mode_warn "cannot create temporary mode intent file in /etc/sv"
+    return 1
+  fi
+  if [ -L "$msp_tmp" ] || [ ! -f "$msp_tmp" ]; then
+    mode_warn "temporary mode intent path is not a regular file: $msp_tmp"
+    rm -f -- "$msp_tmp" || mode_warn "cannot remove $msp_tmp"
+    return 1
+  fi
+  if ! chmod 0600 -- "$msp_tmp"; then
+    mode_warn "chmod 0600 $msp_tmp failed"
+    rm -f -- "$msp_tmp" || mode_warn "cannot remove $msp_tmp"
+    return 1
+  fi
+  if ! printf '%s\n' "$msp_content" > "$msp_tmp"; then
+    mode_warn "cannot write $msp_tmp"
+    rm -f -- "$msp_tmp" || mode_warn "cannot remove $msp_tmp"
+    return 1
+  fi
+  if ! chown root:root "$msp_tmp"; then
+    mode_warn "chown root:root $msp_tmp failed"
+    rm -f -- "$msp_tmp" || mode_warn "cannot remove $msp_tmp"
+    return 1
+  fi
+  if ! chmod 0644 -- "$msp_tmp"; then
+    mode_warn "chmod 0644 $msp_tmp failed"
+    rm -f -- "$msp_tmp" || mode_warn "cannot remove $msp_tmp"
+    return 1
+  fi
+  if ln -- "$msp_tmp" /etc/sv/mode 2>/dev/null; then
+    rm -f -- "$msp_tmp" || mode_warn "cannot remove $msp_tmp"
+    return 0
+  fi
+  rm -f -- "$msp_tmp" || mode_warn "cannot remove $msp_tmp"
+  if [ -e /etc/sv/mode ] || [ -L /etc/sv/mode ]; then
+    return 2
+  fi
+  mode_warn "atomic publish of /etc/sv/mode failed"
+  return 1
+}
+
+# Migrate/close legacy group-writable /var/lib/sv/mode (fresh + upgrade,
+# idempotent). Legacy symlinks are never followed; directories are never
+# removed recursively. Only a legacy regular file owned by root uid 0 with
+# group/other write bits clear and content strictly sv/system is trusted and
+# atomically migrated to /etc/sv/mode. Untrusted legacy content is never
+# promoted and the legacy file/symlink is removed with a warning.
+migrate_legacy_mode() {
+  ml_new=/etc/sv/mode
+  ml_legacy=/var/lib/sv/mode
+  if [ ! -e "$ml_legacy" ] && [ ! -L "$ml_legacy" ]; then
+    return 0
+  fi
+  if [ -L "$ml_legacy" ]; then
+    mode_warn "legacy $ml_legacy is a symlink; not following, not migrating; removing legacy symlink"
+    if ! rm -f -- "$ml_legacy"; then
+      mode_warn "cannot remove legacy mode symlink $ml_legacy"
+    fi
+    return 0
+  fi
+  if [ -d "$ml_legacy" ] || { [ -e "$ml_legacy" ] && [ ! -f "$ml_legacy" ]; }; then
+    mode_warn "legacy $ml_legacy is not a regular file; not following or removing; daemon ignores legacy path"
+    return 0
+  fi
+  if [ -e "$ml_new" ] || [ -L "$ml_new" ]; then
+    echo "sv post: note: /etc/sv/mode already exists; keeping existing mode intent; removing legacy /var/lib/sv/mode" >&2
+    if ! rm -f -- "$ml_legacy"; then
+      mode_warn "cannot remove legacy mode file $ml_legacy"
+    fi
+    return 0
+  fi
+  ml_reason=""
+  ml_owner="$(LC_ALL=C stat -c '%u' "$ml_legacy" 2>/dev/null)" || ml_owner=""
+  ml_perm="$(LC_ALL=C stat -c '%a' "$ml_legacy" 2>/dev/null)" || ml_perm=""
+  ml_size="$(LC_ALL=C stat -c '%s' "$ml_legacy" 2>/dev/null)" || ml_size=""
+  if [ "$ml_owner" != "0" ]; then
+    ml_reason="owner uid=${ml_owner:-unknown} is not root"
+  elif [ -z "$ml_perm" ]; then
+    ml_reason="mode is unknown"
+  else
+    case "$ml_perm" in
+      *[!0-7]*) ml_reason="mode ${ml_perm} is not a valid octal mode" ;;
+    esac
+    if [ -z "$ml_reason" ] && [ $((0$ml_perm & 0022)) -ne 0 ]; then
+      ml_reason="mode ${ml_perm} is group/other writable"
+    fi
+  fi
+  if [ -z "$ml_reason" ]; then
+    case "$ml_size" in
+      ''|*[!0-9]*) ml_reason="size is unknown" ;;
+      *)
+        if [ "$ml_size" -gt 64 ]; then
+          ml_reason="size ${ml_size} is too large"
+        fi
+        ;;
+    esac
+  fi
+  ml_content=""
+  if [ -z "$ml_reason" ]; then
+    if ! ml_content="$(cat -- "$ml_legacy" 2>/dev/null)"; then
+      ml_reason="cannot read content"
+      ml_content=""
+    else
+      case "$ml_content" in
+        sv|system) ;;
+        *) ml_reason="content is not exactly sv or system" ;;
+      esac
+    fi
+  fi
+  if [ -n "$ml_reason" ]; then
+    mode_warn "legacy /var/lib/sv/mode is not trusted ($ml_reason); not migrating to /etc/sv/mode; removing legacy file"
+    if ! rm -f -- "$ml_legacy"; then
+      mode_warn "cannot remove legacy mode file $ml_legacy"
+    fi
+    return 0
+  fi
+  if ! mode_dir_ok; then
+    mode_warn "legacy /var/lib/sv/mode is trusted but /etc/sv is not a root-owned non-symlink directory with group/other write disabled; migration skipped; legacy retained for retry"
+    return 0
+  fi
+  ml_rc=0
+  mode_stage_publish "$ml_content" || ml_rc=$?
+  if [ "$ml_rc" -eq 0 ]; then
+    echo "sv post: migrated legacy /var/lib/sv/mode -> /etc/sv/mode ($ml_content); legacy removed" >&2
+    if ! rm -f -- "$ml_legacy"; then
+      mode_warn "migrated legacy mode but cannot remove $ml_legacy"
+    fi
+  elif [ "$ml_rc" -eq 2 ]; then
+    echo "sv post: note: /etc/sv/mode appeared during migration; keeping existing mode intent; removing legacy /var/lib/sv/mode" >&2
+    if ! rm -f -- "$ml_legacy"; then
+      mode_warn "cannot remove legacy mode file $ml_legacy"
+    fi
+  else
+    mode_warn "migration of legacy /var/lib/sv/mode to /etc/sv/mode failed; legacy retained for retry; no partial /etc/sv/mode left"
+  fi
+  return 0
+}
+
+fresh_mode_intent() {
+  mode_ok=1
+  if [ -L /etc/sv/mode ] || { [ -e /etc/sv/mode ] && [ ! -f /etc/sv/mode ]; }; then
+    mode_warn "/etc/sv/mode exists but is not a regular file; refusing to overwrite; mode intent not set; reboot required"
+    mode_ok=0
+  elif [ -f /etc/sv/mode ]; then
+    echo "sv post: note: /etc/sv/mode already exists; keeping existing mode intent" >&2
+  elif ! mode_dir_ok; then
+    mode_warn "/etc/sv is not a root-owned non-symlink directory with group/other write disabled; refusing to write /etc/sv/mode; mode intent not set; reboot required"
+    mode_ok=0
+  else
+    fm_rc=0
+    mode_stage_publish "sv" || fm_rc=$?
+    if [ "$fm_rc" -eq 0 ]; then
+      :
+    elif [ "$fm_rc" -eq 2 ]; then
+      echo "sv post: note: /etc/sv/mode appeared during install; keeping existing mode intent" >&2
+    else
+      mode_warn "/etc/sv/mode not set; reboot required"
+      mode_ok=0
+    fi
+  fi
+  return 0
+}
+
 fresh_install_bootstrap() {
     module_ready=$1
     read_auto_enable
@@ -371,75 +562,7 @@ fresh_install_bootstrap() {
         echo "sv post: warning: invalid/empty AUTO_ENABLE_CLOSED_LOOP value '${auto_value_shown}' in /etc/default/sv (only exact yes or no accepted); closed loop left dormant (no mode/preset/enable/start)" >&2
         return 0
     fi
-    mode_ok=1
-    if [ -L /var/lib/sv/mode ] || { [ -e /var/lib/sv/mode ] && [ ! -f /var/lib/sv/mode ]; }; then
-        echo "sv post: warning: /var/lib/sv/mode exists but is not a regular file; refusing to overwrite; mode intent not set; reboot required" >&2
-        mode_ok=0
-    elif [ -f /var/lib/sv/mode ]; then
-        echo "sv post: note: /var/lib/sv/mode already exists; keeping existing mode intent" >&2
-    else
-        mode_staging_dir=""
-        sv_dev="$(LC_ALL=C stat -c '%d' /var/lib/sv 2>/dev/null)" || sv_dev=""
-        for d in /var/lib /etc/sv; do
-            if [ -L "$d" ] || [ ! -d "$d" ]; then continue; fi
-            if ! dperm="$(LC_ALL=C stat -c '%a' "$d" 2>/dev/null)"; then dperm=""; fi
-            if ! downer="$(LC_ALL=C stat -c '%u' "$d" 2>/dev/null)"; then downer=""; fi
-            case "$dperm" in
-                700|750|755) [ "$downer" = "0" ] || continue ;;
-                *) continue ;;
-            esac
-            if [ -z "$sv_dev" ]; then mode_staging_dir="$d"; break; fi
-            ddev="$(LC_ALL=C stat -c '%d' "$d" 2>/dev/null)" || ddev=""
-            if [ "$ddev" = "$sv_dev" ]; then mode_staging_dir="$d"; break; fi
-        done
-        if [ -z "$mode_staging_dir" ]; then
-            for d in /var/lib /etc/sv; do
-                if [ -L "$d" ] || [ ! -d "$d" ]; then continue; fi
-                if ! dperm="$(LC_ALL=C stat -c '%a' "$d" 2>/dev/null)"; then dperm=""; fi
-                if ! downer="$(LC_ALL=C stat -c '%u' "$d" 2>/dev/null)"; then downer=""; fi
-                case "$dperm" in
-                    700|750|755) [ "$downer" = "0" ] && mode_staging_dir="$d" ;;
-                esac
-                [ -n "$mode_staging_dir" ] && break
-            done
-        fi
-        if [ -z "$mode_staging_dir" ]; then
-            echo "sv post: warning: no root-only staging dir for mode intent (expected /var/lib or /etc/sv); mode intent not set; reboot required" >&2
-            mode_ok=0
-        else
-            mode_tmp="$mode_staging_dir/.sv-mode.tmp.$$"
-            if [ -L "$mode_tmp" ] || { [ -e "$mode_tmp" ] && [ ! -f "$mode_tmp" ]; }; then
-                echo "sv post: warning: stale non-regular staging path $mode_tmp; mode intent not set; reboot required" >&2
-                mode_ok=0
-            else
-                rm -f -- "$mode_tmp" 2>/dev/null || [ ! -e "$mode_tmp" ]
-                if printf 'sv\n' > "$mode_tmp"; then
-                    if ! chown sv:sv-ctl "$mode_tmp"; then
-                        echo "sv post: warning: chown of $mode_tmp failed; mode intent not set; reboot required" >&2
-                        rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
-                        mode_ok=0
-                    elif ! chmod 0664 "$mode_tmp"; then
-                        echo "sv post: warning: chmod 0664 $mode_tmp failed; mode intent not set; reboot required" >&2
-                        rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
-                        mode_ok=0
-                    elif ln -- "$mode_tmp" /var/lib/sv/mode 2>/dev/null; then
-                        rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
-                    elif [ -e /var/lib/sv/mode ] || [ -L /var/lib/sv/mode ]; then
-                        echo "sv post: note: /var/lib/sv/mode appeared during install; keeping existing mode intent" >&2
-                        rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
-                    else
-                        echo "sv post: warning: atomic publish of mode intent failed; mode intent not set; reboot required" >&2
-                        rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
-                        mode_ok=0
-                    fi
-                else
-                    echo "sv post: warning: cannot write $mode_tmp; closed loop mode intent not set; reboot required if starting" >&2
-                    rm -f -- "$mode_tmp" || echo "sv post: warning: cannot remove $mode_tmp" >&2
-                    mode_ok=0
-                fi
-            fi
-        fi
-    fi
+    fresh_mode_intent
     enabled_ok=1
     if ! systemctl preset sv.service; then
         echo "sv post: warning: systemctl preset sv.service failed; trying systemctl enable sv.service" >&2
@@ -592,6 +715,7 @@ getent group sv-ctl >/dev/null || fail "group sv-ctl missing after systemd-sysus
 chown sv:sv-ctl /var/lib/sv || fail "chown sv:sv-ctl /var/lib/sv failed"
 chmod 2775 /var/lib/sv || fail "chmod 2775 /var/lib/sv failed"
 migrate_legacy_config
+migrate_legacy_mode
 depmod -a "$kver" || fail "depmod failed"
 systemctl daemon-reload || fail "systemctl daemon-reload failed"
 udevadm control --reload-rules || fail "udevadm reload-rules failed"
@@ -888,6 +1012,7 @@ if [ "${1:-0}" -eq 0 ]; then
     if getent group sv-ctl >/dev/null 2>&1; then
         groupdel sv-ctl || fail "groupdel sv-ctl failed"
     fi
+    rm -f /etc/sv/mode || fail "cannot remove /etc/sv/mode"
     if [ -d /etc/sv ]; then
         if ! rmdir /etc/sv 2>/dev/null; then
             echo "sv postun: note: /etc/sv retained (config or non-empty)" >&2

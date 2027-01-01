@@ -354,6 +354,21 @@ for f in "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; do
   grep -Fq 'chmod 2775 /var/lib/sv' "$f" || fail "scriptlet missing chmod /var/lib/sv: $f"
   grep -Fq '/usr/bin/sv config migrate --from "$old" --to "$tmp"' "$f" || fail "scriptlet missing config migration: $f"
   grep -Fq 'groupdel sv-ctl' "$f" || fail "scriptlet missing sv-ctl groupdel: $f"
+  grep -Fq 'migrate_legacy_mode' "$f" || fail "scriptlet missing legacy mode migration: $f"
+  grep -Fq '/etc/sv/mode' "$f" || fail "scriptlet missing /etc/sv/mode boundary: $f"
+  grep -Fq 'rm -f /etc/sv/mode || fail "cannot remove /etc/sv/mode"' "$f" || fail "uninstall scriptlet missing /etc/sv/mode removal: $f"
+done
+for f in \
+  "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/rpm/sv.spec.in" "$ROOT/packaging/arch/sv.install.in" \
+  "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install"; do
+  grep -Fq 'migrate_legacy_mode' "$f" || fail "mode migration missing in $f"
+  grep -Fq 'mktemp -- /etc/sv/.sv-mode.XXXXXX' "$f" || fail "unpredictable /etc/sv mode staging missing in $f"
+  grep -Fq 'chown root:root "$msp_tmp"' "$f" || fail "root:root mode staging chown missing in $f"
+  grep -Fq 'chmod 0644 -- "$msp_tmp"' "$f" || fail "0644 mode staging chmod missing in $f"
+  if grep -Fq 'chown sv:sv-ctl /etc/sv/mode' "$f" || grep -Fq 'chmod 0664 /etc/sv/mode' "$f" \
+    || grep -Fq 'chown sv:sv-ctl /var/lib/sv/mode' "$f" || grep -Fq 'chmod 0664 /var/lib/sv/mode' "$f"; then
+    fail "packaging script grants sv-ctl/0664 write access to mode intent: $f"
+  fi
 done
 for f in "$ROOT/packaging/deb/preinst.in" "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/deb/postinst.in"; do
   grep -Fq '@SV_DKMS_BLOCK:' "$f" || fail "deb maintainer missing shared DKMS block marker: $f"
@@ -584,11 +599,26 @@ for needle in \
   '/sys/class/dmi/id/product_name' \
   'CFSV1*' \
   '/var/lib/sv/mode' \
+  '/etc/sv/mode' \
+  'migrate_legacy_mode' \
+  'mode_stage_publish' \
+  'mktemp -- /etc/sv/.sv-mode.XXXXXX' \
+  'chown root:root "$msp_tmp"' \
+  'chmod 0644 -- "$msp_tmp"' \
   'systemctl preset sv.service' \
   'systemctl is-enabled --quiet sv.service' \
   'systemctl enable sv.service' \
   'fresh install complete: sv.service enabled; reboot required'; do
   grep -Fq "$needle" "$DEB_CTRL/postinst" || fail "postinst missing required logic: $needle"
+done
+for bad in \
+  'chown sv:sv-ctl /etc/sv/mode' \
+  'chmod 0664 /etc/sv/mode' \
+  'chown sv:sv-ctl /var/lib/sv/mode' \
+  'chmod 0664 /var/lib/sv/mode'; do
+  if grep -Fq "$bad" "$DEB_CTRL/postinst"; then
+    fail "rendered postinst still grants sv-ctl/0664 mode write: $bad"
+  fi
 done
 deb_fresh="$(awk '/^fresh_install_bootstrap\(\)/{f=1} /^case "\$1" in/{f=0} f' "$DEB_CTRL/postinst")"
 [ -n "$deb_fresh" ] || fail "rendered postinst missing fresh_install_bootstrap"
@@ -619,6 +649,7 @@ grep -Fq 'cleanup_all_dkms' "$DEB_CTRL/postrm" || fail "postrm missing generic D
 for needle in \
   'userdel sv' 'groupdel sv' 'groupdel sv-ctl' \
   'for f in tier mode turbo' '/var/lib/sv' \
+  'rm -f /etc/sv/mode || fail "cannot remove /etc/sv/mode"' \
   '/run/sv-sentinel/manual-fan'; do
   grep -Fq "$needle" "$DEB_CTRL/postrm" || fail "postrm missing required logic: $needle"
 done

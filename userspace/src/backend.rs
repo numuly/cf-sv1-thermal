@@ -8,6 +8,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Intent files (`tier`/`mode`/`turbo`) must be tiny; anything larger is rejected.
 pub const MAX_INTENT_BYTES: usize = 64;
+/// Group-writable `sv-ctl` intent/marker mode for `/var/lib/sv/{tier,turbo}` and
+/// `/run/sv-sentinel/manual-fan`.
+pub const INTENT_FILE_MODE: u32 = 0o664;
+/// Root-only canonical mode intent `/etc/sv/mode` (0644 root:root; not group/other writable).
+pub const ROOT_ONLY_MODE_FILE_MODE: u32 = 0o644;
 /// Manual-fan marker (`boottime=`/`boot_id=`/`speed=`) fits easily in 256 bytes.
 pub const MAX_MARKER_BYTES: usize = 256;
 /// Upper bound for sanitized error/reason strings (ASCII chars, so also bytes).
@@ -229,6 +234,16 @@ pub trait Backend {
     fn write_atomic(&mut self, path: &str, value: &str) -> Result<(), String> {
         self.write(path, value)
     }
+    // Atomic same-directory write with an explicit file mode. Backends that
+    // only model writes in memory can keep the default fallback.
+    fn write_atomic_with_mode(
+        &mut self,
+        path: &str,
+        value: &str,
+        _mode: u32,
+    ) -> Result<(), String> {
+        self.write_atomic(path, value)
+    }
     fn exists(&self, path: &str) -> bool;
     // Bounded safe read for intent/marker files. Mock/in-memory backends get an
     // equivalent in-memory bound; FsBackend overrides with a real fd-based read.
@@ -271,7 +286,7 @@ impl Default for Paths {
             config: "/etc/sv/config.toml".to_string(),
             state: "/run/sv/state.json".to_string(),
             tier_file: "/var/lib/sv/tier".to_string(),
-            mode_file: "/var/lib/sv/mode".to_string(),
+            mode_file: "/etc/sv/mode".to_string(),
             turbo_file: "/var/lib/sv/turbo".to_string(),
             manual_fan_file: "/run/sv-sentinel/manual-fan".to_string(),
         }
@@ -283,7 +298,7 @@ impl Paths {
             config: config.into(),
             state: state.into(),
             tier_file: "/var/lib/sv/tier".to_string(),
-            mode_file: "/var/lib/sv/mode".to_string(),
+            mode_file: "/etc/sv/mode".to_string(),
             turbo_file: "/var/lib/sv/turbo".to_string(),
             manual_fan_file: "/run/sv-sentinel/manual-fan".to_string(),
         }
@@ -310,7 +325,10 @@ impl Backend for FsBackend {
         fs::write(path, value).map_err(|e| format!("{path}: {e}"))
     }
     fn write_atomic(&mut self, path: &str, value: &str) -> Result<(), String> {
-        atomic_write_file(Path::new(path), value.as_bytes(), 0o664)
+        self.write_atomic_with_mode(path, value, INTENT_FILE_MODE)
+    }
+    fn write_atomic_with_mode(&mut self, path: &str, value: &str, mode: u32) -> Result<(), String> {
+        atomic_write_file(Path::new(path), value.as_bytes(), mode)
     }
     fn exists(&self, path: &str) -> bool {
         Path::new(path).exists()

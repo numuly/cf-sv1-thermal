@@ -436,4 +436,15 @@ for f in "$WORK/rpm-post.sh" "$WORK/sv.install"; do
   bad_sys="$(grep -En 'systemctl[[:space:]]+' "$f" | grep -v 'for tool in' | grep -Ev 'systemctl (daemon-reload|stop sv\.service|disable sv\.service|is-active --quiet sv\.service|try-restart sv\.service|preset sv\.service|is-enabled --quiet sv\.service|enable sv\.service)' || true)"
   [ -z "$bad_sys" ] || { printf '%s\n' "$bad_sys"; fail "$f contains a disallowed systemctl action"; }
 done
+for f in "$RPOST" "$WORK/rpm-post.sh" "$WORK/sv.install"; do
+  grep -Fq 'migrate_legacy_mode' "$f" || fail "$f missing legacy mode migration"
+  grep -Fq '/etc/sv/mode' "$f" || fail "$f missing /etc/sv/mode path"
+  grep -Fq 'mktemp -- /etc/sv/.sv-mode.XXXXXX' "$f" || fail "$f missing unpredictable mode staging"
+  grep -Fq 'chown root:root "$msp_tmp"' "$f" || fail "$f missing root:root mode staging chown"
+  for bad in 'chown sv:sv-ctl /etc/sv/mode' 'chmod 0664 /etc/sv/mode' 'chown sv:sv-ctl /var/lib/sv/mode' 'chmod 0664 /var/lib/sv/mode'; do
+    if grep -Fq "$bad" "$f"; then
+      fail "$f grants sv-ctl/0664 mode write: $bad"
+    fi
+  done
+done
 echo "P6 TRY-RESTART TESTS: OK"

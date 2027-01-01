@@ -195,7 +195,7 @@ pub fn fan_duty(
             integral_centi: cap,
         };
     }
-    if die_c.is_some_and(|d| d >= 92) {
+    if die_c.is_some_and(|d| d >= DIE_HARD_C as i32) {
         return FanOutput {
             duty: 100,
             integral_centi: if cfg.die_hard_wind_integral {
@@ -511,7 +511,7 @@ impl FanController {
         self.integral = out.integral_centi;
         let mut duty = out.duty;
         let hard_skin = input.skin.is_some_and(|skin| skin >= SKIN_HARD_LINE_C);
-        if input.die >= 92 {
+        if input.die >= DIE_HARD_C as i32 {
             self.hard_until = Some(BootTime(input.now.0.saturating_add(HARD_UNTIL_S)));
         }
         let hard = hard_skin || self.hard_until.is_some_and(|until| input.now < until);

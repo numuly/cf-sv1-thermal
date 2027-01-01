@@ -167,6 +167,8 @@ reset_tree() {
   rm -rf /usr/src/* /usr/src/.[!.]* /var/lib/dkms/* /var/lib/dkms/.[!.]* 2>/dev/null || true
   rm -rf /run/sv /run/sv-sentinel /etc/sv /var/lib/sv 2>/dev/null || true
   mkdir -p /etc/sv /var/lib/sv
+  printf 'sv\n' > /etc/sv/mode
+  printf 'system\n' > /var/lib/sv/mode
   mkdir -p /usr/src/panasonic-ec-2.1.4
   printf 'PACKAGE_NAME="panasonic-ec"\nPACKAGE_VERSION="2.1.4"\n' > /usr/src/panasonic-ec-2.1.4/dkms.conf
   mkdir -p /usr/src/panasonic-ec-0.1.0 /usr/src/panasonic-ec-0.0.9 /usr/src/other-0.1.0 /usr/src/panasonic-ec-extra
@@ -226,7 +228,9 @@ assert_uninstall_intact() { # NAME: nothing was cleaned or removed
   assert_exists /run/sv/runtime
   assert_exists /run/sv-sentinel/manual-fan
   assert_exists /etc/sv/config.toml
+  assert_exists /etc/sv/mode
   assert_exists /var/lib/sv/tier
+  assert_exists /var/lib/sv/mode
   assert_exists /usr/src/other-0.1.0/other.c
   assert_exists /var/lib/dkms/other/0.1.0/keep
   assert_exists /usr/src/panasonic-ec-extra/keep
@@ -390,7 +394,9 @@ assert_absent /run/sv
 assert_absent /run/sv-sentinel/manual-fan
 assert_absent /run/sv-sentinel
 assert_exists /etc/sv/config.toml
+assert_exists /etc/sv/mode
 assert_exists /var/lib/sv/tier
+assert_exists /var/lib/sv/mode
 grep -q 'systemctl daemon-reload' "$WORK/calls-postrm-remove.log" || fail "postrm missing daemon-reload"
 grep -q 'udevadm control --reload-rules' "$WORK/calls-postrm-remove.log" || fail "postrm missing udevadm reload"
 grep -q 'depmod -a ' "$WORK/calls-postrm-remove.log" || fail "postrm missing depmod"
@@ -424,12 +430,23 @@ assert_no_disable postrm-purge "$WORK/calls-postrm-purge.log"
 assert_absent /usr/src/panasonic-ec-2.1.4
 assert_absent /var/lib/dkms/panasonic-ec/0.2.0
 assert_absent /var/lib/sv/tier
+assert_absent /var/lib/sv/mode
+assert_absent /etc/sv/mode
 assert_absent /etc/sv
 assert_absent /var/lib/sv
 grep -q 'userdel sv' "$WORK/calls-postrm-purge.log" || fail "postrm purge missing userdel sv"
 grep -q 'groupdel sv' "$WORK/calls-postrm-purge.log" || fail "postrm purge missing groupdel sv"
 grep -q 'groupdel sv-ctl' "$WORK/calls-postrm-purge.log" || fail "postrm purge missing groupdel sv-ctl"
 assert_exists /usr/src/other-0.1.0/other.c
+
+reset_tree
+run_script postrm-purge-config-kept 0 "$FAKE" sh "$RENDER/postrm" purge
+assert_no_stop postrm-purge-config-kept "$WORK/calls-postrm-purge-config-kept.log"
+assert_absent /etc/sv/mode
+assert_exists /etc/sv/config.toml
+assert_exists /etc/sv
+assert_absent /var/lib/sv/mode
+echo "PASS postrm-purge removes /etc/sv/mode, keeps non-empty /etc/sv config"
 
 # ---- RPM %preun ---- (extracted without %preun/%postun headers)
 reset_tree
@@ -502,7 +519,9 @@ assert_exists "/var/lib/dkms/panasonic-ec/0.1.0/$KVER/x86_64/module"
 assert_exists /run/sv/runtime
 assert_exists /run/sv-sentinel/manual-fan
 assert_exists /etc/sv/config.toml
+assert_exists /etc/sv/mode
 assert_exists /var/lib/sv/tier
+assert_exists /var/lib/sv/mode
 if grep -q 'dkms remove\|userdel\|groupdel' "$WORK/calls-rpm-postun-upgrade.log"; then cat "$WORK/calls-rpm-postun-upgrade.log"; fail "rpm %postun upgrade removed DKMS/accounts"; fi
 grep -q '^systemctl daemon-reload$' "$WORK/calls-rpm-postun-upgrade.log" || fail "rpm %postun upgrade missing daemon-reload"
 grep -q '^udevadm control --reload-rules$' "$WORK/calls-rpm-postun-upgrade.log" || fail "rpm %postun upgrade missing udevadm reload"
@@ -524,7 +543,9 @@ assert_absent /run/sv
 assert_absent /run/sv-sentinel/manual-fan
 assert_absent /run/sv-sentinel
 assert_exists /etc/sv/config.toml
+assert_absent /etc/sv/mode
 assert_exists /var/lib/sv/tier
+assert_exists /var/lib/sv/mode
 assert_exists /usr/src/other-0.1.0/other.c
 assert_exists /var/lib/dkms/other/0.1.0/keep
 grep -q 'userdel sv' "$WORK/calls-rpm-postun-uninstall.log" || fail "rpm %postun uninstall missing userdel sv"
@@ -583,6 +604,7 @@ assert_exists "/var/lib/dkms/panasonic-ec/kernel-$KVER-x86_64"
 assert_exists /run/sv/runtime
 assert_exists /run/sv-sentinel/manual-fan
 assert_exists /etc/sv/config.toml
+assert_exists /etc/sv/mode
 assert_exists /var/lib/sv/tier
 assert_exists /usr/src/other-0.1.0/other.c
 run_script arch-pre_upgrade-repeat 0 "$FAKE" bash -c '. "$WORK/sv.install"; pre_upgrade'
@@ -641,7 +663,9 @@ assert_absent /run/sv
 assert_absent /run/sv-sentinel/manual-fan
 assert_absent /run/sv-sentinel
 assert_exists /etc/sv/config.toml
+assert_absent /etc/sv/mode
 assert_exists /var/lib/sv/tier
+assert_exists /var/lib/sv/mode
 assert_exists /usr/src/other-0.1.0/other.c
 assert_exists /var/lib/dkms/other/0.1.0/keep
 grep -q 'userdel sv' "$WORK/calls-arch-post_remove.log" || fail "arch post_remove missing userdel sv"
@@ -689,6 +713,12 @@ for f in \
   grep -Fq 'if systemctl is-active --quiet sv.service; then' "$f" || fail "cleanup active guard missing: $f"
   grep -Fq 'sv.service is still active; refusing DKMS/runtime/account cleanup' "$f" || fail "cleanup active guard message missing: $f"
 done
+for f in \
+  "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/rpm/sv.spec.in" "$ROOT/packaging/arch/sv.install.in" \
+  "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" \
+  "$WORK/render/postrm" "$WORK/rpm-postun.sh" "$WORK/sv.install"; do
+  grep -Fq 'rm -f /etc/sv/mode || fail "cannot remove /etc/sv/mode"' "$f" || fail "uninstall /etc/sv/mode removal missing: $f"
+done
 bash "$ROOT/scripts/render-packaging.sh" --check >/dev/null || fail "render-packaging.sh --check failed"
-echo "PASS uninstall fail-closed/active-guard consistency (three formats, templates + rendered outputs, render-packaging --check)"
+echo "PASS uninstall fail-closed/active-guard/mode-removal consistency (three formats, templates + rendered outputs, render-packaging --check)"
 echo "P6 VERSION/CLEANUP TESTS: OK"

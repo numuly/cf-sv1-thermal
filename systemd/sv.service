@@ -2,7 +2,9 @@
 # ProtectSystem=strict keeps /sys writable unless ProtectKernelTunables=yes is
 # set (it must NOT be enabled: hwmon and intel_pstate/no_turbo are written).
 # ReadWritePaths=/run/sv /var/lib/sv requires sv.tmpfiles.conf to create /run/sv
-# (runtime state) and /var/lib/sv (AC edge intent files) first.
+# (runtime state) and /var/lib/sv (AC edge tier/turbo writes) first.
+# /etc/sv/mode is root-only (0644 root:root) and read-only for the daemon under
+# ProtectSystem=strict; it is intentionally NOT in ReadWritePaths.
 # No silent ConditionPathExists skip and no ExecStartPre precheck: systemd
 # RestartPreventExitStatus only applies to the main process (ExecStart), so
 # the fixed read-only module/hwmon precheck runs inside the main process

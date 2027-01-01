@@ -4,7 +4,8 @@
 # (missing file/variable, leading whitespace, export, matching quotes,
 # empty/invalid/unknown values, comments/blank/CRLF, trailing spaces/garbage),
 # DMI CFSV1* gate, ordinary user sv-ctl membership, first-install
-# /var/lib/sv/mode write, preset/enable, and explicit reboot-required output
+# root-only /etc/sv/mode write + safe legacy /var/lib/sv/mode migration/cleanup,
+# preset/enable, and explicit reboot-required output
 # WITHOUT any module load, service start/stop, or active/managed polling.
 # Module/DKMS failure handling still enables + defers to reboot (rc0);
 # upgrade choice preservation (mode/disabled/force-confnew) and non-module
@@ -31,7 +32,10 @@ cp "$ROOT/systemd/config.toml" "$WORK/config.toml"
 printf 'fixture-module\n' > "$WORK/fixture-module.ko.zst"
 KVER="$(uname -r)"
 REAL_CHMOD="$(command -v chmod)"
-export WORK KVER REAL_CHMOD
+REAL_CHOWN="$(command -v chown)"
+REAL_STAT="$(command -v stat)"
+REAL_MKTEMP="$(command -v mktemp)"
+export WORK KVER REAL_CHMOD REAL_CHOWN REAL_STAT REAL_MKTEMP
 
 FAKE="$WORK/bin"
 FAKE_STATE="$WORK/state"
@@ -221,7 +225,7 @@ cat > "$FAKE/chown" <<'EOF'
 #!/bin/sh
 echo "chown $*" >> "$CALL_LOG"
 if [ "${CHOWN_FAIL_MODE:-0}" = 1 ]; then
-  case "$*" in *"/var/lib/sv/mode"*|*".sv-mode.tmp."*) exit 1 ;; esac
+  case "$*" in *"/etc/sv/.sv-mode."*|*"/etc/sv/mode"*|*"/var/lib/sv/mode"*) exit 1 ;; esac
 fi
 exit 0
 EOF
@@ -229,9 +233,17 @@ cat > "$FAKE/chmod" <<EOF
 #!/bin/sh
 echo "chmod \$*" >> "\$CALL_LOG"
 if [ "\${CHMOD_FAIL_MODE:-0}" = 1 ]; then
-  case "\$*" in *"/var/lib/sv/mode"*|*".sv-mode.tmp."*) exit 1 ;; esac
+  case "\$*" in *"/etc/sv/.sv-mode."*|*"/etc/sv/mode"*|*"/var/lib/sv/mode"*) exit 1 ;; esac
 fi
 exec "$REAL_CHMOD" "\$@"
+EOF
+cat > "$FAKE/mktemp" <<EOF
+#!/bin/sh
+echo "mktemp \$*" >> "\$CALL_LOG"
+if [ "\${MKTEMP_FAIL_MODE:-0}" = 1 ]; then
+  case "\$*" in *".sv-mode."*) exit 1 ;; esac
+fi
+exec "$REAL_MKTEMP" "\$@"
 EOF
 cat > "$FAKE/sleep" <<'EOF'
 #!/bin/sh
@@ -263,8 +275,8 @@ chmod 0755 "$FAKE"/*
 cat > "$WORK/driver.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-RENDER="$1"; KVER="$2"; FAKE="$3"; WORK="$4"; FAKE_STATE="$5"; REAL_CHMOD="$6"
-export WORK KVER FAKE FAKE_STATE REAL_CHMOD
+RENDER="$1"; KVER="$2"; FAKE="$3"; WORK="$4"; FAKE_STATE="$5"; REAL_CHMOD="$6"; REAL_CHOWN="$7"; REAL_STAT="$8"
+export WORK KVER FAKE FAKE_STATE REAL_CHMOD REAL_CHOWN REAL_STAT
 export PATH="$FAKE:/usr/bin:/bin"
 mount --make-rprivate /
 for d in /sys /lib/modules /usr/src /var/lib /run /etc; do
@@ -280,6 +292,8 @@ reset_env() { # dmi auto(maybe nofile or raw:...) mode_content(absent|text) [pre
   local dmi="$1" auto="$2" mode_content="$3" pre_active="${4:-0}"
   rm -rf /sys/module /sys/class /lib/modules/* /usr/src/* /var/lib/* /run/* /etc/* 2>/dev/null || true
   mkdir -p /etc/default /etc/sv /var/lib/dkms /var/lib/sv /run/sv /usr/src
+  "$REAL_CHOWN" 0:0 /etc/sv
+  "$REAL_CHMOD" 0755 /etc/sv
   if [ "$dmi" != "-" ]; then
     mkdir -p /sys/class/dmi/id
     printf '%s\n' "$dmi" > /sys/class/dmi/id/product_name
@@ -291,7 +305,9 @@ reset_env() { # dmi auto(maybe nofile or raw:...) mode_content(absent|text) [pre
     esac
   fi
   cp "$WORK/config.toml" /etc/sv/config.toml
+  "$REAL_CHOWN" 0:0 /etc/sv/config.toml
   "$REAL_CHMOD" 0644 /etc/sv/config.toml
+  "$REAL_CHOWN" 0:0 /var/lib/sv
   "$REAL_CHMOD" 2775 /var/lib/sv
   mkdir -p "/lib/modules/$KVER/build" "/lib/modules/$KVER/updates/dkms"
   printf '# mock\n' > "/lib/modules/$KVER/build/Makefile"
@@ -300,14 +316,20 @@ reset_env() { # dmi auto(maybe nofile or raw:...) mode_content(absent|text) [pre
   cp "$WORK/src/Makefile" "$WORK/src/panasonic-ec.c" "$WORK/src/panasonic-ec-core.h" \
      "$WORK/src/dkms.conf" "$WORK/src/source.sha256" /usr/src/panasonic-ec-2.1.4/
   if [ "$mode_content" != "absent" ]; then
-    printf '%s\n' "$mode_content" > /var/lib/sv/mode
-    "$REAL_CHMOD" 0664 /var/lib/sv/mode
+    printf '%s\n' "$mode_content" > /etc/sv/mode
+    "$REAL_CHOWN" 0:0 /etc/sv/mode
+    "$REAL_CHMOD" 0644 /etc/sv/mode
   fi
   rm -f "$FAKE_STATE"/* 2>/dev/null || true
   cp "$WORK/passwd.default" "$FAKE_STATE/passwd"
   : > "$FAKE_STATE/group_members"
   if [ "$pre_active" = 1 ]; then echo 1 > "$FAKE_STATE/active"; fi
   rm -rf /sys/module/panasonic_ec
+}
+legacy_write() { # raw_printf_content owner mode
+  printf '%b' "$1" > /var/lib/sv/mode
+  "$REAL_CHOWN" "$2" /var/lib/sv/mode
+  "$REAL_CHMOD" "$3" /var/lib/sv/mode
 }
 run_postinst() { # name expected rc mode(fresh|upgrade) ENV...
   local name=$1 expected=$2 mode=$3; shift 3
@@ -344,8 +366,28 @@ fresh_no_start_or_poll() {
   out_lacks 'started sv.service (closed loop managed'
   out_lacks 'phase":"managed'
 }
-mode_content() { cat /var/lib/sv/mode; }
-mode_mode() { stat -c '%a' /var/lib/sv/mode; }
+mode_content() { cat /etc/sv/mode; }
+mode_mode() { "$REAL_STAT" -c '%a' /etc/sv/mode; }
+mode_owner() { "$REAL_STAT" -c '%u:%g' /etc/sv/mode; }
+no_mode_temp() {
+  local leftovers
+  leftovers="$(find /etc/sv -maxdepth 1 -name '.sv-mode.*' -print 2>/dev/null || true)"
+  [ -z "$leftovers" ] || fail "$1 left mode temp files: $leftovers"
+}
+assert_new_mode() { # name content
+  [ -f /etc/sv/mode ] && [ ! -L /etc/sv/mode ] || fail "$1 missing regular /etc/sv/mode"
+  [ "$(mode_content)" = "$2" ] || fail "$1 /etc/sv/mode content: $(mode_content)"
+  [ "$(mode_mode)" = "644" ] || fail "$1 /etc/sv/mode mode: $(mode_mode)"
+  [ "$(mode_owner)" = "0:0" ] || fail "$1 /etc/sv/mode owner: $(mode_owner)"
+  no_mode_temp "$1"
+}
+assert_no_new_mode() { # name
+  [ ! -e /etc/sv/mode ] && [ ! -L /etc/sv/mode ] || fail "$1 unexpectedly wrote /etc/sv/mode"
+  no_mode_temp "$1"
+}
+assert_legacy_absent() { # name
+  [ ! -e /var/lib/sv/mode ] && [ ! -L /var/lib/sv/mode ] || fail "$1 left legacy /var/lib/sv/mode"
+}
 
 # ============ fresh install: supported hardware + auto=yes ============
 reset_env "CFSV1-2" yes absent
@@ -358,9 +400,15 @@ log_lacks 'usermod -aG sv-ctl bob'
 log_lacks 'adduser alice sv-ctl'
 log_lacks 'adduser bob sv-ctl'
 [ "$(cat "$FAKE_STATE/group_members")" = "" ] || fail "group members unexpected: $(cat "$FAKE_STATE/group_members")"
-[ "$(mode_content)" = "sv" ] || fail "mode file content: $(mode_content)"
-[ "$(mode_mode)" = "664" ] || fail "mode file mode: $(mode_mode)"
-# atomic staging+no-replace publish, never chown/chmod target in group-writable /var/lib/sv
+assert_new_mode fresh-success sv
+assert_legacy_absent fresh-success
+[ "$("$REAL_STAT" -c '%a %u:%g' /etc/sv)" = "755 0:0" ] || fail "fresh-success changed /etc/sv"
+# root-only staging in /etc/sv; never chown/chmod mode to sv-ctl/0664 or write legacy
+log_has 'chown root:root /etc/sv/.sv-mode.'
+log_has 'chmod 0600 -- /etc/sv/.sv-mode.'
+log_has 'chmod 0644 -- /etc/sv/.sv-mode.'
+log_lacks 'chown sv:sv-ctl /etc/sv/mode'
+log_lacks 'chmod 0664 /etc/sv/mode'
 log_lacks 'chown sv:sv-ctl /var/lib/sv/mode'
 log_lacks 'chmod 0664 /var/lib/sv/mode'
 log_has 'systemctl daemon-reload'
@@ -392,7 +440,7 @@ out_has 'fresh install complete: sv.service enabled; reboot required'
 log_lacks 'usermod -aG sv-ctl'
 log_has 'systemctl preset sv.service'
 fresh_no_start_or_poll
-[ "$(mode_content)" = "sv" ] || fail "fresh-repeat changed mode"
+assert_new_mode fresh-repeat sv
 non_try_calls_forbidden
 echo "PASS fresh-repeat"
 
@@ -406,7 +454,7 @@ out_has 'reboot required'
 out_has 'fresh install complete: sv.service enabled; reboot required'
 fresh_no_start_or_poll
 log_has 'systemctl preset sv.service'
-[ "$(mode_content)" = "sv" ] || fail "headers-missing should still write mode"
+assert_new_mode fresh-headers-missing sv
 [ -f "$FAKE_STATE/enabled" ] || fail "headers-missing should still enable"
 non_try_calls_forbidden
 echo "PASS fresh-headers-missing"
@@ -466,6 +514,7 @@ echo "PASS fresh-preset-noop-enable-fallback"
 
 # ============ /etc/default/sv parsing boundaries ============
 assert_dormant() {
+  [ ! -e /etc/sv/mode ] && [ ! -L /etc/sv/mode ] || fail "$LAST_NAME must not write /etc/sv/mode"
   [ ! -e /var/lib/sv/mode ] && [ ! -L /var/lib/sv/mode ] || fail "$LAST_NAME must not write /var/lib/sv/mode"
   log_lacks 'systemctl preset sv.service'
   log_lacks 'systemctl enable sv.service'
@@ -479,7 +528,8 @@ assert_dormant() {
   non_try_calls_forbidden
 }
 assert_fresh_yes() {
-  [ "$(mode_content)" = "sv" ] || fail "$LAST_NAME should write mode for yes"
+  assert_new_mode "$LAST_NAME" sv
+  assert_legacy_absent "$LAST_NAME"
   [ -f "$FAKE_STATE/enabled" ] || fail "$LAST_NAME should enable for yes"
   [ -f "$FAKE_STATE/active" ] && fail "$LAST_NAME must not start service"
   out_has 'fresh install complete: sv.service enabled; reboot required'
@@ -594,7 +644,9 @@ echo "PASS defaults-unmatched-quote"
 reset_env "CFSV1-2" yes "auto"
 run_postinst fresh-mode-exists 0 fresh
 [ "$(mode_content)" = "auto" ] || fail "existing mode marker overwritten"
-out_has 'already exists; keeping existing mode intent'
+[ "$(mode_mode)" = "644" ] || fail "existing mode marker mode changed"
+[ "$(mode_owner)" = "0:0" ] || fail "existing mode marker owner changed"
+out_has '/etc/sv/mode already exists; keeping existing mode intent'
 out_has 'fresh install complete: sv.service enabled; reboot required'
 fresh_no_start_or_poll
 echo "PASS fresh-mode-exists"
@@ -615,33 +667,40 @@ echo "PASS fresh-no-auto-svctl"
 reset_env "CFSV1-2" yes absent
 run_postinst fresh-tmpfiles-hard-fail 1 fresh "TMPFILES_FAIL=1"
 out_has 'systemd-tmpfiles failed'
-[ ! -e /var/lib/sv/mode ] || fail "tmpfiles hard failure must not write mode"
+assert_no_new_mode fresh-tmpfiles-hard-fail
+assert_legacy_absent fresh-tmpfiles-hard-fail
 out_lacks 'fresh install complete'
 echo "PASS fresh-tmpfiles-hard-fail"
 
 # ============ mode write/chown/chmod failures: visible, enable still done, no start ============
 reset_env "CFSV1-2" yes absent
-mkdir -p /var/lib/sv/mode
+mkdir -p /etc/sv/mode
 run_postinst fresh-mode-nonregular 0 fresh
-[ -d /var/lib/sv/mode ] || fail "mode dir replaced"
-out_has '/var/lib/sv/mode exists but is not a regular file'
+[ -d /etc/sv/mode ] || fail "mode dir replaced"
+out_has '/etc/sv/mode exists but is not a regular file'
 out_has 'mode_ok=0 enabled_ok=1'
 out_has 'reboot required'
 fresh_no_start_or_poll
 non_try_calls_forbidden
 [ -f "$FAKE_STATE/enabled" ] || fail "mode-nonregular should still enable"
+assert_legacy_absent fresh-mode-nonregular
+no_mode_temp fresh-mode-nonregular
 echo "PASS fresh-mode-nonregular"
 
 reset_env "CFSV1-2" yes absent
-ln -s /etc/passwd /var/lib/sv/mode
+cfg_before="$(cat /etc/sv/config.toml)"
+ln -s /etc/sv/config.toml /etc/sv/mode
 run_postinst fresh-mode-symlink 0 fresh
-[ -L /var/lib/sv/mode ] || fail "mode symlink replaced"
-out_has '/var/lib/sv/mode exists but is not a regular file'
+[ -L /etc/sv/mode ] || fail "mode symlink replaced"
+[ "$(cat /etc/sv/config.toml)" = "$cfg_before" ] || fail "mode symlink victim modified"
+out_has '/etc/sv/mode exists but is not a regular file'
 out_has 'mode_ok=0 enabled_ok=1'
 out_has 'reboot required'
 fresh_no_start_or_poll
 non_try_calls_forbidden
 [ -f "$FAKE_STATE/enabled" ] || fail "mode-symlink should still enable"
+assert_legacy_absent fresh-mode-symlink
+no_mode_temp fresh-mode-symlink
 echo "PASS fresh-mode-symlink"
 
 reset_env "CFSV1-2" yes absent
@@ -650,6 +709,9 @@ out_has 'mode_ok=0 enabled_ok=1'
 out_has 'reboot required'
 fresh_no_start_or_poll
 non_try_calls_forbidden
+assert_no_new_mode fresh-mode-chown-fail
+assert_legacy_absent fresh-mode-chown-fail
+[ -f "$FAKE_STATE/enabled" ] || fail "mode-chown-fail should still enable"
 echo "PASS fresh-mode-chown-fail"
 
 reset_env "CFSV1-2" yes absent
@@ -658,7 +720,30 @@ out_has 'mode_ok=0 enabled_ok=1'
 out_has 'reboot required'
 fresh_no_start_or_poll
 non_try_calls_forbidden
+assert_no_new_mode fresh-mode-chmod-fail
+assert_legacy_absent fresh-mode-chmod-fail
 echo "PASS fresh-mode-chmod-fail"
+
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-mode-mktemp-fail 0 fresh "MKTEMP_FAIL_MODE=1"
+out_has 'cannot create temporary mode intent file in /etc/sv'
+out_has 'mode_ok=0 enabled_ok=1'
+out_has 'reboot required'
+fresh_no_start_or_poll
+non_try_calls_forbidden
+assert_no_new_mode fresh-mode-mktemp-fail
+assert_legacy_absent fresh-mode-mktemp-fail
+echo "PASS fresh-mode-mktemp-fail"
+
+reset_env "CFSV1-2" yes absent
+"$REAL_CHMOD" 0777 /etc/sv
+run_postinst fresh-mode-dir-noncompliant 0 fresh
+out_has '/etc/sv is not a root-owned non-symlink directory with group/other write disabled'
+out_has 'mode_ok=0 enabled_ok=1'
+assert_no_new_mode fresh-mode-dir-noncompliant
+assert_legacy_absent fresh-mode-dir-noncompliant
+"$REAL_CHMOD" 0755 /etc/sv
+echo "PASS fresh-mode-dir-noncompliant"
 
 # ============ upgrade path: never writes mode / never preset-enable-start ============
 setup_upgrade_fixture() { # enabled(0|1) active(0|1) mode_content loaded_src
@@ -692,7 +777,8 @@ echo "PASS upgrade-disabled-forceconfnew"
 setup_upgrade_fixture 1 1 "absent" "DISKSRC"
 run_postinst upgrade-mode-absent 0 upgrade MODINFO_SRC=DISKSRC
 assert_upgrade_no_enable_start
-[ ! -e /var/lib/sv/mode ] || fail "upgrade must not write /var/lib/sv/mode"
+assert_no_new_mode upgrade-mode-absent
+assert_legacy_absent upgrade-mode-absent
 [ "$(log_count 'systemctl try-restart sv.service')" = 1 ] || fail "active consistent upgrade must try-restart once"
 out_has 'upgrade try-restart of active sv.service completed'
 if ! ( cd /usr/src/panasonic-ec-2.1.4 && sha256sum -c --quiet source.sha256 ); then fail "source manifest does not match fixture kernel source"; fi
@@ -751,8 +837,162 @@ assert_upgrade_no_enable_start
 [ "$(log_count 'systemctl try-restart sv.service')" = 0 ] || fail "upgrade-headers-missing must not try-restart"
 echo "PASS upgrade-headers-missing"
 
+# ============ legacy /var/lib/sv/mode migration / cleanup (upgrade + fresh) ============
+reset_env "CFSV1-2" yes absent
+legacy_write 'sv\n' 0:0 0644
+run_postinst upgrade-legacy-trusted-sv 0 upgrade MODINFO_SRC=DISKSRC
+assert_new_mode upgrade-legacy-trusted-sv sv
+assert_legacy_absent upgrade-legacy-trusted-sv
+out_has 'migrated legacy /var/lib/sv/mode -> /etc/sv/mode (sv)'
+echo "PASS upgrade-legacy-trusted-sv"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'system\n\n' 0:0 0644
+run_postinst upgrade-legacy-trusted-system 0 upgrade MODINFO_SRC=DISKSRC
+assert_new_mode upgrade-legacy-trusted-system system
+assert_legacy_absent upgrade-legacy-trusted-system
+out_has 'migrated legacy /var/lib/sv/mode -> /etc/sv/mode (system)'
+echo "PASS upgrade-legacy-trusted-system-normalized"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'system\n' 0:0 0664
+run_postinst upgrade-legacy-group-writable 0 upgrade MODINFO_SRC=DISKSRC
+assert_no_new_mode upgrade-legacy-group-writable
+assert_legacy_absent upgrade-legacy-group-writable
+out_has 'is not trusted (mode 664 is group/other writable); not migrating'
+echo "PASS upgrade-legacy-group-writable-not-promoted"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'bogus\n' 0:0 0644
+run_postinst upgrade-legacy-bad-content 0 upgrade MODINFO_SRC=DISKSRC
+assert_no_new_mode upgrade-legacy-bad-content
+assert_legacy_absent upgrade-legacy-bad-content
+out_has 'is not trusted (content is not exactly sv or system); not migrating'
+echo "PASS upgrade-legacy-bad-content-not-promoted"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'sv\n' 1000:1000 0644
+run_postinst upgrade-legacy-bad-owner 0 upgrade MODINFO_SRC=DISKSRC
+assert_no_new_mode upgrade-legacy-bad-owner
+assert_legacy_absent upgrade-legacy-bad-owner
+out_has 'is not trusted (owner uid=1000 is not root); not migrating'
+echo "PASS upgrade-legacy-bad-owner-not-promoted"
+
+reset_env "CFSV1-2" yes absent
+printf 'sv\n' > /var/lib/sv/legacy-victim
+"$REAL_CHOWN" 0:0 /var/lib/sv/legacy-victim
+"$REAL_CHMOD" 0644 /var/lib/sv/legacy-victim
+ln -s /var/lib/sv/legacy-victim /var/lib/sv/mode
+run_postinst upgrade-legacy-symlink 0 upgrade MODINFO_SRC=DISKSRC
+assert_no_new_mode upgrade-legacy-symlink
+[ ! -e /var/lib/sv/mode ] && [ ! -L /var/lib/sv/mode ] || fail "legacy symlink not removed"
+[ "$(cat /var/lib/sv/legacy-victim)" = "sv" ] || fail "legacy symlink victim changed"
+out_has 'legacy /var/lib/sv/mode is a symlink; not following, not migrating; removing legacy symlink'
+echo "PASS upgrade-legacy-symlink-not-followed"
+
+reset_env "CFSV1-2" yes absent
+mkdir -p /var/lib/sv/mode
+printf 'keep\n' > /var/lib/sv/mode/keep
+run_postinst upgrade-legacy-directory 0 upgrade MODINFO_SRC=DISKSRC
+assert_no_new_mode upgrade-legacy-directory
+[ -d /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode/keep)" = "keep" ] || fail "legacy dir/contents not preserved"
+out_has 'legacy /var/lib/sv/mode is not a regular file; not following or removing'
+echo "PASS upgrade-legacy-directory-preserved"
+
+reset_env "CFSV1-2" yes system
+legacy_write 'sv\n' 0:0 0644
+run_postinst upgrade-new-mode-wins 0 upgrade MODINFO_SRC=DISKSRC
+assert_new_mode upgrade-new-mode-wins system
+assert_legacy_absent upgrade-new-mode-wins
+out_has '/etc/sv/mode already exists; keeping existing mode intent; removing legacy /var/lib/sv/mode'
+echo "PASS upgrade-existing-new-mode-kept-legacy-removed"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'sv\n' 0:0 0644
+run_postinst upgrade-migrate-chown-fail 0 upgrade MODINFO_SRC=DISKSRC "CHOWN_FAIL_MODE=1"
+assert_no_new_mode upgrade-migrate-chown-fail
+[ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "sv" ] || fail "trusted legacy should be retained on migration failure"
+out_has 'chown root:root /etc/sv/.sv-mode.'
+out_has 'migration of legacy /var/lib/sv/mode to /etc/sv/mode failed; legacy retained for retry; no partial /etc/sv/mode left'
+run_postinst upgrade-migrate-retry-after-chown 0 upgrade MODINFO_SRC=DISKSRC
+assert_new_mode upgrade-migrate-retry-after-chown sv
+assert_legacy_absent upgrade-migrate-retry-after-chown
+out_has 'migrated legacy /var/lib/sv/mode -> /etc/sv/mode (sv)'
+echo "PASS upgrade-legacy-migration-failure-no-partial-retryable"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'system\n' 0:0 0644
+run_postinst upgrade-migrate-mktemp-fail 0 upgrade MODINFO_SRC=DISKSRC "MKTEMP_FAIL_MODE=1"
+assert_no_new_mode upgrade-migrate-mktemp-fail
+[ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "system" ] || fail "trusted legacy should be retained on mktemp failure"
+out_has 'cannot create temporary mode intent file in /etc/sv'
+echo "PASS upgrade-legacy-migration-mktemp-failure-no-partial"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'sv\n' 0:0 0644
+"$REAL_CHMOD" 0777 /etc/sv
+run_postinst upgrade-migrate-dir-noncompliant 0 upgrade MODINFO_SRC=DISKSRC
+assert_no_new_mode upgrade-migrate-dir-noncompliant
+[ -f /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode)" = "sv" ] || fail "trusted legacy should be retained on noncompliant /etc/sv"
+out_has 'migration skipped; legacy retained for retry'
+"$REAL_CHMOD" 0755 /etc/sv
+run_postinst upgrade-migrate-dir-retry 0 upgrade MODINFO_SRC=DISKSRC
+assert_new_mode upgrade-migrate-dir-retry sv
+assert_legacy_absent upgrade-migrate-dir-retry
+echo "PASS upgrade-legacy-migration-dir-noncompliant-retryable"
+
+# idempotent repeat after migration: content/mode/owner unchanged, no temp residue
+reset_env "CFSV1-2" yes absent
+legacy_write 'system\n' 0:0 0644
+run_postinst upgrade-legacy-idempotent-1 0 upgrade MODINFO_SRC=DISKSRC
+assert_new_mode upgrade-legacy-idempotent-1 system
+assert_legacy_absent upgrade-legacy-idempotent-1
+run_postinst upgrade-legacy-idempotent-2 0 upgrade MODINFO_SRC=DISKSRC
+assert_new_mode upgrade-legacy-idempotent-2 system
+assert_legacy_absent upgrade-legacy-idempotent-2
+echo "PASS upgrade-legacy-migration-idempotent"
+
+# fresh install + legacy cleanup/promotion matrix
+reset_env "CFSV1-2" yes absent
+legacy_write 'system\n' 0:0 0644
+run_postinst fresh-legacy-trusted 0 fresh
+assert_new_mode fresh-legacy-trusted system
+assert_legacy_absent fresh-legacy-trusted
+out_has 'migrated legacy /var/lib/sv/mode -> /etc/sv/mode (system)'
+out_has 'fresh install complete: sv.service enabled; reboot required'
+echo "PASS fresh-legacy-trusted-migrated-kept"
+
+reset_env "CFSV1-2" yes absent
+legacy_write 'system\n' 0:0 0664
+run_postinst fresh-legacy-group-writable 0 fresh
+assert_new_mode fresh-legacy-group-writable sv
+assert_legacy_absent fresh-legacy-group-writable
+out_has 'is not trusted (mode 664 is group/other writable); not migrating'
+echo "PASS fresh-legacy-untrusted-removed-default-written"
+
+reset_env "CFSV1-2" yes absent
+printf 'sv\n' > /var/lib/sv/legacy-victim
+"$REAL_CHOWN" 0:0 /var/lib/sv/legacy-victim
+"$REAL_CHMOD" 0644 /var/lib/sv/legacy-victim
+ln -s /var/lib/sv/legacy-victim /var/lib/sv/mode
+run_postinst fresh-legacy-symlink 0 fresh
+assert_new_mode fresh-legacy-symlink sv
+[ ! -e /var/lib/sv/mode ] && [ ! -L /var/lib/sv/mode ] || fail "fresh legacy symlink not removed"
+[ "$(cat /var/lib/sv/legacy-victim)" = "sv" ] || fail "fresh legacy symlink victim changed"
+out_has 'legacy /var/lib/sv/mode is a symlink; not following, not migrating'
+echo "PASS fresh-legacy-symlink-not-followed"
+
+reset_env "CFSV1-2" yes absent
+mkdir -p /var/lib/sv/mode
+printf 'keep\n' > /var/lib/sv/mode/keep
+run_postinst fresh-legacy-directory 0 fresh
+assert_new_mode fresh-legacy-directory sv
+[ -d /var/lib/sv/mode ] && [ "$(cat /var/lib/sv/mode/keep)" = "keep" ] || fail "fresh legacy dir not preserved"
+out_has 'legacy /var/lib/sv/mode is not a regular file; not following or removing'
+echo "PASS fresh-legacy-directory-preserved"
+
 echo "DRIVER: all fresh-install/upgrade/defaults-parsing scenarios passed"
 EOF
 chmod 0755 "$WORK/driver.sh"
-unshare -m bash "$WORK/driver.sh" "$WORK/render" "$KVER" "$FAKE" "$WORK" "$FAKE_STATE" "$REAL_CHMOD"
+unshare -m bash "$WORK/driver.sh" "$WORK/render" "$KVER" "$FAKE" "$WORK" "$FAKE_STATE" "$REAL_CHMOD" "$REAL_CHOWN" "$REAL_STAT"
 echo "P6 FRESH-INSTALL TESTS: OK"

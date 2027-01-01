@@ -280,6 +280,26 @@ else
 fi
 echo "PASS historical evidence deb untouched ($EVID_DEB)"
 
+# Mode intent boundary static checks across templates and rendered outputs.
+for f in \
+  "$ROOT/packaging/deb/postinst.in" "$ROOT/packaging/rpm/sv.spec.in" "$ROOT/packaging/arch/sv.install.in" \
+  "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" "$DEB_OUT/postinst"; do
+  grep -Fq 'migrate_legacy_mode' "$f" || fail "mode migration missing: $f"
+  grep -Fq '/etc/sv/mode' "$f" || fail "/etc/sv/mode path missing: $f"
+  grep -Fq 'mktemp -- /etc/sv/.sv-mode.XXXXXX' "$f" || fail "unpredictable mode staging missing: $f"
+  grep -Fq 'chown root:root "$msp_tmp"' "$f" || fail "root-only mode staging chown missing: $f"
+  grep -Fq 'chmod 0644 -- "$msp_tmp"' "$f" || fail "0644 mode staging chmod missing: $f"
+  for bad in 'chown sv:sv-ctl /etc/sv/mode' 'chmod 0664 /etc/sv/mode' 'chown sv:sv-ctl /var/lib/sv/mode' 'chmod 0664 /var/lib/sv/mode'; do
+    if grep -Fq "$bad" "$f"; then fail "mode intent still group-writable/legacy in $f: $bad"; fi
+  done
+done
+for f in \
+  "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/rpm/sv.spec.in" "$ROOT/packaging/arch/sv.install.in" \
+  "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" "$DEB_OUT/postrm"; do
+  grep -Fq 'rm -f /etc/sv/mode || fail "cannot remove /etc/sv/mode"' "$f" || fail "uninstall mode removal missing: $f"
+done
+echo "PASS mode intent boundary static checks (templates + rendered outputs)"
+
 # Repo tracked outputs unchanged and no temp leftovers.
 bash "$RENDER" --check >/dev/null || fail "repo render-packaging --check failed after tests"
 [ -z "$(find "$ROOT/packaging/rpm" "$ROOT/packaging/arch" "$ROOT/packaging/deb" -name '.render-*' -print -quit)" ] || fail "repo packaging dirs have temp leftovers"

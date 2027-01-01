@@ -13,10 +13,12 @@ SUBSYSTEM=="hwmon", ACTION=="add|change", ATTR{name}=="panasonic_ec", RUN+="/usr
 # script/service is started. Match every cpu add/change event (without a TEST
 # guard that could skip later retries) so the permission repair runs again on
 # later cpu events; if the node is not present yet, only chgrp/chmod fail
-# harmlessly and a later event retries. Real-machine availability across
-# boot/intel_pstate driver load timing is UNVERIFIED (design section 8 open
-# assumption); M4 real deployment must verify stat/getfacl and sv-group write
-# access for /sys/devices/system/cpu/intel_pstate/no_turbo.
+# harmlessly and a later event retries. Real-machine cold-boot no_turbo timing
+# for the current 2.1.4 release/package is UNVERIFIED (design section 8 open
+# assumption); historical M6D (old 0.1.0-2 era) cold-boot evidence does not
+# revalidate the current 2.1.4 package. M4/P5-1 real checks verified
+# stat/getfacl and sv-group write access after CPU trigger/reload for older
+# deployments; current 2.1.4 cold-boot timing remains UNVERIFIED.
 SUBSYSTEM=="cpu", ACTION=="add|change", KERNEL=="cpu*", RUN+="/usr/bin/chgrp sv /sys/devices/system/cpu/intel_pstate/no_turbo", RUN+="/usr/bin/chmod 0664 /sys/devices/system/cpu/intel_pstate/no_turbo"
 
 # Permissions-only authorization for intel_pstate EPP

@@ -47,6 +47,7 @@ case "$1" in
       fi
     fi
     if [ "$1" = "purge" ]; then
+      rm -f /etc/sv/mode || fail "cannot remove /etc/sv/mode"
       # Only remove package-owned known intent files; other user data in
       # /var/lib/sv is preserved and a non-empty directory is kept.
       for f in tier mode turbo; do
