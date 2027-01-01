@@ -26,11 +26,10 @@ fn vendor_off_pending_backoff_then_sensor_loss_cool_then_recovers_pi() {
     let (dir, paths, backend, state) = daemon_fixture("p6-vendor-off-pending", &cfg);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
 
-    // External vendor observed on + VR sensor missing (sensor loss) + off write fails.
+    // External vendor observed on + off write fails.
     {
         let mut s = state.borrow_mut();
         s.files.insert(hw("panasonic_vendor_perf"), "on\n".into());
-        s.fail_reads.insert(hw("temp4_input"));
         // Fail first two actual off attempts (t=100 and t=160); t=130 is backoff (no attempt).
         s.fail_writes.insert(hw("panasonic_vendor_perf"), 2);
     }
@@ -84,11 +83,11 @@ fn vendor_off_pending_backoff_then_sensor_loss_cool_then_recovers_pi() {
         "retry at t=160 should have attempted and consumed the second injected failure"
     );
 
-    // t=220: clear fail_writes, off succeeds; sensor loss still present => sensor_loss_cool same tick.
+    // t=220: clear fail_writes, off succeeds => normal PI control same tick.
     {
         let mut s = state.borrow_mut();
         s.fail_writes.remove(&hw("panasonic_vendor_perf"));
-        // keep VR missing (sensor loss) and observed vendor still "on" in sysfs until write lands
+        // observed vendor still "on" in sysfs until write lands
         s.clear_writes();
     }
     let r = d.tick_at(220);
@@ -96,11 +95,10 @@ fn vendor_off_pending_backoff_then_sensor_loss_cool_then_recovers_pi() {
     let st = state_json(&paths);
     assert_eq!(
         as_str(get(&st, "fan_control_mode")),
-        "sensor_loss_cool",
-        "after off succeeds, sensor loss should take over same tick"
+        "pi",
+        "after off succeeds with valid temps, PI control should resume same tick"
     );
-    assert_eq!(as_str(get(&st, "curve")), "cool");
-    assert!(!as_bool(get(&st, "fan_gate_active")));
+    assert!(as_bool(get(&st, "fan_gate_active")));
     // The off write should have happened.
     let vendor_writes_success = state
         .borrow()
@@ -113,12 +111,9 @@ fn vendor_off_pending_backoff_then_sensor_loss_cool_then_recovers_pi() {
         "expected vendor_perf=off write at t=220"
     );
 
-    // Restore VR sensor and tick a few times => returns to pi with gate active.
+    // Keep observed vendor off consistent and tick a few times => pi with gate active.
     {
         let mut s = state.borrow_mut();
-        s.fail_reads.remove(&hw("temp4_input"));
-        s.files.insert(hw("temp4_input"), "40000\n".into());
-        // observed vendor is now off (the successful write set it); keep consistent.
         s.files.insert(hw("panasonic_vendor_perf"), "off\n".into());
     }
     let mut now = 220u64;

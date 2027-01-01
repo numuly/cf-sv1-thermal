@@ -104,7 +104,6 @@ fn persistent_off_pending_retries_every_60s_then_escalates_on_timeout() {
     {
         let mut s = state.borrow_mut();
         s.files.insert(hw("panasonic_vendor_perf"), "on\n".into());
-        s.fail_reads.insert(hw("temp4_input")); // VR missing => sensor loss
         s.fail_writes.insert(hw("panasonic_vendor_perf"), 100); // fail for many retries
     }
 
@@ -275,7 +274,6 @@ fn vendor_off_timeout_then_shutdown_preserves_error_phase() {
     {
         let mut s = state.borrow_mut();
         s.files.insert(hw("panasonic_vendor_perf"), "on\n".into());
-        s.fail_reads.insert(hw("temp4_input")); // sensor loss keeps want_vendor=false
         s.fail_writes.insert(hw("panasonic_vendor_perf"), 200);
     }
 

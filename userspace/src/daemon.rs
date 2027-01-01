@@ -14,7 +14,7 @@ use crate::model::{
 use crate::policy::{
     AutoTier, FanPlan, TurboGuard, applied_pl_fallback_w, applied_pl_limits, battery_failsafe,
     curve_desired_cfg, desired_no_turbo, effective_fan_plan, effective_pl_w, effective_tier,
-    manual_mode_limits, pl_duty_stable, pl_envelope_step, pl_skin_backstop,
+    manual_mode_limits, pl_duty_stable, pl_envelope_step, pl_skin_backstop, temp_physically_valid,
 };
 use crate::reassert::{Bootstrap, GapTracker, ReassertSchedule};
 use crate::skin_trust::{SkinSample, SkinTrust, skin_hi_c};
@@ -127,11 +127,19 @@ fn auto_clean_errors(e: &ErrorInfo) -> bool {
             Some("none" | "exit" | "resume" | "suspend" | "reboot")
         )
 }
+fn sensor_loss_of(t: &Telemetry) -> bool {
+    !temp_physically_valid(t.skin_c)
+        || !temp_physically_valid(t.vr_c)
+        || !temp_physically_valid(t.die_c)
+}
 fn temps_safe(t: &Telemetry) -> bool {
-    matches!(
-        (t.skin_c, t.vr_c, t.die_c),
-        (Some(s), Some(v), Some(d)) if s < SAFETY_SKIN_MAX_C && v < SAFETY_VR_MAX_C && d < SAFETY_DIE_MAX_C
-    )
+    temp_physically_valid(t.skin_c)
+        && temp_physically_valid(t.vr_c)
+        && temp_physically_valid(t.die_c)
+        && matches!(
+            (t.skin_c, t.vr_c, t.die_c),
+            (Some(s), Some(v), Some(d)) if s < SAFETY_SKIN_MAX_C && v < SAFETY_VR_MAX_C && d < SAFETY_DIE_MAX_C
+        )
 }
 fn auto_safe(t: &Telemetry) -> bool {
     auto_clean_errors(&t.errors) && temps_safe(t)
@@ -436,9 +444,7 @@ impl<B: Backend> Daemon<B> {
                 .map(|slot| slot.map_or(Json::Null, |mc| Json::Float(f64::from(mc) / 1000.0))),
         );
         let pl_pair = self.last_pl.unwrap_or(Limits1P2::new(0, 0));
-        let sensor_loss = self.telemetry.skin_c.is_none()
-            || self.telemetry.vr_c.is_none()
-            || self.telemetry.die_c.is_none();
+        let sensor_loss = sensor_loss_of(&self.telemetry);
         let mut entries: Vec<(&str, Json)> = vec![
             ("schema_version", Json::Num(STATE_SCHEMA_VERSION)),
             ("timestamp", Json::Num(now as i64)),
@@ -825,8 +831,11 @@ impl<B: Backend> Daemon<B> {
             // are not dangerous; only changes to a non-clean snapshot force a hold.
             let changed =
                 prev_complete && prev_errors != tel.errors && !auto_clean_errors(&tel.errors);
-            if !errors_ok || changed {
-                let reason = if !errors_ok {
+            // F-001: re-check physical temperature safety before any control write
+            // while managed; not-safe/missing/non-finite temperatures hold FIRMWARE.
+            let temps_ok = temps_safe(&tel);
+            if !errors_ok || !temps_ok || changed {
+                let reason = if !errors_ok || !temps_ok {
                     safety_reason(&tel)
                 } else {
                     "safety hold: panasonic_errors snapshot changed".into()
@@ -899,7 +908,7 @@ impl<B: Backend> Daemon<B> {
             self.fan.on_manual_cleared();
         }
         self.manual_active = manual_active;
-        let sensor_loss = tel.skin_c.is_none() || tel.vr_c.is_none() || tel.die_c.is_none();
+        let sensor_loss = sensor_loss_of(&tel);
         let manual = match merged.tier {
             TierIntent::Fixed(t) => Some(t),
             TierIntent::Auto => None,
@@ -1655,5 +1664,97 @@ impl<B: Backend> Daemon<B> {
             Some(e) => Err(e.into()),
             None => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clean_errors() -> ErrorInfo {
+        ErrorInfo {
+            acpi_errors: Some(0),
+            invalid_temp: Some(0),
+            watchdog_timeouts: Some(0),
+            thermal_trips: Some(0),
+            die_source: Some("ok".into()),
+            last_reason: Some("none".into()),
+        }
+    }
+
+    fn tel(skin: Option<f32>, vr: Option<f32>, die: Option<f32>) -> Telemetry {
+        Telemetry {
+            skin_c: skin,
+            vr_c: vr,
+            die_c: die,
+            errors: clean_errors(),
+            ..Telemetry::default()
+        }
+    }
+
+    #[test]
+    fn f001_temps_safe_rejects_negative_nan_and_non_finite() {
+        assert!(temps_safe(&tel(Some(40.0), Some(40.0), Some(50.0))));
+        assert!(temps_safe(&tel(Some(0.0), Some(0.0), Some(0.0))));
+        assert!(!temps_safe(&tel(Some(40.0), Some(40.0), Some(-50.0))));
+        assert!(!temps_safe(&tel(Some(40.0), Some(40.0), Some(-0.001))));
+        assert!(!temps_safe(&tel(Some(-1.0), Some(40.0), Some(50.0))));
+        assert!(!temps_safe(&tel(Some(40.0), Some(-1.0), Some(50.0))));
+        assert!(!temps_safe(&tel(Some(40.0), Some(40.0), Some(f32::NAN))));
+        assert!(!temps_safe(&tel(
+            Some(f32::INFINITY),
+            Some(40.0),
+            Some(50.0)
+        )));
+        assert!(!temps_safe(&tel(
+            Some(40.0),
+            Some(f32::NEG_INFINITY),
+            Some(50.0)
+        )));
+        assert!(!temps_safe(&tel(Some(40.0), Some(40.0), None)));
+        // Upper safety limits are unchanged (strictly below 43/52/90).
+        assert!(temps_safe(&tel(Some(42.99), Some(51.99), Some(89.99))));
+        assert!(!temps_safe(&tel(Some(43.0), Some(40.0), Some(50.0))));
+        assert!(!temps_safe(&tel(Some(40.0), Some(52.0), Some(50.0))));
+        assert!(!temps_safe(&tel(Some(40.0), Some(40.0), Some(90.0))));
+    }
+
+    #[test]
+    fn f001_auto_and_explicit_safe_reject_negative_and_non_finite() {
+        let ok = tel(Some(40.0), Some(40.0), Some(50.0));
+        assert!(auto_safe(&ok));
+        assert!(explicit_safe(&ok));
+        for bad in [
+            tel(Some(40.0), Some(40.0), Some(-50.0)),
+            tel(Some(-1.0), Some(40.0), Some(50.0)),
+            tel(Some(40.0), Some(-1.0), Some(50.0)),
+            tel(Some(40.0), Some(40.0), Some(f32::NAN)),
+            tel(Some(f32::NAN), Some(40.0), Some(50.0)),
+            tel(Some(40.0), Some(f32::INFINITY), Some(50.0)),
+            tel(Some(40.0), Some(40.0), None),
+        ] {
+            assert!(!temps_safe(&bad));
+            assert!(!auto_safe(&bad));
+            assert!(!explicit_safe(&bad));
+        }
+        let mut degraded = ok.clone();
+        degraded.errors.die_source = Some("degraded".into());
+        assert!(!auto_safe(&degraded));
+        assert!(!explicit_safe(&degraded));
+        let mut incomplete = ok.clone();
+        incomplete.errors.die_source = None;
+        assert!(!auto_safe(&incomplete));
+        assert!(!explicit_safe(&incomplete));
+    }
+
+    #[test]
+    fn f001_sensor_loss_predicate_matches_physical_validity() {
+        assert!(!sensor_loss_of(&tel(Some(40.0), Some(40.0), Some(50.0))));
+        assert!(!sensor_loss_of(&tel(Some(0.0), Some(0.0), Some(0.0))));
+        assert!(sensor_loss_of(&tel(Some(40.0), Some(40.0), Some(-1.0))));
+        assert!(sensor_loss_of(&tel(Some(-1.0), Some(40.0), Some(40.0))));
+        assert!(sensor_loss_of(&tel(Some(40.0), Some(-1.0), Some(40.0))));
+        assert!(sensor_loss_of(&tel(Some(40.0), Some(40.0), Some(f32::NAN))));
+        assert!(sensor_loss_of(&tel(Some(40.0), Some(40.0), None)));
     }
 }

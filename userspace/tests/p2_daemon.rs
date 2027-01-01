@@ -79,31 +79,45 @@ fn pi_fan_daemon_acquires_releases_and_missing_skin_max() {
     );
     let _ = fs::remove_dir_all(&dir);
 
-    // Missing skin after takeover -> sensor_loss fail-safe: force Cool, release manual override,
-    // no normal PI dangerous control (item 1).
+    // Missing skin after takeover -> F-001 safety hold: hand back FIRMWARE with
+    // no normal PI/curve control writes (missing sensor is not safe, not low temp).
     let mut cfg2 = Config::default();
     cfg2.set_fan(FanMode::Pi).unwrap();
     let (dir2, paths2, backend2, state2) = daemon_fixture("p2-pi-missing-skin", &cfg2);
     let mut d2 = Daemon::start(backend2, paths2.clone(), 0).expect("start missing skin");
     state2.borrow_mut().files.remove(&hw("temp2_input"));
     state2.borrow_mut().files.remove(&hw("temp3_input"));
+    state2.borrow_mut().clear_writes();
     d2.tick_at(1).expect("missing skin tick");
-    assert_eq!(d2.fan_duty(), 0, "sensor_loss must not keep PI duty");
+    assert_eq!(d2.phase(), Phase::Firmware);
+    let writes2 = state2.borrow().writes.clone();
     assert!(
-        state2
-            .borrow()
-            .writes
+        writes2
             .iter()
-            .any(|(p, v)| p == &hw("pwm1") && v == "0\n"),
-        "release fan on sensor_loss"
+            .any(|(p, v)| { p == &hw("panasonic_ownership") && v == "firmware\n" })
     );
+    for (p, v) in &writes2 {
+        let allowed = (p == &hw("panasonic_heartbeat") && v == "1\n")
+            || (p == &hw("panasonic_ownership") && v == "firmware\n");
+        assert!(
+            allowed,
+            "missing sensor must not issue control writes: {p}={v:?}"
+        );
+    }
     assert!(
-        state2
-            .borrow()
-            .writes
+        !writes2
             .iter()
-            .any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n"),
-        "force cool curve on sensor_loss"
+            .any(|(p, _)| p == &hw("pwm1") || p == &hw("panasonic_curve")),
+        "no PI/manual/curve control writes on missing sensor"
+    );
+    let st2 = state_json(&paths2);
+    assert_eq!(as_str(get(&st2, "phase")), "firmware");
+    assert_eq!(as_str(get(&st2, "ownership")), "firmware");
+    assert!(!as_bool(get(&st2, "heartbeat_ok")));
+    assert!(
+        as_str(get(&st2, "last_error")).contains("safety hold: temperatures"),
+        "{}",
+        as_str(get(&st2, "last_error"))
     );
     let _ = fs::remove_dir_all(&dir2);
 }
@@ -255,8 +269,9 @@ fn vendor_daemon_staging_trip_suppression_and_off_failure() {
         || p == &hw("panasonic_pl2_w")
         || p == &hw("pwm1")
         || p == &hw("pwm1_enable")));
-    // VR fallback trip leaves 0xFF with only heartbeat + off this tick.
-    temp_mc(&state, "temp4_input", 56000);
+    // VR fallback trip (safe VR 50 C, below 52 C safety limit) leaves 0xFF with
+    // only heartbeat + off this tick.
+    temp_mc(&state, "temp4_input", 50000);
     state
         .borrow_mut()
         .files
@@ -299,7 +314,7 @@ fn vendor_daemon_staging_trip_suppression_and_off_failure() {
         d2.tick_at(t).expect("to vendor");
     }
     assert_eq!(d2.vendor_mode(), sv::vendor::PlModeInternal::VendorPerf);
-    temp_mc(&state2, "temp4_input", 56000);
+    temp_mc(&state2, "temp4_input", 50000);
     state2
         .borrow_mut()
         .fail_writes
@@ -1460,11 +1475,11 @@ fn daemon_auto_pl_duty_stability_gate_nonfar_vs_far() {
         20,
         "stable duty <2% steps up at VR44"
     );
-    // Drop with VR52 at t=100, then big duty change and far VR42 at t=120 -> up anyway.
-    temp_mc(&state, "temp4_input", 52000);
+    // Drop with safe VR51 at t=100, then big duty change and far VR42 at t=120 -> up anyway.
+    temp_mc(&state, "temp4_input", 51000);
     set_load(&state, 100);
     d.tick_at(100).expect("drop tick");
-    assert_eq!(as_i64(get(&state_json(&paths), "pl_w")), 17);
+    assert_eq!(as_i64(get(&state_json(&paths), "pl_w")), 19);
     for t in [105u64, 110, 115] {
         temp_mc(&state, "temp2_input", 40000);
         temp_mc(&state, "temp3_input", 41000);
@@ -1476,7 +1491,7 @@ fn daemon_auto_pl_duty_stability_gate_nonfar_vs_far() {
     d.tick_at(120).expect("far unstable tick");
     assert_eq!(
         as_i64(get(&state_json(&paths), "pl_w")),
-        18,
+        20,
         "VR<=43 far allows up despite >=2% duty change"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -1642,9 +1657,9 @@ fn invalid_intent_files_surface_additive_policy_errors_without_last_error() {
 }
 
 #[test]
-fn sensor_loss_matrix_forces_cool_and_blocks_manual_pi_vendor() {
-    // Missing sensor x {Pi, manual-marker, vendor-request}: fail-safe Cool, no manual duty,
-    // no vendor entry/staging.
+fn missing_sensor_matrix_holds_firmware_and_blocks_pi_manual_vendor() {
+    // Missing sensor x {Pi, manual-marker, vendor-request}: F-001 safety hold
+    // (ownership=firmware) with no control writes, no manual duty, no vendor entry/staging.
     for (name, remove_hwmon, remove_paths) in [
         ("skin", vec!["temp2_input", "temp3_input"], vec![]),
         ("vr", vec!["temp4_input"], vec![]),
@@ -1659,7 +1674,7 @@ fn sensor_loss_matrix_forces_cool_and_blocks_manual_pi_vendor() {
             vec![],
         ),
     ] {
-        // Pi mode: missing sensor releases duty and forces cool.
+        // Pi mode: missing sensor holds FIRMWARE and emits no control writes.
         let mut cfg = Config::default();
         cfg.set_fan(FanMode::Pi).unwrap();
         let (dir, paths, backend, state) = daemon_fixture(&format!("p2-loss-pi-{name}"), &cfg);
@@ -1670,13 +1685,34 @@ fn sensor_loss_matrix_forces_cool_and_blocks_manual_pi_vendor() {
         for p in &remove_paths {
             state.borrow_mut().files.remove(p);
         }
-        d.tick_at(1).expect("sensor loss pi tick");
-        assert_eq!(d.fan_duty(), 0, "{name}: pi duty must be released");
+        state.borrow_mut().clear_writes();
+        d.tick_at(1).expect("missing sensor pi tick");
+        assert_eq!(d.phase(), Phase::Firmware, "{name}");
         let st = state_json(&paths);
-        assert_eq!(as_str(get(&st, "curve")), "cool", "{name}: curve cool");
+        assert_eq!(as_str(get(&st, "phase")), "firmware", "{name}");
+        assert_eq!(as_str(get(&st, "ownership")), "firmware", "{name}");
+        assert_eq!(as_str(get(&st, "fan_control_mode")), "firmware", "{name}");
+        assert!(!as_bool(get(&st, "heartbeat_ok")), "{name}");
+        let w = state.borrow().writes.clone();
+        assert!(
+            w.iter()
+                .any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n"),
+            "{name}: handback write required"
+        );
+        for (p, v) in &w {
+            let allowed = (p == &hw("panasonic_heartbeat") && v == "1\n")
+                || (p == &hw("panasonic_ownership") && v == "firmware\n");
+            assert!(allowed, "{name}: unexpected control write {p}={v:?}");
+        }
+        assert!(
+            !w.iter().any(|(p, _)| p == &hw("pwm1")
+                || p == &hw("pwm1_enable")
+                || p == &hw("panasonic_curve")),
+            "{name}: no PI/curve control writes"
+        );
         let _ = fs::remove_dir_all(&dir);
 
-        // Manual-marker mode: marker preserved but manual duty not applied; cool forced.
+        // Manual-marker mode: marker preserved but no manual duty write; FIRMWARE held.
         let mut cfgm = Config::default();
         cfgm.set_fan(FanMode::Pi).unwrap();
         let (dir, paths, backend, state) = daemon_fixture(&format!("p2-loss-manual-{name}"), &cfgm);
@@ -1692,29 +1728,34 @@ fn sensor_loss_matrix_forces_cool_and_blocks_manual_pi_vendor() {
             state.borrow_mut().files.remove(p);
         }
         state.borrow_mut().clear_writes();
-        d.tick_at(1).expect("sensor loss manual tick");
-        assert_eq!(
-            d.fan_duty(),
-            0,
-            "{name}: manual duty must not be kept on sensor loss"
-        );
+        d.tick_at(1).expect("missing sensor manual tick");
         let w = state.borrow().writes.clone();
         assert!(
-            !w.iter().any(|(p, v)| p == &hw("pwm1") && v == "55\n"),
-            "{name}: must not write manual 55%"
+            w.iter()
+                .any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n"),
+            "{name}: manual case handback write required"
+        );
+        for (p, v) in &w {
+            let allowed = (p == &hw("panasonic_heartbeat") && v == "1\n")
+                || (p == &hw("panasonic_ownership") && v == "firmware\n");
+            assert!(allowed, "{name}: manual unexpected control write {p}={v:?}");
+        }
+        assert!(
+            !w.iter().any(|(p, _)| p == &hw("pwm1")),
+            "{name}: no manual duty write"
         );
         assert!(
             state.borrow().files.contains_key(&paths.manual_fan_file),
             "{name}: marker preserved"
         );
         assert_eq!(
-            as_str(get(&state_json(&paths), "curve")),
-            "cool",
-            "{name}: cool forced"
+            as_str(get(&state_json(&paths), "phase")),
+            "firmware",
+            "{name}: safety hold phase"
         );
         let _ = fs::remove_dir_all(&dir);
 
-        // Vendor requested: sensor loss must not enter/stage vendor perf.
+        // Vendor requested: missing sensor holds FIRMWARE and never enters/stages vendor.
         let cfgv = Config {
             vendor_perf: true,
             tier: TierIntent::Fixed(sv::model::Tier::Performance),
@@ -1739,13 +1780,22 @@ fn sensor_loss_matrix_forces_cool_and_blocks_manual_pi_vendor() {
         for p in &remove_paths {
             state.borrow_mut().files.remove(p);
         }
-        d.tick_at(10).expect("sensor loss vendor tick");
+        state.borrow_mut().clear_writes();
+        d.tick_at(10).expect("missing sensor vendor tick");
         let st = state_json(&paths);
-        assert_eq!(
-            as_str(get(&st, "curve")),
-            "cool",
-            "{name}: vendor path cool forced"
+        assert_eq!(as_str(get(&st, "phase")), "firmware", "{name}");
+        assert_eq!(as_str(get(&st, "ownership")), "firmware", "{name}");
+        let w = state.borrow().writes.clone();
+        assert!(
+            w.iter()
+                .any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n"),
+            "{name}: vendor case handback write required"
         );
+        for (p, v) in &w {
+            let allowed = (p == &hw("panasonic_heartbeat") && v == "1\n")
+                || (p == &hw("panasonic_ownership") && v == "firmware\n");
+            assert!(allowed, "{name}: vendor unexpected control write {p}={v:?}");
+        }
         // must not have vendor on
         assert_ne!(
             state

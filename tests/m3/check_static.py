@@ -139,6 +139,17 @@ check("die_degraded" in h and "die_degraded" in c and
       "panasonic_ec_die_source_name" in h and
       '"degraded"' in h and '"ok"' in h,
       "die source degraded reporting missing")
+check(re.search(r"#define\s+PANASONIC_EC_DIE_TEMP_MIN_MC\s+0L\b", h) is not None and
+      re.search(r"#define\s+PANASONIC_EC_DIE_TEMP_MAX_MC\s+200000L\b", h) is not None,
+      "F-001 die temp validity range 0..200000 mC missing")
+die_valid_body = func_body(h, "panasonic_ec_die_temp_valid") or ""
+check("PANASONIC_EC_DIE_TEMP_MIN_MC" in die_valid_body and
+      "PANASONIC_EC_DIE_TEMP_MAX_MC" in die_valid_body,
+      "F-001 panasonic_ec_die_temp_valid helper missing range check")
+zone_temp_body = func_body(c, "panasonic_ec_zone_temp") or ""
+check("panasonic_ec_die_temp_valid" in zone_temp_body and
+      "-50000" not in zone_temp_body,
+      "F-001 panasonic_ec_zone_temp must use die temp validity helper (reject negative)")
 check("pr_warn(" in c and "die thermal source" in c,
       "die source degradation warning missing")
 for tok in ["struct delayed_work panasonic_ec_watchdog_work",

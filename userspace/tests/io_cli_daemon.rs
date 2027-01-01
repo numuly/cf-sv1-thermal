@@ -881,28 +881,35 @@ fn daemon_handback_start_sensor_loss_failure_and_shutdown() {
         .remove(&format!("{THERMAL_ROOT}/thermal_zone0/temp"));
     state.borrow_mut().clear_writes();
     d.tick_at(1).expect("lost tick");
+    // F-001: missing sensors while Managed hold FIRMWARE immediately and emit no
+    // curve/PL/manual/no_turbo control writes (only heartbeat + ownership handback).
     let writes = state.borrow().writes.clone();
     assert!(
         writes
             .iter()
-            .any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n")
+            .any(|(p, v)| { p == &hw("panasonic_ownership") && v == "firmware\n" })
     );
-    assert!(writes.iter().any(|(p, v)| p == &hw("pwm1") && v == "0\n"));
-    assert!(
-        writes
-            .iter()
-            .any(|(p, v)| p.as_str() == NO_TURBO && v == "1\n")
-    );
+    for (p, v) in &writes {
+        let allowed = (p == &hw("panasonic_heartbeat") && v == "1\n")
+            || (p == &hw("panasonic_ownership") && v == "firmware\n");
+        assert!(
+            allowed,
+            "unexpected control write on lost sensors: {p}={v:?}"
+        );
+    }
     let st = state_file_json(&paths);
-    assert_eq!(as_str(get(&st, "fan")), "auto:cool");
-    assert_eq!(as_str(get(&st, "curve")), "cool");
+    assert_eq!(as_str(get(&st, "phase")), "firmware");
+    assert_eq!(as_str(get(&st, "ownership")), "firmware");
+    assert!(!as_bool(get(&st, "heartbeat_ok")));
+    assert!(
+        as_str(get(&st, "last_error")).contains("safety hold: temperatures"),
+        "{}",
+        as_str(get(&st, "last_error"))
+    );
     state.borrow_mut().clear_writes();
     d.shutdown(2).expect("shutdown");
     assert_eq!(d.phase(), Phase::Stopped);
-    assert_eq!(
-        state.borrow().writes,
-        vec![(hw("panasonic_ownership"), "firmware\n".to_string())]
-    );
+    assert!(state.borrow().writes.is_empty());
     assert_eq!(as_str(get(&state_file_json(&paths), "phase")), "stopped");
     assert_eq!(
         state
@@ -1193,7 +1200,7 @@ fn state_write_failure_triggers_handback() {
     let _ = fs::remove_dir_all(&dir);
 }
 #[test]
-fn missing_skin_sensor_loss_holds_tier_releases_manual_and_recovers() {
+fn missing_skin_safety_holds_firmware_and_recovers() {
     let mut cfg = Config::default();
     cfg.set_fan(FanMode::Percent(80)).unwrap();
     let (dir, paths, backend, state) = daemon_fixture("skin-loss", &cfg);
@@ -1221,34 +1228,42 @@ fn missing_skin_sensor_loss_holds_tier_releases_manual_and_recovers() {
         assert!(
             writes
                 .iter()
-                .any(|(p, v)| p == &hw("panasonic_curve") && v == "cool\n")
+                .any(|(p, v)| { p == &hw("panasonic_ownership") && v == "firmware\n" })
         );
-        assert!(writes.iter().any(|(p, v)| p == &hw("pwm1") && v == "0\n"));
-        assert!(
-            writes
-                .iter()
-                .any(|(p, v)| p.as_str() == NO_TURBO && v == "1\n")
-        );
+        for (p, v) in writes {
+            let allowed = (p == &hw("panasonic_heartbeat") && v == "1\n")
+                || (p == &hw("panasonic_ownership") && v == "firmware\n");
+            assert!(
+                allowed,
+                "unexpected control write on missing skin: {p}={v:?}"
+            );
+        }
     }
     let st = state_file_json(&paths);
-    assert_eq!(as_str(get(&st, "fan")), "auto:cool");
+    assert_eq!(as_str(get(&st, "phase")), "firmware");
+    assert_eq!(as_str(get(&st, "ownership")), "firmware");
+    assert!(!as_bool(get(&st, "heartbeat_ok")));
+    assert!(
+        as_str(get(&st, "last_error")).contains("safety hold: temperatures"),
+        "{}",
+        as_str(get(&st, "last_error"))
+    );
     assert_eq!(as_str(get(&st, "effective_tier")), "balanced");
     {
         let mut s = state.borrow_mut();
         s.files.insert(PROC_STAT.into(), proc_text(3));
         s.clear_writes();
     }
-    d.tick_at(11).expect("loss tick 11");
-    let st = state_file_json(&paths);
-    assert_eq!(as_str(get(&st, "effective_tier")), "balanced");
-    assert_eq!(as_i64(get(&st, "pl_w")), 17);
+    assert!(d.tick_at(11).is_err(), "firmware hold rejects tick");
+    assert!(state.borrow().writes.is_empty());
     {
         let mut s = state.borrow_mut();
         s.files.insert(hw("temp2_input"), "40000\n".into());
         s.files.insert(hw("temp3_input"), "41000\n".into());
         s.clear_writes();
     }
-    d.tick_at(12).expect("restore tick");
+    d.reload_at(12).expect("reload with restored skin");
+    assert_eq!(as_str(get(&state_file_json(&paths), "phase")), "managed");
     {
         let s = state.borrow();
         let writes = &s.writes;
@@ -1668,34 +1683,54 @@ fn daemon_dynamic_pl_envelope_backstop_floor_manual_and_failure() {
         state.borrow().files.get(&hw("panasonic_pl2_w")).unwrap(),
         "16\n"
     );
-    set_temp_mc(&state, "temp4_input", 52000);
-    d.tick_at(40).expect("vr52 step");
-    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 13);
-    set_temp_mc(&state, "temp4_input", 40000);
-    state.borrow_mut().files.insert(
-        format!("{THERMAL_ROOT}/thermal_zone0/temp"),
-        "92000\n".into(),
-    );
-    d.tick_at(60).expect("die92 step");
-    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 10);
-    state.borrow_mut().files.insert(
-        format!("{THERMAL_ROOT}/thermal_zone0/temp"),
-        "45000\n".into(),
-    );
-    set_temp_mc(&state, "temp4_input", 46000);
+    // Safe VR 51.0 (<52) steps -1 per 20 s interval down to floor 3.
+    set_temp_mc(&state, "temp4_input", 51000);
+    for (now, want) in [
+        (40u64, 15i64),
+        (60, 14),
+        (80, 13),
+        (100, 12),
+        (120, 11),
+        (140, 10),
+        (160, 9),
+        (180, 8),
+        (200, 7),
+        (220, 6),
+        (240, 5),
+        (260, 4),
+        (280, 3),
+    ] {
+        d.tick_at(now).expect("safe warm down");
+        assert_eq!(
+            as_i64(get(&state_file_json(&paths), "pl_w")),
+            want,
+            "t={now}"
+        );
+    }
+    // Skin backstop threshold (43 C) is not safe for managed control under F-001:
+    // it holds FIRMWARE instead of issuing PL control writes.
     set_temp_mc(&state, "temp2_input", 43000);
     set_temp_mc(&state, "temp3_input", 43000);
-    d.tick_at(80).expect("skin backstop step");
-    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 7);
-    set_temp_mc(&state, "temp2_input", 40000);
-    set_temp_mc(&state, "temp3_input", 41000);
-    set_temp_mc(&state, "temp4_input", 52000);
-    d.tick_at(100).expect("down to 4");
-    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 4);
-    d.tick_at(120).expect("down to floor");
-    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 3);
-    d.tick_at(140).expect("floor hold");
-    assert_eq!(as_i64(get(&state_file_json(&paths), "pl_w")), 3);
+    state.borrow_mut().clear_writes();
+    d.tick_at(300).expect("not-safe skin safety hold");
+    let st_hot = state_file_json(&paths);
+    assert_eq!(as_str(get(&st_hot, "phase")), "firmware");
+    assert_eq!(as_str(get(&st_hot, "ownership")), "firmware");
+    assert!(
+        state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, v)| { p == &hw("panasonic_ownership") && v == "firmware\n" })
+    );
+    assert!(
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_pl1_w") || p == &hw("panasonic_pl2_w"))
+    );
+    assert_eq!(as_i64(get(&st_hot, "pl_w")), 3);
     cleanup(&dir);
 
     let mut manual = Config {
@@ -1722,6 +1757,7 @@ fn daemon_dynamic_pl_envelope_backstop_floor_manual_and_failure() {
     set_temp_mc(&state, "temp3_input", 43000);
     state.borrow_mut().clear_writes();
     d.tick_at(20).expect("manual hot tick");
+    assert_eq!(as_str(get(&state_file_json(&paths), "phase")), "firmware");
     assert_eq!(
         state.borrow().files.get(&hw("panasonic_pl1_w")).unwrap(),
         "15\n"
@@ -1742,7 +1778,7 @@ fn daemon_dynamic_pl_envelope_backstop_floor_manual_and_failure() {
 
     let (dir, paths, backend, state) = daemon_fixture("pl-fail", &Config::default());
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("fail start");
-    set_temp_mc(&state, "temp4_input", 52000);
+    set_temp_mc(&state, "temp4_input", 50000);
     state.borrow_mut().clear_writes();
     state
         .borrow_mut()

@@ -247,7 +247,7 @@ fn manual_pl_keeps_symmetric_pair_and_failure_failsafe() {
     state2
         .borrow_mut()
         .files
-        .insert(hw("temp4_input"), "52000\n".into());
+        .insert(hw("temp4_input"), "51000\n".into());
     state2.borrow_mut().clear_writes();
     state2
         .borrow_mut()

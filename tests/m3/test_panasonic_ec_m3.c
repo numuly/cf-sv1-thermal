@@ -140,6 +140,48 @@ static void test_heartbeat(void)
 	(void)errors;
 }
 
+static void test_die_temp_validity(void)
+{
+	struct panasonic_ec_state st;
+	int i;
+
+	/* F-001: negative/out-of-range die samples are invalid; 0..200000 mC valid. */
+	expect_int("die temp -274000 invalid",
+		   panasonic_ec_die_temp_valid(-274000L), 0);
+	expect_int("die temp -50000 invalid",
+		   panasonic_ec_die_temp_valid(-50000L), 0);
+	expect_int("die temp -1 invalid",
+		   panasonic_ec_die_temp_valid(-1L), 0);
+	expect_int("die temp 0 valid",
+		   panasonic_ec_die_temp_valid(0L), 1);
+	expect_int("die temp 25000 valid",
+		   panasonic_ec_die_temp_valid(25000L), 1);
+	expect_int("die temp 200000 valid",
+		   panasonic_ec_die_temp_valid(200000L), 1);
+	expect_int("die temp 200001 invalid",
+		   panasonic_ec_die_temp_valid(200001L), 0);
+
+	/* Invalid die source (die_valid=0): never trips, even with hot or
+	 * impossible negative payload; die streak is reset, EC skin/VR remain.
+	 */
+	panasonic_ec_state_init(&st);
+	st.die_streak = 2;
+	for (i = 0; i < 5; i++)
+		expect_int("invalid die negative payload no trip",
+			   panasonic_ec_thermal_step(&st, 0, 0, 0, 0, 0, -50000), 0);
+	expect_int("invalid die streak reset", st.die_streak, 0);
+	panasonic_ec_state_init(&st);
+	for (i = 0; i < 5; i++)
+		expect_int("invalid die hot payload no trip",
+			   panasonic_ec_thermal_step(&st, 0, 0, 0, 0, 0, 90000), 0);
+	expect_int("invalid die hot streak reset", st.die_streak, 0);
+	panasonic_ec_state_init(&st);
+	expect_int("invalid die skin 1", panasonic_ec_thermal_step(&st, 1, 43000, 0, 0, 0, -1), 0);
+	expect_int("invalid die skin 2", panasonic_ec_thermal_step(&st, 1, 43000, 0, 0, 0, -1), 0);
+	expect_int("invalid die skin 3 triggers",
+		   panasonic_ec_thermal_step(&st, 1, 43000, 0, 0, 0, -1), 1);
+}
+
 static void test_thermal_boundaries(void)
 {
 	struct panasonic_ec_state st;
@@ -497,6 +539,7 @@ static void test_aml_failure_injection(void)
 int main(void)
 {
 	test_heartbeat();
+	test_die_temp_validity();
 	test_thermal_boundaries();
 	test_thermal_trip_and_failures();
 	test_suspend_resume_reboot_exit();

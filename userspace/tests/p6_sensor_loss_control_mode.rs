@@ -2,7 +2,7 @@ mod common;
 use common::*;
 use std::fs;
 use sv::config::Config;
-use sv::daemon::Daemon;
+use sv::daemon::{Daemon, Phase};
 use sv::model::FanMode;
 
 fn temp_mc(state: &std::rc::Rc<std::cell::RefCell<MockState>>, name: &str, mc: i32) {
@@ -13,46 +13,63 @@ fn marker_text(boottime: u64, speed: u8) -> String {
     format!("boottime={boottime}\nboot_id=boot\nspeed={speed}\n")
 }
 
-fn assert_sensor_loss_mode(paths: &sv::backend::Paths, expected_curve: &str) {
+fn assert_safety_hold(
+    paths: &sv::backend::Paths,
+    state: &std::rc::Rc<std::cell::RefCell<MockState>>,
+) {
     let st = state_json(paths);
-    assert_eq!(
-        as_str(get(&st, "fan_control_mode")),
-        "sensor_loss_cool",
-        "mode must report sensor_loss_cool (actual fail-safe path)"
-    );
+    assert_eq!(as_str(get(&st, "phase")), "firmware");
+    assert_eq!(as_str(get(&st, "ownership")), "firmware");
+    assert_eq!(as_str(get(&st, "fan_control_mode")), "firmware");
+    assert!(!as_bool(get(&st, "fan_gate_active")));
     assert!(
-        !as_bool(get(&st, "fan_gate_active")),
-        "fan_gate_active must be false on sensor loss"
+        as_str(get(&st, "last_error")).contains("safety hold: temperatures"),
+        "{}",
+        as_str(get(&st, "last_error"))
     );
-    assert_eq!(
-        as_str(get(&st, "curve")),
-        expected_curve,
-        "curve must be cool on sensor loss"
+    let w = state.borrow().writes.clone();
+    assert!(
+        w.iter()
+            .any(|(p, v)| { p == &hw("panasonic_ownership") && v == "firmware\n" })
     );
+    for (p, v) in &w {
+        let allowed = (p == &hw("panasonic_heartbeat") && v == "1\n")
+            || (p == &hw("panasonic_ownership") && v == "firmware\n");
+        assert!(allowed, "unexpected control write during hold: {p}={v:?}");
+    }
 }
 
 #[test]
-fn non_pi_auto_curve_vr_missing_reports_sensor_loss_cool() {
+fn non_pi_auto_curve_vr_missing_holds_firmware_then_recovers() {
     let mut cfg = Config::default();
     cfg.set_fan(FanMode::Auto).unwrap(); // non-PI (auto_curve)
     let (dir, paths, backend, state) = daemon_fixture("p6-loss-auto-curve-vr", &cfg);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start auto_curve");
 
-    // VR missing => sensor_loss (skin/die still present).
+    // VR missing => F-001 safety hold with no curve/PL/turbo control writes.
     state.borrow_mut().files.remove(&hw("temp4_input"));
+    state.borrow_mut().clear_writes();
     d.tick_at(1).expect("tick with VR missing");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_safety_hold(&paths, &state);
 
-    assert_sensor_loss_mode(&paths, "cool");
+    // Restore VR and explicitly reload: only then may managed control resume.
+    temp_mc(&state, "temp4_input", 40000);
+    state.borrow_mut().clear_writes();
+    d.reload_at(2).expect("reload with VR restored");
+    let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "managed");
+    assert_eq!(as_str(get(&st, "fan_control_mode")), "auto_curve");
+    assert!(!as_bool(get(&st, "fan_gate_active")));
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn manual_active_skin_missing_reports_sensor_loss_cool_over_manual() {
+fn manual_active_skin_missing_holds_firmware_and_preserves_marker() {
     let mut cfg = Config::default();
     cfg.set_fan(FanMode::Auto).unwrap(); // non-PI config; manual marker drives manual intent
     let (dir, paths, backend, state) = daemon_fixture("p6-loss-manual-skin", &cfg);
 
-    // Manual fan marker present (valid current-boot marker).
     state
         .borrow_mut()
         .files
@@ -60,25 +77,29 @@ fn manual_active_skin_missing_reports_sensor_loss_cool_over_manual() {
 
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start with manual marker");
 
-    // Skin missing (temp2/temp3 are skin sources) => sensor loss.
+    // Skin missing (temp2/temp3 are skin sources) => safety hold FIRMWARE.
     state.borrow_mut().files.remove(&hw("temp2_input"));
     state.borrow_mut().files.remove(&hw("temp3_input"));
+    state.borrow_mut().clear_writes();
     d.tick_at(1)
         .expect("tick with skin missing + manual marker");
-
-    // Sensor loss overrides manual.
-    assert_sensor_loss_mode(&paths, "cool");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_safety_hold(&paths, &state);
     // Manual marker must be preserved (fail-safe must not delete user intent).
     assert!(
         state.borrow().files.contains_key(&paths.manual_fan_file),
         "manual marker preserved on sensor loss"
+    );
+    assert!(
+        !state.borrow().writes.iter().any(|(p, _)| p == &hw("pwm1")),
+        "no manual duty write during hold"
     );
 
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn vendor_observed_on_externally_sensor_loss_off_write_fails_reports_vendor_exit_pending() {
+fn vendor_observed_on_with_missing_sensor_holds_firmware_before_vendor_off() {
     let mut cfg = Config::default();
     cfg.set_fan(FanMode::Auto).unwrap(); // non-PI; keep daemon in TierEnvelope
     let (dir, paths, backend, state) = daemon_fixture("p6-loss-vendor-exit-pending", &cfg);
@@ -89,39 +110,31 @@ fn vendor_observed_on_externally_sensor_loss_off_write_fails_reports_vendor_exit
         .borrow_mut()
         .files
         .insert(hw("panasonic_vendor_perf"), "on\n".into());
-    // Sensor loss present (skin missing) => want_vendor forced false by daemon.
+    // Missing skin => safety hold must happen before vendor control writes.
     state.borrow_mut().files.remove(&hw("temp2_input"));
     state.borrow_mut().files.remove(&hw("temp3_input"));
-    // Off write fails => off_pending retry path (must not abort tick).
     state
         .borrow_mut()
         .fail_writes
         .insert(hw("panasonic_vendor_perf"), 1);
+    state.borrow_mut().clear_writes();
 
     let res = d.tick_at(1);
     assert!(
         res.is_ok(),
-        "off_pending retry must not abort tick: {:?}",
+        "safety hold tick must not abort: {:?}",
         res.err()
     );
-
-    let st = state_json(&paths);
-    assert_eq!(
-        as_str(get(&st, "fan_control_mode")),
-        "vendor_exit_pending",
-        "must report vendor_exit_pending while off-pending, not sensor_loss_cool"
-    );
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_safety_hold(&paths, &state);
     assert!(
-        !as_bool(get(&st, "fan_gate_active")),
-        "fan_gate_active must be false while vendor_exit_pending"
+        !state
+            .borrow()
+            .writes
+            .iter()
+            .any(|(p, _)| p == &hw("panasonic_vendor_perf")),
+        "safety hold emits no vendor control write"
     );
-    // Warning is recorded but tick did not abort.
-    let last_error = get(&st, "last_error");
-    assert!(
-        as_str(last_error).contains("vendor perf"),
-        "off-pending retry should record vendor perf warning"
-    );
-
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -132,25 +145,22 @@ fn sensor_loss_recovers_to_auto_curve_when_vr_returns() {
     let (dir, paths, backend, state) = daemon_fixture("p6-loss-recovery-auto", &cfg);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start auto_curve");
 
-    // Case 1 condition: VR missing.
+    // VR missing => safety hold FIRMWARE.
     state.borrow_mut().files.remove(&hw("temp4_input"));
+    state.borrow_mut().clear_writes();
     d.tick_at(1).expect("tick with VR missing");
-    let st_loss = state_json(&paths);
-    assert_eq!(
-        as_str(get(&st_loss, "fan_control_mode")),
-        "sensor_loss_cool"
-    );
-    assert!(!as_bool(get(&st_loss, "fan_gate_active")));
+    assert_safety_hold(&paths, &state);
 
-    // Recovery: restore VR.
+    // Recovery: restore VR and explicitly reload.
     temp_mc(&state, "temp4_input", 40000);
-    d.tick_at(2).expect("tick after VR recovery");
+    d.reload_at(2).expect("reload after VR recovery");
 
     let st_ok = state_json(&paths);
+    assert_eq!(as_str(get(&st_ok, "phase")), "managed");
     assert_eq!(
         as_str(get(&st_ok, "fan_control_mode")),
         "auto_curve",
-        "mode must return to auto_curve after sensor loss clears"
+        "mode must return to auto_curve after VR recovery"
     );
     assert!(
         !as_bool(get(&st_ok, "fan_gate_active")),

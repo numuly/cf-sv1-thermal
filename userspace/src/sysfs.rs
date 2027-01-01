@@ -283,32 +283,37 @@ fn discover_die_temp_paths<B: Backend>(backend: &mut B) -> Vec<String> {
     out
 }
 
+/// F-001: die temperature is physically plausible only in 0..=200_000 mC.
+/// Negative values (0 C lower bound) and >200 C are treated as unavailable.
+fn die_temp_mc_valid(mc: i32) -> bool {
+    (0..=200_000).contains(&mc)
+}
+
+fn read_die_temp_best<B: Backend>(backend: &mut B, paths: &[String]) -> Option<i32> {
+    let mut best: Option<i32> = None;
+    for path in paths {
+        if let Some(mc) = read_trimmed(backend, path)
+            .and_then(|raw| parse_num::<i32>(&raw))
+            .filter(|mc| die_temp_mc_valid(*mc))
+        {
+            best = Some(best.map_or(mc, |cur| cur.max(mc)));
+        }
+    }
+    best
+}
+
 fn read_thermal_die_cached<B: Backend>(backend: &mut B, cache: &mut SysfsCache) -> Option<f32> {
     if cache.die_temp_paths.is_none() {
         cache.die_temp_paths = Some(discover_die_temp_paths(backend));
     }
     let mut best: Option<i32> = None;
     if let Some(paths) = &cache.die_temp_paths {
-        for path in paths {
-            if let Some(raw) = read_trimmed(backend, path)
-                && let Some(mc) = parse_num::<i32>(&raw)
-                && (-50_000..=200_000).contains(&mc)
-            {
-                best = Some(best.map_or(mc, |cur| cur.max(mc)));
-            }
-        }
+        best = read_die_temp_best(backend, paths);
     }
     if best.is_none() {
         // Path/value miss: rescan once (handles hotplug/renamed zones).
         let paths = discover_die_temp_paths(backend);
-        for path in &paths {
-            if let Some(raw) = read_trimmed(backend, path)
-                && let Some(mc) = parse_num::<i32>(&raw)
-                && (-50_000..=200_000).contains(&mc)
-            {
-                best = Some(best.map_or(mc, |cur| cur.max(mc)));
-            }
-        }
+        best = read_die_temp_best(backend, &paths);
         cache.die_temp_paths = Some(paths);
     }
     best.map(|mc| mc as f32 / 1000.0)
@@ -865,6 +870,91 @@ mod tests {
             "x86_pkg_temp",
         );
         b3.set(&format!("{THERMAL_ROOT}/thermal_zone2/temp"), "-50000");
-        assert_eq!(read_thermal_die_cached(&mut b3, &mut cache3), Some(-50.0));
+        // F-001: negative die temperatures are impossible/unavailable, never Some(negative).
+        assert_eq!(read_thermal_die_cached(&mut b3, &mut cache3), None);
+    }
+
+    #[test]
+    fn thermal_die_negative_unavailable_zero_and_upper_bound_valid() {
+        // Negative-only variants are None via both cached and rescan paths.
+        for raw in ["-1", "-50000", "-274000"] {
+            let mut b = ListMock::default();
+            let mut cache = SysfsCache::default();
+            b.set_dir(THERMAL_ROOT, &["thermal_zone0"]);
+            b.set(
+                &format!("{THERMAL_ROOT}/thermal_zone0/type"),
+                "x86_pkg_temp",
+            );
+            b.set(&format!("{THERMAL_ROOT}/thermal_zone0/temp"), raw);
+            assert_eq!(
+                read_thermal_die_cached(&mut b, &mut cache),
+                None,
+                "cached negative raw={raw}"
+            );
+
+            let mut b2 = ListMock::default();
+            let mut cache2 = SysfsCache {
+                die_temp_paths: Some(vec![format!("{THERMAL_ROOT}/thermal_zone0/temp")]),
+                ..SysfsCache::default()
+            };
+            b2.set_dir(THERMAL_ROOT, &["thermal_zone0"]);
+            b2.set(
+                &format!("{THERMAL_ROOT}/thermal_zone0/type"),
+                "x86_pkg_temp",
+            );
+            b2.set(&format!("{THERMAL_ROOT}/thermal_zone0/temp"), raw);
+            assert_eq!(
+                read_thermal_die_cached(&mut b2, &mut cache2),
+                None,
+                "rescan negative raw={raw}"
+            );
+        }
+
+        // Bounds: 0 and 200000 mC valid; 200001 invalid.
+        for (raw, want) in [("0", Some(0.0)), ("200000", Some(200.0)), ("200001", None)] {
+            let mut b = ListMock::default();
+            let mut cache = SysfsCache::default();
+            b.set_dir(THERMAL_ROOT, &["thermal_zone0"]);
+            b.set(&format!("{THERMAL_ROOT}/thermal_zone0/type"), "TCPU");
+            b.set(&format!("{THERMAL_ROOT}/thermal_zone0/temp"), raw);
+            assert_eq!(
+                read_thermal_die_cached(&mut b, &mut cache),
+                want,
+                "raw={raw}"
+            );
+        }
+
+        // Mixed: negative never wins; valid max (including 0) wins.
+        let mut b = ListMock::default();
+        let mut cache = SysfsCache::default();
+        b.set_dir(
+            THERMAL_ROOT,
+            &["thermal_zone0", "thermal_zone1", "thermal_zone2"],
+        );
+        b.set(
+            &format!("{THERMAL_ROOT}/thermal_zone0/type"),
+            "x86_pkg_temp",
+        );
+        b.set(&format!("{THERMAL_ROOT}/thermal_zone0/temp"), "-50000");
+        b.set(&format!("{THERMAL_ROOT}/thermal_zone1/type"), "TCPU");
+        b.set(&format!("{THERMAL_ROOT}/thermal_zone1/temp"), "0");
+        b.set(
+            &format!("{THERMAL_ROOT}/thermal_zone2/type"),
+            "x86_pkg_temp",
+        );
+        b.set(&format!("{THERMAL_ROOT}/thermal_zone2/temp"), "-1");
+        assert_eq!(read_thermal_die_cached(&mut b, &mut cache), Some(0.0));
+
+        let mut b = ListMock::default();
+        let mut cache = SysfsCache::default();
+        b.set_dir(THERMAL_ROOT, &["thermal_zone0", "thermal_zone1"]);
+        b.set(
+            &format!("{THERMAL_ROOT}/thermal_zone0/type"),
+            "x86_pkg_temp",
+        );
+        b.set(&format!("{THERMAL_ROOT}/thermal_zone0/temp"), "-50000");
+        b.set(&format!("{THERMAL_ROOT}/thermal_zone1/type"), "TCPU");
+        b.set(&format!("{THERMAL_ROOT}/thermal_zone1/temp"), "55000");
+        assert_eq!(read_thermal_die_cached(&mut b, &mut cache), Some(55.0));
     }
 }

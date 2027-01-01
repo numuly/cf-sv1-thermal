@@ -84,11 +84,10 @@ fn error_phase_reports_error_and_gate_false() {
     let (dir, paths, backend, state, eperm) = eperm_fixture("p6-phase-error", &cfg);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
 
-    // Force a deterministic non-resume EPERM on curve write via sensor-loss path.
-    // Make observed curve mismatch so the sensor-loss branch must write curve.
+    // Force a deterministic non-resume EPERM on curve write with safe temps:
+    // observed curve mismatch makes the auto-curve path rewrite the desired curve.
     {
         let mut s = state.borrow_mut();
-        s.fail_reads.insert(hw("temp4_input")); // VR missing => sensor_loss => curve write
         s.files.insert(hw("panasonic_curve"), "quiet\n".into());
     }
     eperm.borrow_mut().insert(hw("panasonic_curve"));

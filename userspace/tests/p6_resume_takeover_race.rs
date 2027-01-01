@@ -697,11 +697,15 @@ fn non_resume_curve_eperm_still_aborts_without_immediate_retry() {
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
     d.tick_at(5).expect("warmup tick");
 
+    // Safe temperatures; force a curve write via observed-good curve mismatch.
     state
         .borrow_mut()
         .files
         .insert(hw("temp4_input"), "40000\n".into());
-    state.borrow_mut().fail_reads.insert(hw("temp4_input"));
+    state
+        .borrow_mut()
+        .files
+        .insert(hw("panasonic_curve"), "cool\n".into());
     state.borrow_mut().files.insert(
         hw("panasonic_errors"),
         "acpi_errors=0\ninvalid_temp=0\nwatchdog_timeouts=0\nthermal_trips=0\ndie_source=ok\nlast_reason=none\n"

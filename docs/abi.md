@@ -85,6 +85,7 @@
 - die 源缺失或读失败：降级仅用 EC skin+VR 并报告 `die_source=degraded`（`pr_warn` 一次；不伪造 die 温度）。
 - `panasonic_errors`（0444）保持前两行兼容：`acpi_errors=<u64>\ninvalid_temp=<u64>\n`，按行追加 `watchdog_timeouts=<u64>\n`、`thermal_trips=<u64>\n`、`die_source=ok|degraded\n`、`last_reason=none|watchdog|thermal|suspend|resume|acpi_fail|reboot|exit\n`；读不重置。
 - 写序列失败或 `EC88` 返回 `0xFFFFFFFF`：立即停止原操作（不重试），计错并置 `last_reason=acpi_fail`，进入 `FIRMWARE`，尝试一次 best-effort handback；校验失败 `-EINVAL`/`-EPERM` 在任何 EC 写前返回（零写、状态不变）。
+- **F-001（2027-01-02，离线安全修复；未真机验证/未独立 verifier 复核）**：die thermal zone 有效范围收敛为 `0..=200000` m°C（`0` 下限拒绝全部负值；上限 `200000` 不变），负/越界读返回 `-EIO` 并按无效处理（`die_degraded=1`/`die_source=degraded`，die 不参与 thermal step）；EC50 校验、43/52/90 阈值与 3 次 streak、错误字段集合、模块参数与 5 次 `acpi_evaluate_integer` 调用数不变。用户态 sysfs die 读取同谓词（负 Die → `None`）；daemon 统一温度物理有效性谓词 `Some(x) && finite && x>=0` 用于 `temps_safe`/`sensor_loss`，启动/接管 gate 拒绝负/缺失/非有限温度进入 Managed，Managed 常规 tick 控制写入前重查 `temps_safe`，不安全即 `safety_hold` 交还 firmware 且不发控制写（恢复需温度安全且 errors clean）；`TurboGuard` 负/非有限温度按 sensor invalid `allow=false` 并清 latch。详见 `docs/decisions/2027-01-02-f001-negative-die-temp.md`。
 
 ## 6. suspend/resume、关机/重启与模块卸载
 

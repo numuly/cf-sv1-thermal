@@ -96,10 +96,10 @@ fn resume_like_eperm_on_curve_write_recovers_next_tick() {
         d.tick_at(now).expect("warmup tick");
     }
 
-    // Trigger sensor-loss branch (forces curve write via chk) + resume-like EPERM.
+    // Trigger curve write via chk (observed curve mismatch, safe temps) + resume-like EPERM.
     {
         let mut s = state.borrow_mut();
-        s.fail_reads.insert(hw("temp4_input")); // VR missing => sensor_loss
+        s.files.insert(hw("panasonic_curve"), "cool\n".into());
         s.files.insert(hw("panasonic_errors"), ERR_RESUME.into());
     }
     eperm.borrow_mut().insert(hw("panasonic_curve"));
@@ -129,7 +129,7 @@ fn resume_like_eperm_on_curve_write_recovers_next_tick() {
     eperm.borrow_mut().clear();
     {
         let mut s = state.borrow_mut();
-        s.fail_reads.remove(&hw("temp4_input"));
+        s.files.insert(hw("panasonic_curve"), "quiet\n".into());
         s.files.insert(hw("panasonic_errors"), ERR_NONE.into());
     }
     now += 5;
@@ -159,7 +159,7 @@ fn non_resume_eperm_on_curve_write_aborts() {
 
     {
         let mut s = state.borrow_mut();
-        s.fail_reads.insert(hw("temp4_input")); // sensor_loss => curve write via chk
+        s.files.insert(hw("panasonic_curve"), "cool\n".into());
         s.files.insert(hw("panasonic_errors"), ERR_NONE.into());
     }
     eperm.borrow_mut().insert(hw("panasonic_curve"));

@@ -29,6 +29,8 @@
 #define PANASONIC_EC_SKIN_CRIT_MC	43000L
 #define PANASONIC_EC_VR_CRIT_MC	52000L
 #define PANASONIC_EC_DIE_CRIT_MC	90000L
+#define PANASONIC_EC_DIE_TEMP_MIN_MC	0L
+#define PANASONIC_EC_DIE_TEMP_MAX_MC	200000L
 #define PANASONIC_EC_CURVE_COOL		0x00
 #define PANASONIC_EC_CURVE_QUIET	0x05
 enum panasonic_ec_owner {
@@ -108,6 +110,15 @@ static inline int panasonic_ec_dmi_allowed(const char *name)
 			return 0;
 	}
 	return 1;
+}
+
+/* Physical plausibility for die thermal-zone readings (mC): reject all
+ * negative values (0 C lower bound) and values above 200 C.
+ */
+static inline int panasonic_ec_die_temp_valid(long mc)
+{
+	return mc >= PANASONIC_EC_DIE_TEMP_MIN_MC &&
+	       mc <= PANASONIC_EC_DIE_TEMP_MAX_MC;
 }
 
 static inline int panasonic_ec_decode_ec50(unsigned long long raw,

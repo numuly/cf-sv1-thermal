@@ -2,8 +2,9 @@ mod common;
 
 use common::*;
 use sv::config::Config;
-use sv::daemon::Daemon;
+use sv::daemon::{Daemon, Phase};
 use sv::model::FanMode;
+use sv::sysfs::THERMAL_ROOT;
 
 fn vendor_perf_fail_writes_remaining(
     state: &std::rc::Rc<std::cell::RefCell<MockState>>,
@@ -19,22 +20,48 @@ fn mode_of(st: &sv::json::Json) -> &str {
     as_str(get(st, "fan_control_mode"))
 }
 
+fn assert_safety_hold(
+    paths: &sv::backend::Paths,
+    state: &std::rc::Rc<std::cell::RefCell<MockState>>,
+    label: &str,
+) {
+    let st = state_json(paths);
+    assert_eq!(as_str(get(&st, "phase")), "firmware", "{label}");
+    assert_eq!(as_str(get(&st, "ownership")), "firmware", "{label}");
+    assert_eq!(mode_of(&st), "firmware", "{label}");
+    assert!(
+        as_str(get(&st, "last_error")).contains("safety hold: temperatures"),
+        "{label}: {}",
+        as_str(get(&st, "last_error"))
+    );
+    let w = state.borrow().writes.clone();
+    assert!(
+        w.iter()
+            .any(|(p, v)| p == &hw("panasonic_ownership") && v == "firmware\n"),
+        "{label}: handback write required"
+    );
+    for (p, v) in &w {
+        let allowed = (p == &hw("panasonic_heartbeat") && v == "1\n")
+            || (p == &hw("panasonic_ownership") && v == "firmware\n");
+        assert!(allowed, "{label}: unexpected control write {p}={v:?}");
+    }
+}
+
 #[test]
-fn sensor_recovers_while_off_pending_still_failing_stays_vendor_exit_pending() {
-    // Off-pending dominates: even if sensors recover, daemon must keep trying to
-    // leave vendor 0xFF and must NOT report sensor_loss_cool / resume PI control.
+fn off_pending_retries_stay_vendor_exit_pending_while_failing() {
+    // Off-pending dominates: daemon keeps trying to leave vendor 0xFF and must
+    // NOT resume PI control until the off write succeeds.
     let cfg = Config {
         gap_reset: 1000,
         ..Config::default()
     };
     assert_eq!(cfg.fan, FanMode::Pi);
-    let (_dir, paths, backend, state) = daemon_fixture("p6-audit-recover-while-pending", &cfg);
+    let (_dir, paths, backend, state) = daemon_fixture("p6-audit-pending-retry", &cfg);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
 
     {
         let mut s = state.borrow_mut();
         s.files.insert(hw("panasonic_vendor_perf"), "on\n".into());
-        s.fail_reads.insert(hw("temp4_input")); // VR missing => sensor loss
         s.fail_writes.insert(hw("panasonic_vendor_perf"), 10);
     }
 
@@ -46,17 +73,7 @@ fn sensor_recovers_while_off_pending_still_failing_stays_vendor_exit_pending() {
     assert!(!as_bool(get(&st, "fan_gate_active")));
     assert_eq!(vendor_perf_fail_writes_remaining(&state), Some(9));
 
-    // Recover VR sensor, but keep off write failing.
-    {
-        let mut s = state.borrow_mut();
-        s.fail_reads.remove(&hw("temp4_input"));
-        s.files.insert(hw("temp4_input"), "40000\n".into());
-        // observed vendor still on (off write keeps failing)
-        s.files.insert(hw("panasonic_vendor_perf"), "on\n".into());
-    }
-
-    // t=160: retry window reached; off still fails. Sensor is healthy now, but
-    // off_pending must still dominate.
+    // t=160: retry window reached; off still fails => still pending.
     let fail_before = vendor_perf_fail_writes_remaining(&state).unwrap();
     let r = d.tick_at(160);
     assert!(r.is_ok(), "retry tick must not abort: {r:?}");
@@ -64,7 +81,7 @@ fn sensor_recovers_while_off_pending_still_failing_stays_vendor_exit_pending() {
     assert_eq!(
         mode_of(&st),
         "vendor_exit_pending",
-        "sensor recovery must not clear off_pending or resume PI while vendor off fails"
+        "pending off must dominate while off keeps failing"
     );
     assert!(!as_bool(get(&st, "fan_gate_active")));
     assert_eq!(
@@ -86,19 +103,18 @@ fn sensor_recovers_while_off_pending_still_failing_stays_vendor_exit_pending() {
 }
 
 #[test]
-fn external_vendor_on_sensor_loss_off_succeeds_becomes_sensor_loss_cool_same_tick() {
-    // If external vendor=on is observed and sensors are missing, daemon must
-    // force leave. When the off write succeeds immediately, the same tick should
-    // end in sensor_loss_cool (fail-safe), not vendor_exit_pending.
+fn external_vendor_on_off_succeeds_returns_to_pi_same_tick() {
+    // If external vendor=on is observed with safe temperatures and the off write
+    // succeeds immediately, the same tick returns to normal managed PI control
+    // (not vendor_exit_pending).
     let cfg = Config {
         gap_reset: 1000,
         ..Config::default()
     };
     assert_eq!(cfg.fan, FanMode::Pi);
-    let (_dir, paths, backend, state) = daemon_fixture("p6-audit-off-success-sensor-loss", &cfg);
+    let (_dir, paths, backend, state) = daemon_fixture("p6-audit-off-success", &cfg);
     let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
 
-    // Stabilize managed baseline.
     d.tick_at(5).expect("baseline tick");
     let st = state_json(&paths);
     assert_eq!(mode_of(&st), "pi");
@@ -106,7 +122,6 @@ fn external_vendor_on_sensor_loss_off_succeeds_becomes_sensor_loss_cool_same_tic
     {
         let mut s = state.borrow_mut();
         s.files.insert(hw("panasonic_vendor_perf"), "on\n".into());
-        s.fail_reads.insert(hw("temp4_input")); // VR missing => sensor loss
         s.clear_writes();
     }
 
@@ -121,19 +136,18 @@ fn external_vendor_on_sensor_loss_off_succeeds_becomes_sensor_loss_cool_same_tic
         .count();
     assert!(
         vendor_off_writes >= 1,
-        "daemon must attempt to force vendor off on sensor loss"
+        "daemon must attempt to force vendor off"
     );
 
     let st = state_json(&paths);
+    assert_eq!(as_str(get(&st, "phase")), "managed");
     assert_eq!(
         mode_of(&st),
-        "sensor_loss_cool",
-        "successful off + sensor loss should land in sensor_loss_cool same tick"
+        "pi",
+        "successful off with valid temps should return to pi same tick"
     );
     assert_eq!(as_str(get(&st, "curve")), "cool");
-    assert!(!as_bool(get(&st, "fan_gate_active")));
 
-    // Observed vendor should be off after successful write.
     let observed = state
         .borrow()
         .files
@@ -144,10 +158,10 @@ fn external_vendor_on_sensor_loss_off_succeeds_becomes_sensor_loss_cool_same_tic
 }
 
 #[test]
-fn non_numeric_or_invalid_temp_strings_are_treated_as_sensor_loss() {
+fn non_numeric_or_invalid_temp_strings_hold_firmware() {
     // Sysfs parsing uses parse_num::<i32>(); non-numeric tokens become None.
-    // Sensor loss is any of skin/vr/die missing, so invalidating a required
-    // sensor must trigger fail-safe cool (not be treated as a valid temp).
+    // Any missing/invalid sensor during Managed triggers F-001 safety hold
+    // (firmware handback, no curve/PL/turbo control writes).
     let cfg = Config {
         fan: FanMode::Pi,
         ..Config::default()
@@ -157,73 +171,98 @@ fn non_numeric_or_invalid_temp_strings_are_treated_as_sensor_loss() {
     d.tick_at(5).expect("baseline tick");
     assert_eq!(mode_of(&state_json(&paths)), "pi");
 
-    // Non-numeric VR (single sensor) => sensor loss.
+    // Non-numeric VR (single sensor) => safety hold.
     state
         .borrow_mut()
         .files
         .insert(hw("temp4_input"), "N/A\n".into());
+    state.borrow_mut().clear_writes();
     d.tick_at(10).expect("tick with non-numeric vr");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_safety_hold(&paths, &state, "vr");
     let st = state_json(&paths);
-    assert_eq!(mode_of(&st), "sensor_loss_cool");
-    assert_eq!(as_str(get(&st, "curve")), "cool");
-    assert!(!as_bool(get(&st, "fan_gate_active")));
+    assert!(matches!(get(&st, "vr_c"), sv::json::Json::Null));
 
-    // Recover VR, make both skin sources non-numeric => skin missing => sensor loss.
+    // Restore VR and reload; then make both skin sources non-numeric => hold.
     {
         let mut s = state.borrow_mut();
         s.files.insert(hw("temp4_input"), "40000\n".into());
+        s.clear_writes();
+    }
+    d.reload_at(15).expect("reload after VR restore");
+    assert_eq!(as_str(get(&state_json(&paths), "phase")), "managed");
+    {
+        let mut s = state.borrow_mut();
         s.files.insert(hw("temp2_input"), "garbage\n".into());
         s.files.insert(hw("temp3_input"), "\n".into());
+        s.clear_writes();
     }
-    d.tick_at(15).expect("tick with non-numeric skin sources");
-    let st = state_json(&paths);
-    assert_eq!(mode_of(&st), "sensor_loss_cool");
+    d.tick_at(20).expect("tick with non-numeric skin sources");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_safety_hold(&paths, &state, "skin");
 
-    // Recover skin, make die non-numeric => sensor loss.
+    // Restore skin and reload; then make die non-numeric => hold.
     {
         let mut s = state.borrow_mut();
         s.files.insert(hw("temp2_input"), "40000\n".into());
         s.files.insert(hw("temp3_input"), "41000\n".into());
+        s.clear_writes();
+    }
+    d.reload_at(25).expect("reload after skin restore");
+    assert_eq!(as_str(get(&state_json(&paths), "phase")), "managed");
+    {
+        let mut s = state.borrow_mut();
         s.files.insert(
-            sv::sysfs::THERMAL_ROOT.to_string() + "/thermal_zone0/temp",
+            format!("{THERMAL_ROOT}/thermal_zone0/temp"),
             "oops\n".into(),
         );
+        s.clear_writes();
     }
-    d.tick_at(20).expect("tick with non-numeric die");
-    let st = state_json(&paths);
-    assert_eq!(mode_of(&st), "sensor_loss_cool");
+    d.tick_at(30).expect("tick with non-numeric die");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_safety_hold(&paths, &state, "die");
 
-    // All temps invalid/non-numeric at once => sensor loss.
+    // Restore die and reload; then all temps invalid at once => hold + nulls.
+    {
+        let mut s = state.borrow_mut();
+        s.files.insert(
+            format!("{THERMAL_ROOT}/thermal_zone0/temp"),
+            "45000\n".into(),
+        );
+        s.clear_writes();
+    }
+    d.reload_at(35).expect("reload after die restore");
+    assert_eq!(as_str(get(&state_json(&paths), "phase")), "managed");
     {
         let mut s = state.borrow_mut();
         s.files.insert(hw("temp2_input"), "abc\n".into());
         s.files.insert(hw("temp3_input"), "def\n".into());
         s.files.insert(hw("temp4_input"), "ghi\n".into());
-        s.files.insert(
-            sv::sysfs::THERMAL_ROOT.to_string() + "/thermal_zone0/temp",
-            "jkl\n".into(),
-        );
+        s.files
+            .insert(format!("{THERMAL_ROOT}/thermal_zone0/temp"), "jkl\n".into());
+        s.clear_writes();
     }
-    d.tick_at(25).expect("tick with all invalid temps");
+    d.tick_at(40).expect("tick with all invalid temps");
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_safety_hold(&paths, &state, "all");
     let st = state_json(&paths);
-    assert_eq!(mode_of(&st), "sensor_loss_cool");
-    // Temps should be reported as missing/null.
     assert!(matches!(get(&st, "skin_c"), sv::json::Json::Null));
     assert!(matches!(get(&st, "vr_c"), sv::json::Json::Null));
     assert!(matches!(get(&st, "die_c"), sv::json::Json::Null));
 
-    // Restore all sensors => returns to PI.
+    // Restore all sensors and reload => returns to PI.
     {
         let mut s = state.borrow_mut();
         s.files.insert(hw("temp2_input"), "40000\n".into());
         s.files.insert(hw("temp3_input"), "41000\n".into());
         s.files.insert(hw("temp4_input"), "40000\n".into());
         s.files.insert(
-            sv::sysfs::THERMAL_ROOT.to_string() + "/thermal_zone0/temp",
+            format!("{THERMAL_ROOT}/thermal_zone0/temp"),
             "45000\n".into(),
         );
     }
-    for t in [30u64, 35, 40, 45, 50] {
+    d.reload_at(45).expect("reload after restore");
+    for t in [50u64, 55, 60] {
         d.tick_at(t).expect("recover tick");
     }
     let st = state_json(&paths);
@@ -231,10 +270,9 @@ fn non_numeric_or_invalid_temp_strings_are_treated_as_sensor_loss() {
 }
 
 #[test]
-fn sensor_loss_during_off_pending_then_off_succeeds_then_sensor_recovers() {
-    // Sensor loss appears while vendor is being forced off (off_pending).
-    // While off fails, mode stays vendor_exit_pending. Once off succeeds (sensor
-    // still missing) -> sensor_loss_cool. Then sensor recovers -> PI.
+fn vendor_off_pending_recovers_to_pi_after_off_succeeds() {
+    // Vendor observed on + off write fails => vendor_exit_pending. Once the off
+    // write succeeds with valid temperatures, daemon returns to PI.
     let cfg = Config {
         gap_reset: 1000,
         ..Config::default()
@@ -244,33 +282,29 @@ fn sensor_loss_during_off_pending_then_off_succeeds_then_sensor_recovers() {
     d.tick_at(5).expect("baseline tick");
     assert_eq!(mode_of(&state_json(&paths)), "pi");
 
-    // Vendor observed on + sensor loss + off write fails.
+    // Vendor observed on + off write fails.
     {
         let mut s = state.borrow_mut();
         s.files.insert(hw("panasonic_vendor_perf"), "on\n".into());
-        s.fail_reads.insert(hw("temp4_input")); // VR missing
         s.fail_writes.insert(hw("panasonic_vendor_perf"), 1);
     }
     d.tick_at(10).expect("fault tick");
     let st = state_json(&paths);
     assert_eq!(mode_of(&st), "vendor_exit_pending");
 
-    // Next retry: off succeeds, but sensor still missing => sensor_loss_cool.
-    // (fail_writes was 1 and was consumed at t=10; no more failures injected)
+    // Next retry: off succeeds => normal PI control resumes.
     d.tick_at(70).expect("off succeeds tick");
     let st = state_json(&paths);
     assert_eq!(
         mode_of(&st),
-        "sensor_loss_cool",
-        "off success with sensor still missing must become sensor_loss_cool"
+        "pi",
+        "off success with valid temps should return to pi"
     );
-    assert_eq!(as_str(get(&st, "curve")), "cool");
+    assert_eq!(as_str(get(&st, "phase")), "managed");
 
-    // Sensor recovers => PI.
+    // Additional ticks keep PI and gate active.
     {
         let mut s = state.borrow_mut();
-        s.fail_reads.remove(&hw("temp4_input"));
-        s.files.insert(hw("temp4_input"), "40000\n".into());
         s.files.insert(hw("panasonic_vendor_perf"), "off\n".into());
     }
     for t in [75u64, 80, 85, 90, 95] {

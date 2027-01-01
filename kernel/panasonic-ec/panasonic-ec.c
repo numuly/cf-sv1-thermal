@@ -148,7 +148,7 @@ static int panasonic_ec_zone_temp(const char *name, long *mc)
 	tz = thermal_zone_get_zone_by_name(name);
 	if (IS_ERR_OR_NULL(tz) || thermal_zone_get_temp(tz, &temp))
 		return -EIO;
-	if (temp < -50000 || temp > 200000)
+	if (!panasonic_ec_die_temp_valid((long)temp))
 		return -EIO;
 	*mc = (long)temp;
 	return 0;

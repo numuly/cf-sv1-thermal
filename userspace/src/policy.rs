@@ -9,6 +9,15 @@ use crate::model::{
 pub fn battery_failsafe(on_battery: Option<bool>) -> bool {
     on_battery.unwrap_or(true)
 }
+/// Physical plausibility for a temperature reading (degrees C): present,
+/// finite and non-negative. None, NaN, inf and negative values are invalid
+/// and must be treated as sensor loss / not-safe (F-001).
+pub fn temp_physically_valid(v: Option<f32>) -> bool {
+    v.is_some_and(|x| x.is_finite() && x >= 0.0)
+}
+fn opt_temp_plausible(v: Option<f32>) -> bool {
+    v.is_none() || temp_physically_valid(v)
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AutoOutcome {
     pub tier: Tier,
@@ -352,6 +361,17 @@ impl TurboGuard {
             return TurboOutcome {
                 allow: false,
                 reason: "sensor missing",
+            };
+        }
+        if !opt_temp_plausible(skin)
+            || !opt_temp_plausible(skin2)
+            || !opt_temp_plausible(vr)
+            || !opt_temp_plausible(die)
+        {
+            self.clear();
+            return TurboOutcome {
+                allow: false,
+                reason: "sensor invalid",
             };
         }
         match on_battery {
