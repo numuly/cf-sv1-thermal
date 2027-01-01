@@ -237,6 +237,37 @@ Upgrades (`$2` non-empty) never run this bootstrap.
 - `postinst` performs DKMS add/build/install for the running kernel and
   asserts no stale old version remains.
 
+## Packaging script output safety (render/build)
+
+- `scripts/render-packaging.sh` validates every output path with no-follow
+  checks: existing symlink path components, symlink target directories/files
+  and non-regular targets (directory/FIFO/device/etc.) are refused with a
+  non-zero exit before anything is written; victims are not modified and no
+  partial outputs are left. `--render-deb DIR` safely creates a missing target
+  directory and validates it, renders `control` (0644) and maintainer scripts
+  (0755), checks for unsubstituted placeholders, writes into a private
+  `mktemp` staging directory in the target directory, and publishes each file
+  with an atomic `mv -fT` rename. `--render-all` validates all three committed
+  targets first, stages with `mktemp`, and only then publishes atomically;
+  existing RPM/Arch file modes are preserved (0644 when newly created).
+  Predictable temp names such as `<out>.tmp`/`<out>.v` are not used, and
+  failure/signal traps clean private temp files. `--check` renders in a
+  temporary directory and fails if a committed output is missing, a symlink,
+  or non-regular (even if its content matches).
+- `packaging/deb/build-deb.sh` (and `--render-dir DIR`) applies the same
+  no-follow validation: existing symlink/non-regular `OUT`, symlink path
+  components, symlink/non-directory output parents are refused; `--render-dir`
+  delegates to `render-packaging.sh --render-deb`. The package is built into a
+  `mktemp` directory inside the output directory and published by atomic
+  `mv -fT` to `OUT`; an existing regular `OUT` may be replaced atomically, but
+  a symlink/non-regular `OUT` is refused. Temp dirs are removed on exit/error
+  and tests never overwrite historical evidence packages.
+- Offline coverage: `bash scripts/p6-packaging-safety-tests.sh` prints
+  `P6 PACKAGING SAFETY TESTS: OK` and exercises symlink/non-regular target
+  rejection (render-deb, render-all, `--check`, build-deb), predictable
+  `.tmp`/`.v` symlink non-following, normal rendered content/modes, atomic
+  overwrite, and temp cleanup using only private temporary directories.
+
 ## Module-missing visibility / recovery
 
 - `sv.service` has **no** `ExecStartPre` and no silent
