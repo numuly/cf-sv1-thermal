@@ -29,7 +29,7 @@ bash packaging/deb/build-deb.sh
 sudo apt install ./ec/evidence/p6/menu-sv_<version>_amd64.deb
 ```
 
-默认配置安装到 `/etc/sv/config.toml`（包 conffile，默认内容见 `systemd/config.toml`）。systemd 单元为 `sv.service`；运行时状态在 `/run/sv/`，意图/状态文件在 `/var/lib/sv/`（按 tmpfiles 创建）。
+默认配置安装到 `/etc/sv/config.toml`（包 conffile，默认内容见 `systemd/config.toml`）。systemd 单元为 `sv.service`；运行时状态在 `/run/sv/`。显式 mode 意图为 root-only `/etc/sv/mode`（`0644 root:root`，`/etc/sv` 为 `0755 root:root`）；`/var/lib/sv/{tier,turbo}`（目录 `2775 sv:sv-ctl`）由 `sv-ctl` 组用户按既有权限写入；legacy `/var/lib/sv/mode` 不再读取（包升级/首次安装按信任策略迁移可信内容并移除旧文件；不可信旧内容不提升，由受信 `firmware_handback` 配置决定）。
 
 ## 常用命令
 
@@ -66,6 +66,7 @@ sv menu                    # 交互菜单（TTY 富菜单；非 TTY/TERM=dumb �
 - `sv daemon` 以非特权 `sv:sv` 运行（systemd 硬化，见 `systemd/sv.service`），通过 sysfs 控制已发现的 `panasonic_ec` hwmon。
 - 配置严格解析、fail-closed：非法/未知配置不会覆盖为“看似正常”的状态。
 - 启动与运行中存在安全门禁：不满足接管条件、配置非法、显式 handback、或热/看门狗/错误等安全路径下，会按设计保持/回到 firmware handback 状态，不自动越权恢复控制；具体语义以 `docs/contract.md` / `docs/daemon.md` 为准。
+- mode 权限边界（security 批次 2）：`sv firmware/mode` 仅 root 可写（config-first 后写 `/etc/sv/mode` `0644 root:root`）；`sv-ctl` 组不可写/替换/删除 `/etc/sv/mode`，只能按既有权限写 `/var/lib/sv/{tier,turbo}` 与 `/run/sv-sentinel/manual-fan`。`/etc/sv/mode` 缺失/非法/symlink/非普通/超大/不可读时保守交还固件（`System`）；daemon 在 `ProtectSystem=strict` 下只读 `/etc/sv/mode`。详见 `docs/decisions/2027-01-02-security-batch2.md`。
 
 ## 测试与证据
 

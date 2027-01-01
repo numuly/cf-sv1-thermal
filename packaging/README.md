@@ -103,10 +103,14 @@ Upgrades (`$2` non-empty) never run this bootstrap.
   `unsupported hardware (<product>); closed loop left dormant` and writes
   nothing, does not enable/start.
 - **Supported hardware + `AUTO_ENABLE_CLOSED_LOOP=yes`**:
-  1. first install only: if `/var/lib/sv/mode` is absent (regular file check;
-     symlink/non-regular paths are refused with a warning), write `sv\n`,
-     `chown sv:sv-ctl`, `chmod 0664`. Existing mode marker is never
-     overwritten.
+  1. first install only: canonical root-only `/etc/sv/mode` (`0644 root:root`;
+     `/etc/sv` must be a real root-owned `0755`-style directory not group/other
+     writable). If `/etc/sv/mode` is absent, write `sv\n` via a `mktemp`
+     (`.sv-mode.XXXXXX`, `0600`) staging file in `/etc/sv`, `chown root:root`,
+     `chmod 0644`, then no-replace `ln` publish; failures clean the temp and
+     never overwrite/symlink-follow. Existing regular `/etc/sv/mode` is kept;
+     symlink/non-regular target is refused with warning and `mode_ok=0`. Never
+     `chown sv:sv-ctl`/`chmod 0664`, never writes `/var/lib/sv/mode`.
   2. `systemctl preset sv.service` (50-sv.preset enables it) and, if
      `is-enabled` is still false, `systemctl enable sv.service`; failures are
      visible and reported.
@@ -128,10 +132,25 @@ Upgrades (`$2` non-empty) never run this bootstrap.
   load/service start are not attempted and the output says `reboot required`.
   Other non-module hard errors (sysusers/tmpfiles/chown/chmod/depmod/
   daemon-reload/udevadm) still fail the configure as before.
-- **Upgrade path** (`$2` non-empty): never writes `/var/lib/sv/mode`, never
-  calls preset/enable/start/stop, even if `--force-confnew` replaced
-  `/etc/default/sv` with `AUTO_ENABLE_CLOSED_LOOP=yes`; preserves an existing
-  disabled service, existing mode marker and existing conffile choice. Only
+- **Canonical mode intent & legacy migration (fresh + upgrade, idempotent)**:
+  root-only `/etc/sv/mode` (`0644 root:root`) is the only mode intent read by
+  `sv`/CLI/daemon; legacy `/var/lib/sv/mode` is ignored and never followed
+  (symlink never read; directories never removed recursively and warned).
+  Legacy regular file is trusted/migrated to `/etc/sv/mode` only when owner
+  uid=0, group/other write bits clear (`mode & 0022 == 0`), size <=64 bytes and
+  content (after trailing newline trim) is exactly `sv` or `system`; it is
+  atomically migrated with normalized newline and `0644 root:root`. Untrusted
+  legacy content (including old `0664 root:sv-ctl`, non-root owner, bogus/empty
+  or symlink) is never promoted and legacy regular/symlink is removed with a
+  warning; effective setting still comes from root-owned `/etc/sv/config.toml`
+  `firmware_handback`. If canonical exists it is kept and legacy removed. On
+  migration write failure no partial file/temp is left, warning + rc0; trusted
+  legacy is retained for retry (never read by daemon).
+- **Upgrade path** (`$2` non-empty): never creates a default mode, never
+  writes `/var/lib/sv/mode`, never calls preset/enable/start/stop, even if
+  `--force-confnew` replaced `/etc/default/sv` with
+  `AUTO_ENABLE_CLOSED_LOOP=yes`; preserves an existing disabled service,
+  existing `/etc/sv/mode` (any content) and existing conffile choice. Only
   the active-only consistent try-restart below runs.
 - **Module probe / thermal timer safety (corrected)**: init itself does not
   write EC, but `panasonic-ec.c:261-304` schedules a delayed thermal work
@@ -264,8 +283,12 @@ Upgrades (`$2` non-empty) never run this bootstrap.
   preserves other packages and non-version user assets. Debian `postrm remove` cleans DKMS,
   `/run/sv`/`/run/sv-sentinel`, and refreshes systemd/udev/depmod but keeps
   `/var/lib/sv` user intent, accounts and `/etc/sv`; Debian `postrm purge`
-  additionally removes `/var/lib/sv/{tier,mode,turbo}` (non-empty dir kept),
-  `userdel sv`, `groupdel sv`/`sv-ctl` (still keeps a non-empty `/etc/sv`).
+  additionally removes `/etc/sv/mode` (`rm -f`, failure fails) and
+  `/var/lib/sv/{tier,mode,turbo}` legacy/purge intent files (non-empty dir
+  kept), `userdel sv`, `groupdel sv`/`sv-ctl` (still keeps a non-empty
+  `/etc/sv`). `remove` (non-purge) keeps `/etc/sv/mode` like config; RPM true
+  uninstall (`%postun $1=0`) and Arch `post_remove` likewise remove
+  `/etc/sv/mode` while upgrades preserve it.
 - **RPM `%postun` upgrade protection**: `%postun` treats `$1=0` as true
   uninstall (full DKMS/runtime/account/config cleanup) while `$1>=1` (upgrade,
   including `$1=1`) only runs `systemctl daemon-reload`,
@@ -335,17 +358,22 @@ Upgrades (`$2` non-empty) never run this bootstrap.
   (sysusers/tmpfiles); `/etc/sv/config.toml` is 0644 root (`/etc/sv` root
   0755). After re-login/newgrp an ordinary user in `sv-ctl` can:
   - `sv tier ...`, `sv turbo ...` → write intent files
-    `/var/lib/sv/{tier,turbo}`; config stays unchanged and the JSON shows
-    `intent_written=true`, `config_updated=false` with rc0 (no privilege
+    `/var/lib/sv/{tier,turbo}` (`0664`); config stays unchanged and the JSON
+    shows `intent_written=true`, `config_updated=false` with rc0 (no privilege
     escalation; the daemon reads the intent and remains the single EC writer);
   - `sv fan-speed N` / `sv fan-speed 0` → write/remove the group-writable
     `/run/sv-sentinel/manual-fan` marker.
+  - `sv-ctl` members cannot write/replace/delete/rename `/etc/sv/mode`
+    (`0644 root:root`, `/etc/sv 0755 root:root`) or create files in `/etc/sv`;
+    legacy `/var/lib/sv/mode` is ignored by CLI/daemon.
 - Root-only management commands (`pl`, `fan-profile`, `fan`, `preset`,
   `restore`, `firmware`/`mode` writes, and `config migrate` writes to
   `/etc/sv/config.toml`) require write access to the root-owned config: as an
   ordinary user they fail clearly (`config write failed`, exit 3) and leave
   config/intents unchanged. `firmware`/`mode` is strict config-first: a
-  non-root caller gets exit 3 and no `/var/lib/sv/mode` intent is written.
+  non-root caller gets exit 3 and no `/etc/sv/mode` (nor legacy
+  `/var/lib/sv/mode`) intent is written; root writes canonical `/etc/sv/mode`
+  as `0644 root:root` (see `docs/decisions/2027-01-02-security-batch2.md`).
   `fan-profile quiet|cool` and `pl --reset/--clear` write config first and
   remove the manual-fan marker only after the config write succeeds; non-root
   fails before touching the marker. No privilege-elevation wrapper (no
