@@ -26,6 +26,15 @@
 - state 中的 `OUT_DIR` 必须与本次 `--stop --out` 解析后的目录完全一致（防止状态重定向）；`INSTANCE`/`GROUP` 必须匹配 `^wakobs_[A-Za-z0-9_]+$`；`CREATED_PROBES` 的 token 必须在已知事件白名单（`ec_space`、`ec_space_ret`、`exec_op`、`exec_op_ret`、`pm_notify`）内。
 - `state_set` 保持原子替换语义，但改用已验证目录内的安全临时文件，不残留 `*.tmp.*` 临时文件。
 
+## tracefs 根校验与显式 fake 模式（F-005）
+
+- 正常模式（未给 `--fake-trace-root`）：`TRACE_ROOT` 取 `WAK_TRACE_ROOT`，默认 `/sys/kernel/debug/tracing`。要求绝对路径、路径中没有符号链接组件、`TRACE_ROOT` 自身不是符号链接、是真实 tracefs（`stat -f -c %T` == `tracefs`）、owner 为 root(uid 0)、无 group/other 写权限（`mode & 0022 == 0`）；并校验关键入口：
+  - `kprobe_events` 必须是 root 所有、非符号链接的普通文件且不可被 group/other 写；
+  - `instances`、`events` 必须是 root 所有、非符号链接的目录且不可被 group/other 写。
+- 任一校验失败都在修改任何 tracefs 之前以 `wak-observe:` 错误非零退出；`--dry-run` 同样执行该校验并报错。
+- 离线测试必须显式传入 `--fake-trace-root DIR`（不得与 `WAK_TRACE_ROOT` 同时使用）。fake 根要求：既存、绝对路径且路径组件无符号链接、自身非符号链接、目录、owner == 当前有效 uid、无 group/other 写权限（`mode & 0022 == 0`，如 `0700`/`0755` 可用，`0775`/`0777` 拒绝），且不得指向真实 tracefs 挂载；其下 `kprobe_events`（普通文件，非符号链接）与 `instances`/`events`（目录，非符号链接）同样校验 owner 且不可被 group/other 写。
+- `WAK_TRACE_ROOT` 指向非 tracefs 目录且未使用 `--fake-trace-root` 时明确拒绝并提示 `--fake-trace-root`，不会静默当作 fake 模式。
+
 ## 清理状态机与重试（F-004）
 
 初始化失败（`--enable` 的 ERR trap 路径）与正常 `--stop` 都必须在验证清理结果后才会标记完成：
@@ -41,7 +50,7 @@
 
 ## 离线测试
 
-无需 root 或真实 tracefs；测试仅使用临时目录和 fake `WAK_TRACE_ROOT`：
+无需 root 或真实 tracefs；测试仅使用临时目录和显式 `--fake-trace-root`：
 
 ```bash
 python3 tests/test_wak_parse.py

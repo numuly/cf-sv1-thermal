@@ -504,9 +504,9 @@ def test_enable_stop_lifecycle_cleans_probes_and_instance():
     with tempfile.TemporaryDirectory() as td:
         root = make_fake_tracefs(td)
         out = Path(td) / "out"
-        env = dict(os.environ, WAK_TRACE_ROOT=str(root))
+        env = observe_env()
         proc = subprocess.run(
-            ["bash", str(OBSERVE_PATH), "--enable", "--out", str(out), "--tag", "lifecycle"],
+            observe_cmd(root, "--enable", "--out", str(out), "--tag", "lifecycle"),
             text=True,
             capture_output=True,
             env=env,
@@ -541,7 +541,7 @@ def test_enable_stop_lifecycle_cleans_probes_and_instance():
         assert (root / "trace_clock").read_text() == "local\n"
 
         proc2 = subprocess.run(
-            ["bash", str(OBSERVE_PATH), "--stop", "--out", str(out)],
+            observe_cmd(root, "--stop", "--out", str(out)),
             text=True,
             capture_output=True,
             env=env,
@@ -572,9 +572,9 @@ def test_stop_cleanup_failure_keeps_stopped_zero_and_can_retry():
     with tempfile.TemporaryDirectory() as td:
         root = make_fake_tracefs(td)
         out = Path(td) / "out"
-        env = dict(os.environ, WAK_TRACE_ROOT=str(root))
+        env = observe_env()
         proc = subprocess.run(
-            ["bash", str(OBSERVE_PATH), "--enable", "--out", str(out), "--tag", "retry"],
+            observe_cmd(root, "--enable", "--out", str(out), "--tag", "retry"),
             text=True,
             capture_output=True,
             env=env,
@@ -599,7 +599,7 @@ def test_stop_cleanup_failure_keeps_stopped_zero_and_can_retry():
         bad_env["PATH"] = str(fakebin) + os.pathsep + os.environ.get("PATH", "")
 
         proc1 = subprocess.run(
-            ["bash", str(OBSERVE_PATH), "--stop", "--out", str(out)],
+            observe_cmd(root, "--stop", "--out", str(out)),
             text=True,
             capture_output=True,
             env=bad_env,
@@ -613,7 +613,7 @@ def test_stop_cleanup_failure_keeps_stopped_zero_and_can_retry():
         assert (out / "trace.txt").read_text() == "CAPTURED_TRACE\n"
 
         proc2 = subprocess.run(
-            ["bash", str(OBSERVE_PATH), "--stop", "--out", str(out)],
+            observe_cmd(root, "--stop", "--out", str(out)),
             text=True,
             capture_output=True,
             env=env,
@@ -637,9 +637,9 @@ def test_probe_self_test_in_fake_root_checks_format_and_cleans():
         return
     with tempfile.TemporaryDirectory() as td:
         root = make_fake_tracefs(td)
-        env = dict(os.environ, WAK_TRACE_ROOT=str(root))
+        env = observe_env()
         proc = subprocess.run(
-            ["bash", str(OBSERVE_PATH), "--probe-self-test"],
+            observe_cmd(root, "--probe-self-test"),
             text=True,
             capture_output=True,
             env=env,
@@ -674,9 +674,9 @@ def test_dry_run_is_read_only():
             "panasonic_ec_pm_notify [panasonic_ec]\n"
         )
         out = Path(td) / "out"
-        env = dict(os.environ, WAK_TRACE_ROOT=str(root))
+        env = observe_env()
         proc = subprocess.run(
-            ["bash", str(OBSERVE_PATH), "--dry-run", "--out", str(out)],
+            observe_cmd(root, "--dry-run", "--out", str(out)),
             text=True,
             capture_output=True,
             env=env,
@@ -691,15 +691,24 @@ def test_dry_run_is_read_only():
     print("PASS dry_run_is_read_only")
 
 
-def run_observe(root, *args, env_extra=None):
-    env = dict(os.environ, WAK_TRACE_ROOT=str(root))
+def observe_env(env_extra=None):
+    env = dict(os.environ)
+    env.pop("WAK_TRACE_ROOT", None)
     if env_extra:
         env.update(env_extra)
+    return env
+
+
+def observe_cmd(root, *args):
+    return ["bash", str(OBSERVE_PATH), "--fake-trace-root", str(root), *args]
+
+
+def run_observe(root, *args, env_extra=None):
     return subprocess.run(
-        ["bash", str(OBSERVE_PATH), *args],
+        observe_cmd(root, *args),
         text=True,
         capture_output=True,
-        env=env,
+        env=observe_env(env_extra),
     )
 
 
@@ -1044,6 +1053,149 @@ def test_f003_dry_run_rejects_symlink_out():
     print("PASS f003_dry_run_rejects_symlink_out")
 
 
+def run_observe_raw(args, env_extra=None):
+    return subprocess.run(
+        ["bash", str(OBSERVE_PATH), *args],
+        text=True,
+        capture_output=True,
+        env=observe_env(env_extra),
+    )
+
+
+def test_f005_normal_mode_rejects_non_tracefs_root():
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        out = Path(td) / "out"
+        for mode_args in (
+            ("--enable", "--out", str(out)),
+            ("--dry-run", "--out", str(out)),
+        ):
+            proc = run_observe_raw(mode_args, env_extra={"WAK_TRACE_ROOT": str(root)})
+            assert proc.returncode != 0, proc.stdout + proc.stderr
+            assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+            assert "--fake-trace-root" in proc.stderr, proc.stderr
+            assert not out.exists()
+            assert (root / "kprobe_events").read_text() == ""
+            assert list((root / "instances").iterdir()) == []
+        proc = run_observe_raw(
+            ["--fake-trace-root", str(root), "--dry-run", "--out", str(out)],
+            env_extra={"WAK_TRACE_ROOT": str(root)},
+        )
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stderr
+        assert "cannot be combined" in proc.stderr, proc.stderr
+        assert not out.exists()
+    print("PASS f005_normal_mode_rejects_non_tracefs_root")
+
+
+def test_f005_normal_mode_rejects_unsafe_trace_root():
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        link = Path(td) / "trace-link"
+        link.symlink_to(root)
+        out = Path(td) / "out"
+        proc = run_observe_raw(
+            ["--enable", "--out", str(out)],
+            env_extra={"WAK_TRACE_ROOT": str(link)},
+        )
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+        assert not out.exists()
+        assert (root / "kprobe_events").read_text() == ""
+        assert list((root / "instances").iterdir()) == []
+
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        root.chmod(0o775)
+        out = Path(td) / "out"
+        proc = run_observe_raw(
+            ["--enable", "--out", str(out)],
+            env_extra={"WAK_TRACE_ROOT": str(root)},
+        )
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+        assert "writable" in proc.stderr or "mode" in proc.stderr, proc.stderr
+        assert not out.exists()
+        assert (root / "kprobe_events").read_text() == ""
+
+    if os.geteuid() == 0:
+        with tempfile.TemporaryDirectory() as td:
+            root = make_fake_tracefs(td)
+            os.chown(root, 65534, 65534)
+            out = Path(td) / "out"
+            proc = run_observe_raw(
+                ["--enable", "--out", str(out)],
+                env_extra={"WAK_TRACE_ROOT": str(root)},
+            )
+            assert proc.returncode != 0, proc.stdout + proc.stderr
+            assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+            assert "owned by uid 0" in proc.stderr or "owner" in proc.stderr, proc.stderr
+            assert not out.exists()
+            assert (root / "kprobe_events").read_text() == ""
+    print("PASS f005_normal_mode_rejects_unsafe_trace_root")
+
+
+def test_f005_fake_root_rejects_unsafe_paths():
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        link = Path(td) / "fake-link"
+        link.symlink_to(root)
+        out = Path(td) / "out"
+        proc = run_observe(link, "--enable", "--out", str(out))
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+        assert not out.exists()
+        assert (root / "kprobe_events").read_text() == ""
+        assert list((root / "instances").iterdir()) == []
+
+    for mode in (0o775, 0o777):
+        with tempfile.TemporaryDirectory() as td:
+            root = make_fake_tracefs(td)
+            root.chmod(mode)
+            out = Path(td) / "out"
+            proc = run_observe(root, "--enable", "--out", str(out))
+            assert proc.returncode != 0, (oct(mode), proc.stdout + proc.stderr)
+            assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+            assert "writable" in proc.stderr or "mode" in proc.stderr, proc.stderr
+            assert not out.exists()
+            assert (root / "kprobe_events").read_text() == ""
+
+    if os.geteuid() == 0:
+        with tempfile.TemporaryDirectory() as td:
+            root = make_fake_tracefs(td)
+            os.chown(root, 65534, 65534)
+            out = Path(td) / "out"
+            proc = run_observe(root, "--enable", "--out", str(out))
+            assert proc.returncode != 0, proc.stdout + proc.stderr
+            assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+            assert "owned by uid" in proc.stderr or "owner" in proc.stderr, proc.stderr
+            assert not out.exists()
+            assert (root / "kprobe_events").read_text() == ""
+
+    for key in ("kprobe_events", "instances", "events"):
+        with tempfile.TemporaryDirectory() as td:
+            root = make_fake_tracefs(td)
+            victim_dir = Path(td) / "victim"
+            victim_dir.mkdir(mode=0o700)
+            victim_file = victim_dir / "keep"
+            victim_file.write_text("KEEP\n")
+            target = root / key
+            if target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink()
+            link_target = victim_dir if key in ("instances", "events") else victim_file
+            target.symlink_to(link_target)
+            out = Path(td) / "out"
+            proc = run_observe(root, "--enable", "--out", str(out))
+            assert proc.returncode != 0, (key, proc.stdout + proc.stderr)
+            assert "wak-observe:" in proc.stderr, proc.stdout + proc.stderr
+            assert not out.exists()
+            assert victim_file.read_text() == "KEEP\n"
+            assert sorted(p.name for p in victim_dir.iterdir()) == ["keep"]
+    print("PASS f005_fake_root_rejects_unsafe_paths")
+
+
 def make_fake_command(fakebin, name, real_cmd, fail_pattern):
     fakebin.mkdir(parents=True, exist_ok=True)
     path = fakebin / name
@@ -1285,6 +1437,9 @@ def main():
         test_f003_stop_rejects_tampered_state,
         test_f003_stop_rejects_unsafe_targets,
         test_f003_dry_run_rejects_symlink_out,
+        test_f005_normal_mode_rejects_non_tracefs_root,
+        test_f005_normal_mode_rejects_unsafe_trace_root,
+        test_f005_fake_root_rejects_unsafe_paths,
         test_f004_enable_failure_partial_probe_cleanup_retry,
         test_f004_enable_failure_full_cleanup_marks_verified,
         test_f004_enable_failure_instance_removal_retry,

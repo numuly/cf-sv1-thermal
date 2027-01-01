@@ -11,7 +11,9 @@
 set -Eeuo pipefail
 umask 077
 
-TRACE_ROOT="${WAK_TRACE_ROOT:-/sys/kernel/debug/tracing}"
+TRACE_ROOT=""
+TRACE_MODE=""
+FAKE_TRACE_ROOT=""
 MODE=""
 OUT=""
 TAG=""
@@ -23,6 +25,7 @@ usage:
   wak-observe.sh --probe-self-test [--tag TAG]
   wak-observe.sh --enable --out DIR [--tag TAG]
   wak-observe.sh --stop --out DIR
+  wak-observe.sh <mode> --fake-trace-root DIR ...   (offline tests only)
 
 Modes:
   --dry-run          static read-only path/arch/symbol/output checks only
@@ -31,8 +34,14 @@ Modes:
   --enable           arm an isolated wakobs tracefs instance and probes
   --stop             copy instance trace, remove only created probes, verify
 
+Options:
+  --fake-trace-root  explicit offline fake tracefs root (never combined with
+                     WAK_TRACE_ROOT; validated as a safe directory tree)
+
 Environment:
-  WAK_TRACE_ROOT     tracefs mount root (default /sys/kernel/debug/tracing)
+  WAK_TRACE_ROOT     real tracefs mount root (default /sys/kernel/debug/tracing);
+                     must be a real tracefs mount. For offline tests use
+                     --fake-trace-root instead.
 EOF
 }
 
@@ -56,6 +65,15 @@ while [ $# -gt 0 ]; do
       TAG="$2"
       shift 2
       ;;
+    --fake-trace-root)
+      [ $# -ge 2 ] || { echo "wak-observe: --fake-trace-root needs a directory" >&2; exit 2; }
+      if [ -n "$FAKE_TRACE_ROOT" ]; then
+        echo "wak-observe: --fake-trace-root may only be given once" >&2
+        exit 2
+      fi
+      FAKE_TRACE_ROOT="$2"
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -71,6 +89,18 @@ done
 if [ -z "$MODE" ]; then
   usage >&2
   exit 2
+fi
+
+if [ -n "$FAKE_TRACE_ROOT" ]; then
+  if [ -n "${WAK_TRACE_ROOT:-}" ]; then
+    echo "wak-observe: --fake-trace-root cannot be combined with WAK_TRACE_ROOT" >&2
+    exit 2
+  fi
+  TRACE_ROOT="$FAKE_TRACE_ROOT"
+  TRACE_MODE="fake"
+else
+  TRACE_ROOT="${WAK_TRACE_ROOT:-/sys/kernel/debug/tracing}"
+  TRACE_MODE="normal"
 fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -90,6 +120,130 @@ cleanup_temp_files() {
   done
 }
 trap cleanup_temp_files EXIT
+
+check_trace_path_components() {
+  local p="$1" label="$2" prefix="" comp
+  case "$p" in
+    *$'\n'*) echo "wak-observe: $label contains newline" >&2; return 1 ;;
+    /*) ;;
+    *) echo "wak-observe: $label must be an absolute path: $p" >&2; return 1 ;;
+  esac
+  if [ "$p" = "/" ]; then
+    echo "wak-observe: refusing filesystem root as $label: $p" >&2
+    return 1
+  fi
+  local rest="${p#/}"
+  local -a parts
+  local IFS='/'
+  read -r -a parts <<< "$rest"
+  for comp in "${parts[@]}"; do
+    [ -n "$comp" ] || continue
+    case "$comp" in
+      "."|"..") echo "wak-observe: refusing $label path containing '$comp': $p" >&2; return 1 ;;
+    esac
+    prefix="$prefix/$comp"
+    if [ -L "$prefix" ]; then
+      echo "wak-observe: refusing symlink in $label path: $prefix" >&2
+      return 1
+    fi
+    if [ -e "$prefix" ]; then
+      if [ ! -d "$prefix" ]; then
+        echo "wak-observe: $label path component is not a directory: $prefix" >&2
+        return 1
+      fi
+    else
+      break
+    fi
+  done
+  if [ ! -e "$p" ]; then
+    echo "wak-observe: $label missing: $p" >&2
+    return 1
+  fi
+  if [ -L "$p" ]; then
+    echo "wak-observe: refusing symlink $label: $p" >&2
+    return 1
+  fi
+  return 0
+}
+
+trace_path_owner_mode_ok() {
+  local p="$1" label="$2" want_owner="$3" mode owner perm
+  owner="$(stat -c %u -- "$p" 2>/dev/null)" || {
+    echo "wak-observe: cannot stat $label owner: $p" >&2
+    return 1
+  }
+  if [ "$owner" != "$want_owner" ]; then
+    echo "wak-observe: $label must be owned by uid $want_owner (got $owner): $p" >&2
+    return 1
+  fi
+  mode="$(stat -c %a -- "$p" 2>/dev/null)" || {
+    echo "wak-observe: cannot stat $label mode: $p" >&2
+    return 1
+  }
+  perm=$((8#$mode))
+  if (( perm & 8#022 )); then
+    echo "wak-observe: $label must not be group/other writable (mode=$mode): $p" >&2
+    return 1
+  fi
+  return 0
+}
+
+validate_trace_entries() {
+  local want_owner="$1" label="$2" kp="$TRACE_ROOT/kprobe_events" dir d
+  if [ -L "$kp" ]; then
+    echo "wak-observe: refusing symlink $label kprobe_events: $kp" >&2
+    return 1
+  fi
+  if [ ! -f "$kp" ]; then
+    echo "wak-observe: $label kprobe_events missing or not a regular file: $kp" >&2
+    return 1
+  fi
+  trace_path_owner_mode_ok "$kp" "$label kprobe_events" "$want_owner" || return 1
+  for d in instances events; do
+    dir="$TRACE_ROOT/$d"
+    if [ -L "$dir" ]; then
+      echo "wak-observe: refusing symlink $label $d directory: $dir" >&2
+      return 1
+    fi
+    if [ ! -d "$dir" ]; then
+      echo "wak-observe: $label $d directory missing: $dir" >&2
+      return 1
+    fi
+    trace_path_owner_mode_ok "$dir" "$label $d directory" "$want_owner" || return 1
+  done
+  return 0
+}
+
+validate_trace_root() {
+  local root="$TRACE_ROOT" fstype
+  if [ "$TRACE_MODE" = "fake" ]; then
+    check_trace_path_components "$root" "--fake-trace-root" || return 1
+    if [ ! -d "$root" ]; then
+      echo "wak-observe: --fake-trace-root is not a directory: $root" >&2
+      return 1
+    fi
+    trace_path_owner_mode_ok "$root" "--fake-trace-root" "$(id -u)" || return 1
+    fstype="$(stat -f -c %T -- "$root" 2>/dev/null || true)"
+    if [ "$fstype" = "tracefs" ]; then
+      echo "wak-observe: --fake-trace-root must not point at a real tracefs mount: $root" >&2
+      return 1
+    fi
+    validate_trace_entries "$(id -u)" "--fake-trace-root"
+    return $?
+  fi
+  check_trace_path_components "$root" "TRACE_ROOT" || return 1
+  if [ ! -d "$root" ]; then
+    echo "wak-observe: TRACE_ROOT is not a directory: $root" >&2
+    return 1
+  fi
+  trace_path_owner_mode_ok "$root" "TRACE_ROOT" 0 || return 1
+  fstype="$(stat -f -c %T -- "$root" 2>/dev/null || true)"
+  if [ "$fstype" != "tracefs" ]; then
+    echo "wak-observe: TRACE_ROOT is not a real tracefs mount (type=${fstype:-unknown}): $root; use --fake-trace-root for offline tests" >&2
+    return 1
+  fi
+  validate_trace_entries 0 "TRACE_ROOT"
+}
 
 resolve_out_path() {
   local raw="$1" p="" c resolved=""
@@ -1080,6 +1234,8 @@ stop_capture() {
   echo "trace=$OUT/trace.txt"
   [ "$cleanup_ok" -eq 1 ]
 }
+
+validate_trace_root || exit 1
 
 case "$MODE" in
   dry-run)
