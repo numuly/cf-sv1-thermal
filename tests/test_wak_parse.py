@@ -1044,6 +1044,224 @@ def test_f003_dry_run_rejects_symlink_out():
     print("PASS f003_dry_run_rejects_symlink_out")
 
 
+def make_fake_command(fakebin, name, real_cmd, fail_pattern):
+    fakebin.mkdir(parents=True, exist_ok=True)
+    path = fakebin / name
+    path.write_text(
+        "#!/usr/bin/env bash\n"
+        'for a in "$@"; do\n'
+        f'  case "$a" in {fail_pattern}) exit 1;; esac\n'
+        "done\n"
+        f'exec {real_cmd} "$@"\n'
+    )
+    path.chmod(0o755)
+    return path
+
+
+def break_suspend_resume_enable(root):
+    en = root / "events" / "power" / "suspend_resume" / "enable"
+    en.unlink()
+    en.mkdir()
+    return en
+
+
+def fake_path_env(fakebin):
+    return str(fakebin) + os.pathsep + os.environ.get("PATH", "")
+
+
+def test_f004_enable_failure_partial_probe_cleanup_retry():
+    real_mv = shutil.which("mv")
+    assert real_mv
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        break_suspend_resume_enable(root)
+        out = Path(td) / "out"
+        fakebin = Path(td) / "fakebin"
+        make_fake_command(fakebin, "mv", real_mv, "*kprobe_events")
+        proc = run_observe(
+            root,
+            "--enable",
+            "--out",
+            str(out),
+            "--tag",
+            "f004",
+            env_extra={"PATH": fake_path_env(fakebin)},
+        )
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "enable failed; cleaning up" in proc.stderr, proc.stderr
+        state = parse_state(out / "wakobs_state.env")
+        assert state.get("STOPPED") == "0", state
+        assert state.get("CLEANUP_VERIFIED") == "no", state
+        err = state.get("CLEANUP_ERROR", "")
+        assert err != "", state
+        assert "\n" not in err
+        group = state["GROUP"]
+        kp = (root / "kprobe_events").read_text()
+        for ev in ("ec_space", "ec_space_ret", "exec_op", "exec_op_ret", "pm_notify"):
+            assert f"{group}/{ev}" in kp, (ev, kp)
+        assert list((root / "instances").iterdir()) == []
+
+        proc2 = run_observe(root, "--stop", "--out", str(out))
+        assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+        assert "cleanup_verified=yes" in proc2.stdout
+        state2 = parse_state(out / "wakobs_state.env")
+        assert state2.get("STOPPED") == "1", state2
+        assert state2.get("CLEANUP_VERIFIED") == "yes", state2
+        assert state2.get("CLEANUP_ERROR", "") == "", state2
+        assert (root / "kprobe_events").read_text().strip() == ""
+        assert list((root / "instances").iterdir()) == []
+        assert (out / "trace.txt").is_file()
+    print("PASS f004_enable_failure_partial_probe_cleanup_retry")
+
+
+def test_f004_enable_failure_full_cleanup_marks_verified():
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        break_suspend_resume_enable(root)
+        out = Path(td) / "out"
+        proc = run_observe(root, "--enable", "--out", str(out), "--tag", "f004ok")
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "enable failed; cleaning up" in proc.stderr, proc.stderr
+        state = parse_state(out / "wakobs_state.env")
+        assert state.get("STOPPED") == "1", state
+        assert state.get("CLEANUP_VERIFIED") == "yes", state
+        assert state.get("CLEANUP_ERROR", "") == "", state
+        assert (root / "kprobe_events").read_text() == ""
+        assert list((root / "instances").iterdir()) == []
+        assert list(out.glob(".wakobs.*")) == []
+    print("PASS f004_enable_failure_full_cleanup_marks_verified")
+
+
+def test_f004_enable_failure_instance_removal_retry():
+    real_rmdir = shutil.which("rmdir")
+    assert real_rmdir
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        break_suspend_resume_enable(root)
+        out = Path(td) / "out"
+        fakebin = Path(td) / "fakebin"
+        make_fake_command(fakebin, "rmdir", real_rmdir, "*/instances/*")
+        proc = run_observe(
+            root,
+            "--enable",
+            "--out",
+            str(out),
+            "--tag",
+            "f004inst",
+            env_extra={"PATH": fake_path_env(fakebin)},
+        )
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        state = parse_state(out / "wakobs_state.env")
+        assert state.get("STOPPED") == "0", state
+        assert state.get("CLEANUP_VERIFIED") == "no", state
+        err = state.get("CLEANUP_ERROR", "")
+        assert err != "", state
+        assert "\n" not in err
+        assert "instance" in err, err
+        assert (root / "kprobe_events").read_text() == ""
+        assert len(list((root / "instances").iterdir())) == 1
+
+        proc2 = run_observe(root, "--stop", "--out", str(out))
+        assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+        assert "cleanup_verified=yes" in proc2.stdout
+        state2 = parse_state(out / "wakobs_state.env")
+        assert state2.get("STOPPED") == "1", state2
+        assert state2.get("CLEANUP_VERIFIED") == "yes", state2
+        assert state2.get("CLEANUP_ERROR", "") == "", state2
+        assert (root / "kprobe_events").read_text().strip() == ""
+        assert list((root / "instances").iterdir()) == []
+        assert (out / "trace.txt").is_file()
+    print("PASS f004_enable_failure_instance_removal_retry")
+
+
+def test_f004_enable_failure_before_meta_retry():
+    real_mv = shutil.which("mv")
+    real_rmdir = shutil.which("rmdir")
+    assert real_mv and real_rmdir
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        out = Path(td) / "out"
+        fakebin = Path(td) / "fakebin"
+        make_fake_command(fakebin, "mv", real_mv, "*/pre.txt")
+        make_fake_command(fakebin, "rmdir", real_rmdir, "*/instances/*")
+        proc = run_observe(
+            root,
+            "--enable",
+            "--out",
+            str(out),
+            "--tag",
+            "f004pre",
+            env_extra={"PATH": fake_path_env(fakebin)},
+        )
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        state = parse_state(out / "wakobs_state.env")
+        assert state.get("STOPPED") == "0", state
+        assert state.get("CLEANUP_VERIFIED") == "no", state
+        assert state.get("CLEANUP_ERROR", "") != "", state
+        assert not (out / "meta.txt").exists()
+        assert not (out / "pre.txt").exists()
+        assert not (out / "trace.txt").exists()
+        assert not (out / "post.txt").exists()
+        assert len(list((root / "instances").iterdir())) == 1
+
+        proc2 = run_observe(root, "--stop", "--out", str(out))
+        assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+        assert "cleanup_verified=yes" in proc2.stdout
+        state2 = parse_state(out / "wakobs_state.env")
+        assert state2.get("STOPPED") == "1", state2
+        assert state2.get("CLEANUP_VERIFIED") == "yes", state2
+        assert state2.get("CLEANUP_ERROR", "") == "", state2
+        for name in ("meta.txt", "trace.txt", "post.txt"):
+            f = out / name
+            assert f.is_file(), name
+            assert not f.is_symlink(), name
+            assert stat.S_IMODE(f.lstat().st_mode) == 0o600, name
+        assert list((root / "instances").iterdir()) == []
+        assert (root / "kprobe_events").read_text().strip() == ""
+    print("PASS f004_enable_failure_before_meta_retry")
+
+
+def test_f004_stop_instance_removal_failure_retry():
+    real_rmdir = shutil.which("rmdir")
+    assert real_rmdir
+    with tempfile.TemporaryDirectory() as td:
+        root, out, _, _ = setup_capture(td)
+        inst = next((root / "instances").iterdir())
+        (inst / "trace").write_text("CAPTURED_TRACE\n")
+        fakebin = Path(td) / "fakebin"
+        make_fake_command(fakebin, "rmdir", real_rmdir, "*/instances/*")
+        proc = run_observe(
+            root,
+            "--stop",
+            "--out",
+            str(out),
+            env_extra={"PATH": fake_path_env(fakebin)},
+        )
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "cleanup_verified=no" in proc.stdout
+        state1 = parse_state(out / "wakobs_state.env")
+        assert state1.get("STOPPED") == "0", state1
+        assert state1.get("CLEANUP_VERIFIED") == "no", state1
+        err = state1.get("CLEANUP_ERROR", "")
+        assert err != "" and "\n" not in err
+        assert "instance" in err, err
+        assert (root / "kprobe_events").read_text().strip() == ""
+        assert len(list((root / "instances").iterdir())) == 1
+        assert (out / "trace.txt").read_text() == "CAPTURED_TRACE\n"
+
+        proc2 = run_observe(root, "--stop", "--out", str(out))
+        assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+        assert "cleanup_verified=yes" in proc2.stdout
+        state2 = parse_state(out / "wakobs_state.env")
+        assert state2.get("STOPPED") == "1", state2
+        assert state2.get("CLEANUP_VERIFIED") == "yes", state2
+        assert state2.get("CLEANUP_ERROR", "") == "", state2
+        assert list((root / "instances").iterdir()) == []
+        assert (out / "trace.txt").read_text() == "CAPTURED_TRACE\n"
+        assert (root / "kprobe_events").read_text().strip() == ""
+    print("PASS f004_stop_instance_removal_failure_retry")
+
+
 def main():
     tests = [
         test_complete_transaction_and_timeline,
@@ -1067,6 +1285,11 @@ def main():
         test_f003_stop_rejects_tampered_state,
         test_f003_stop_rejects_unsafe_targets,
         test_f003_dry_run_rejects_symlink_out,
+        test_f004_enable_failure_partial_probe_cleanup_retry,
+        test_f004_enable_failure_full_cleanup_marks_verified,
+        test_f004_enable_failure_instance_removal_retry,
+        test_f004_enable_failure_before_meta_retry,
+        test_f004_stop_instance_removal_failure_retry,
     ]
     for test in tests:
         test()

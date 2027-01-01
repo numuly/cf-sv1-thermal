@@ -26,6 +26,19 @@
 - state 中的 `OUT_DIR` 必须与本次 `--stop --out` 解析后的目录完全一致（防止状态重定向）；`INSTANCE`/`GROUP` 必须匹配 `^wakobs_[A-Za-z0-9_]+$`；`CREATED_PROBES` 的 token 必须在已知事件白名单（`ec_space`、`ec_space_ret`、`exec_op`、`exec_op_ret`、`pm_notify`）内。
 - `state_set` 保持原子替换语义，但改用已验证目录内的安全临时文件，不残留 `*.tmp.*` 临时文件。
 
+## 清理状态机与重试（F-004）
+
+初始化失败（`--enable` 的 ERR trap 路径）与正常 `--stop` 都必须在验证清理结果后才会标记完成：
+
+- 对 `CREATED_PROBES` 中每个探针：删除后必须检查 `${GROUP}/${ev}` 已不在 `$TRACE_ROOT/kprobe_events`；单次删除失败不忽略。
+- 必须尝试移除并验证 `$TRACE_ROOT/instances/$INSTANCE` 已不存在；探针清理失败不会跳过 instance 清理尝试，反之亦然。
+- 状态字段：
+  - `STOPPED=1`：仅当所有已创建探针删除验证成功且 instance 移除验证成功时才写入；任何清理失败场景保持 `STOPPED=0`，允许后续 `--stop --out OUT` 重试。
+  - `CLEANUP_VERIFIED=yes|no`：本次清理是否全部验证通过；失败时为 `no`。
+  - `CLEANUP_ERROR=<单行摘要>`：失败时为具体失败摘要（单行、无换行），成功时清空为空值。
+- 初始化失败仍以非零退出（保留原始失败码语义）；若失败发生在 `meta.txt`/`trace.txt` 尚未创建时，后续 `--stop` 允许以安全原子方式创建缺失的输出文件并完成重试清理，不因缺失文件崩溃。
+- 正常 `--stop` 在清理失败时保持 `STOPPED=0`、`CLEANUP_VERIFIED=no` 并记录 `CLEANUP_ERROR`，重试成功后写入 `STOPPED=1`、`CLEANUP_VERIFIED=yes` 并清空 `CLEANUP_ERROR`。
+
 ## 离线测试
 
 无需 root 或真实 tracefs；测试仅使用临时目录和 fake `WAK_TRACE_ROOT`：
@@ -36,4 +49,4 @@ bash -n scripts/wak-observe.sh
 python3 -m py_compile scripts/wak-parse.py tests/test_wak_parse.py
 ```
 
-安全负向用例断言：被指向的 victim 文件/目录内容不变、tracefs 未被部分修改（`kprobe_events`/`instances` 保持原状）、`STOPPED` 未被错误置 1；移除威胁后正常 `--stop` 仍可成功清理。
+安全负向用例断言：被指向的 victim 文件/目录内容不变、tracefs 未被部分修改（`kprobe_events`/`instances` 保持原状）、`STOPPED` 未被错误置 1；移除威胁后正常 `--stop` 仍可成功清理。清理状态机用例通过 fake `mv`/`rmdir` 注入探针删除失败、instance 移除失败与初始化前段失败（meta/trace 尚未创建），断言失败时 `STOPPED=0`/`CLEANUP_VERIFIED=no`/`CLEANUP_ERROR` 非空，重试 `--stop` 后清理完成且状态更新为 `STOPPED=1`/`CLEANUP_VERIFIED=yes`。

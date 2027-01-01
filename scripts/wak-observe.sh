@@ -775,16 +775,75 @@ write_daemon_meta() {
   return 0
 }
 
+instance_present() {
+  local itr="$TRACE_ROOT/instances/$1"
+  [ -e "$itr" ] || [ -L "$itr" ]
+}
+
+cleanup_error_summary() {
+  printf '%s' "$1" | tr '\r\n' '  ' | cut -c1-300
+}
+
+# Cleanup after an initialization failure (ERR trap path). Always attempts both
+# probe deletion and instance removal, verifies both, and records the verified
+# result in state. STOPPED=1 is written only when both checks pass.
 cleanup_partial() {
-  local ev
+  local ev fail=0 errs="" summary
   for ev in "${CREATED[@]}"; do
-    delete_probe "$ev" || true
+    if ! delete_probe "$ev"; then
+      echo "wak-observe: cleanup_partial: failed to delete probe: ${GROUP}/${ev}" >&2
+      errs="${errs:+$errs; }delete_probe_failed:${ev}"
+      fail=1
+    fi
+    if grep -q "${GROUP}/${ev}[: ]" "$TRACE_ROOT/kprobe_events" 2>/dev/null; then
+      echo "wak-observe: cleanup_partial: probe still present: ${GROUP}/${ev}" >&2
+      errs="${errs:+$errs; }probe_remaining:${ev}"
+      fail=1
+    fi
   done
-  if [ -n "$STATE" ] && [ -f "$STATE" ]; then
-    state_set "STOPPED" "1"
-  fi
   if [ -n "${INSTANCE:-}" ]; then
-    remove_instance "$INSTANCE" 2>/dev/null || true
+    if ! remove_instance "$INSTANCE" 2>/dev/null; then
+      echo "wak-observe: cleanup_partial: failed to remove instance: $INSTANCE" >&2
+      errs="${errs:+$errs; }remove_instance_failed:${INSTANCE}"
+      fail=1
+    fi
+    if instance_present "$INSTANCE"; then
+      echo "wak-observe: cleanup_partial: instance still present: $INSTANCE" >&2
+      errs="${errs:+$errs; }instance_remaining:${INSTANCE}"
+      fail=1
+    fi
+  fi
+  if [ -n "$STATE" ] && { [ -e "$STATE" ] || [ -L "$STATE" ]; }; then
+    if [ "$fail" -eq 0 ]; then
+      if ! state_set CLEANUP_ERROR ""; then
+        echo "wak-observe: cleanup_partial: failed to clear CLEANUP_ERROR" >&2
+        fail=1
+      fi
+      if [ "$fail" -eq 0 ] && ! state_set CLEANUP_VERIFIED yes; then
+        echo "wak-observe: cleanup_partial: failed to record CLEANUP_VERIFIED" >&2
+        fail=1
+      fi
+      if [ "$fail" -eq 0 ] && ! state_set STOPPED 1; then
+        echo "wak-observe: cleanup_partial: failed to record STOPPED=1" >&2
+        fail=1
+      fi
+      if [ "$fail" -ne 0 ]; then
+        state_set CLEANUP_VERIFIED no >/dev/null 2>&1 || true
+        state_set STOPPED 0 >/dev/null 2>&1 || true
+      fi
+    else
+      summary="$(cleanup_error_summary "$errs")"
+      [ -n "$summary" ] || summary="cleanup_failed"
+      if ! state_set CLEANUP_ERROR "$summary"; then
+        echo "wak-observe: cleanup_partial: failed to record CLEANUP_ERROR" >&2
+      fi
+      if ! state_set CLEANUP_VERIFIED no; then
+        echo "wak-observe: cleanup_partial: failed to record CLEANUP_VERIFIED=no" >&2
+      fi
+      if ! state_set STOPPED 0; then
+        echo "wak-observe: cleanup_partial: failed to record STOPPED=0" >&2
+      fi
+    fi
   fi
 }
 
@@ -916,6 +975,8 @@ stop_capture() {
   if [ -d "$itr" ]; then
     echo "stop wall=${stop_wall}" > "$itr/trace_marker" 2>/dev/null || true
     echo 0 > "$itr/tracing_on" 2>/dev/null || true
+  fi
+  if [ -d "$itr" ] && [ -f "$itr/trace" ]; then
     local tmp
     if ! tmp="$(mktemp -- "$OUT/.wakobs.XXXXXX")"; then
       echo "wak-observe: failed to create temp trace file in $OUT" >&2
@@ -957,16 +1018,27 @@ stop_capture() {
   fi
 
   # kprobe definitions are global; delete only definitions recorded as created.
-  local cleanup_ok=1
+  local cleanup_ok=1 cleanup_errs=""
   for ev in "${CREATED[@]}"; do
-    delete_probe "$ev" || true
+    if ! delete_probe "$ev"; then
+      echo "wak-observe: cleanup failed to delete probe: ${GROUP}/${ev}" >&2
+      cleanup_errs="${cleanup_errs:+$cleanup_errs; }delete_probe_failed:${ev}"
+      cleanup_ok=0
+    fi
     if grep -q "${GROUP}/${ev}[: ]" "$TRACE_ROOT/kprobe_events" 2>/dev/null; then
       echo "wak-observe: cleanup failed, probe still present: ${GROUP}/${ev}" >&2
+      cleanup_errs="${cleanup_errs:+$cleanup_errs; }probe_remaining:${ev}"
       cleanup_ok=0
     fi
   done
   if ! remove_instance "$INSTANCE" 2>/dev/null; then
     echo "wak-observe: warning: could not remove instance $INSTANCE" >&2
+    cleanup_errs="${cleanup_errs:+$cleanup_errs; }remove_instance_failed:${INSTANCE}"
+    cleanup_ok=0
+  fi
+  if instance_present "$INSTANCE"; then
+    echo "wak-observe: warning: instance still present: $INSTANCE" >&2
+    cleanup_errs="${cleanup_errs:+$cleanup_errs; }instance_remaining:${INSTANCE}"
     cleanup_ok=0
   fi
 
@@ -974,14 +1046,30 @@ stop_capture() {
     echo "wak-observe: failed to write post snapshot: $post_out" >&2
     return 1
   fi
-  if ! state_set CLEANUP_VERIFIED "$([ "$cleanup_ok" -eq 1 ] && echo yes || echo no)"; then
-    return 1
-  fi
   if [ "$cleanup_ok" -eq 1 ]; then
-    state_set STOPPED 1 || return 1
+    if ! state_set CLEANUP_ERROR ""; then
+      return 1
+    fi
+    if ! state_set CLEANUP_VERIFIED yes; then
+      return 1
+    fi
+    if ! state_set STOPPED 1; then
+      return 1
+    fi
   else
+    local cleanup_summary
+    cleanup_summary="$(cleanup_error_summary "$cleanup_errs")"
+    [ -n "$cleanup_summary" ] || cleanup_summary="cleanup_failed"
+    if ! state_set CLEANUP_ERROR "$cleanup_summary"; then
+      return 1
+    fi
+    if ! state_set CLEANUP_VERIFIED no; then
+      return 1
+    fi
     # Keep STOPPED=0 so a later --stop can retry leftover probe/instance cleanup.
-    state_set STOPPED 0 || return 1
+    if ! state_set STOPPED 0; then
+      return 1
+    fi
   fi
   echo "=== stopped WAK observation ==="
   echo "out=$OUT"
@@ -1001,10 +1089,12 @@ case "$MODE" in
     ;;
   probe-self-test) probe_self_test ;;
   enable)
+    [ -n "$OUT" ] || { echo "wak-observe: --enable requires --out" >&2; exit 2; }
     resolve_out_path "$OUT"
     enable_capture
     ;;
   stop)
+    [ -n "$OUT" ] || { echo "wak-observe: --stop requires --out" >&2; exit 2; }
     resolve_out_path "$OUT"
     stop_capture
     ;;
