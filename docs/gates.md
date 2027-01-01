@@ -722,9 +722,10 @@ exit=0
 > 本节仅记录本轮 L2 离线实现/门禁/证据；不修改历史里程碑/已验证事实/waivers；不宣称真机 PASS 或 verifier PASS。
 
 - **目标/实现**：把 mode/firmware root-only 从 CLI 约定提升到文件系统/服务层：canonical root-only `/etc/sv/mode`（`0644 root:root`；`/etc/sv 0755 root:root`；daemon 只读，不在 `ReadWritePaths`），legacy `/var/lib/sv/mode` 忽略（不读/不写/不回退）；`/var/lib/sv/{tier,turbo}` 与 `/run/sv-sentinel/manual-fan` 组写行为保持；fresh 安装安全写 `/etc/sv/mode`（`mktemp` + 0600 + root:root + 0644 + no-replace）、升级不创建默认 mode、fresh+upgrade 幂等迁移/清理 legacy（仅 root uid 0、`mode & 0022 == 0`、内容严格 `sv|system` 可信并迁移；`0664 root:sv-ctl`/bogus/非 root/symlink 不提升并移除+warn；目录保留+warn；迁移失败无部分文件、可信 legacy 保留供重试但不读取）；卸载 purge/真卸载删除 `/etc/sv/mode`、remove 保留；`fan.rs` 复用 `DIE_HARD_C`；文档一致性（ExecStartPre 历史/superseded、cold-boot UNVERIFIED、manual+battery Turbo、`release_bleed_centi_pct` 独立速率、WAK 临时命名）。
-- **提交链（基线 `e83afe88378f854421995cac9728fbbd742fbd13`；不 amend/rebase/push；具体 hash 见 `git log --oneline e83afe8..HEAD` 与 `ec/evidence/security-2027-01-02/security-b2-git-check.txt`）**：
-  - `feat(security): move mode intent to root-only /etc/sv/mode with safe legacy migration`（userspace `backend/cli/fan`、`tests/security_b2.rs`、systemd 注释、packaging 模板+渲染、p6/m4 脚本）
-  - `docs(security): document root-only mode boundary, migration and batch2 consistency fixes`（README/packaging README/docs/决策文档；本记录不内嵌自身 hash）
+- **提交链（基线 `e83afe88378f854421995cac9728fbbd742fbd13`；不 amend/rebase/push；最终链见 `git log --oneline e83afe8..HEAD` 与 `ec/evidence/security-2027-01-02/security-b2-git-check.txt`）**：
+  - `20169fe4811f52aad67c9d8a6ca454d8d1e00eb3`（父 `e83afe8`）`feat(security): move mode intent to root-only /etc/sv/mode with safe legacy migration`（userspace `backend/cli/fan`、`tests/security_b2.rs`、systemd 注释、packaging 模板+渲染、p6/m4 脚本）
+  - `dbb4883438ca0d9446d5127bd9428f1ade39ce0a`（父 `20169fe`）`docs(security): document root-only mode boundary, migration and batch2 consistency fixes`（README/packaging README/docs/决策文档）
+  - docs-only 台账记录提交（父 `dbb4883`；自身 hash 见 git log/evidence，不在本节自引用）
 - **离线门禁结果（实际执行；原始输出见 `ec/evidence/security-2027-01-02/security-b2-*`）**：
   - `cargo fmt --check` → exit0；`cargo test --offline --locked` → exit0 **375 passed / 0 failed**（45 suites；新增 `security_b2` 6）；`cargo clippy --offline --locked --all-targets -- -D warnings` → exit0；`cargo build --offline --locked --release` → exit0。
   - `scripts/m3-offline-check.sh` → exit0 末行 `M3 OFFLINE CHECK: OK`（kernel C/H/ko sha `0d34ebce...`/`c721d0bd...`/`5992b34b...` 不变）；`scripts/m4-offline-check.sh` → exit0 末行 `M4 OFFLINE CHECK: OK`（kernel hash 不变、payload 16、静态规则加强不弱化）；`scripts/check-versions.sh` → `check-versions: OK (2.1.4)`；`scripts/render-packaging.sh --check` → `render-packaging: OK`；`python3 tests/test_wak_parse.py` → 35 tests PASS。
