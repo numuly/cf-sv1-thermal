@@ -1,112 +1,197 @@
-# sv-next 任务账本（TODO / 验证）
+# sv-next 下一阶段任务书：全面超越旧 sv
 
-## Baseline
-- `sv-next` master HEAD `cc2e4f1`（已推送 github+gitea master）+ 未提交工作树修复（本文中标记为 `working tree (post-cc2e4f1, uncommitted, this round)`）。已在 CFSV1-2 (Panasonic CF-SV1, 7.0.0-56-generic) 实机部署验证历史见下文/证据。
-- 历史基线记录：`c25319a`/`43cceaa`/`8936825`/`6d91445`/`7b234cf`/`bf05214`/`3937446`/`b3cc953`/`7ee35c6` 及 0.2.0-12/doctor 25/25 仅作历史，不改写。
+> 制定日期：2026-12-30
+> 当前代码基线（归档任务书前）：`HEAD 226d07f`，版本 `2.1.4`，离线验证 `cargo test --offline --locked` = 341 passed / 0 failed；任务书最初制定于 `5ac0690`（当时 334 passed），历史记录保留。`scripts/check-versions.sh` OK (2.1.4)。
+> 旧版基线：`CF-SV1 Thermal old/`（旧 sv v2.1.3，只读归档；外部原始仓库 `/root/sv1/sv` 只读参考，不修改）。
+> 历史任务账本：原 `tasks/TASKS.md` 已原文归档到 `tasks/archive/TASKS-2026-12-30.md`；历史证据/旧 waivers 不改写，只在新证据中逐项关闭。
+>
+> **总目标**：在保留 2.x 架构安全优势（内核独占 EC、无特权用户态、受控 ABI、fail-safe）的前提下，关闭全部未验证项/waivers，并补齐旧 sv 在测试、仿真、真机验证、运维工具、打包发布、文档上的全部优势；以**可审计指标明确超过旧 sv**，最终形成可复现的“全面超越”结论，而不是口头宣称。
 
-## 已完成（本轮）
+---
 
-### 本轮增量（post-cc2e4f1, uncommitted, this round）— VendorPerf control-handoff hardening
-- [x] VendorPerf control-handoff hardening (code, offline)：新增 `VENDOR_OFF_PENDING_TIMEOUT_S=300s` fail-closed escalation。若 vendor off 仍 pending 超过 timeout，daemon abort 到 `Error`（把所有权交回 firmware，不再声称 managed control），而非无限静默重试。新增 additive 状态可观测字段：`vendor_mode`/`vendor_off_pending`/`vendor_staging`/`vendor_off_pending_for_s`。保留 60s retry backoff。
-- [x] `shutdown()` 修复：若进入前已是 `Phase::Error`，保留 Error（不覆盖为 Stopped），仍尝试 handback 并保留原始错误原因；回归测试覆盖 timeout->abort->shutdown 仍为 Error。
-- [x] 测试更新：`p6_vendor_handoff_audit` persistent-off-pending case 现断言 <300s 持续重试、300s 时 escalation（error）。既有 vendor tests 通过。
-- 验证 PASS（离线）：`cargo test --offline --locked`（全 workspace，0 failed）；`cargo fmt --check` PASS；`cargo clippy --offline --locked --all-targets -- -D warnings` PASS。
-- 风险/未验证：真实 EC 在 vendor off 失败/卡住时行为；若硬件仍停留在 vendor mode，firmware handback 是否足够；observed unknown token 盲区；resume rediscovery 依赖 `observed=="on"`。无 ABS/HARD 变化。不宣称 real-machine pass。
+## 0. 硬约束、非目标与完成判据
 
-- [x] suspend/resume EPERM 竞态崩溃修复：resume_like EPERM 保活+下 tick 恢复；通用 chk/tick resume-race 兜底；恢复后 last_error 清理（`heartbeat failed:`/`resume race:`）。
-- [x] unknown RAPL power (`power_w=None`) 按 Load gate fail-safe（避免 idle 误判）；修复+回归测试已落地（gate/daemon mock/RaplSampler，离线通过；实机未验证）。
-- [x] RAPL sampler 硬化（`working tree (post-b3cc953, uncommitted)`，历史）：读失败清空 `last_sample`/`obs_anchor`/`peak`（恢复后首个成功样本只建新基线，第二个样本才计算恢复后的窗口，避免停读期间大跳变误算）；`>200W`/非有限/负值、`max==0`、`energy>max` fail-closed（unknown power + error）；wrap 无 max 时保留 baseline 但报错。`userspace/tests/p6_rapl_sampler.rs`（12 项通过）。
-- [x] `fan_control_mode`/`fan_gate_active` phase-aware（`working tree (post-b3cc953, uncommitted)`，历史）：`Phase::Firmware => "firmware"`、`Phase::Error => "error"`；managed 优先级不变（`vendor_exit_pending`/`vendor`/`sensor_loss_cool`/`manual`/`pi`/`auto_curve`）；非 vendor_on/off_pending 时 sensor_loss 优先于 manual/PI/auto_curve（与实际分支一致）。`fan_gate_active` 仅当 `phase==Managed && ownership=="managed" && !off_pending && !vendor_on && !sensor_loss && !manual_active && fan config 为 Pi` 时 true；不变量：`fan_gate_active => fan_control_mode=="pi"`。修复非 PI sensor-loss 与 off_pending 的 mode 歧义。
-- [x] `Phase::Stopped` 映射为 `fan_control_mode="stopped"`（`working tree (post-3937446, uncommitted)`，历史）：phase 优先级 `stopped/firmware/error`（非 managed 先按 phase 报告）；`p6_control_mode_phase` 新增 stopped 用例（该文件共 5 PASS）。
-- [x] sensor-loss fail-safe 语义（代码现状）：非 vendor 路径下 sensor-loss 释放 fan override 并强制 Cool curve；vendor off pending 时提前返回（在 vendor off 成功前无法强制 cool curve），并报告 `vendor_exit_pending`。
-- [x] VendorPerf off_pending 完整状态机 mock 覆盖（`working tree (post-b3cc953, uncommitted)`，历史）：外部观测 vendor="on" + sensor loss + off write fail => `vendor_exit_pending`（不误报 `sensor_loss_cool`）；`RETRY_BACKOFF_S=60` 前不重试、到/过 60s 重试；backoff 后 off 成功且 sensor loss 仍在 => 同 tick fallthrough 到 `sensor_loss_cool`；VR 恢复 => `pi`。vendor 单测也覆盖 backoff/retry 与 want=false（off fail 后再成功 -> `TierEnvelope`）。
-- [x] Phase 1 VendorPerf handoff audit (code-only, offline)：**Findings (risk)** P1 off_pending 原为无限持续（60s 重试、无 timeout/escalation）；**本轮 post-cc2e4f1 部分缓解**：新增 `VENDOR_OFF_PENDING_TIMEOUT_S=300s` fail-closed escalation（abort to `Error`，交回 firmware，不再声称 managed control）；timeout 前窗口/控制约束仍在。daemon 在 off_pending/vendor-on 期间 early return（不写 curve/PL/fan PI/turbo）但保持 heartbeat/managed（timeout 前）。VendorPerf 仍 active 时真实安全性依赖 EC 行为——未证实。P1 sensor-loss + vendor-on + off-write-fail => 无 sensor_loss_cool takeover（状态 `vendor_exit_pending`，observed）。P2 resume reset 清 vendor 状态，但若 `observed=="on"` 可重发现；若 observed 为 None/unknown 存在盲区（不尝试 leave）。P2 off write failures 仅 warning+retry（60s backoff），300s timeout 后 escalation（本轮）。**Evidence (offline)** `userspace/tests/p6_vendor_handoff_audit.rs` 3 PASS（原）+ 本轮更新该 case：<300s 持续重试、300s escalation/error；既有 `p6_vendor_off_pending.rs` 覆盖 backoff + off 成功后同 tick sensor_loss_cool。**Not verified** 真实 EC 在 off_pending/VendorPerf 期间行为、真实 off-write 失败模式、真实 resume+vendor-on 硬件路径、observed=None 真实案例、firmware handback 在硬件仍 vendor mode 时是否足够。不宣称 real-machine pass。
-- [x] 6i 负载脚本进一步硬化（`working tree (post-b3cc953, uncommitted)`，历史）：启动失败也将 partial pids/pgids/cleanup_errors 写入 SUMMARY/ANALYSIS/JSONL（异常携带结构化属性；main 记录 `start_load_failed`）；hwmon 发现仅选择 `name==panasonic_ec`（无 last-glob fallback），歧义/缺失 => 结构化 `hwmon_error`；samples/summary 记录 `fan_control_mode` 与 `fan_gate_active`（值/计数）；计时用 monotonic 计算 elapsed/deadline，wall-clock 保留给时间戳；`sv status` timeout/结构化错误、JSON/shape 错误记为 stop reason；`pgid_alive` 对 PermissionError/OSError 保守视为存活；参数校验（workers 1..32，seconds 1..86400）；max_samples 保护；异常退出时原子写 result；记录 `settle_error`/`pids`。ABS/HARD 不变。
-- [x] 6i 负载脚本控制状态/硬件发现 fail-closed（`working tree (post-3937446, uncommitted)`，历史）：hwmon 缺失/歧义时 **不启动负载**，写 SUMMARY/ANALYSIS/JSONL，`stop_reason=hwmon_not_found|hwmon_ambiguous`，记录 `hwmon_error`/`hwmon_path`，exit 2；**hwmon 发现 ok 后、`start_load` 前**做只读 preflight（一次 `read_state()` + 校验）：不可读/坏 shape state、`phase!="managed"`（`control_state:phase=...`）、`ownership!="managed"`（`control_state:ownership=...`）、`fan_control_mode` 缺失/null/unknown 或不在 allowlist `{pi,auto_curve,manual,vendor}`（`control_state:fan_control_mode=...`）、缺温度（`missing_temps:...`）=> **不启动负载**，写 0-sample 结果（SUMMARY/ANALYSIS/JSONL）带 `stop_reason`，exit 2。既有 per-tick 检查保留；`fan_gate_active=false` 单独出现时，若 mode 为合法 managed 模式（`auto_curve`/`vendor`/`manual`/`pi`）则**不**因此停止。ABS/HARD 不变。
-- [x] 6i control-state 校验统一为共享 allowlist（历史，post-bf05214）：`phase==managed`、`ownership==managed`、`fan_control_mode in {pi,auto_curve,manual,vendor}` 由同一检查函数同时用于 preflight 与 runtime loop。runtime 现也会在 ownership 漂移/非 managed、以及任意非 allowlist mode 字符串（不再仅旧 blocklist）时停止并清理 worker。ABS/HARD 不变。
-- [x] 6i temp safety 统一/fail-closed（`working tree (post-7b234cf, uncommitted, this round)`）：preflight 与 runtime 共用同一顺序 `control_state -> temp validity/limits`。非有限/非数字/越界温度（`-20..150C` sanity）按 `invalid_temps` 拒绝（preflight 不启动负载；runtime stop+cleanup）。preflight 也拒绝已超过 HARD/ABS 的起始温度（不启动负载）。排序一致：control-state 原因优先于 missing/invalid/limit temp 原因；行内仍记录 temp 错误证据。ABS/HARD 不变。
-- [x] repo 自测：`scripts/test-onsite-step6i-load-script.py`（15/15 PASS，本轮）覆盖既有 case + startup-failure 结果写入保留 + hwmon `panasonic_ec` 名称选择/歧义/缺失 + hwmon 缺失/歧义不启动负载 + preflight no-start（ownership/missing_temps/非法 mode/bad state 等）+ 不安全控制状态停止（含 auto_curve+gate false 合法不停止）+ runtime ownership-firmware 漂移停止 + runtime 未知 mode `"banana"` 停止（均 stop 并清理 workers）+ NaN/Inf/-Inf/non-number/out-of-range/over-hard/over-abs preflight no-start + runtime NaN stop+cleanup + runtime control-state precedence over missing temp + preflight-delay-does-not-consume-load-duration + status-timeout-stops-and-cleans + sample-interval-exceeded-stops-and-cleans + SIGTERM/SIGINT（os.kill self，main handler）=> stop_reason=="signal"+cleanup_ok+result 写入。**测试隔离修复**：sample-interval-exceeded 用例保存/恢复真实 `time.monotonic`（并断言已恢复），防止 fake clock 泄漏到后续测试（含 signal 测试）。
-- [x] 6i 计时/监控硬化（`working tree (post-7b234cf, uncommitted, this round)`）：load timer 仅在 `start_load()` 成功后开始（preflight 不消耗 load duration）；脚本记录 `requested_duration_s`/`preflight_elapsed_s`/`load_elapsed_s`/`total_elapsed_s`/`load_started_at`/`max_sample_interval_s`/`sv_json_timeout_s` 与 per-sample `read_elapsed_s`。`sv status --json` timeout 默认 2s（env `SV_JSON_TIMEOUT_S`）。sample interval guard（默认 5s，env `SV_MAX_SAMPLE_INTERVAL_S`）在监控窗口卡住/过慢时 stop+clean。ABS/HARD 不变。
-- [x] 6i cleanup 计时语义修复（`working tree (post-43cceaa, uncommitted, this round)`）：`worker_cleanup_elapsed_s` 现在度量负载窗口结束后的真实 worker cleanup（kill/wait/residual）；`settle_elapsed_s` 度量 cleanup 后的 settle sleep+state read；`cleanup_elapsed_s` 保留为 `worker_cleanup_elapsed_s` 的兼容别名。此前 `cleanup_elapsed_s` 实际在 cleanup 之后测量，捕获的是 settle 时间（语义错位）。ABS/HARD 不变。
-- [x] 配置计时器上限（防无穷等待）；Debian sv-ctl 改为 opt-in（与契约/RPM/Arch 一致）。
-- [x] packaging migration/mode publish/systemd RuntimeDirectory 修复；sysfs die 温度范围过滤；json surrogate 处理等（见 git log）。`config.rs`/`migrate.rs` 本轮 post-b3cc953 变更为 rustfmt-only（无行为变化）。
+### 0.1 不可退让的安全/架构红线
+- [ ] 单一 EC 写者：只有 `panasonic_ec` 内核模块调用白名单 ACPI/AML；禁止重新引入 `acpi_call`、`/proc/acpi/call`、root `sv-hw` 执行器、自定义 socket/IPC、root shell 哨兵、运行时 Python/Bash、裸 EC 端口写。
+- [ ] DMI 白名单只接受 `CFSV1*`，fail-closed；不做多机型配置。
+- [ ] PL 只接受整数 `3..=20` W，EPLT `0x0A`，永久拒绝 `0x00`/`0xFF`/`255`；不向真机发送 `PL 0/0xFF/255`。
+- [ ] 曲线只接受 `cool`/`quiet`；`_FSL` 只接受 `0` 或 `1..=100`；不伪造风扇 RPM/tach。
+- [ ] 内核临界保护固定 `skin >= 43°C / VR >= 52°C / die >= 90°C`，连续 3 次 1 s 采样，不放宽；任何异常默认交还固件/更凉。
+- [ ] daemon 非特权（`sv:sv`，无 CAP、NoNewPrivs），不写 `platform_profile`；PPD 只读、不竞争其所有权；EPP/no_turbo 只用 udev 权限规则。
+- [ ] 不引入新的外部 Rust 依赖（保持 std-only）；任何新增依赖必须先单独审批并说明必要性。
+- [ ] 不修改 `CF-SV1 Thermal old/`、历史证据 raw 文件、历史失败记录；不把未验证项写成通过，不伪造 evidence/verifier 结论。
 
-## 本轮验证记录（post-cc2e4f1, uncommitted working tree, this round, offline）
-- 已通过（本轮，离线）：`cargo test --offline --locked` PASS（全 workspace，0 failed；含更新后的 `p6_vendor_handoff_audit` persistent-off-pending case：<300s 持续重试、300s escalation/error）；`cargo fmt --check` PASS；`cargo clippy --offline --locked --all-targets -- -D warnings` PASS。
-- 未验证（实机）：真实 EC 在 vendor off 失败/卡住时行为；硬件仍 vendor mode 时 firmware handback 是否足够；observed unknown token 真实案例；resume + vendor-on 硬件路径。No ABS/HARD change. No real-machine pass claimed.
+### 0.2 明确不保留/需用户另行决策（不要遗漏）
+- [ ] `sv-tray`：按 2026-12-23 用户决定**不保留**（以 CLI/TTY 菜单/overview 替代）。在最终对比表中单列为“旧版独有、用户决策豁免”；若目标改为 100% 功能覆盖，需用户显式改变决定后才能排期。
+- [ ] 旧栈恢复/acpi_call 重装/额外内核安装/live A/B：默认不做；如确需，必须另写授权并保留回滚路径（旧栈只读保留）。
+- [ ] 真机故意热过温/ACPI 故障盲注入/人为加热/堵风道：禁止；只能用受控、可回退方案，严格遵守既有关闭停止线。
+- [ ] `cli.rs`/`daemon.rs` 拆分：暂缓；仅在可维护性/审查指标需要时另立任务，不影响功能/安全验收。
+- [ ] 行数目标（内核 1500 / Rust 生产 2500 等）仅作为监控指标，不是硬门禁；不得为压行删功能或降低安全阈值。
 
-## Stage 2 offline audit+fix (2026-12-30, this session, HEAD c25319a pushed + working tree uncommitted)
-- [x] RAPL (code fix + tests, P1/P2 safety): gap-detected / resume-like ownership-drift recovery paths 现 reset `RaplSampler` 与 `last_power_w`（`userspace/src/daemon.rs`），防止 stale RAPL window 产生 bogus-low power 并允许 suspend/gap 后 gate 误初始化为 Idle。backward/non-monotonic RAPL timestamps 现 fail-closed 为 `rapl_time_non_monotonic` 并 rebaseline（`userspace/src/sysfs.rs`）。新测试 `userspace/tests/p6_rapl_audit.rs`（6 PASS）：recovery/error clearing、max-missing edge、cached-max behavior、backward-energy glitch（large real max）、huge forward jump、backward timestamp。既有 RAPL suites 仍通过。
-- [x] Sensor/vendor (audit + tests, no behavior change): 确认安全：sensor_loss + vendor/off_pending 保持 `vendor_exit_pending`（不 unsafe normal control）；同 tick off-success 且 sensor 仍 missing 时 fallthrough 到 `sensor_loss_cool`；非数字/无效 temp 字符串按 missing 处理 => `sensor_loss_cool`。剩余风险/盲区不变：TierEnvelope observed_vendor_perf unknown token（no leave attempt）、off_pending 无限重试/无升级、resume rediscovery 依赖 `observed=="on"`。新测试 `userspace/tests/p6_sensor_vendor_audit.rs`（4 PASS）。
-- 验证 PASS（离线）：`cargo fmt --check`；`cargo clippy --offline --locked --all-targets -- -D warnings`；`cargo test --offline --locked`（全 workspace，0 failed）。
-- 未验证：真实 EC/RAPL permission-fault/resume 硬件行为、真实 vendor observed unknown cases、battery/AC paths。No ABS/HARD changes.
+### 0.3 “全面超越旧 sv”完成判据（全部满足才可宣告）
+- [ ] 所有下列任务关闭；除 0.2 中显式用户决策豁免外，**零 open waiver、零未验证项**。
+- [ ] 存在单一自包含门禁 `scripts/run-all-tests.sh`，最后一行输出 `ALL GATES PASSED`，可在离线环境执行且不依赖私有 oracle；每个阶段均有独立 verifier（全新上下文）PASS 记录。
+- [ ] 旧 sv 869 个 Rust 测试全部完成分类映射（KEEP/ADAPT/DROP），无 TBD；行为断言 100% 落到新测试/真机证据；当前项目 Rust 测试数**超过 869 个**（且全部通过），另加 C host 自检、脚本自测、属性/负面测试。
+- [ ] 旧 sv 13 条 trace / 18 个仿真场景全部在 2.x 语义下重建/覆盖；新增至少覆盖双值 PL、vendor/EPLE、EPP、PI、skin-trust、配置迁移、CLI/菜单、suspend/resume、RAPL 故障的新场景。
+- [ ] 真机全矩阵通过（含 AC/电池边沿、电池冷启动、RTC 唤醒、24 h 长跑、热/ACPI 受控故障、vendor 0xFF/staging、RAPL 权限丢失、PPD/thermald 共存、三种发行版包、Secure Boot/MOK、内核升级 DKMS、失败回滚演练、真实 `/etc/sv.conf` 迁移等，详见 N3）。
+- [ ] Debian/RPM/Arch 三平台包均实际构建并完成安装/升级/卸载/回滚验证；`2.1.4` 之后的正式版本号/标签/CHANGELOG/校验和/可复现构建齐全。
+- [ ] 运维工具链至少达到旧版并超过：部署/回滚自动化与演练、独立 soak verdict、bench/对照、repro-build、依赖/供应链审计、文档真值检查、公共发布卫生检查。
+- [ ] 文档达到旧版以上：无过期状态横幅干扰、单一当前状态源、完整中文 + 英文 README、`man sv(1)` 随包安装、最终 `docs/sv-vs-legacy.md` 对比报告给出逐项证据链。
+- [ ] 性能/资源基准明确不劣于旧版，并在关键指标上更优：二进制体积、常驻内存、空闲 CPU、启动时延、CLI 延迟、构造/部署复杂度、依赖数（当前 0 外部 Rust 依赖为硬优势）。
+- [ ] 上游项目完成 Phase 0（方法—调用点—执行上下文清单、DKMS 自动加载防护、双写者冲突复现），并在用户授权后提交第一个上游系列；未获授权时明确标 BLOCKED，不冒充完成。
+- [ ] 最终输出 `docs/sv-vs-legacy.md`：功能、架构、安全、测试、真机证据、运维、文档逐项旧新对照与结论；由独立 verifier 复核 PASS 后才可对外宣称“全面超越旧 sv”。
 
-## 本轮验证记录（HEAD 43cceaa pushed + working tree post-43cceaa uncommitted, this round，2026-12-30 本 session 全量离线 + CFSV1-2 受控短 smoke）
-- 已通过（本轮新增/复核，离线）：`python3 -m py_compile ec/evidence/p6/onsite-step6i-load-script.py` PASS；`scripts/test-onsite-step6i-load-script.py` 15/15 PASS（含 SIGTERM/SIGINT 回归：os.kill self/main handler，断言 stop_reason=="signal"+cleanup_ok+result 写入；sample-interval-exceeded 用例已修复 fake-clock 泄漏；既有 case 仍通过）；`/tmp/opencode/test_6i_cleanup.py` 4/4 PASS；`bash scripts/m4-offline-check.sh` PASS；`bash scripts/p6-fresh-install-tests.sh` PASS；`bash scripts/p6-version-cleanup-tests.sh` PASS。
-- 已通过（本 session 新增，离线，code-only）：`userspace/tests/p6_vendor_handoff_audit.rs` 3 PASS（uncommitted 新测试；vendor handoff audit：resume-like 后 observed=on 重发现、off_pending 60s 持续重试无升级、observed None/garbage/"1" 不触发 leave）。无代码变更。
-- 已通过（本轮实机 smoke，CFSV1-2，2026-12-30，本 session，受控，非热/长跑/VendorPerf/RAPL 故障验收）：`python3 ec/evidence/p6/onsite-step6i-load-script.py --workers 1 --seconds 10 --out /tmp/opencode/step6i-smoke3-10s.jsonl --tag smoke3-10s` 完成 10 samples，`stop_reason=null`，`cleanup_ok=true`，无 thermal trip；temps 低位（max_skin 28.15C/max_vr 33.95C/max_die 62C）；`preflight_elapsed_s=0.039s`、`load_elapsed_s=10.0`、`worker_cleanup_elapsed_s=1.001`（真实 worker cleanup）、`settle_elapsed_s=2.029`（cleanup 后 settle sleep+state read）、`cleanup_elapsed_s=1.001`（=`worker_cleanup_elapsed_s` 兼容别名）、`total_elapsed_s=13.07`，`read_elapsed_s` ms 量级。**仅短 smoke，不宣称 real-machine pass（超出该 smoke 的实机项仍未验证）。**
-- 历史 smoke（同日早先，本 round）：`step6i-smoke2-10s.jsonl`（10 samples, stop_reason=null, cleanup_ok=true, load_elapsed_s=10.0, cleanup_elapsed_s=2.033, total_elapsed_s=13.072，旧 cleanup 语义）；`step6i-smoke-10s.jsonl`（`load_elapsed_s=13.498s` overshoot，已由绝对 deadline+sleep 截断修正）。smoke2/smoke3 仅短 smoke。
-- 已通过（同基线前序离线记录，保留）：`cargo fmt --check` PASS；`cargo test --offline --locked` PASS（全 workspace，0 failed；含 `p6_control_mode_phase` 5 PASS、`p6_vendor_off_pending` 1 PASS、`p6_sensor_loss_control_mode` 4 PASS、`p6_sensor_loss_combo` 5 PASS、`p6_resume_eperm` 2 PASS、`p6_resume_eperm_generic` 2 PASS、`p6_rapl_sampler` 12 PASS、`p6_rapl_daemon_gate` 2 PASS、`p6_rapl_unknown_gate` 3 PASS、vendor lib 7 PASS 等）；`cargo clippy --offline --locked --all-targets -- -D warnings` PASS。
-- 未验证（实机）：AC/电池边沿、电池冷启动、RTC poweroff wake、热/ACPI 注入、真实 RAPL 权限丢失、真实 EC cool 保护、真实 vendor 0xFF/sensor-loss 行为；长跑/热负载/VendorPerf/RAPL 故障注入验收未做。新修复不宣称 real-machine pass。
+---
 
-## 生命周期/实机验证（连续执行）
-- [x] 短 suspend/resume 多轮（含 Batch D 5/5 PASS：30/60/30/90/30s；本轮累计 10+ 轮，含 15/20/30/45/60/90/120/180/300s；rtcwake -m mem RTC 自唤醒）。结果：无崩溃、服务全程 active、自愈恢复（drift 递增、hb=true、managed）；过程可见短暂 EPERM 竞态窗口（已自愈，last_error 可短暂残留后清除）。证据：`/tmp/opencode/lifecycle-soak.jsonl`（用户环境）。
-- [x] 带负载挂起（4 worker CPU load 前 suspend，3 轮 30s）。结果：恢复正常，无崩溃。证据：`/tmp/opencode/lifecycle-soak.jsonl` (batch C)。
-- [x] 满载/持续负载 soak 实测（M6-3，已实测，非待做）：当前配置下 30–60min 连续满载不可持续（保护正确）。1w 100% =~375s 触 ABS 51.5C（hard:false,no trip）；2w=~101s/64s；4w=~101s。2w 无裕量试验冲到 52.25C 并触发真实 thermal trip（已恢复）→ ABS 51.5 + HARD 52 分层正确，不可缩裕量。
-- [x] 可持续负载基线（重复实机验证 PASS×3）：`1-worker / 50% duty-cycle (10s on/10s off) / 30min`。
-- [x] L1 长稳态 PASS：50% duty-cycle 60min，start 27.25C / peak 47.05C / final 46.55C / 3601.9s / 3335 samples / duration_done / managed+managed / thermal_trips=0 / 174 轮 reaped（`/tmp/opencode/soak-duty-1w50-L1-60m.jsonl`）。
-- [x] L2 长稳态 PASS：50% duty-cycle 120min，start 28.65C / peak 48.95C / final 47.05C / 7215.3s / 6668 samples / duration_done / managed+managed / thermal_trips=0 / 360 轮 worker 全部 reaped（`/tmp/opencode/soak-duty-1w50-L2-120m.jsonl`）。
-- [ ] H1 高环温 30min（等待自然较高室温；不人为加热/堵风道）。
-- [x] L3 多周期 PASS：3×(50% 30min + 冷却到 VR<=35C) 自动编排，全部 duration_done/managed/thermal_trips=0。
-  - c1: start 29.15C / peak 47.05C / final 47.05C / cooldown 320.5s->34.85C
-  - c2: start 34.85C / peak 47.45C / final 46.55C / cooldown 321.1s->34.85C
-  - c3: start 34.85C / peak 47.45C / final 47.05C
-  证据：`/tmp/opencode/l3-multicycle-summary.jsonl`（各轮 jsonl 在 `/tmp/opencode/soak-duty-1w50-L3c{1,2,3}.jsonl`）。
-- [ ] 33% duty-cycle（非优先）。
-  - r1: start 46.05C / peak 50.35C / final 47.05C / 1802.3s / 1669 samples / trips=0 / 84 reaped（`/tmp/opencode/soak-duty-1w50.jsonl`）
-  - r2: start 32.55C / peak 46.55C / final 46.05C / 1820.6s / 1684 samples / trips=0 / 85 reaped（`/tmp/opencode/soak-duty-1w50-r2.jsonl`，起始更冷）
-  - r3: start 34.45C / peak 47.05C / final 46.05C / 1813.9s / 1678 samples / trips=0 / 85 reaped（`/tmp/opencode/soak-duty-1w50-r3.jsonl`）
-  结论：三次均 duration_done、<51.5C、managed/managed、无 thermal trip、worker 全部回收。限定：非长期/非高环温保证；r1 峰值最接近线（裕量 1.15C）；status_ts 重复是数据质量限制。
-- [ ] RTC 关机后唤醒（poweroff wake）——未执行（会真实关机；需用户在场确认后执行）：`rtcwake -m off -s 120`（或用户指定时长），唤醒后检查 `sv.service`/`sv doctor`/state。
-- [ ] 超长睡眠/多天多周期 soak——未完成（当前仅分钟级最长 300s）。可继续脚本化循环（见下方命令）；多天需 unattended 计划与用户确认。
-- [ ] AC↔电池实时边沿——**阻塞（物理）**：BAT1=Panasonic CF-VZSU1C 存在(97%, Not charging)，AC online=1；需用户物理拔/插电并观察状态切换。检查命令：`cat /sys/class/power_supply/AC/online /sys/class/power_supply/BAT1/status; sv status --json`。
-- [ ] 真正电池冷启动策略——**阻塞（物理）**：需电池供电冷启动/重启验证默认策略与服务行为。
-- [ ] 真实 thermal trip/ACPI 失败注入——**阻塞（风险/手段）**：不可盲注入；需受控方法（不破坏 EC）。当前仅有自动恢复逻辑与历史证据。
-- [ ] 真机 vendor 0xFF/staging 8 核触发——**未触发**：需满足温度/负载条件；soak 中观察 vendor_seen。不能强行伪造。
+## N0. 基线与流程准备（先做，快速收口）
 
-## 真机发行版/安全/迁移（仍待）
-- [ ] RPM/Arch 在 CFSV1 真机上的 EC/风扇/温控运行路径验证（VM 已验证安装/DKMS/卸载）。
-- [ ] Secure Boot 开启下实际 MOK 签名/enrollment（当前 host SecureBoot disabled / SetupMode 1）。
-- [ ] 真实 `/etc/sv.conf` 在线迁移（当前系统无 `/etc/sv.conf`）。
-- [ ] 失败回滚/恢复演练（包/配置/模块）。
+- [ ] **N0-1 账本归档**：原 `TASKS.md` 已归档 `tasks/archive/TASKS-2026-12-30.md`；确认 git 仅新增归档与新账本，历史证据未变。
+- [ ] **N0-2 工作树清理**：清理/忽略 `scripts/__pycache__/` 等构建残留；建立干净基线提交并记录 HEAD、版本、资产哈希。
+- [ ] **N0-3 红线机器检查**：把 0.1 红线做成可失败静态/自检脚本（无 `acpi_call`/无裸 EC 端口/无第二写者/无 runtime Python-Bash/PL 0xFF 拒绝/阈值/DMI/权限/udev 仅权限等），纳入 `run-all-tests.sh` 并做 --self-test 反证。
+- [ ] **N0-4 Verifier 与证据纪律**：每个 Gate 交付 L2 独立 verifier 记录（命令、输出、sha、未验证项）；禁止自审 PASS；证据目录 `ec/evidence/next/` 开始新编号，旧 raw 不改。
+- [ ] **N0-5 状态源与版本/标签清理**：明确当前版本唯一来源（`packaging/version.env` / Cargo / `VERSION_LINE` / 包模板），消除历史 `2.2.0-1 → 2.1.4` 造成的叙事歧义；处理已存在的 `v2.1.4` tag（当前指向旧提交 `e9437b1`，不得直接用于当前源码发行）：经显式批准后重定向，或改用下一版本号（如 `2.2.0`），并保证最终 tag、源码提交、DEB/RPM/Arch 包与校验文件一致；建立 CHANGELOG 与下一正式版本。
+- [ ] **N0-6 交付节奏**：按 N1 → N2（可并行 N3 准备）→ N3 → N4 → N5 推进；每个阶段完成后跑全量门禁 + 独立 verifier；任何真机动作先写授权/停止线/回滚步骤。
 
-## 内核兼容性（deferred）
-- [ ] P1-2：`panasonic_ec_zone_temp()` 用 `thermal_zone_get_zone_by_name()+thermal_zone_get_temp()`（`kernel/panasonic-ec/panasonic-ec.c`），目标内核 7.0.0-56-generic 无 refcounted lookup/put API；第三方 thermal zone 注销与读并发存在理论 UAF。`cancel_delayed_work_sync()` 仅保证本模块 work 退出。降级：die 不可用时 `die_degraded`，保留 EC skin/VR 保护（非完整替代）。待 thermal core 安全引用 API 后迁移。
+---
 
-## Future 项目（未排期）
-- [ ] Linux 上游化与 EC 所有权设计基线：`docs/future/upstream/architecture-v3.md`、`docs/future/upstream/ec-ownership-matrix.md`（2026-12-29 定稿；仅设计基线，Phase 0 未启动，不改控制代码）。
-  - 路线：上游优先只读遥测 + 粗粒度 `platform_profile`；`sv` 的 PI 风扇闭环、精细 PL/曲线/`_FSL` 保留在 DKMS 可选后端；上游接受厂商控制 ABI 不作为 `sv` 可用前提。
-  - 第一个上游系列：单一硬件所有者 + 安全只读接口；不携带完整六状态仲裁机。
-  - 后续（需单独排期/授权）：Phase 0 方法—调用点—执行上下文清单、DKMS 自动加载防护实现与测试、真机双写者冲突复现、上游 maintainer 沟通。
+## N1. 立即修复/硬化当前遗留风险（代码与离线证据）
 
-## 明确暂缓/不做
-- [ ] `sv-tray`（defer）
-- [ ] 上游 patch 提交（见 Future 项目）
-- [ ] `cli.rs`/`daemon.rs` 拆分
-- [ ] 旧栈恢复演练（`/root/sv1` 只读保留）
+> 目标：先清掉当前审计与 P6/M6 残留风险，避免带病进入大验证。
 
-## 可直接执行的续测命令（需用户在场确认风险项）
-```bash
-# 继续多周期 suspend/resume（示例：再 10 轮）
-for s in 60 120 300 60 180 300 60 120 300 600; do rtcwake -m mem -s "$s"; sleep 6; systemctl is-active sv.service; python3 -c "import json; d=json.load(open('/run/sv/state.json')); print(d.get('phase'),d.get('ownership'),d.get('heartbeat_ok'),d.get('last_error'))"; done
+### VendorPerf / 传感器 / RAPL / 生命周期
+- [ ] **N1-1 VendorPerf handoff 全路径 fail-safe**
+  - 处理 `observed_vendor_perf` 未知/无法解析 token 的盲区（当前不尝试 leave）；明确 fail-safe 退出策略并有 mock 测试。
+  - 处理 resume 重发现只在 `observed=="on"` 的盲区；覆盖 observed `None`/garbage/非标准字符串。
+  - 覆盖 sensor-loss + vendor-on + off 写失败窗口（记录 `vendor_exit_pending`，确认 300 s timeout 后 Error/handback，不长时间停留在不可控状态）。
+  - 验证 vendor off 失败/卡住时真实 EC 行为与 firmware handback 是否足够（真机受控项放 N3-7；先完成模块/daemon mock 与静态证据）。
+- [ ] **N1-2 RAPL 与遥测新鲜度硬化**
+  - 真实 RAPL 权限丢失/读失败/解析错误/计数器回绕/时间回退/大前跳/恢复 fresh-baseline，全部有回归测试与证据。
+  - 补 VR 缺失 + power unknown + sensor-loss 组合集成测试，确认 Load/VR floor/sensor_loss_cool 优先级无缺口。
+  - 给传感器数据加新鲜度/时间戳校验（避免陈旧非 None 值被当新值）；确认 die 缺失降级边界。
+- [ ] **N1-3 suspend/resume 瞬态 EPERM 消除或确定性收敛**
+  - 固化已落地的有界同 tick resume-race 重试与耗尽后下一 tick 收敛（`e57e3c7`/`614162a`，最多 3 次尝试）；继续补齐通用 chk/tick EPERM 路径、长延迟/并发注入测试，并验证持续 race 的收敛边界。
+  - 验证成功恢复后 `last_error` 清理；覆盖跨天/长睡眠/带负载 suspend/AC↔电池期间 suspend（真机项联动 N3-3）。
+- [ ] **N1-4 内核 `thermal_zone` 生命周期风险 P1-2**
+  - 评估目标内核及可支持内核范围内的安全引用 API / 生命周期方案（禁止伪造修复）；选择修复或记录经独立评审的明确残余风险与降级边界。
+  - 目标：消除 `panasonic_ec_zone_temp()` raw pointer 理论 UAF，或提供上游可接受的安全替代（如兼容层/独立读取路径）并加 host/静态检查。
+- [ ] **N1-5 6i 负载/soak 脚本收尾**
+  - 处理脚本被 SIGKILL 时无法执行 finally 的残留 worker 风险（外层 watchdog/cgroup/systemd transient unit 清理与超时保证）。
+  - 固化当前已修复项：preflight/control-state allowlist/temp safety/cleanup 计时/signal/超时；补真实 2c/4c/8c 分级与 `pwm1_enable` 采样回归。
+- [ ] **N1-6 配置/CLI/解析器鲁棒性**
+  - 覆盖畸形 TOML/旧 INI 迁移/意图文件/state JSON/`--json`/`--kv`/hwmon sysfs 解析/菜单输入/非 UTF-8/超长/巨大文件/符号链接/权限错误/损坏数据；fail-closed、零写、可诊断。
+  - 增加属性测试/模糊式自测（std-only 实现，不引入外部依赖）；对 CLI broken-pipe/退出码/权限/root-only 跨用户再回归。
+- [ ] **N1-7 内核模块故障注入/静态加固**
+  - 扩展 C host 自检：ACPI 失败/超时/无效返回值、thermal trip（含 FIRMWARE 下强制 handback 4 写序列）、watchdog timeout、resume/reboot/rmmod、PL 非法值零写、vendor 交互/fail-safe。
+  - 增加内核编译 warning/静态检查（如 `make W=1`/可用的 sparse/clang 分析在离线环境能跑的部分），保持可复现源码哈希。
+- [ ] **N1-8 关闭审计遗留观察项**
+  - 逐条核对 `docs/audit-2026-12-30.md`、`docs/cli-compat.md`、`docs/daemon.md`、`docs/abi.md` 中所有 NOT VERIFIED/FINDING/已知风险；已解决项补回归测试，未解决项转成明确真机/上游任务并跟踪到关闭。
 
-# RTC 关机后唤醒（会关机）
-# sudo rtcwake -m off -s 120
+---
 
-# AC/电池边沿（物理拔插电时观察）
-watch -n2 'cat /sys/class/power_supply/AC/online /sys/class/power_supply/BAT1/status; echo ---; python3 -c "import json; d=json.load(open(\"/run/sv/state.json\")); print(d.get(\"on_battery\"),d.get(\"effective_tier\"),d.get(\"fan_gate\"))"'
+## N2. 测试、仿真与门禁：在深度和数量上超过旧 sv
 
-# soak 结果（完成后）
-tail -n 5 /tmp/opencode/soak-30m.stdout.txt
-python3 -c "import json; lines=open('/tmp/opencode/soak-30m.jsonl').read().strip().split('\n'); print(lines[-1])"
+> 旧版优势：869 Rust 测试、13 traces、18 场景、独立 oracle、soak/verdict/bench/drill。目标：全部补齐并超过。
+
+- [ ] **N2-1 旧 869 测试逐条映射台账**
+  - 新建 `tests/behavior/legacy-test-map.*`（含 `crate/file/test_name/分类 KEEP|ADAPT|DROP/对应新测试/F1 功能项/状态`），行数严格 = 869、无遗漏/无重复/无 TBD。
+  - DROP 仅限架构内部件（旧 IPC/socket/sv-hw/sentinel/tray 等），行为断言必须改挂新测试；每条 KEEP/ADAPT 指向实际测试名/真机项。
+- [ ] **N2-2 测试规模目标**
+  - Rust 测试总数超过 869（当前 334），新增覆盖旧行为映射 + 2.x 新特性 + 故障注入；不得用无意义空测试凑数，需行为断言与边界值。
+  - 保持 `cargo fmt --check`、`cargo clippy --offline --locked --all-targets -- -D warnings`、`cargo build --offline --locked --release` 全绿；禁止 `#[ignore]` 藏失败。
+- [ ] **N2-3 重建仿真/回放能力（对标并超过旧 `sv-sim`）**
+  - 用 2.x 语义重建 13 条旧 trace 对应场景 + 18 个旧场景；新增场景至少覆盖双值 PL 17/20、vendor 0xFF/EPLE/staging、EPP/AC 边沿、PI 闭环、skin-trust 投票、配置迁移、CLI/菜单、RAPL 异常、suspend/resume、失效回退。
+  - 提供确定性 replay/仿真测试入口与期望 diff 审阅记录；旧 trace 只作意图参考，不直接照搬旧内部动作/文案。
+- [ ] **N2-4 单一自包含总门禁 `scripts/run-all-tests.sh`**
+  - 聚合：fmt/clippy/test/release build、内核 host 自检/静态检查/m1–m4、打包与模板一致、udev/systemd 校验、Python 脚本自测、红线检查、文档真值/公共发布卫生、版本一致性、bundle/包内容检查；不依赖私有 oracle。
+  - 每个检查器带 --self-test 反证（篡改关键常量/红线必须失败）；最后一行严格 `ALL GATES PASSED`；失败不得被吞。
+- [ ] **N2-5 覆盖率与测试质量度量**
+  - 新增可复现覆盖率/断言统计（可用工具缺失时用仓库自包含映射统计替代），为关键路径设定并达成覆盖率目标；输出到证据。
+  - 对安全关键函数（fan/PI、PL envelope、vendor、RAPL、config/migrate、daemon 控制、C ABI 边界）做分支/边界/异常台账。
+- [ ] **N2-6 构建/供应链/复现工具**
+  - 新增 `scripts/repro-build.sh`（同一源码两次构建对比二进制/包哈希或确定性说明）、`scripts/audit.sh`（Rust 依赖/脚本/许可证/敏感信息/公共发布卫生）。
+  - 保持零外部 Rust 依赖为硬优势；记录旧版 98 包依赖 vs 新版的对比证据。
+
+---
+
+## N3. 真机全矩阵验证（需用户在场/授权；失败即停止线）
+
+> 原则：每项先写授权、预检、停止线、回滚步骤；不得为通过而放宽阈值/加热/盲目注入；旧栈/额外内核/live A/B 需单独授权。
+
+### 电源/温控/生命周期
+- [ ] **N3-1 AC↔电池实时边沿（物理拔插，至少 3 轮）**：验证 `on_battery/effective_tier/PL 10 W 上限/电池强制 power-saver/AC unknown=battery`、无 crash、恢复 managed/heartbeat；记录时间线 + doctor/state。
+- [ ] **N3-2 电池供电冷启动**：确认开机后服务/模块/默认策略、power-saver/PL 上限、无 AC 误判；对比 AC 冷启动策略。
+- [ ] **N3-3 多轮 suspend/resume 与长睡眠**：覆盖 30/60/120/300/600 s 多轮、跨天/多天、带载 suspend、AC↔电池期间 suspend；确认 FIRMWARE hold、显式 SIGHUP 恢复、无崩溃/漂移恢复、EPERM 窗口收敛。
+- [ ] **N3-4 RTC 自唤醒与关机唤醒**：按可逆方案临时禁输入唤醒，验证 `rtcwake -m mem` 真正由 RTC 唤醒（wakealarm 消耗、IRQ8/rtc0 wakeup_count、pm_wakeup_irq 证据）；再验证 `rtcwake -m off` 关机唤醒后服务/模块健康；结束后显式恢复唤醒源。
+- [ ] **N3-5 高环温 H1 与长时间 soak（超过旧版未完成的 24 h）**
+  - H1 高环温 30 min（等待自然高室温，不人为加热/堵风道）。
+  - 33% duty-cycle 基线与多周期回归。
+  - 在受控条件下完成 **24 h 连续 soak / duty-cycle + 负载窗口**，用独立 `soak-verdict` 判读（无盲 PASS、journal 覆盖、采样缺口、门控/PL 包络/trust/skin/VR 指标齐全）；完成即超过旧版从未完成的 24 h 认证。
+  - 30–60 min 满载/8 核 soak 重复 ≥3 次并评估 VR 余量（当前峰值 50.85 < 51.5，裕量仅 0.65°C，需明确安全结论，不缩裕量）。
+- [ ] **N3-6 热/ACPI 故障受控验证**
+  - 真实超温/trip 或可安全注入路径（先设计独立停止线与恢复；禁止盲注入）验证内核 critical trip、FIRMWARE 下 handback 4 写、daemon/恢复。
+  - ACPI/EC 读取错误、watchdog timeout、SIGHUP 非法配置、无效 intent/config、模块卸载/重载（MANAGED 下交还）、shutdown 保留 Error 等失败路径真机验证。
+- [ ] **N3-7 vendor 0xFF/staging 真机验证**
+  - 在安全条件下触发/观察 8 核 staging、vendor 0xFF、退出路径（VR 48/52 线、Sensor loss、手动/心跳/临界/suspend/resume/reboot/rmmod），确认 `EPLE`/`CEFM`/状态字段与 fail-safe；若无法安全触发必须说明物理限制并保留明确未验证，不得伪称通过。
+- [ ] **N3-8 真实 RAPL 权限丢失/异常恢复**
+  - 受控撤销/恢复 `energy_uj` 读取权限或等价故障窗口，验证 unknown power -> Load、VR floor、错误计数/恢复 fresh baseline、无 Idle 误保持；恢复后健康。
+- [ ] **N3-9 PPD/thermald/platform_profile 共存**
+  - 真机 PPD 活跃、PPD 改档、外部写 `platform_profile`、thermald 存在、CPU governor 变化；验证 sv 只读 PPD、不写 `platform_profile`、漂移重断言、不竞争所有权、doctor 报告正确。
+
+### 打包/升级/安全启动/跨发行版
+- [ ] **N3-10 三平台包真机矩阵**
+  - Debian：fresh install + 重启后 modules-load 顺序/service 自动启动、升级、降级/回滚、卸载/purge、conffile 保留/自定义、`/etc/default/sv` 各边界、真实旧 `/etc/sv.conf` 在线迁移（备份/不覆盖/失败路径）。
+  - RPM 与 Arch：在 CFSV1 真机（或经用户批准的等价可启动系统）实际构建/安装/升级/卸载并验证 EC/风扇/温控/模块/服务路径，不只静态检查/VM。
+  - 新内核安装/DKMS 自动重建/重启加载、缺 headers/hook 失败提示；无重复/歧义模块、版本一致。
+- [ ] **N3-11 Secure Boot + MOK**
+  - 在开启 Secure Boot 的 CFSV1 上完成 MOK 生成/签名/import/enrollment 或明确完整操作路径；验证未签名时 fail-closed 与 doctor 修复提示；不自动签名/不自动执行密钥操作。
+- [ ] **N3-12 真实交互/权限/菜单/CLI**
+  - 普通用户（mint）写意图/只读、`sv-ctl` 组权限、root-only 写与危险 confirm、跨用户拒绝、真实 TTY 富菜单/线性菜单/follow broken-pipe、`sv off/on/autostart/restore`、配置迁移 dry-run/actual；覆盖 `docs/cli-compat.md` 兼容矩阵与迁移脚本。
+- [ ] **N3-13 失败恢复/回滚演练**
+  - 包/配置/模块失败场景（安装中断、DKMS 失败、错误配置、模块不可加载、服务反复崩溃、systemd exit 2 不重启循环）与回滚到上一版本/恢复固件交还/恢复配置的端到端演练；记录没有残留、无第二写者、状态健康。
+- [ ] **N3-14 硬件未知面与跨 SKU/BIOS**
+  - 关闭 M2 carry-over 未验证项或明确写为不支持：EPLT 受控观测、曲线 `0x02`/`0x0D+`、`TFN2`、电池 80%、跨 SKU/BIOS DMI 白名单与非目标机零写；`0x79` 无读回继续作为已知负结论记录。
+- [ ] **N3-15 性能/功耗基线与旧版对比**
+  - 在允许范围内采集新栈 vs 旧归档/（经授权）live A/B 的 RPM→EC 效果、温度/功耗、启动时延、常驻内存、空闲 CPU、二进制体积、CLI 延迟；无法 live A/B 时用旧归档数据 + 明确限制，不能伪造等价证明。
+
+---
+
+## N4. 产品化、兼容、运维与文档：补齐旧版全部优势
+
+- [ ] **N4-1 运维工具链对齐并超过旧版**
+  - 实现/验证 `scripts/deploy.sh`、`scripts/rollback.sh`、`scripts/rollback-drill.sh`、`scripts/soak-preflight.sh`、`scripts/soak-verdict.py`（独立实现、不 import 治理器判定、自带 --self-test）、`scripts/bench-ab.py`/shadow 对照（核心逻辑离线可跑）、`scripts/check-doc-truth.sh`、`scripts/check-public-hygiene.sh`（新已有则补强）、`scripts/check-gate-lines.sh` 等价物。
+  - 新工具必须有 dry-run/预检/回滚/失败停止；禁止 root helper/写越过模块 ABI。
+- [ ] **N4-2 CLI/配置兼容收口**
+  - 对 `docs/cli-compat.md` 每项做接受度评审：低风险缺口补齐（旧常用读形状、别名、状态输出、服务命令）；不可兼容项提供迁移脚本/明确检测错误/文档；用自动化契约测试锁住旧脚本常用路径。
+  - 验证旧 `/etc/sv.conf` 全键迁移、retired key 告警、dry-run 零写、不覆盖用户新配置、原子写与失败恢复。
+- [ ] **N4-3 打包/发布工程**
+  - Debian/RPM/Arch 模板、DKMS `source.sha256`、systemd/udev/sysusers/tmpfiles 完全一致；`check-versions.sh` 覆盖所有源；构建脚本离线/可复现；三平台包构建产物哈希/元数据/文件清单留证。
+  - 正式版本号、git tag（先完成 N0-5 的 `v2.1.4` 冲突处理）、CHANGELOG/RELEASE notes、签名/校验和流程；安装包不含 evidence/scripts/tests；发布卫生检查通过。
+- [ ] **N4-4 文档重构（超越旧版且清除当前债务）**
+  - 把 `docs/gates.md`、`docs/test-report.md`、`docs/contract.md`、`docs/abi.md`、`docs/daemon.md`、`docs/cli.md` 顶部巨型历史横幅迁入 `docs/archive/history/`；当前文档只保留当前状态 + 指针，单一真相源。
+  - 修正过期表述（如 `TASKS` 旧基线、版本叙述、未更新验证状态）；每条能力写清“已验证/未验证/决策豁免”，与代码/证据一致。
+  - 补齐英文 README、完整 `man sv(1)`（随包安装）、安装/升级/回滚/迁移/Secure Boot/DKMS/troubleshooting 文档；文档真值检查与公共发布卫生门禁。
+- [ ] **N4-5 最终对比报告**
+  - 生成 `docs/sv-vs-legacy.md`：架构/安全/功能/测试/仿真/真机证据/运维/文档/性能逐项对照，引用新证据与旧归档证据；明确旧版独有但用户豁免项（`sv-tray`）与所有已关闭 waiver；结论由独立 verifier 复核 PASS。
+
+---
+
+## N5. 上游化与长期领先（超过旧版未完成的上游目标）
+
+- [ ] **N5-1 Phase 0 完成（授权后）**：按 `docs/future/upstream/architecture-v3.md` 产出方法—调用点—执行上下文完整清单；实现并测试 DKMS 自动加载防护（已有上游独立 writer 时 fail-closed）；在受控环境复现双写者冲突与防护。
+- [ ] **N5-2 上游首个系列**：单一硬件所有者 + 安全只读遥测/hwmon/thermal（后续 coarse `platform_profile`），不携带完整六状态策略机；保持 DKMS 精细控制为可选后端；提交上游并记录 review 过程（需用户单独授权；未授权时标 BLOCKED）。
+- [ ] **N5-3 上游遗留跟踪**：把 `thermal_zone` 生命周期等内核风险转成上游可接受方案/补丁或明确长期降级边界；持续跟踪新内核 API/ABI 兼容并回归测试。
+- [ ] **N5-4 持续验证机制**：将 24 h/长稳/真机矩阵/包升级/回滚做成可重复、可审计的发布前 checklist 与证据脚本，确保后续版本不退回旧 waivers。
+
+---
+
+## 任务关闭记录模板（每项/每 Gate 必须附）
+
+```text
+Task/Gate:
+Baseline (HEAD/version/date):
+Authorized by (用户授权/停止线/回滚):
+Commands + raw output path + sha256:
+Independent verifier (context/verdict/commit):
+Unverified/waiver remaining (must be none unless explicitly user-waived):
+Docs/evidence updated:
 ```

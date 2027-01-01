@@ -1,2 +1,4 @@
 target/
 ec/evidence/
+
+__pycache__/
