@@ -1,6 +1,6 @@
 # WAK 观测脚本（`scripts/wak-observe.sh`）
 
-`scripts/wak-observe.sh` 是开发/诊断用的 WAK 观测工具（非安装包运行时依赖）：在受控的 tracefs instance 中临时注册本脚本自己的 `wakobs_*` kprobe，采集 suspend/resume 期间的 EC 事务，并在停止时只清理自己创建的探针与 instance。离线测试使用 fake `WAK_TRACE_ROOT`，不在真机上运行。
+`scripts/wak-observe.sh` 是开发/诊断用的 WAK 观测工具（非安装包运行时依赖）：在受控的 tracefs instance 中临时注册本脚本自己的 `wakobs_*` kprobe，采集 suspend/resume 期间的 EC 事务，并在停止时只清理自己创建的探针与 instance。离线测试使用显式 `--fake-trace-root DIR` 提供的受控 fake tracefs 根，不使用 `WAK_TRACE_ROOT`（`WAK_TRACE_ROOT` 仅用于真实 tracefs，指向非 tracefs 会被拒绝）；不在真机上运行。
 
 ## 模式
 
