@@ -149,7 +149,9 @@ Upgrades (`$2` non-empty) never run this bootstrap.
   remains the single EC writer. New evidence:
   `ec/evidence/p6/upgrade-fix2-module-probe.txt`; old
   `ec/evidence/p6/upgrade-fix-module-probe.txt` raw is preserved but marked
-  SUPERSEDED/WRONG.
+  SUPERSEDED/WRONG. Host-global DKMS `modprobe_on_install` is the one
+  external override that could still auto-load the module via `dkms install`;
+  see `## DKMS modprobe_on_install boundary (unverified)`.
 
 ## Package upgrade restart (minimal, no module hot-swap)
 
@@ -188,8 +190,46 @@ Upgrades (`$2` non-empty) never run this bootstrap.
 - Kernel/module version changes are **not** hot-swapped by package scripts:
   they require DKMS rebuild via the distro kernel hook and a reboot so
   `modules-load.d` loads the new module before the new userspace starts.
+  Host-global DKMS `modprobe_on_install` is a separate boundary that also
+  applies to `dkms install` during upgrade; see
+  `## DKMS modprobe_on_install boundary (unverified)`.
 - The previously drafted complex restart helper and module hot-swap scheme
   remain removed; no such file/action exists in packaging.
+
+## DKMS modprobe_on_install boundary (unverified)
+
+- Packaging `postinst`/`%post`/`post_install` call `dkms add/build/install`
+  for the running kernel; they never invoke module load/unload commands
+  themselves. However `dkms` itself is host-configured: read-only inspection
+  of the installed dkms 3.2.2 (`/usr/sbin/dkms`) shows that when
+  `modprobe_on_install` is non-empty and `$kernelver` equals `$(uname -r)`,
+  a successful `dkms install` runs a `modprobe -a -b -q` sweep over device
+  modalias entries and may restart `systemd-modules-load.service` (read-only
+  evidence: `ec/evidence/packaging-fix-2027-01-02/item4-dkms-config-readonly.txt`).
+- If the host-global `/etc/dkms/framework.conf` (or a
+  `/etc/dkms/framework.conf.d/*.conf` drop-in) enables
+  `modprobe_on_install="true"`, installing this package on the running kernel
+  could therefore auto-load `panasonic_ec` (and other modules matched by the
+  modalias sweep). That would conflict with the fresh-install promise above
+  (enable only, no module load, reboot required) and could trigger the
+  recorded module thermal-timer/EC-write behavior noted in the module probe
+  safety paragraph. Real-host fresh install with that option enabled is
+  **unverified / design boundary**; no automatic workaround is claimed.
+- This configuration is host-global and shared by other DKMS packages. This
+  package does **not** modify `/etc/dkms` and does not add a hard automatic
+  interceptor/override in packaging scripts (avoiding false positives and
+  changing the host/DKMS contract beyond packaging ownership).
+- Read-only detection (no writes): inspect effective non-comment assignments
+  in `/etc/dkms/framework.conf` and `/etc/dkms/framework.conf.d/*.conf`
+  (for example `grep -R '^[[:space:]]*modprobe_on_install' /etc/dkms`), check
+  whether the module is already loaded via `/sys/module/panasonic_ec` and
+  `lsmod`, and inspect `dkms status`. On this machine (read-only check,
+  2027-01-02) dkms is 3.2.2, `/etc/dkms/framework.conf` contains only the
+  commented default `# modprobe_on_install="true"` (no active assignment;
+  `framework.conf.d/autoinstall_all_kernels.conf` sets only
+  `autoinstall_all_kernels="yes"`), and the module/registration observed in
+  `lsmod`/`dkms status` come from the already-deployed stack; this boundary
+  case was not exercised by a fresh install.
 
 ## Generic old DKMS cleanup (upgrade/uninstall) and RPM %postun fix
 
