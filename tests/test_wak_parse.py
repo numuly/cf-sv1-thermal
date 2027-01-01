@@ -1260,6 +1260,8 @@ def test_f004_enable_failure_partial_probe_cleanup_retry():
         assert state2.get("STOPPED") == "1", state2
         assert state2.get("CLEANUP_VERIFIED") == "yes", state2
         assert state2.get("CLEANUP_ERROR", "") == "", state2
+        assert state2.get("TRACE_CAPTURED") == "no", state2
+        assert state2.get("CAPTURE_ERROR", "") == "", state2
         assert (root / "kprobe_events").read_text().strip() == ""
         assert list((root / "instances").iterdir()) == []
         assert (out / "trace.txt").is_file()
@@ -1311,7 +1313,11 @@ def test_f004_enable_failure_instance_removal_retry():
         assert "\n" not in err
         assert "instance" in err, err
         assert (root / "kprobe_events").read_text() == ""
-        assert len(list((root / "instances").iterdir())) == 1
+        residual = list((root / "instances").iterdir())
+        assert len(residual) == 1
+        # Fake residual instance was emptied before failed rmdir; give it a
+        # regular trace file as a real tracefs instance would have.
+        (residual[0] / "trace").write_text("")
 
         proc2 = run_observe(root, "--stop", "--out", str(out))
         assert proc2.returncode == 0, proc2.stdout + proc2.stderr
@@ -1354,7 +1360,9 @@ def test_f004_enable_failure_before_meta_retry():
         assert not (out / "pre.txt").exists()
         assert not (out / "trace.txt").exists()
         assert not (out / "post.txt").exists()
-        assert len(list((root / "instances").iterdir())) == 1
+        residual = list((root / "instances").iterdir())
+        assert len(residual) == 1
+        (residual[0] / "trace").write_text("")
 
         proc2 = run_observe(root, "--stop", "--out", str(out))
         assert proc2.returncode == 0, proc2.stdout + proc2.stderr
@@ -1398,7 +1406,9 @@ def test_f004_stop_instance_removal_failure_retry():
         assert err != "" and "\n" not in err
         assert "instance" in err, err
         assert (root / "kprobe_events").read_text().strip() == ""
-        assert len(list((root / "instances").iterdir())) == 1
+        residual = list((root / "instances").iterdir())
+        assert len(residual) == 1
+        (residual[0] / "trace").write_text("CAPTURED_TRACE\n")
         assert (out / "trace.txt").read_text() == "CAPTURED_TRACE\n"
 
         proc2 = run_observe(root, "--stop", "--out", str(out))
@@ -1412,6 +1422,133 @@ def test_f004_stop_instance_removal_failure_retry():
         assert (out / "trace.txt").read_text() == "CAPTURED_TRACE\n"
         assert (root / "kprobe_events").read_text().strip() == ""
     print("PASS f004_stop_instance_removal_failure_retry")
+
+
+def remove_instance_dir(root):
+    inst = next((root / "instances").iterdir())
+    if (inst / "events").is_symlink():
+        (inst / "events").unlink()
+    shutil.rmtree(inst)
+    return inst
+
+
+def test_f006_stop_trace_source_failure_preserves_old_trace_and_retries():
+    with tempfile.TemporaryDirectory() as td:
+        root, out, _, group = setup_capture(td)
+        inst = next((root / "instances").iterdir())
+        trace_src = inst / "trace"
+        if trace_src.is_file() or trace_src.is_symlink():
+            trace_src.unlink()
+        else:
+            shutil.rmtree(trace_src)
+        trace_src.mkdir()
+        old_trace = out / "trace.txt"
+        old_trace.write_text("OLD_TRACE\n")
+        old_trace.chmod(0o600)
+        kp_before = (root / "kprobe_events").read_text()
+        assert group in kp_before
+
+        proc = run_observe(root, "--stop", "--out", str(out))
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stderr
+        assert old_trace.read_text() == "OLD_TRACE\n"
+        st = parse_state(out / "wakobs_state.env")
+        assert st.get("STOPPED") == "0", st
+        assert st.get("CLEANUP_VERIFIED") == "no", st
+        assert st.get("TRACE_CAPTURED") == "no", st
+        err = st.get("CAPTURE_ERROR", "")
+        assert err != "" and "\n" not in err, st
+        assert (root / "kprobe_events").read_text() == kp_before
+        assert len(list((root / "instances").iterdir())) == 1
+
+        trace_src.rmdir()
+        trace_src.write_text("NEW_TRACE\n")
+        proc2 = run_observe(root, "--stop", "--out", str(out))
+        assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+        assert "cleanup_verified=yes" in proc2.stdout
+        st2 = parse_state(out / "wakobs_state.env")
+        assert st2.get("STOPPED") == "1", st2
+        assert st2.get("CLEANUP_VERIFIED") == "yes", st2
+        assert st2.get("TRACE_CAPTURED") == "yes", st2
+        assert st2.get("CAPTURE_ERROR", "") == "", st2
+        assert old_trace.read_text() == "NEW_TRACE\n"
+        assert (root / "kprobe_events").read_text().strip() == ""
+        assert list((root / "instances").iterdir()) == []
+    print("PASS f006_stop_trace_source_failure_preserves_old_trace_and_retries")
+
+
+def test_f006_stop_rejects_symlink_instance_trace():
+    with tempfile.TemporaryDirectory() as td:
+        root, out, _, group = setup_capture(td)
+        inst = next((root / "instances").iterdir())
+        src = inst / "trace"
+        victim = Path(td) / "victim"
+        victim.write_text("VICTIM\n")
+        if src.exists() or src.is_symlink():
+            src.unlink()
+        src.symlink_to(victim)
+        old_trace = out / "trace.txt"
+        old_trace.write_text("OLD_TRACE\n")
+        old_trace.chmod(0o600)
+        kp_before = (root / "kprobe_events").read_text()
+
+        proc = run_observe(root, "--stop", "--out", str(out))
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-observe:" in proc.stderr, proc.stderr
+        assert old_trace.read_text() == "OLD_TRACE\n"
+        assert victim.read_text() == "VICTIM\n"
+        st = parse_state(out / "wakobs_state.env")
+        assert st.get("STOPPED") == "0", st
+        assert st.get("CLEANUP_VERIFIED") == "no", st
+        assert st.get("CAPTURE_ERROR", "") != "", st
+        assert (root / "kprobe_events").read_text() == kp_before
+        assert len(list((root / "instances").iterdir())) == 1
+    print("PASS f006_stop_rejects_symlink_instance_trace")
+
+
+def test_f006_stop_without_instance_creates_empty_trace_not_captured():
+    with tempfile.TemporaryDirectory() as td:
+        root, out, _, _ = setup_capture(td)
+        remove_instance_dir(root)
+        assert not (out / "trace.txt").exists()
+
+        proc = run_observe(root, "--stop", "--out", str(out))
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "cleanup_verified=yes" in proc.stdout
+        st = parse_state(out / "wakobs_state.env")
+        assert st.get("STOPPED") == "1", st
+        assert st.get("CLEANUP_VERIFIED") == "yes", st
+        assert st.get("TRACE_CAPTURED") == "no", st
+        assert st.get("CAPTURE_ERROR", "") == "", st
+        trace = out / "trace.txt"
+        assert trace.is_file() and not trace.is_symlink()
+        assert trace.read_text() == ""
+        assert stat.S_IMODE(trace.lstat().st_mode) == 0o600
+        assert (root / "kprobe_events").read_text().strip() == ""
+        assert list((root / "instances").iterdir()) == []
+    print("PASS f006_stop_without_instance_creates_empty_trace_not_captured")
+
+
+def test_f006_stop_without_instance_preserves_old_trace():
+    with tempfile.TemporaryDirectory() as td:
+        root, out, _, _ = setup_capture(td)
+        remove_instance_dir(root)
+        old_trace = out / "trace.txt"
+        old_trace.write_text("OLD_TRACE\n")
+        old_trace.chmod(0o600)
+
+        proc = run_observe(root, "--stop", "--out", str(out))
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "cleanup_verified=yes" in proc.stdout
+        st = parse_state(out / "wakobs_state.env")
+        assert st.get("STOPPED") == "1", st
+        assert st.get("CLEANUP_VERIFIED") == "yes", st
+        assert st.get("TRACE_CAPTURED") == "yes", st
+        assert st.get("CAPTURE_ERROR", "") == "", st
+        assert old_trace.read_text() == "OLD_TRACE\n"
+        assert (root / "kprobe_events").read_text().strip() == ""
+        assert list((root / "instances").iterdir()) == []
+    print("PASS f006_stop_without_instance_preserves_old_trace")
 
 
 def main():
@@ -1445,6 +1582,10 @@ def main():
         test_f004_enable_failure_instance_removal_retry,
         test_f004_enable_failure_before_meta_retry,
         test_f004_stop_instance_removal_failure_retry,
+        test_f006_stop_trace_source_failure_preserves_old_trace_and_retries,
+        test_f006_stop_rejects_symlink_instance_trace,
+        test_f006_stop_without_instance_creates_empty_trace_not_captured,
+        test_f006_stop_without_instance_preserves_old_trace,
     ]
     for test in tests:
         test()

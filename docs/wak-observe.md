@@ -48,6 +48,16 @@
 - 初始化失败仍以非零退出（保留原始失败码语义）；若失败发生在 `meta.txt`/`trace.txt` 尚未创建时，后续 `--stop` 允许以安全原子方式创建缺失的输出文件并完成重试清理，不因缺失文件崩溃。
 - 正常 `--stop` 在清理失败时保持 `STOPPED=0`、`CLEANUP_VERIFIED=no` 并记录 `CLEANUP_ERROR`，重试成功后写入 `STOPPED=1`、`CLEANUP_VERIFIED=yes` 并清空 `CLEANUP_ERROR`。
 
+## trace 捕获语义与失败处理（F-006）
+
+`--stop` 对 `trace.txt` 的三种来源严格区分：
+
+- **instance 存在**：`$TRACE_ROOT/instances/$INSTANCE/trace` 必须是非符号链接的普通文件，且成功复制到已验证 `--out` 内的安全临时文件并原子落位后，才写入 `TRACE_CAPTURED=yes`、清空 `CAPTURE_ERROR=`。若源路径是符号链接/非普通文件或读取/复制失败：fail-closed 非零退出，不覆盖/清空已有 `trace.txt`，在 stderr 输出 `wak-observe:` 错误并写入单行 `CAPTURE_ERROR=<摘要>`、`TRACE_CAPTURED=no`、`CLEANUP_VERIFIED=no`、`STOPPED=0`；不删除 probes/instance，保留以便修复后重试。
+- **instance 不存在但已有旧 `trace.txt`**：校验旧文件安全后原样保留不改写，继续清理；清理成功写 `STOPPED=1`，并记录 `TRACE_CAPTURED=yes`（沿用旧捕获）、清空 `CAPTURE_ERROR=`。
+- **instance 不存在且无旧 `trace.txt`**：安全创建空 `trace.txt`（不跟随符号链接），清理成功写 `STOPPED=1`、`TRACE_CAPTURED=no`（明确不宣称捕获成功）、清空 `CAPTURE_ERROR=`。
+
+无论哪种情况，仍须满足 F-004：只有 probe 删除验证与 instance 移除验证全部成功才写 `STOPPED=1` / `CLEANUP_VERIFIED=yes`。
+
 ## 离线测试
 
 无需 root 或真实 tracefs；测试仅使用临时目录和显式 `--fake-trace-root`：

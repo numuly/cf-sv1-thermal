@@ -1098,6 +1098,43 @@ validate_stop_targets() {
   return 0
 }
 
+instance_trace_source_error() {
+  local src="$1/trace"
+  if [ -L "$src" ]; then
+    printf 'refusing symlink instance trace: %s' "$src"
+    return 0
+  fi
+  if [ ! -e "$src" ]; then
+    printf 'instance trace missing: %s' "$src"
+    return 0
+  fi
+  if [ ! -f "$src" ]; then
+    printf 'instance trace is not a regular file: %s' "$src"
+    return 0
+  fi
+  return 0
+}
+
+fail_capture() {
+  local msg="$1" summary
+  summary="$(cleanup_error_summary "$msg")"
+  [ -n "$summary" ] || summary="capture_failed"
+  echo "wak-observe: trace capture failed: $msg" >&2
+  if ! state_set CAPTURE_ERROR "$summary"; then
+    echo "wak-observe: failed to record CAPTURE_ERROR" >&2
+  fi
+  if ! state_set TRACE_CAPTURED no; then
+    echo "wak-observe: failed to record TRACE_CAPTURED=no" >&2
+  fi
+  if ! state_set CLEANUP_VERIFIED no; then
+    echo "wak-observe: failed to record CLEANUP_VERIFIED=no" >&2
+  fi
+  if ! state_set STOPPED 0; then
+    echo "wak-observe: failed to record STOPPED=0" >&2
+  fi
+  return 1
+}
+
 stop_capture() {
   prepare_stop_out
   load_state
@@ -1115,6 +1152,15 @@ stop_capture() {
   local meta="$OUT/meta.txt"
   local trace_out="$OUT/trace.txt"
   local post_out="$OUT/post.txt"
+  local source_err=""
+
+  if [ -d "$itr" ]; then
+    source_err="$(instance_trace_source_error "$itr")"
+    if [ -n "$source_err" ]; then
+      fail_capture "$source_err" || return 1
+    fi
+  fi
+
   local stop_wall
   stop_wall="$(date +%s.%N)"
   if ! grep -q '^stop_time_wall=' "$meta" 2>/dev/null; then
@@ -1130,34 +1176,40 @@ stop_capture() {
     echo "stop wall=${stop_wall}" > "$itr/trace_marker" 2>/dev/null || true
     echo 0 > "$itr/tracing_on" 2>/dev/null || true
   fi
-  if [ -d "$itr" ] && [ -f "$itr/trace" ]; then
-    local tmp
+
+  local capture_status="no" tmp
+  if [ -d "$itr" ]; then
+    source_err="$(instance_trace_source_error "$itr")"
+    if [ -n "$source_err" ]; then
+      fail_capture "$source_err" || return 1
+    fi
     if ! tmp="$(mktemp -- "$OUT/.wakobs.XXXXXX")"; then
-      echo "wak-observe: failed to create temp trace file in $OUT" >&2
-      return 1
+      fail_capture "failed to create temp trace file in $OUT" || return 1
     fi
     TEMP_FILES+=("$tmp")
     if ! cat -- "$itr/trace" > "$tmp" 2>/dev/null; then
-      if ! : > "$tmp"; then
-        rm -f -- "$tmp"
-        return 1
-      fi
+      rm -f -- "$tmp"
+      fail_capture "failed to read instance trace: $itr/trace" || return 1
     fi
     if ! install_out_temp "$tmp" "$trace_out" any; then
-      return 1
+      rm -f -- "$tmp" 2>/dev/null || true
+      fail_capture "failed to install trace output: $trace_out" || return 1
     fi
+    capture_status="yes"
   else
-    # Retry after partial cleanup: keep the already-captured trace.
-    if [ ! -e "$trace_out" ] && [ ! -L "$trace_out" ]; then
-      local tmp
+    if [ -e "$trace_out" ] || [ -L "$trace_out" ]; then
+      # Retry after partial cleanup: keep the already-captured trace unchanged.
+      capture_status="yes"
+    else
       if ! tmp="$(mktemp -- "$OUT/.wakobs.XXXXXX")"; then
-        echo "wak-observe: failed to create temp trace file in $OUT" >&2
-        return 1
+        fail_capture "failed to create temp trace file in $OUT" || return 1
       fi
       TEMP_FILES+=("$tmp")
       if ! install_out_temp "$tmp" "$trace_out" any; then
-        return 1
+        rm -f -- "$tmp" 2>/dev/null || true
+        fail_capture "failed to create empty trace output: $trace_out" || return 1
       fi
+      capture_status="no"
     fi
   fi
 
@@ -1200,6 +1252,12 @@ stop_capture() {
     echo "wak-observe: failed to write post snapshot: $post_out" >&2
     return 1
   fi
+  if ! state_set CAPTURE_ERROR ""; then
+    return 1
+  fi
+  if ! state_set TRACE_CAPTURED "$capture_status"; then
+    return 1
+  fi
   if [ "$cleanup_ok" -eq 1 ]; then
     if ! state_set CLEANUP_ERROR ""; then
       return 1
@@ -1231,6 +1289,7 @@ stop_capture() {
   echo "probe_group=$GROUP"
   echo "created_probes=${CREATED[*]}"
   echo "cleanup_verified=$([ "$cleanup_ok" -eq 1 ] && echo yes || echo no)"
+  echo "trace_captured=$capture_status"
   echo "trace=$OUT/trace.txt"
   [ "$cleanup_ok" -eq 1 ]
 }
