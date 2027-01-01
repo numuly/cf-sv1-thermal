@@ -82,12 +82,27 @@ STATE=""
 
 state_get() {
   local key="$1" file="$2"
-  awk -F= -v k="$key" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$file"
+  awk -F= -v k="$key" '$1 == k { sub(/^[^=]*=/, ""); v = $0 } END { print v }' "$file"
 }
 
-state_put() {
-  local key="$1" val="$2"
-  printf '%s=%s\n' "$key" "$val" >> "$STATE"
+# Atomically replace one key in the state file (never append duplicate keys).
+state_set() {
+  local key="$1" val="$2" tmp
+  tmp="${STATE}.tmp.$$"
+  if [ -f "$STATE" ]; then
+    awk -F= -v k="$key" -v v="$val" '
+      $1 == k { if (!done) { print k "=" v; done = 1 }; next }
+      { print }
+      END { if (!done) print k "=" v }
+    ' "$STATE" > "$tmp"
+  else
+    printf '%s=%s\n' "$key" "$val" > "$tmp"
+  fi
+  mv "$tmp" "$STATE"
+}
+
+is_tracefs() {
+  [ "$(stat -f -c %T "$TRACE_ROOT" 2>/dev/null || true)" = "tracefs" ]
 }
 
 load_state() {
@@ -217,11 +232,67 @@ format_has_fields() {
   local field
   [ -r "$file" ] || return 1
   for field in "$@"; do
-    if ! grep -Eq "^[[:space:]]*field:${field}[[:space:]]" "$file"; then
+    if ! grep -Eq "^[[:space:]]*field:.*[[:space:]]${field};" "$file"; then
       echo "missing format field '$field' in $file" >&2
       return 1
     fi
   done
+}
+
+# Fake tracefs roots are used only by offline tests. Real tracefs manages event
+# directories and kprobe_events lines itself, so simulation is never used there.
+fake_event_register() {
+  local ev="$1"
+  local evdir="$TRACE_ROOT/events/$GROUP/$ev"
+  mkdir -p "$evdir"
+  printf '1\n' > "$evdir/id"
+  : > "$evdir/enable"
+  case "$ev" in
+    ec_space)
+      printf 'field:u32 function; offset:16; size:4; signed:0;\nfield:u64 addr; offset:24; size:8; signed:0;\nfield:u32 bits; offset:32; size:4; signed:0;\nfield:u64 val; offset:40; size:8; signed:0;\n' > "$evdir/format"
+      ;;
+    ec_space_ret|exec_op_ret)
+      printf 'field:s32 ret; offset:16; size:4; signed:1;\n' > "$evdir/format"
+      ;;
+    exec_op)
+      printf 'field:s32 kind; offset:16; size:4; signed:1;\nfield:s32 arg; offset:20; size:4; signed:1;\nfield:s32 reg; offset:24; size:4; signed:1;\nfield:s32 lo; offset:28; size:4; signed:1;\nfield:s32 hi; offset:32; size:4; signed:1;\n' > "$evdir/format"
+      ;;
+    pm_notify)
+      printf 'field:u64 action; offset:16; size:8; signed:0;\n' > "$evdir/format"
+      ;;
+  esac
+}
+
+delete_probe() {
+  local ev="$1"
+  if ! grep -q "${GROUP}/${ev}[: ]" "$TRACE_ROOT/kprobe_events" 2>/dev/null; then
+    return 0
+  fi
+  if is_tracefs; then
+    echo "-:${GROUP}/${ev}" >> "$TRACE_ROOT/kprobe_events" 2>/dev/null || true
+  else
+    local tmp
+    tmp="$(mktemp "${TMPDIR:-/tmp}/wakobs-kprobe.XXXXXX")"
+    awk -v pat="[pr]:${GROUP}/${ev} " '$0 !~ ("^" pat) { print }' \
+      "$TRACE_ROOT/kprobe_events" > "$tmp"
+    mv "$tmp" "$TRACE_ROOT/kprobe_events"
+    rm -rf "$TRACE_ROOT/events/$GROUP/$ev"
+    rmdir "$TRACE_ROOT/events/$GROUP" 2>/dev/null || true
+  fi
+}
+
+remove_instance() {
+  local itr="$TRACE_ROOT/instances/$1"
+  [ -d "$itr" ] || return 0
+  if is_tracefs; then
+    rmdir "$itr"
+  else
+    rm -f "$itr/trace" "$itr/trace_clock" "$itr/tracing_on" "$itr/trace_marker" 2>/dev/null || true
+    if [ -L "$itr/events" ]; then
+      rm -f "$itr/events"
+    fi
+    rmdir "$itr"
+  fi
 }
 
 probe_self_test() {
@@ -258,6 +329,9 @@ probe_self_test() {
       break
     fi
     CREATED+=("$ev")
+    if ! is_tracefs; then
+      fake_event_register "$ev"
+    fi
     echo "created: ${GROUP}/${ev}"
   done
 
@@ -273,9 +347,7 @@ probe_self_test() {
   fi
 
   for ev in "${CREATED[@]}"; do
-    if grep -q "${GROUP}/${ev}[: ]" "$TRACE_ROOT/kprobe_events" 2>/dev/null; then
-      echo "-:${GROUP}/${ev}" >> "$TRACE_ROOT/kprobe_events" 2>/dev/null || true
-    fi
+    delete_probe "$ev"
   done
   local remain=0
   for ev in "${CREATED[@]}"; do
@@ -376,16 +448,14 @@ write_daemon_meta() {
 
 cleanup_partial() {
   local ev
+  for ev in "${CREATED[@]}"; do
+    delete_probe "$ev" || true
+  done
   if [ -n "$STATE" ] && [ -f "$STATE" ]; then
-    for ev in "${CREATED[@]}"; do
-      if grep -q "${GROUP}/${ev}[: ]" "$TRACE_ROOT/kprobe_events" 2>/dev/null; then
-        echo "-:${GROUP}/${ev}" >> "$TRACE_ROOT/kprobe_events" 2>/dev/null || true
-      fi
-    done
-    echo "STOPPED=1" >> "$STATE"
+    state_set "STOPPED" "1"
   fi
-  if [ -d "$TRACE_ROOT/instances/${INSTANCE:-__none__}" ]; then
-    rmdir "$TRACE_ROOT/instances/$INSTANCE" 2>/dev/null || true
+  if [ -n "${INSTANCE:-}" ]; then
+    remove_instance "$INSTANCE" 2>/dev/null || true
   fi
 }
 
@@ -400,7 +470,10 @@ register_probe() {
     return 1
   fi
   CREATED+=("$ev")
-  state_put "CREATED_PROBES" "${CREATED[*]}"
+  state_set "CREATED_PROBES" "${CREATED[*]}"
+  if ! is_tracefs; then
+    fake_event_register "$ev"
+  fi
 }
 
 enable_capture() {
@@ -417,16 +490,19 @@ enable_capture() {
 
   mkdir -p "$OUT"
   : > "$STATE"
-  state_put OUT_DIR "$OUT"
-  state_put INSTANCE "$INSTANCE"
-  state_put GROUP "$GROUP"
-  state_put CREATED_PROBES ""
-  state_put STOPPED 0
+  state_set OUT_DIR "$OUT"
+  state_set INSTANCE "$INSTANCE"
+  state_set GROUP "$GROUP"
+  state_set CREATED_PROBES ""
+  state_set STOPPED 0
 
   trap 'rc=$?; trap - ERR; if [ "$rc" -ne 0 ]; then echo "wak-observe: enable failed; cleaning up created probes/instance" >&2; cleanup_partial; fi; exit "$rc"' ERR
 
   mkdir "$TRACE_ROOT/instances/$INSTANCE"
   local itr="$TRACE_ROOT/instances/$INSTANCE"
+  if ! is_tracefs; then
+    ln -s "$TRACE_ROOT/events" "$itr/events"
+  fi
   local meta="$OUT/meta.txt"
   snapshot_state "$OUT/pre.txt" "pre $TAG"
   write_daemon_meta "$meta"
@@ -513,21 +589,20 @@ stop_capture() {
   # kprobe definitions are global; delete only definitions recorded as created.
   local cleanup_ok=1
   for ev in "${CREATED[@]}"; do
+    delete_probe "$ev" || true
     if grep -q "${GROUP}/${ev}[: ]" "$TRACE_ROOT/kprobe_events" 2>/dev/null; then
-      echo "-:${GROUP}/${ev}" >> "$TRACE_ROOT/kprobe_events" 2>/dev/null || true
-      if grep -q "${GROUP}/${ev}[: ]" "$TRACE_ROOT/kprobe_events" 2>/dev/null; then
-        echo "wak-observe: cleanup failed, probe still present: ${GROUP}/${ev}" >&2
-        cleanup_ok=0
-      fi
+      echo "wak-observe: cleanup failed, probe still present: ${GROUP}/${ev}" >&2
+      cleanup_ok=0
     fi
   done
-  if [ -d "$itr" ]; then
-    rmdir "$itr" 2>/dev/null || { echo "wak-observe: warning: could not remove instance $INSTANCE" >&2; cleanup_ok=0; }
+  if ! remove_instance "$INSTANCE" 2>/dev/null; then
+    echo "wak-observe: warning: could not remove instance $INSTANCE" >&2
+    cleanup_ok=0
   fi
 
   snapshot_state "$OUT/post.txt" "post $TAG"
-  state_put CLEANUP_VERIFIED "$([ "$cleanup_ok" -eq 1 ] && echo yes || echo no)"
-  state_put STOPPED 1
+  state_set CLEANUP_VERIFIED "$([ "$cleanup_ok" -eq 1 ] && echo yes || echo no)"
+  state_set STOPPED 1
   echo "=== stopped WAK observation ==="
   echo "out=$OUT"
   echo "instance=$INSTANCE"

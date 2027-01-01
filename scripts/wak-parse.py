@@ -175,9 +175,22 @@ def collect_ec_entries(events):
     entries = []
     open_by_pid = defaultdict(list)
     orphan_rets = []
+    nested_entries = []
     for ev in events:
         if ev["event"] == "ec_space":
             f = ev["fields"]
+            stack = open_by_pid[ev["pid"]]
+            if stack:
+                nested_entries.append(
+                    {
+                        "line_no": ev["line_no"],
+                        "pid": ev["pid"],
+                        "comm": ev["task"],
+                        "ts": ev["ts"],
+                        "open_depth": len(stack),
+                        "raw": ev["raw"],
+                    }
+                )
             entry = {
                 "line_no": ev["line_no"],
                 "raw": ev["raw"],
@@ -193,6 +206,7 @@ def collect_ec_entries(events):
                 "ret_found": False,
                 "ret_ts": None,
                 "ret_line_no": None,
+                "nested_depth": len(stack),
             }
             entries.append(entry)
             open_by_pid[ev["pid"]].append(entry)
@@ -215,7 +229,7 @@ def collect_ec_entries(events):
                         "raw": ev["raw"],
                     }
                 )
-    return entries, orphan_rets
+    return entries, orphan_rets, nested_entries
 
 
 def expand_mailbox_writes(entries):
@@ -353,6 +367,7 @@ def _finalize_transaction(tx, complete, reason, tx_id):
 
 def reconstruct_transactions(writes):
     transactions = []
+    unexpected_er04 = []
     pending_pre = defaultdict(dict)
     open_tx = {}
     tx_id = 0
@@ -379,6 +394,26 @@ def reconstruct_transactions(writes):
         tx = make_tx(pid, pre)
         complete = all(a in tx["fields"] for a in REQUIRED_FIELDS)
         transactions.append(_finalize_transaction(tx, complete, reason, next_id()))
+
+    def record_unexpected_er04(w, reason):
+        unexpected_er04.append(
+            {
+                "line_no": w["line_no"],
+                "ts": w["ts"],
+                "pid": w["pid"],
+                "comm": w["comm"],
+                "cpu": w["cpu"],
+                "addr": w["addr"],
+                "value": w["value"],
+                "value_hex": hx(w["value"]),
+                "bits": w["bits"],
+                "handler_ret": w["handler_ret"],
+                "handler_ret_found": w["handler_ret_found"],
+                "source_class": "unexpected_er04_write",
+                "reason": reason,
+                "raw": w["raw"],
+            }
+        )
 
     for w in writes:
         pid = w["pid"]
@@ -410,6 +445,20 @@ def reconstruct_transactions(writes):
                     pre = pending_pre[pid]
                 pre[addr] = w
         elif addr == 4:
+            if w["value"] != 0xB5:
+                # Only ER04=0xB5 starts/commits a WAK mailbox transaction.
+                # Any other ER04 value is preserved as an unexpected write and
+                # never becomes a fabricated mailbox transaction.
+                record_unexpected_er04(w, "non_b5_er04_write")
+                if pid in open_tx:
+                    old = open_tx.pop(pid)
+                    transactions.append(
+                        _finalize_transaction(
+                            old, False, "er04_non_b5_overwrote_command", next_id()
+                        )
+                    )
+                flush_pre(pid, "non_b5_er04_intervened")
+                continue
             if pid in open_tx:
                 old = open_tx.pop(pid)
                 transactions.append(
@@ -431,7 +480,8 @@ def reconstruct_transactions(writes):
     for pid in list(pending_pre.keys()):
         flush_pre(pid, "missing_er04_at_eof")
     transactions.sort(key=lambda t: (t["start_ts"], t["start_line_no"], t["id"]))
-    return transactions
+    unexpected_er04.sort(key=lambda u: (u["ts"], u["line_no"]))
+    return transactions, unexpected_er04
 
 
 def collect_exec_ops(events):
@@ -650,9 +700,9 @@ def analyze(trace_text, meta_text="", pre_text="", post_text=""):
         if after_stop:
             flags.append("timestamp_after_stop")
 
-    ec_entries, orphan_ec_rets = collect_ec_entries(events)
+    ec_entries, orphan_ec_rets, nested_ec_entries = collect_ec_entries(events)
     writes, ec_quality = expand_mailbox_writes(ec_entries)
-    transactions = reconstruct_transactions(writes)
+    transactions, unexpected_ec_writes = reconstruct_transactions(writes)
     ops, orphan_exec_rets = collect_exec_ops(events)
     daemon_timeline, resume_markers, windows = build_daemon_timeline(ops, events)
     pm_events = [ev for ev in events if ev["event"] == "pm_notify" and "action" in ev]
@@ -680,8 +730,12 @@ def analyze(trace_text, meta_text="", pre_text="", post_text=""):
         flags.append("ec_bits_exceed_u64")
     if orphan_ec_rets:
         flags.append("orphan_ec_space_ret")
+    if nested_ec_entries:
+        flags.append("nested_ec_space_entries")
     if orphan_exec_rets:
         flags.append("orphan_exec_op_ret")
+    if unexpected_ec_writes:
+        flags.append("unexpected_er04_write")
 
     for tx in transactions:
         tx["source_class"] = "unattributed_ec_write"
@@ -794,6 +848,7 @@ def analyze(trace_text, meta_text="", pre_text="", post_text=""):
             "wak_candidates": len(candidates),
             "daemon_mailbox_transactions": len(daemon_tx),
             "unattributed_transactions": len(unattributed),
+            "unexpected_er04_writes": len(unexpected_ec_writes),
             "exec_ops": len(ops),
             "resume_cycles": len(windows),
             "clock_calibration_status": clock["status"],
@@ -806,6 +861,7 @@ def analyze(trace_text, meta_text="", pre_text="", post_text=""):
             "timestamp_after_stop": after_stop[:20],
             "ec_quality": ec_quality,
             "orphan_ec_space_rets": orphan_ec_rets,
+            "nested_ec_space_entries": nested_ec_entries,
             "orphan_exec_op_rets": orphan_exec_rets,
             "unparsed_lines": unparsed[:50],
         },
@@ -824,6 +880,7 @@ def analyze(trace_text, meta_text="", pre_text="", post_text=""):
         "wak_candidates": candidates,
         "daemon_mailbox_transactions": daemon_tx,
         "unattributed_transactions": unattributed,
+        "unexpected_ec_writes": unexpected_ec_writes,
         "daemon_timeline": daemon_timeline,
         "last_relevant_write": last_relevant,
         "stable_after_last_write_s": stable_after,
@@ -863,7 +920,8 @@ def format_report(result):
         "events={events_parsed} unparsed={unparsed_nonempty_lines} "
         "tx={transactions_total} complete={transactions_complete} "
         "incomplete={transactions_incomplete} wak_candidates={wak_candidates} "
-        "daemon_tx={daemon_mailbox_transactions} unattributed={unattributed_transactions}".format(**s)
+        "daemon_tx={daemon_mailbox_transactions} unattributed={unattributed_transactions} "
+        "unexpected_er04={unexpected_er04_writes}".format(**s)
     )
     clock = result["quality"]["clock"]
     lines.append(
@@ -910,6 +968,15 @@ def format_report(result):
         lines.append("  none")
     for tx in others:
         lines.append("  " + _tx_line(tx))
+    lines.append("unexpected ER04 (non-0xB5) writes:")
+    if not result["unexpected_ec_writes"]:
+        lines.append("  none")
+    for uw in result["unexpected_ec_writes"]:
+        lines.append(
+            f"  line {uw['line_no']} t={uw['ts']:.6f} {uw['comm']}-{uw['pid']} "
+            f"addr={uw['addr']} value={uw['value_hex']} reason={uw['reason']}"
+        )
+        lines.append(f"    raw L{uw['line_no']}: {uw['raw']}")
     lines.append("daemon resume timeline:")
     if not result["daemon_timeline"]:
         lines.append("  none")

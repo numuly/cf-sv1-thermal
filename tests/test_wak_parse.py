@@ -364,6 +364,230 @@ def test_cli_json_output():
     print("PASS cli_json_output")
 
 
+def test_non_b5_er04_is_preserved_but_not_a_transaction():
+    mod = load_parser()
+    lines = [marker_line(), pm_line(24840, 110.0, 3)]
+    lines += ec_line("kworker/0:1", 900, 120.0, 4, 0xAA, ret=0)
+    lines.append(pm_line(24840, 130.0, 4))
+    r = mod.analyze("\n".join(lines) + "\n", meta_ok())
+    assert r["mailbox_transactions"] == [], r["mailbox_transactions"]
+    assert r["summary"]["unexpected_er04_writes"] == 1
+    assert r["summary"]["wak_candidates"] == 0
+    uw = r["unexpected_ec_writes"][0]
+    assert uw["value"] == 0xAA and uw["value_hex"] == "0xaa"
+    assert uw["source_class"] == "unexpected_er04_write"
+    assert uw["reason"] == "non_b5_er04_write"
+    assert uw["raw"]
+    assert "unexpected_er04_write" in r["quality"]["flags"]
+
+    # A non-B5 ER04 during a B5-anchored transaction preserves it incomplete.
+    lines = [marker_line(), pm_line(24840, 110.0, 3)]
+    lines += ec_line("kworker/0:1", 900, 120.0, 4, 0xB5, ret=0)
+    lines += ec_line("kworker/0:1", 900, 120.01, 5, 0xCA, ret=0)
+    lines += ec_line("kworker/0:1", 900, 120.02, 4, 0xAA, ret=0)
+    # Pre-ER04 fields interrupted by a non-B5 ER04 are also preserved.
+    lines += ec_line("kworker/0:2", 901, 121.0, 5, 0x79, ret=0)
+    lines += ec_line("kworker/0:2", 901, 121.01, 6, 5, ret=0)
+    lines += ec_line("kworker/0:2", 901, 121.02, 4, 0xCC, ret=0)
+    lines.append(pm_line(24840, 130.0, 4))
+    r2 = mod.analyze("\n".join(lines) + "\n", meta_ok())
+    txs = r2["mailbox_transactions"]
+    assert len(txs) == 2, txs
+    reasons = sorted(tx["reason"] for tx in txs)
+    assert reasons == ["er04_non_b5_overwrote_command", "non_b5_er04_intervened"], reasons
+    assert all(tx["complete"] is False for tx in txs)
+    assert [u["value"] for u in r2["unexpected_ec_writes"]] == [0xAA, 0xCC]
+    print("PASS non_b5_er04_is_preserved_but_not_a_transaction")
+
+
+def test_orphan_and_nested_ec_space_returns():
+    mod = load_parser()
+    lines = [marker_line(), pm_line(24840, 110.0, 3)]
+    # Orphan return with no entry.
+    lines.append(
+        tl(
+            "kworker/0:1",
+            900,
+            119.0,
+            "ec_space_ret",
+            "(acpi_ec_space_handler+0x60/0x60 [vmlinux] <- acpi_ec_space_handler) ret=0",
+        )
+    )
+    # Nested entries before any return: both entries share one pid stack.
+    lines.append(
+        tl(
+            "kworker/0:1",
+            900,
+            120.0,
+            "ec_space",
+            "(acpi_ec_space_handler+0x0/0x60 [vmlinux]) function=1 addr=5 bits=8 val=0x79",
+        )
+    )
+    lines.append(
+        tl(
+            "kworker/0:1",
+            900,
+            120.01,
+            "ec_space",
+            "(acpi_ec_space_handler+0x0/0x60 [vmlinux]) function=1 addr=6 bits=8 val=5",
+        )
+    )
+    lines.append(
+        tl(
+            "kworker/0:1",
+            900,
+            120.02,
+            "ec_space_ret",
+            "(acpi_ec_space_handler+0x60/0x60 [vmlinux] <- acpi_ec_space_handler) ret=0",
+        )
+    )
+    lines.append(
+        tl(
+            "kworker/0:1",
+            900,
+            120.03,
+            "ec_space_ret",
+            "(acpi_ec_space_handler+0x60/0x60 [vmlinux] <- acpi_ec_space_handler) ret=0",
+        )
+    )
+    # Third entry deliberately has no return event.
+    lines.append(
+        tl(
+            "kworker/0:1",
+            900,
+            120.04,
+            "ec_space",
+            "(acpi_ec_space_handler+0x0/0x60 [vmlinux]) function=1 addr=7 bits=8 val=0",
+        )
+    )
+    lines.append(pm_line(24840, 130.0, 4))
+    r = mod.analyze("\n".join(lines) + "\n", meta_ok())
+    flags = r["quality"]["flags"]
+    assert "orphan_ec_space_ret" in flags
+    assert "nested_ec_space_entries" in flags
+    assert "ec_space_ret_missing_for_entry" in flags
+    assert len(r["quality"]["orphan_ec_space_rets"]) == 1
+    assert len(r["quality"]["nested_ec_space_entries"]) == 1
+    assert r["quality"]["nested_ec_space_entries"][0]["open_depth"] == 1
+    assert r["quality"]["ec_quality"]["ec_entries_missing_ret"] == 1
+    # The missing return must not be reported as a successful handler return.
+    for tx in r["mailbox_transactions"]:
+        if any(w["line_no"] == 8 for w in tx["raw_events"]):
+            assert "handler_status_unknown" in tx["quality_flags"] or tx["complete"] is False
+    print("PASS orphan_and_nested_ec_space_returns")
+
+
+def make_fake_tracefs(base):
+    root = Path(base) / "tracing"
+    (root / "instances").mkdir(parents=True)
+    sr = root / "events" / "power" / "suspend_resume"
+    sr.mkdir(parents=True)
+    (sr / "enable").write_text("0\n")
+    (sr / "filter").write_text("")
+    (root / "kprobe_events").write_text("")
+    (root / "trace_clock").write_text("local\n")
+    (root / "trace").write_text("GLOBAL_TRACE_SENTINEL\n")
+    (root / "available_filter_functions").write_text(
+        "acpi_ec_space_handler\n"
+        "panasonic_ec_exec_op [panasonic_ec]\n"
+        "panasonic_ec_pm_notify [panasonic_ec]\n"
+    )
+    return root
+
+
+def test_enable_stop_lifecycle_cleans_probes_and_instance():
+    if platform.machine() != "x86_64":
+        print("SKIP enable_stop_lifecycle_cleans_probes_and_instance (non-x86_64)")
+        return
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        out = Path(td) / "out"
+        env = dict(os.environ, WAK_TRACE_ROOT=str(root))
+        proc = subprocess.run(
+            ["bash", str(OBSERVE_PATH), "--enable", "--out", str(out), "--tag", "lifecycle"],
+            text=True,
+            capture_output=True,
+            env=env,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "armed WAK observation" in proc.stdout
+
+        state_text = (out / "wakobs_state.env").read_text()
+        created_lines = [
+            line for line in state_text.splitlines() if line.startswith("CREATED_PROBES=")
+        ]
+        assert created_lines == [
+            "CREATED_PROBES=ec_space ec_space_ret exec_op exec_op_ret pm_notify"
+        ], created_lines
+        group = [
+            line.split("=", 1)[1]
+            for line in state_text.splitlines()
+            if line.startswith("GROUP=")
+        ][0]
+
+        kp = (root / "kprobe_events").read_text()
+        defs = [line for line in kp.splitlines() if line.strip()]
+        assert len(defs) == 5, kp
+        for ev in ("ec_space", "ec_space_ret", "exec_op", "exec_op_ret", "pm_notify"):
+            assert f"{group}/{ev}" in kp, (group, ev, kp)
+        inst_dirs = list((root / "instances").iterdir())
+        assert len(inst_dirs) == 1
+        inst = inst_dirs[0]
+        assert (inst / "trace_clock").read_text().strip() == "boot"
+        assert (inst / "tracing_on").read_text().strip() == "1"
+        assert (root / "trace").read_text() == "GLOBAL_TRACE_SENTINEL\n"
+        assert (root / "trace_clock").read_text() == "local\n"
+
+        proc2 = subprocess.run(
+            ["bash", str(OBSERVE_PATH), "--stop", "--out", str(out)],
+            text=True,
+            capture_output=True,
+            env=env,
+        )
+        assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+        assert "cleanup_verified=yes" in proc2.stdout
+        state2 = (out / "wakobs_state.env").read_text()
+        assert "STOPPED=1" in state2.splitlines()
+        assert "CLEANUP_VERIFIED=yes" in state2.splitlines()
+        assert len([l for l in state2.splitlines() if l.startswith("CREATED_PROBES=")]) == 1
+        assert (root / "kprobe_events").read_text().strip() == "", (
+            root / "kprobe_events"
+        ).read_text()
+        assert list((root / "instances").iterdir()) == []
+        assert (out / "trace.txt").is_file()
+        assert (root / "trace").read_text() == "GLOBAL_TRACE_SENTINEL\n"
+        assert (root / "trace_clock").read_text() == "local\n"
+        assert (root / "events" / "power" / "suspend_resume" / "enable").read_text().strip() == "0"
+    print("PASS enable_stop_lifecycle_cleans_probes_and_instance")
+
+
+def test_probe_self_test_in_fake_root_checks_format_and_cleans():
+    if platform.machine() != "x86_64":
+        print("SKIP probe_self_test_in_fake_root_checks_format_and_cleans (non-x86_64)")
+        return
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        env = dict(os.environ, WAK_TRACE_ROOT=str(root))
+        proc = subprocess.run(
+            ["bash", str(OBSERVE_PATH), "--probe-self-test"],
+            text=True,
+            capture_output=True,
+            env=env,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "probe_self_test_status=OK" in proc.stdout
+        assert "cleanup_verified=yes" in proc.stdout
+        assert "trace_enabled=no suspend_triggered=no" in proc.stdout
+        assert (root / "kprobe_events").read_text().strip() == ""
+        events_dir = root / "events"
+        groups = [p for p in events_dir.iterdir() if p.name.startswith("wakobs_")]
+        assert groups == [], groups
+        assert (root / "trace").read_text() == "GLOBAL_TRACE_SENTINEL\n"
+        assert (root / "trace_clock").read_text() == "local\n"
+        assert list((root / "instances").iterdir()) == []
+    print("PASS probe_self_test_in_fake_root_checks_format_and_cleans")
+
+
 def test_dry_run_is_read_only():
     if platform.machine() != "x86_64":
         print("SKIP dry_run_is_read_only (non-x86_64 host)")
@@ -407,6 +631,10 @@ def main():
         test_multibyte_bits_expansion,
         test_handler_return_quality_and_missing_ret,
         test_timestamp_anomaly_and_clock_mismatch,
+        test_non_b5_er04_is_preserved_but_not_a_transaction,
+        test_orphan_and_nested_ec_space_returns,
+        test_enable_stop_lifecycle_cleans_probes_and_instance,
+        test_probe_self_test_in_fake_root_checks_format_and_cleans,
         test_cli_json_output,
         test_dry_run_is_read_only,
     ]
