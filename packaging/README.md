@@ -205,8 +205,22 @@ Upgrades (`$2` non-empty) never run this bootstrap.
   links; asserts no stale old registration/source/tree remains.
 - Uninstall (`deb prerm`/`postrm`, RPM `%preun`/`%postun` with `$1=0`, Arch
   `pre_remove`/`post_remove`): stops `sv.service` first (daemon shutdown hands
-  back firmware) before DKMS/runtime/account cleanup; removes all panasonic-ec
-  numeric versions/trees including current `0.2.0` and DKMS `kernel-*` links;
+  back firmware) before DKMS/runtime/account cleanup; **stop/disable failure is
+  fail-closed**: if `systemctl stop sv.service` or
+  `systemctl disable sv.service` fails, the script prints an explicit error
+  ("uninstall aborted before DKMS/runtime cleanup; repair and retry") and exits
+  non-zero; disable and DKMS/runtime cleanup are not attempted after a failed
+  stop, so no uninstall/success claim is made and the operation can be retried
+  after repair. `upgrade`/`deconfigure`/`%preun $1>=1`/`pre_upgrade` still never
+  stop or disable the service. Cleanup-only stages (`deb postrm remove|purge`,
+  RPM `%postun $1=0`, Arch `post_remove`) also check
+  `systemctl is-active --quiet sv.service` before removing DKMS/runtime
+  directories or accounts; if the service is still active they print an error
+  and exit non-zero without removing DKMS entries, `/run/sv*`, or accounts.
+  Offline coverage is in `scripts/p6-version-cleanup-tests.sh` (stop/disable
+  failure and active-cleanup cases for all three formats plus rendered
+  template consistency). It removes all panasonic-ec
+  numeric versions/trees including current version and DKMS `kernel-*` links;
   preserves other packages and non-version user assets. Debian `postrm remove` cleans DKMS,
   `/run/sv`/`/run/sv-sentinel`, and refreshes systemd/udev/depmod but keeps
   `/var/lib/sv` user intent, accounts and `/etc/sv`; Debian `postrm purge`

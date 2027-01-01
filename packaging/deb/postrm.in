@@ -23,6 +23,9 @@ case "$1" in
         command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
       done
     fi
+    if systemctl is-active --quiet sv.service; then
+      fail "sv.service is still active; refusing DKMS/runtime/account cleanup; stop and disable it and retry"
+    fi
     cleanup_all_dkms
     systemctl daemon-reload || fail "systemctl daemon-reload failed"
     udevadm control --reload-rules || fail "udevadm reload-rules failed"

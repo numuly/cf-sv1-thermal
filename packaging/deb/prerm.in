@@ -19,10 +19,10 @@ case "$1" in
     check_current
     if [ "$1" = "remove" ]; then
       if ! systemctl stop sv.service; then
-        echo "sv prerm: warning: systemctl stop sv.service failed" >&2
+        fail "systemctl stop sv.service failed; sv.service may still be running; uninstall aborted before DKMS/runtime cleanup; repair and retry"
       fi
       if ! systemctl disable sv.service; then
-        echo "sv prerm: warning: systemctl disable sv.service failed" >&2
+        fail "systemctl disable sv.service failed; sv.service may still be enabled; uninstall aborted before DKMS/runtime cleanup; repair and retry"
       fi
       cleanup_all_dkms
     fi

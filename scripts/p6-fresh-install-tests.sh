@@ -83,6 +83,9 @@ case "$1" in
     [ "${STOP_FAIL:-0}" = 1 ] && exit 1
     rm -f "$st/active"
     exit 0 ;;
+  disable)
+    [ "${DISABLE_FAIL:-0}" = 1 ] && exit 1
+    exit 0 ;;
   try-restart)
     [ "${TRY_RESTART_FAIL:-0}" = 1 ] && exit 1
     exit 0 ;;
@@ -333,6 +336,7 @@ fresh_no_start_or_poll() {
   log_lacks 'modprobe'
   log_lacks 'systemctl start'
   log_lacks 'systemctl stop'
+  log_lacks 'systemctl disable'
   log_lacks 'systemctl is-active'
   log_lacks 'sleep '
   [ ! -f "$FAKE_STATE/active" ] || fail "$LAST_NAME must not mark service active"
@@ -367,6 +371,19 @@ non_try_calls_forbidden
 [ -f "$FAKE_STATE/enabled" ] || fail "fresh-success service not enabled"
 [ ! -f "$FAKE_STATE/active" ] || fail "fresh-success service must not be started"
 echo "PASS fresh-success"
+
+# stop/disable failure injection: fresh install never calls stop/disable and
+# remains rc0 with the same reboot-required/enabled output.
+reset_env "CFSV1-2" yes absent
+run_postinst fresh-stop-disable-fail-env 0 fresh "STOP_FAIL=1" "DISABLE_FAIL=1"
+out_has 'fresh install complete: sv.service enabled; reboot required'
+log_lacks 'systemctl stop'
+log_lacks 'systemctl disable'
+fresh_no_start_or_poll
+non_try_calls_forbidden
+[ -f "$FAKE_STATE/enabled" ] || fail "fresh-stop-disable-fail-env should still enable"
+[ "$(mode_content)" = "sv" ] || fail "fresh-stop-disable-fail-env changed mode"
+echo "PASS fresh-stop-disable-fail-env"
 
 # repeat first-install call: idempotent, keeps mode, no duplicate user add
 run_postinst fresh-repeat 0 fresh

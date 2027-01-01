@@ -413,10 +413,10 @@ post_upgrade() {
 pre_remove() {
   check_current
   if ! systemctl stop sv.service; then
-    echo "sv: warning: systemctl stop sv.service failed" >&2
+    fail "systemctl stop sv.service failed; sv.service may still be running; uninstall aborted before DKMS/runtime cleanup; repair and retry"
   fi
   if ! systemctl disable sv.service; then
-    echo "sv: warning: systemctl disable sv.service failed" >&2
+    fail "systemctl disable sv.service failed; sv.service may still be enabled; uninstall aborted before DKMS/runtime cleanup; repair and retry"
   fi
   cleanup_all_dkms
 }
@@ -426,6 +426,9 @@ post_remove() {
     command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
   done
   check_current
+  if systemctl is-active --quiet sv.service; then
+    fail "sv.service is still active; refusing DKMS/runtime/account cleanup; stop and disable it and retry"
+  fi
   cleanup_all_dkms
   systemctl daemon-reload || fail "systemctl daemon-reload failed"
   udevadm control --reload-rules || fail "udevadm reload-rules failed"

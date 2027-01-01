@@ -109,9 +109,20 @@ EOF
 cat > "$FAKE/systemctl" <<'EOF'
 #!/bin/sh
 echo "systemctl $*" >> "$CALL_LOG"
+st="$FAKE_STATE"
 [ "$1" = "daemon-reload" ] && exit 0
-[ "$1" = "stop" ] && [ "$2" = "sv.service" ] && exit 0
-[ "$1" = "disable" ] && [ "$2" = "sv.service" ] && exit 0
+if [ "$1" = "is-active" ] && [ "$2" = "--quiet" ] && [ "$3" = "sv.service" ]; then
+  if [ -f "$st/active" ] || [ "${FAKE_ACTIVE:-0}" = 1 ]; then exit 0; else exit 3; fi
+fi
+if [ "$1" = "stop" ] && [ "$2" = "sv.service" ]; then
+  [ "${STOP_FAIL:-0}" = 1 ] && exit 1
+  rm -f "$st/active"
+  exit 0
+fi
+if [ "$1" = "disable" ] && [ "$2" = "sv.service" ]; then
+  [ "${DISABLE_FAIL:-0}" = 1 ] && exit 1
+  exit 0
+fi
 exit 99
 EOF
 cat > "$FAKE/udevadm" <<'EOF'
@@ -152,6 +163,7 @@ mkdir -p /var/lib/dkms
 mount -t tmpfs -o mode=0755 tmpfs /var/lib/dkms
 fail() { echo "DRIVER FAIL: $*" >&2; exit 1; }
 reset_tree() {
+  rm -f "$FAKE_STATE/active"
   rm -rf /usr/src/* /usr/src/.[!.]* /var/lib/dkms/* /var/lib/dkms/.[!.]* 2>/dev/null || true
   rm -rf /run/sv /run/sv-sentinel /etc/sv /var/lib/sv 2>/dev/null || true
   mkdir -p /etc/sv /var/lib/sv
@@ -189,7 +201,7 @@ run_script() { # run_script NAME EXPECTED_RC PATH_PREFIX SCRIPT...
     cat "$log"; fail "$name performed forbidden module action"
   fi
   local bad
-  bad="$(grep -E '^(systemctl|udevadm|depmod) ' "$log" | grep -Ev '^systemctl daemon-reload$|^systemctl stop sv\.service$|^systemctl disable sv\.service$|^udevadm control --reload-rules$|^depmod -a ' || true)"
+  bad="$(grep -E '^(systemctl|udevadm|depmod) ' "$log" | grep -Ev '^systemctl daemon-reload$|^systemctl stop sv\.service$|^systemctl disable sv\.service$|^systemctl is-active --quiet sv\.service$|^udevadm control --reload-rules$|^depmod -a ' || true)"
   if [ -n "$bad" ]; then printf '%s\n' "$bad"; fail "$name performed unexpected external action"; fi
   echo "PASS $name (rc=$rc)"
 }
@@ -200,6 +212,39 @@ assert_no_stop() { # NAME LOG
 }
 assert_no_disable() { # NAME LOG
   if grep -q '^systemctl disable sv\.service$' "$2"; then cat "$2"; fail "$1 must not disable sv.service"; fi
+}
+assert_uninstall_intact() { # NAME: nothing was cleaned or removed
+  local name=$1
+  assert_exists /usr/src/panasonic-ec-2.1.4/dkms.conf
+  assert_exists /usr/src/panasonic-ec-0.1.0
+  assert_exists /usr/src/panasonic-ec-0.0.9
+  assert_exists "/var/lib/dkms/panasonic-ec/2.1.4/$KVER/x86_64/module/panasonic-ec.ko.zst"
+  assert_exists "/var/lib/dkms/panasonic-ec/0.1.0/$KVER/x86_64/module"
+  assert_exists "/var/lib/dkms/panasonic-ec/0.0.9/$KVER/x86_64/module"
+  assert_exists "/var/lib/dkms/panasonic-ec/kernel-$KVER-x86_64"
+  assert_exists /var/lib/dkms/panasonic-ec/not-a-version/keep
+  assert_exists /run/sv/runtime
+  assert_exists /run/sv-sentinel/manual-fan
+  assert_exists /etc/sv/config.toml
+  assert_exists /var/lib/sv/tier
+  assert_exists /usr/src/other-0.1.0/other.c
+  assert_exists /var/lib/dkms/other/0.1.0/keep
+  assert_exists /usr/src/panasonic-ec-extra/keep
+  grep -Fq 'sv:x:974:' "$FAKE_STATE/passwd" || fail "$name removed sv account"
+  grep -Fq 'sv:x:974:' "$FAKE_STATE/group" || fail "$name removed sv group"
+  grep -Fq 'sv-ctl:x:973:' "$FAKE_STATE/group" || fail "$name removed sv-ctl group"
+}
+assert_no_cleanup_calls() { # NAME LOG
+  local name=$1 log=$2
+  if grep -q '^dkms remove ' "$log"; then cat "$log"; fail "$name ran dkms remove"; fi
+  if grep -qE '^(userdel|groupdel) ' "$log"; then cat "$log"; fail "$name removed accounts"; fi
+}
+assert_fail_closed_output() { # NAME OUT expected-fragment
+  local name=$1 out=$2 frag=$3
+  grep -Fq "$frag" "$out" || { cat "$out"; fail "$name missing explicit fail-closed error: $frag"; }
+  grep -Fq 'uninstall aborted before DKMS/runtime cleanup; repair and retry' "$out" || {
+    cat "$out"; fail "$name missing abort/retry error";
+  }
 }
 
 # ---- Debian preinst upgrade (clean old versions, keep current, other pkgs) ----
@@ -303,6 +348,24 @@ assert_absent /var/lib/dkms/panasonic-ec/0.2.0
 assert_exists /usr/src/other-0.1.0/other.c
 
 reset_tree
+STOP_FAIL=1 run_script prerm-remove-stop-fail 1 "$FAKE" sh "$RENDER/prerm" remove
+assert_fail_closed_output prerm-remove-stop-fail "$WORK/out-prerm-remove-stop-fail.log" 'systemctl stop sv.service failed; sv.service may still be running'
+assert_no_disable prerm-remove-stop-fail "$WORK/calls-prerm-remove-stop-fail.log"
+assert_no_cleanup_calls prerm-remove-stop-fail "$WORK/calls-prerm-remove-stop-fail.log"
+assert_uninstall_intact prerm-remove-stop-fail
+echo "PASS prerm-remove-stop-fail (rc=1, no disable/DKMS cleanup)"
+
+reset_tree
+DISABLE_FAIL=1 run_script prerm-remove-disable-fail 1 "$FAKE" sh "$RENDER/prerm" remove
+assert_fail_closed_output prerm-remove-disable-fail "$WORK/out-prerm-remove-disable-fail.log" 'systemctl disable sv.service failed; sv.service may still be enabled'
+grep -q '^systemctl stop sv\.service$' "$WORK/calls-prerm-remove-disable-fail.log" || fail "prerm disable-fail did not try stop first"
+grep -q '^systemctl disable sv\.service$' "$WORK/calls-prerm-remove-disable-fail.log" || fail "prerm disable-fail did not attempt disable"
+[ "$(grep -n '^systemctl stop sv\.service$' "$WORK/calls-prerm-remove-disable-fail.log" | head -n1 | cut -d: -f1)" -lt "$(grep -n '^systemctl disable sv\.service$' "$WORK/calls-prerm-remove-disable-fail.log" | head -n1 | cut -d: -f1)" ] || fail "prerm disable attempted before stop"
+assert_no_cleanup_calls prerm-remove-disable-fail "$WORK/calls-prerm-remove-disable-fail.log"
+assert_uninstall_intact prerm-remove-disable-fail
+echo "PASS prerm-remove-disable-fail (rc=1, no DKMS cleanup)"
+
+reset_tree
 run_script prerm-upgrade 0 "$FAKE" sh "$RENDER/prerm" upgrade
 assert_no_stop prerm-upgrade "$WORK/calls-prerm-upgrade.log"
 assert_no_disable prerm-upgrade "$WORK/calls-prerm-upgrade.log"
@@ -334,6 +397,24 @@ grep -q 'depmod -a ' "$WORK/calls-postrm-remove.log" || fail "postrm missing dep
 if grep -q 'userdel\|groupdel' "$WORK/calls-postrm-remove.log"; then fail "postrm remove must not delete accounts (purge only)"; fi
 run_script postrm-remove-repeat 0 "$FAKE" sh "$RENDER/postrm" remove
 assert_exists /usr/src/other-0.1.0/other.c
+
+reset_tree
+: > "$FAKE_STATE/active"
+run_script postrm-remove-active 1 "$FAKE" sh "$RENDER/postrm" remove
+grep -Fq 'sv.service is still active; refusing DKMS/runtime/account cleanup; stop and disable it and retry' "$WORK/out-postrm-remove-active.log" || { cat "$WORK/out-postrm-remove-active.log"; fail "postrm remove active guard error missing"; }
+grep -q '^systemctl is-active --quiet sv\.service$' "$WORK/calls-postrm-remove-active.log" || fail "postrm remove active guard did not query is-active"
+assert_no_cleanup_calls postrm-remove-active "$WORK/calls-postrm-remove-active.log"
+assert_uninstall_intact postrm-remove-active
+echo "PASS postrm-remove-active (rc=1, no DKMS/runtime/account cleanup)"
+
+reset_tree
+: > "$FAKE_STATE/active"
+run_script postrm-purge-active 1 "$FAKE" sh "$RENDER/postrm" purge
+grep -Fq 'sv.service is still active; refusing DKMS/runtime/account cleanup; stop and disable it and retry' "$WORK/out-postrm-purge-active.log" || { cat "$WORK/out-postrm-purge-active.log"; fail "postrm purge active guard error missing"; }
+grep -q '^systemctl is-active --quiet sv\.service$' "$WORK/calls-postrm-purge-active.log" || fail "postrm purge active guard did not query is-active"
+assert_no_cleanup_calls postrm-purge-active "$WORK/calls-postrm-purge-active.log"
+assert_uninstall_intact postrm-purge-active
+echo "PASS postrm-purge-active (rc=1, no DKMS/runtime/account cleanup)"
 
 reset_tree
 rm -f /etc/sv/config.toml
@@ -379,6 +460,24 @@ assert_exists /var/lib/dkms/other/0.1.0/keep
 assert_exists /run/sv/runtime
 run_script rpm-preun-uninstall-repeat 0 "$FAKE" sh "$WORK/rpm-preun.sh" 0
 assert_exists /usr/src/other-0.1.0/other.c
+
+reset_tree
+STOP_FAIL=1 run_script rpm-preun-stop-fail 1 "$FAKE" sh "$WORK/rpm-preun.sh" 0
+assert_fail_closed_output rpm-preun-stop-fail "$WORK/out-rpm-preun-stop-fail.log" 'systemctl stop sv.service failed; sv.service may still be running'
+assert_no_disable rpm-preun-stop-fail "$WORK/calls-rpm-preun-stop-fail.log"
+assert_no_cleanup_calls rpm-preun-stop-fail "$WORK/calls-rpm-preun-stop-fail.log"
+assert_uninstall_intact rpm-preun-stop-fail
+echo "PASS rpm-preun-stop-fail (rc=1, no disable/DKMS cleanup)"
+
+reset_tree
+DISABLE_FAIL=1 run_script rpm-preun-disable-fail 1 "$FAKE" sh "$WORK/rpm-preun.sh" 0
+assert_fail_closed_output rpm-preun-disable-fail "$WORK/out-rpm-preun-disable-fail.log" 'systemctl disable sv.service failed; sv.service may still be enabled'
+grep -q '^systemctl stop sv\.service$' "$WORK/calls-rpm-preun-disable-fail.log" || fail "rpm preun disable-fail did not try stop first"
+grep -q '^systemctl disable sv\.service$' "$WORK/calls-rpm-preun-disable-fail.log" || fail "rpm preun disable-fail did not attempt disable"
+[ "$(grep -n '^systemctl stop sv\.service$' "$WORK/calls-rpm-preun-disable-fail.log" | head -n1 | cut -d: -f1)" -lt "$(grep -n '^systemctl disable sv\.service$' "$WORK/calls-rpm-preun-disable-fail.log" | head -n1 | cut -d: -f1)" ] || fail "rpm preun disable attempted before stop"
+assert_no_cleanup_calls rpm-preun-disable-fail "$WORK/calls-rpm-preun-disable-fail.log"
+assert_uninstall_intact rpm-preun-disable-fail
+echo "PASS rpm-preun-disable-fail (rc=1, no DKMS cleanup)"
 
 reset_tree
 mkdir -p "$WORK/rpm-target"; printf 'keep\n' > "$WORK/rpm-target/keep"
@@ -433,6 +532,15 @@ grep -q 'groupdel sv' "$WORK/calls-rpm-postun-uninstall.log" || fail "rpm %postu
 grep -q 'groupdel sv-ctl' "$WORK/calls-rpm-postun-uninstall.log" || fail "rpm %postun uninstall missing groupdel sv-ctl"
 run_script rpm-postun-uninstall-repeat 0 "$FAKE" sh "$WORK/rpm-postun.sh" 0
 assert_exists /usr/src/other-0.1.0/other.c
+
+reset_tree
+: > "$FAKE_STATE/active"
+run_script rpm-postun-uninstall-active 1 "$FAKE" sh "$WORK/rpm-postun.sh" 0
+grep -Fq 'sv.service is still active; refusing DKMS/runtime/account cleanup; stop and disable it and retry' "$WORK/out-rpm-postun-uninstall-active.log" || { cat "$WORK/out-rpm-postun-uninstall-active.log"; fail "rpm postun active guard error missing"; }
+grep -q '^systemctl is-active --quiet sv\.service$' "$WORK/calls-rpm-postun-uninstall-active.log" || fail "rpm postun active guard did not query is-active"
+assert_no_cleanup_calls rpm-postun-uninstall-active "$WORK/calls-rpm-postun-uninstall-active.log"
+assert_uninstall_intact rpm-postun-uninstall-active
+echo "PASS rpm-postun-uninstall-active (rc=1, no DKMS/runtime/account cleanup)"
 
 reset_tree
 mkdir -p "$WORK/rpm-target2"; printf 'keep\n' > "$WORK/rpm-target2/keep"
@@ -497,6 +605,24 @@ run_script arch-pre_remove-repeat 0 "$FAKE" bash -c '. "$WORK/sv.install"; pre_r
 assert_exists /usr/src/other-0.1.0/other.c
 
 reset_tree
+STOP_FAIL=1 run_script arch-pre_remove-stop-fail 1 "$FAKE" bash -c '. "$WORK/sv.install"; pre_remove'
+assert_fail_closed_output arch-pre_remove-stop-fail "$WORK/out-arch-pre_remove-stop-fail.log" 'systemctl stop sv.service failed; sv.service may still be running'
+assert_no_disable arch-pre_remove-stop-fail "$WORK/calls-arch-pre_remove-stop-fail.log"
+assert_no_cleanup_calls arch-pre_remove-stop-fail "$WORK/calls-arch-pre_remove-stop-fail.log"
+assert_uninstall_intact arch-pre_remove-stop-fail
+echo "PASS arch-pre_remove-stop-fail (rc=1, no disable/DKMS cleanup)"
+
+reset_tree
+DISABLE_FAIL=1 run_script arch-pre_remove-disable-fail 1 "$FAKE" bash -c '. "$WORK/sv.install"; pre_remove'
+assert_fail_closed_output arch-pre_remove-disable-fail "$WORK/out-arch-pre_remove-disable-fail.log" 'systemctl disable sv.service failed; sv.service may still be enabled'
+grep -q '^systemctl stop sv\.service$' "$WORK/calls-arch-pre_remove-disable-fail.log" || fail "arch pre_remove disable-fail did not try stop first"
+grep -q '^systemctl disable sv\.service$' "$WORK/calls-arch-pre_remove-disable-fail.log" || fail "arch pre_remove disable-fail did not attempt disable"
+[ "$(grep -n '^systemctl stop sv\.service$' "$WORK/calls-arch-pre_remove-disable-fail.log" | head -n1 | cut -d: -f1)" -lt "$(grep -n '^systemctl disable sv\.service$' "$WORK/calls-arch-pre_remove-disable-fail.log" | head -n1 | cut -d: -f1)" ] || fail "arch pre_remove disable attempted before stop"
+assert_no_cleanup_calls arch-pre_remove-disable-fail "$WORK/calls-arch-pre_remove-disable-fail.log"
+assert_uninstall_intact arch-pre_remove-disable-fail
+echo "PASS arch-pre_remove-disable-fail (rc=1, no DKMS cleanup)"
+
+reset_tree
 mkdir -p "$WORK/arch-target"; printf 'keep\n' > "$WORK/arch-target/keep"
 rm -rf /usr/src/panasonic-ec-0.1.0
 ln -s "$WORK/arch-target" /usr/src/panasonic-ec-0.1.0
@@ -525,6 +651,15 @@ run_script arch-post_remove-repeat 0 "$FAKE" bash -c '. "$WORK/sv.install"; post
 assert_exists /usr/src/other-0.1.0/other.c
 
 reset_tree
+: > "$FAKE_STATE/active"
+run_script arch-post_remove-active 1 "$FAKE" bash -c '. "$WORK/sv.install"; post_remove'
+grep -Fq 'sv.service is still active; refusing DKMS/runtime/account cleanup; stop and disable it and retry' "$WORK/out-arch-post_remove-active.log" || { cat "$WORK/out-arch-post_remove-active.log"; fail "arch post_remove active guard error missing"; }
+grep -q '^systemctl is-active --quiet sv\.service$' "$WORK/calls-arch-post_remove-active.log" || fail "arch post_remove active guard did not query is-active"
+assert_no_cleanup_calls arch-post_remove-active "$WORK/calls-arch-post_remove-active.log"
+assert_uninstall_intact arch-post_remove-active
+echo "PASS arch-post_remove-active (rc=1, no DKMS/runtime/account cleanup)"
+
+reset_tree
 run_script arch-post_remove-no-dkms 0 "$WORK/bin-nodkms" bash -c '. "$WORK/sv.install"; post_remove'
 assert_no_disable arch-post_remove-no-dkms "$WORK/calls-arch-post_remove-no-dkms.log"
 assert_absent /usr/src/panasonic-ec-2.1.4
@@ -536,4 +671,24 @@ echo "DRIVER: all version/cleanup scenarios passed"
 EOF
 chmod 0755 "$WORK/driver.sh"
 FAKE="$FAKE" WORK="$WORK" FAKE_STATE="$FAKE_STATE" unshare -m bash "$WORK/driver.sh" "$WORK/render" "$KVER" "$FAKE" "$WORK" "$FAKE_STATE"
+
+# Rendered/template consistency: all three uninstall formats carry the same
+# fail-closed stop/disable and cleanup-phase active guard.
+for f in \
+  "$ROOT/packaging/deb/prerm.in" "$ROOT/packaging/rpm/sv.spec.in" "$ROOT/packaging/arch/sv.install.in" \
+  "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" \
+  "$WORK/render/prerm" "$WORK/rpm-preun.sh" "$WORK/sv.install"; do
+  grep -Fq 'if ! systemctl stop sv.service; then' "$f" || fail "uninstall stop fail-closed logic missing: $f"
+  grep -Fq 'if ! systemctl disable sv.service; then' "$f" || fail "uninstall disable fail-closed logic missing: $f"
+  grep -Fq 'uninstall aborted before DKMS/runtime cleanup; repair and retry' "$f" || fail "uninstall abort/retry message missing: $f"
+done
+for f in \
+  "$ROOT/packaging/deb/postrm.in" "$ROOT/packaging/rpm/sv.spec.in" "$ROOT/packaging/arch/sv.install.in" \
+  "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/arch/sv.install" \
+  "$WORK/render/postrm" "$WORK/rpm-postun.sh" "$WORK/sv.install"; do
+  grep -Fq 'if systemctl is-active --quiet sv.service; then' "$f" || fail "cleanup active guard missing: $f"
+  grep -Fq 'sv.service is still active; refusing DKMS/runtime/account cleanup' "$f" || fail "cleanup active guard message missing: $f"
+done
+bash "$ROOT/scripts/render-packaging.sh" --check >/dev/null || fail "render-packaging.sh --check failed"
+echo "PASS uninstall fail-closed/active-guard consistency (three formats, templates + rendered outputs, render-packaging --check)"
 echo "P6 VERSION/CLEANUP TESTS: OK"

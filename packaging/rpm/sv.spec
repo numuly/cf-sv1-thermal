@@ -720,10 +720,10 @@ cleanup_all_dkms() {
 }
     check_current
     if ! systemctl stop sv.service; then
-        echo "sv preun: warning: systemctl stop sv.service failed" >&2
+        fail "systemctl stop sv.service failed; sv.service may still be running; uninstall aborted before DKMS/runtime cleanup; repair and retry"
     fi
     if ! systemctl disable sv.service; then
-        echo "sv preun: warning: systemctl disable sv.service failed" >&2
+        fail "systemctl disable sv.service failed; sv.service may still be enabled; uninstall aborted before DKMS/runtime cleanup; repair and retry"
     fi
     cleanup_all_dkms
 fi
@@ -853,6 +853,9 @@ if [ "${1:-0}" -eq 0 ]; then
     for tool in userdel groupdel; do
         command -v "$tool" >/dev/null 2>&1 || fail "required tool missing: $tool"
     done
+    if systemctl is-active --quiet sv.service; then
+        fail "sv.service is still active; refusing DKMS/runtime/account cleanup; stop and disable it and retry"
+    fi
     cleanup_all_dkms
     systemctl daemon-reload || fail "systemctl daemon-reload failed"
     udevadm control --reload-rules || fail "udevadm reload-rules failed"
