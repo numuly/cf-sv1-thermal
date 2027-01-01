@@ -10,17 +10,19 @@ use sv::model::FanMode;
 fn heartbeat_interval_margin_against_min_kernel_timeout() {
     // Kernel minimum legal heartbeat_timeout is 5 s (unchanged ABI).
     const MIN_KERNEL_HEARTBEAT_TIMEOUT_S: u64 = 5;
-    assert_eq!(HEARTBEAT_INTERVAL_S, 1);
-    assert_eq!(DAEMON_TICK_S, 5);
-    assert!(HEARTBEAT_INTERVAL_S < MIN_KERNEL_HEARTBEAT_TIMEOUT_S);
-    assert!(
-        HEARTBEAT_INTERVAL_S * MIN_KERNEL_HEARTBEAT_TIMEOUT_S <= MIN_KERNEL_HEARTBEAT_TIMEOUT_S
-    );
-    assert!(
-        MIN_KERNEL_HEARTBEAT_TIMEOUT_S - HEARTBEAT_INTERVAL_S >= 4,
-        "1 s heartbeat keeps >=4 s margin at heartbeat_timeout=5"
-    );
-    assert_eq!(DAEMON_TICK_S % HEARTBEAT_INTERVAL_S, 0);
+    const {
+        assert!(HEARTBEAT_INTERVAL_S == 1);
+        assert!(DAEMON_TICK_S == 5);
+        assert!(HEARTBEAT_INTERVAL_S < MIN_KERNEL_HEARTBEAT_TIMEOUT_S);
+        assert!(
+            HEARTBEAT_INTERVAL_S * MIN_KERNEL_HEARTBEAT_TIMEOUT_S <= MIN_KERNEL_HEARTBEAT_TIMEOUT_S
+        );
+        assert!(
+            MIN_KERNEL_HEARTBEAT_TIMEOUT_S - HEARTBEAT_INTERVAL_S >= 4,
+            "1 s heartbeat keeps >=4 s margin at heartbeat_timeout=5"
+        );
+        assert!(DAEMON_TICK_S >= HEARTBEAT_INTERVAL_S * MIN_KERNEL_HEARTBEAT_TIMEOUT_S);
+    }
 }
 
 #[test]
