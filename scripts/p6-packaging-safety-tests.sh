@@ -148,13 +148,14 @@ expect_ok render-check bash "$RENDER" --check
 grep -Fq 'render-packaging: OK' "$WORK/out-render-check.log" || fail "render-check missing OK line"
 
 # --check rejects committed symlink/non-regular outputs even when content matches
+canonical_spec_before="$(sha256sum "$ROOT/packaging/rpm/sv.spec" | awk '{print $1}')"
 REPO_CHK="$WORK/repo-check-symlink"
 make_mini_repo "$REPO_CHK"
 rm -f "$REPO_CHK/packaging/rpm/sv.spec"
 ln -s "$ROOT/packaging/rpm/sv.spec" "$REPO_CHK/packaging/rpm/sv.spec"
 expect_fail render-check-committed-symlink 'is missing, symlink or non-regular' sh "$REPO_CHK/scripts/render-packaging.sh" --check
 [ -L "$REPO_CHK/packaging/rpm/sv.spec" ] || fail "render-check replaced symlink"
-cmp -s "$ROOT/packaging/rpm/sv.spec" "$ROOT/packaging/rpm/sv.spec" || fail "canonical sv.spec changed"
+[ "$(sha256sum "$ROOT/packaging/rpm/sv.spec" | awk '{print $1}')" = "$canonical_spec_before" ] || fail "canonical sv.spec changed through symlink"
 echo "PASS render-check-committed-symlink rejected"
 
 REPO_CHK_DIR="$WORK/repo-check-dir"
