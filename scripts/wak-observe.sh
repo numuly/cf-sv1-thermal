@@ -275,7 +275,10 @@ delete_probe() {
     tmp="$(mktemp "${TMPDIR:-/tmp}/wakobs-kprobe.XXXXXX")"
     awk -v pat="[pr]:${GROUP}/${ev} " '$0 !~ ("^" pat) { print }' \
       "$TRACE_ROOT/kprobe_events" > "$tmp"
-    mv "$tmp" "$TRACE_ROOT/kprobe_events"
+    if ! mv "$tmp" "$TRACE_ROOT/kprobe_events"; then
+      rm -f "$tmp"
+      return 1
+    fi
     rm -rf "$TRACE_ROOT/events/$GROUP/$ev"
     rmdir "$TRACE_ROOT/events/$GROUP" 2>/dev/null || true
   fi
@@ -563,17 +566,20 @@ stop_capture() {
   local meta="$OUT/meta.txt"
   local stop_wall
   stop_wall="$(date +%s.%N)"
-  {
-    echo "stop_time_wall=${stop_wall}"
-    echo "stop_monotonic=$(python3 -c 'import time; print("%.6f" % time.monotonic())')"
-  } >> "$meta"
+  if ! grep -q '^stop_time_wall=' "$meta" 2>/dev/null; then
+    {
+      echo "stop_time_wall=${stop_wall}"
+      echo "stop_monotonic=$(python3 -c 'import time; print("%.6f" % time.monotonic())')"
+    } >> "$meta"
+  fi
 
   if [ -d "$itr" ]; then
     echo "stop wall=${stop_wall}" > "$itr/trace_marker" 2>/dev/null || true
     echo 0 > "$itr/tracing_on" 2>/dev/null || true
     cp "$itr/trace" "$OUT/trace.txt" 2>/dev/null || : > "$OUT/trace.txt"
   else
-    : > "$OUT/trace.txt"
+    # Retry after partial cleanup: keep the already-captured trace.
+    [ -f "$OUT/trace.txt" ] || : > "$OUT/trace.txt"
   fi
 
   local ev
@@ -602,7 +608,12 @@ stop_capture() {
 
   snapshot_state "$OUT/post.txt" "post $TAG"
   state_set CLEANUP_VERIFIED "$([ "$cleanup_ok" -eq 1 ] && echo yes || echo no)"
-  state_set STOPPED 1
+  if [ "$cleanup_ok" -eq 1 ]; then
+    state_set STOPPED 1
+  else
+    # Keep STOPPED=0 so a later --stop can retry leftover probe/instance cleanup.
+    state_set STOPPED 0
+  fi
   echo "=== stopped WAK observation ==="
   echo "out=$OUT"
   echo "instance=$INSTANCE"

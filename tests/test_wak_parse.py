@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -561,6 +562,74 @@ def test_enable_stop_lifecycle_cleans_probes_and_instance():
     print("PASS enable_stop_lifecycle_cleans_probes_and_instance")
 
 
+def test_stop_cleanup_failure_keeps_stopped_zero_and_can_retry():
+    if platform.machine() != "x86_64":
+        print("SKIP stop_cleanup_failure_keeps_stopped_zero_and_can_retry (non-x86_64)")
+        return
+    real_mv = shutil.which("mv")
+    assert real_mv
+    with tempfile.TemporaryDirectory() as td:
+        root = make_fake_tracefs(td)
+        out = Path(td) / "out"
+        env = dict(os.environ, WAK_TRACE_ROOT=str(root))
+        proc = subprocess.run(
+            ["bash", str(OBSERVE_PATH), "--enable", "--out", str(out), "--tag", "retry"],
+            text=True,
+            capture_output=True,
+            env=env,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        inst = next((root / "instances").iterdir())
+        (inst / "trace").write_text("CAPTURED_TRACE\n")
+
+        # Intercept only mv targeting kprobe_events; state file updates still work.
+        fakebin = Path(td) / "fakebin"
+        fakebin.mkdir()
+        fake_mv = fakebin / "mv"
+        fake_mv.write_text(
+            "#!/usr/bin/env bash\n"
+            "for a in \"$@\"; do\n"
+            "  case \"$a\" in *kprobe_events) exit 1;; esac\n"
+            "done\n"
+            f"exec {real_mv} \"$@\"\n"
+        )
+        fake_mv.chmod(0o755)
+        bad_env = dict(env)
+        bad_env["PATH"] = str(fakebin) + os.pathsep + os.environ.get("PATH", "")
+
+        proc1 = subprocess.run(
+            ["bash", str(OBSERVE_PATH), "--stop", "--out", str(out)],
+            text=True,
+            capture_output=True,
+            env=bad_env,
+        )
+        assert proc1.returncode != 0, proc1.stdout + proc1.stderr
+        assert "cleanup_verified=no" in proc1.stdout
+        state1 = (out / "wakobs_state.env").read_text().splitlines()
+        assert "STOPPED=0" in state1, state1
+        assert "CLEANUP_VERIFIED=no" in state1, state1
+        assert "wakobs_" in (root / "kprobe_events").read_text()
+        assert (out / "trace.txt").read_text() == "CAPTURED_TRACE\n"
+
+        proc2 = subprocess.run(
+            ["bash", str(OBSERVE_PATH), "--stop", "--out", str(out)],
+            text=True,
+            capture_output=True,
+            env=env,
+        )
+        assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+        assert "cleanup_verified=yes" in proc2.stdout
+        state2 = (out / "wakobs_state.env").read_text().splitlines()
+        assert "STOPPED=1" in state2, state2
+        assert "CLEANUP_VERIFIED=yes" in state2, state2
+        assert (root / "kprobe_events").read_text().strip() == ""
+        assert list((root / "instances").iterdir()) == []
+        assert (out / "trace.txt").read_text() == "CAPTURED_TRACE\n"
+        meta_lines = (out / "meta.txt").read_text().splitlines()
+        assert len([l for l in meta_lines if l.startswith("stop_time_wall=")]) == 1
+    print("PASS stop_cleanup_failure_keeps_stopped_zero_and_can_retry")
+
+
 def test_probe_self_test_in_fake_root_checks_format_and_cleans():
     if platform.machine() != "x86_64":
         print("SKIP probe_self_test_in_fake_root_checks_format_and_cleans (non-x86_64)")
@@ -634,6 +703,7 @@ def main():
         test_non_b5_er04_is_preserved_but_not_a_transaction,
         test_orphan_and_nested_ec_space_returns,
         test_enable_stop_lifecycle_cleans_probes_and_instance,
+        test_stop_cleanup_failure_keeps_stopped_zero_and_can_retry,
         test_probe_self_test_in_fake_root_checks_format_and_cleans,
         test_cli_json_output,
         test_dry_run_is_read_only,
