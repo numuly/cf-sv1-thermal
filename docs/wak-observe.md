@@ -58,6 +58,15 @@
 
 无论哪种情况，仍须满足 F-004：只有 probe 删除验证与 instance 移除验证全部成功才写 `STOPPED=1` / `CLEANUP_VERIFIED=yes`。
 
+## 解析器输入/输出安全与大小上限（F-007）
+
+`scripts/wak-parse.py` 对离线输入与 JSON 输出同样 fail-closed：
+
+- 输入 `--trace` / `--meta` / `--pre` / `--post`：先用 `lstat` 检查，拒绝符号链接、目录、FIFO、设备等非普通文件，再以 `O_NOFOLLOW` 打开并用 `fstat` 复核类型、设备/inode 未变化与可读性；超过大小上限在读取前按 `st_size` 拒绝，读取过程使用有界循环防止文件增长绕过。
+  - 大小上限常量：`MAX_TRACE_BYTES = 64 MiB`；`MAX_META_BYTES = MAX_PRE_BYTES = MAX_POST_BYTES = 8 MiB`。
+  - 任何输入错误/超限在 stderr 输出明确 `wak-parse:` 错误并返回非零，不输出伪报告。
+- `--json PATH`（非 `-`）：拒绝目标是符号链接或已存在的非普通文件；在目标同目录用 `tempfile.mkstemp` 创建 `0600` 临时文件写入 JSON，`flush`/`fsync`/关闭后再次确认目标不是符号链接/非普通文件，再用 `os.replace` 原子替换。任何失败清理临时文件且不破坏已有目标，不残留临时文件；父目录不存在明确报错非零退出。`--json -` 仍只写 stdout。
+
 ## 离线测试
 
 无需 root 或真实 tracefs；测试仅使用临时目录和显式 `--fake-trace-root`：
@@ -68,4 +77,4 @@ bash -n scripts/wak-observe.sh
 python3 -m py_compile scripts/wak-parse.py tests/test_wak_parse.py
 ```
 
-安全负向用例断言：被指向的 victim 文件/目录内容不变、tracefs 未被部分修改（`kprobe_events`/`instances` 保持原状）、`STOPPED` 未被错误置 1；移除威胁后正常 `--stop` 仍可成功清理。清理状态机用例通过 fake `mv`/`rmdir` 注入探针删除失败、instance 移除失败与初始化前段失败（meta/trace 尚未创建），断言失败时 `STOPPED=0`/`CLEANUP_VERIFIED=no`/`CLEANUP_ERROR` 非空，重试 `--stop` 后清理完成且状态更新为 `STOPPED=1`/`CLEANUP_VERIFIED=yes`。
+安全负向用例断言：被指向的 victim 文件/目录内容不变、tracefs 未被部分修改（`kprobe_events`/`instances` 保持原状）、`STOPPED` 未被错误置 1；移除威胁后正常 `--stop` 仍可成功清理。清理状态机用例通过 fake `mv`/`rmdir` 注入探针删除失败、instance 移除失败与初始化前段失败（meta/trace 尚未创建），断言失败时 `STOPPED=0`/`CLEANUP_VERIFIED=no`/`CLEANUP_ERROR` 非空，重试 `--stop` 后清理完成且状态更新为 `STOPPED=1`/`CLEANUP_VERIFIED=yes`。trace 捕获用例断言读取失败保留旧 `trace.txt` 且不删 probes/instance、`CAPTURE_ERROR` 非空，重试成功清空 `CAPTURE_ERROR` 并记录 `TRACE_CAPTURED=yes`；无 instance 且无旧 trace 时创建空 `trace.txt` 且 `TRACE_CAPTURED=no`。解析器用例覆盖 symlink/目录/FIFO/超限输入拒绝，以及 `--json` symlink/目录/父目录缺失拒绝、普通文件 0600 原子替换且无临时残留。

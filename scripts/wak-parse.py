@@ -10,14 +10,144 @@ window alone: unmatched writes in the suspend/resume window are labelled
 from __future__ import annotations
 
 import argparse
+import errno
 import json
+import os
 import re
+import stat
 import sys
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 
+MAX_TRACE_BYTES = 64 * 1024 * 1024
+MAX_META_BYTES = 8 * 1024 * 1024
+MAX_PRE_BYTES = 8 * 1024 * 1024
+MAX_POST_BYTES = 8 * 1024 * 1024
+
 RESUME_GRACE_S = 2.0
 TIMESTAMP_EPS = 1e-9
+
+
+class ParseError(Exception):
+    pass
+
+
+def read_input_text(path, label, max_bytes):
+    """Read a regular file safely with lstat + O_NOFOLLOW + fstat checks and a size limit."""
+    try:
+        pre = os.lstat(path)
+    except OSError as exc:
+        raise ParseError(f"wak-parse: cannot stat {label} input: {path}: {exc.strerror or exc}")
+    if stat.S_ISLNK(pre.st_mode):
+        raise ParseError(f"wak-parse: refusing symlink {label} input: {path}")
+    if not stat.S_ISREG(pre.st_mode):
+        raise ParseError(f"wak-parse: refusing non-regular {label} input: {path}")
+    if pre.st_size > max_bytes:
+        raise ParseError(
+            f"wak-parse: {label} input exceeds size limit {max_bytes} bytes: {path}"
+        )
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ParseError(f"wak-parse: refusing symlink {label} input: {path}")
+        raise ParseError(f"wak-parse: cannot open {label} input: {path}: {exc.strerror or exc}")
+    try:
+        try:
+            st = os.fstat(fd)
+        except OSError as exc:
+            raise ParseError(f"wak-parse: cannot stat open {label} input: {path}: {exc.strerror or exc}")
+        if not stat.S_ISREG(st.st_mode):
+            raise ParseError(f"wak-parse: refusing non-regular {label} input: {path}")
+        if (st.st_dev, st.st_ino) != (pre.st_dev, pre.st_ino):
+            raise ParseError(f"wak-parse: {label} input changed during validation: {path}")
+        if st.st_size > max_bytes:
+            raise ParseError(
+                f"wak-parse: {label} input exceeds size limit {max_bytes} bytes: {path}"
+            )
+        chunks = []
+        total = 0
+        while True:
+            remaining = max_bytes - total
+            try:
+                chunk = os.read(fd, min(1024 * 1024, remaining + 1))
+            except OSError as exc:
+                raise ParseError(
+                    f"wak-parse: failed reading {label} input: {path}: {exc.strerror or exc}"
+                )
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ParseError(
+                    f"wak-parse: {label} input exceeds size limit {max_bytes} bytes: {path}"
+                )
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8", errors="replace")
+    finally:
+        os.close(fd)
+
+
+def write_json_output(path, result):
+    """Atomically replace a regular JSON output file with a 0600 temp file in its directory."""
+    target = os.fspath(path)
+    try:
+        pre = os.lstat(target)
+    except FileNotFoundError:
+        pre = None
+    except OSError as exc:
+        raise ParseError(f"wak-parse: cannot inspect --json output path: {target}: {exc.strerror or exc}")
+    if pre is not None:
+        if stat.S_ISLNK(pre.st_mode):
+            raise ParseError(f"wak-parse: refusing symlink --json output path: {target}")
+        if not stat.S_ISREG(pre.st_mode):
+            raise ParseError(f"wak-parse: refusing non-regular --json output path: {target}")
+    parent = os.path.dirname(os.path.abspath(target)) or "."
+    if not os.path.isdir(parent):
+        raise ParseError(f"wak-parse: --json output parent directory missing: {parent}")
+    payload = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
+    fd = None
+    tmp_path = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(prefix=".wak-parse-json.", dir=parent)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fd = None
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            post = os.lstat(target)
+        except FileNotFoundError:
+            post = None
+        except OSError as exc:
+            raise ParseError(
+                f"wak-parse: cannot re-check --json output path: {target}: {exc.strerror or exc}"
+            )
+        if post is not None:
+            if stat.S_ISLNK(post.st_mode):
+                raise ParseError(f"wak-parse: refusing symlink --json output path: {target}")
+            if not stat.S_ISREG(post.st_mode):
+                raise ParseError(f"wak-parse: refusing non-regular --json output path: {target}")
+        os.replace(tmp_path, target)
+        tmp_path = None
+    except ParseError:
+        raise
+    except OSError as exc:
+        raise ParseError(f"wak-parse: failed to write --json output: {target}: {exc.strerror or exc}")
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 TRACE_RE = re.compile(
     r"^\s*(?P<task>.*?)-(?P<pid>\d+)\s+\[(?P<cpu>\d+)\]\s+"
@@ -1039,10 +1169,16 @@ def main(argv=None):
     parser.add_argument("--json", dest="json_path", default=None, help="write JSON report; '-' for stdout only")
     args = parser.parse_args(argv)
 
-    trace_text = Path(args.trace).read_text(encoding="utf-8", errors="replace")
-    meta_text = Path(args.meta).read_text(encoding="utf-8", errors="replace") if args.meta else ""
-    pre_text = Path(args.pre).read_text(encoding="utf-8", errors="replace") if args.pre else ""
-    post_text = Path(args.post).read_text(encoding="utf-8", errors="replace") if args.post else ""
+    try:
+        trace_text = read_input_text(args.trace, "trace", MAX_TRACE_BYTES)
+        meta_text = (
+            read_input_text(args.meta, "meta", MAX_META_BYTES) if args.meta else ""
+        )
+        pre_text = read_input_text(args.pre, "pre", MAX_PRE_BYTES) if args.pre else ""
+        post_text = read_input_text(args.post, "post", MAX_POST_BYTES) if args.post else ""
+    except ParseError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     result = analyze(trace_text, meta_text, pre_text, post_text)
     if args.json_path == "-":
@@ -1050,9 +1186,11 @@ def main(argv=None):
         sys.stdout.write("\n")
     else:
         if args.json_path:
-            Path(args.json_path).write_text(
-                json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-            )
+            try:
+                write_json_output(args.json_path, result)
+            except ParseError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
         print(format_report(result))
     return 0
 

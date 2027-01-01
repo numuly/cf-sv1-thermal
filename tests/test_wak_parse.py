@@ -1551,6 +1551,125 @@ def test_f006_stop_without_instance_preserves_old_trace():
     print("PASS f006_stop_without_instance_preserves_old_trace")
 
 
+def run_parser(args, timeout=10):
+    return subprocess.run(
+        [sys.executable, str(PARSER_PATH), *args],
+        text=True,
+        capture_output=True,
+        timeout=timeout,
+    )
+
+
+def write_valid_parser_inputs(td):
+    lines = [marker_line(), pm_line(24840, 110.0, 3)]
+    lines += ec_line("kworker/0:1", 900, 120.0, 5, 0x79, ret=0)
+    lines += ec_line("kworker/0:1", 900, 120.01, 6, 5, ret=0)
+    lines += ec_line("kworker/0:1", 900, 120.02, 7, 0, ret=0)
+    lines += ec_line("kworker/0:1", 900, 120.03, 4, 0xB5, ret=0)
+    lines.append(pm_line(24840, 130.0, 4))
+    trace = Path(td) / "trace.txt"
+    meta = Path(td) / "meta.txt"
+    trace.write_text("\n".join(lines) + "\n")
+    meta.write_text(meta_ok() + "\n")
+    return trace, meta
+
+
+def test_f007_parser_rejects_unsafe_inputs():
+    mod = load_parser()
+    with tempfile.TemporaryDirectory() as td:
+        trace, meta = write_valid_parser_inputs(td)
+
+        victim = Path(td) / "victim.txt"
+        victim.write_text(trace.read_text())
+        trace_link = Path(td) / "trace-link.txt"
+        trace_link.symlink_to(victim)
+        proc = run_parser(["--trace", str(trace_link), "--meta", str(meta), "--json", "-"])
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-parse:" in proc.stderr and "symlink" in proc.stderr, proc.stderr
+        assert proc.stdout == ""
+        assert victim.read_text() == trace.read_text()
+
+        meta_victim = Path(td) / "meta-victim.txt"
+        meta_victim.write_text(meta.read_text())
+        meta_link = Path(td) / "meta-link.txt"
+        meta_link.symlink_to(meta_victim)
+        proc = run_parser(["--trace", str(trace), "--meta", str(meta_link)])
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-parse:" in proc.stderr and "symlink" in proc.stderr, proc.stderr
+        assert proc.stdout == ""
+        assert meta_victim.read_text() == meta.read_text()
+
+        proc = run_parser(["--trace", td, "--meta", str(meta)])
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-parse:" in proc.stderr and "non-regular" in proc.stderr, proc.stderr
+        assert proc.stdout == ""
+
+        fifo = Path(td) / "trace.fifo"
+        os.mkfifo(fifo)
+        proc = run_parser(["--trace", str(fifo), "--meta", str(meta)])
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-parse:" in proc.stderr and "non-regular" in proc.stderr, proc.stderr
+        assert proc.stdout == ""
+
+        big_trace = Path(td) / "big-trace.txt"
+        with open(big_trace, "wb") as f:
+            f.truncate(mod.MAX_TRACE_BYTES + 1)
+        proc = run_parser(["--trace", str(big_trace), "--meta", str(meta)])
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-parse:" in proc.stderr and "size limit" in proc.stderr, proc.stderr
+        assert proc.stdout == ""
+
+        big_meta = Path(td) / "big-meta.txt"
+        with open(big_meta, "wb") as f:
+            f.truncate(mod.MAX_META_BYTES + 1)
+        proc = run_parser(["--trace", str(trace), "--meta", str(big_meta)])
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-parse:" in proc.stderr and "size limit" in proc.stderr, proc.stderr
+        assert proc.stdout == ""
+    print("PASS f007_parser_rejects_unsafe_inputs")
+
+
+def test_f007_parser_json_output_safety():
+    with tempfile.TemporaryDirectory() as td:
+        trace, meta = write_valid_parser_inputs(td)
+
+        victim = Path(td) / "victim.txt"
+        victim.write_text("VICTIM\n")
+        link = Path(td) / "out-link.json"
+        link.symlink_to(victim)
+        proc = run_parser(["--trace", str(trace), "--meta", str(meta), "--json", str(link)])
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-parse:" in proc.stderr and "symlink" in proc.stderr, proc.stderr
+        assert victim.read_text() == "VICTIM\n"
+        assert list(Path(td).glob(".wak-parse-json.*")) == []
+
+        outdir = Path(td) / "json-dir"
+        outdir.mkdir()
+        proc = run_parser(["--trace", str(trace), "--meta", str(meta), "--json", str(outdir)])
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-parse:" in proc.stderr and "non-regular" in proc.stderr, proc.stderr
+        assert list(Path(td).glob(".wak-parse-json.*")) == []
+
+        existing = Path(td) / "report.json"
+        existing.write_text("OLD\n")
+        existing.chmod(0o644)
+        proc = run_parser(["--trace", str(trace), "--meta", str(meta), "--json", str(existing)])
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        data = json.loads(existing.read_text())
+        assert data["summary"]["wak_candidates"] == 1
+        assert stat.S_IMODE(existing.lstat().st_mode) == 0o600
+        assert list(Path(td).glob(".wak-parse-json.*")) == []
+
+        missing = Path(td) / "missing" / "report.json"
+        proc = run_parser(["--trace", str(trace), "--meta", str(meta), "--json", str(missing)])
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "wak-parse:" in proc.stderr and "parent" in proc.stderr, proc.stderr
+        assert proc.stdout == ""
+        assert not missing.exists()
+        assert list(Path(td).glob(".wak-parse-json.*")) == []
+    print("PASS f007_parser_json_output_safety")
+
+
 def main():
     tests = [
         test_complete_transaction_and_timeline,
@@ -1586,6 +1705,8 @@ def main():
         test_f006_stop_rejects_symlink_instance_trace,
         test_f006_stop_without_instance_creates_empty_trace_not_captured,
         test_f006_stop_without_instance_preserves_old_trace,
+        test_f007_parser_rejects_unsafe_inputs,
+        test_f007_parser_json_output_safety,
     ]
     for test in tests:
         test()
