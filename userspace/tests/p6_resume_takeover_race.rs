@@ -15,6 +15,8 @@ enum RacePoint {
     None,
     FirstCurve,
     FirstPl1,
+    AlwaysCurve,
+    AlwaysPl1,
     NonResumeCurve,
 }
 
@@ -76,6 +78,8 @@ fn kernel_resume_reset(state: &Rc<RefCell<MockState>>, reason: &str) {
     s.files
         .insert(hw("panasonic_ownership"), "firmware\n".into());
     s.files.insert(hw("panasonic_curve"), "cool\n".into());
+    s.files.insert(hw("panasonic_pl1_w"), "0\n".into());
+    s.files.insert(hw("panasonic_pl2_w"), "0\n".into());
     s.files.insert(
         hw("panasonic_errors"),
         format!(
@@ -118,9 +122,11 @@ impl Backend for RaceBackend {
         let mut sc = self.scenario.borrow_mut();
         if sc.armed && path == hw("panasonic_curve") {
             match sc.point {
-                RacePoint::FirstCurve => {
+                RacePoint::FirstCurve | RacePoint::AlwaysCurve => {
                     sc.curve_attempts += 1;
-                    sc.armed = false;
+                    if sc.point == RacePoint::FirstCurve {
+                        sc.armed = false;
+                    }
                     let reset = sc.kernel_reset_before_error;
                     drop(sc);
                     if reset {
@@ -135,9 +141,14 @@ impl Backend for RaceBackend {
                 _ => {}
             }
         }
-        if sc.armed && path == hw("panasonic_pl1_w") && sc.point == RacePoint::FirstPl1 {
+        if sc.armed
+            && path == hw("panasonic_pl1_w")
+            && matches!(sc.point, RacePoint::FirstPl1 | RacePoint::AlwaysPl1)
+        {
             sc.pl1_attempts += 1;
-            sc.armed = false;
+            if sc.point == RacePoint::FirstPl1 {
+                sc.armed = false;
+            }
             let reset = sc.kernel_reset_before_error;
             drop(sc);
             if reset {
@@ -220,6 +231,8 @@ fn set_resume_entry_state(state: &Rc<RefCell<MockState>>, reason: &str) {
     s.files
         .insert(hw("panasonic_ownership"), "firmware\n".into());
     s.files.insert(hw("panasonic_curve"), "cool\n".into());
+    s.files.insert(hw("panasonic_pl1_w"), "0\n".into());
+    s.files.insert(hw("panasonic_pl2_w"), "0\n".into());
     s.files.insert(
         hw("panasonic_errors"),
         format!(
@@ -445,6 +458,229 @@ fn resume_heartbeat_recovery_eperm_once_recovers_in_same_tick_without_extra_owne
         1,
         "PL2 restored once: {:?}",
         state.borrow().writes
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn resume_race_curve_persistent_exhausts_retries_and_recovers_next_tick() {
+    let (dir, paths, backend, state, scenario) =
+        fixture("resume-race-persistent-curve", &quiet_cfg());
+    seed_low_temps(&state);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    state.borrow_mut().clear_writes();
+
+    set_resume_entry_state(&state, "suspend");
+    {
+        let mut sc = scenario.borrow_mut();
+        sc.point = RacePoint::AlwaysCurve;
+        sc.armed = true;
+        sc.kernel_reset_before_error = true;
+    }
+
+    let snap = d
+        .tick_at(5)
+        .expect("persistent resume race must converge to error state, not abort");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert_eq!(
+        scenario.borrow().curve_attempts,
+        3,
+        "initial attempt plus two bounded retries"
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_ownership"), "managed\n"),
+        3,
+        "each attempt recovered ownership before the reset: {:?}",
+        state.borrow().writes
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_curve"), "quiet\n"),
+        0,
+        "no curve write succeeded while every attempt reset ownership"
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_pl1_w"), "17\n"),
+        0
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_pl2_w"), "17\n"),
+        0
+    );
+    assert!(!as_bool(get(&snap, "heartbeat_ok")));
+    let err = error_text(&snap).unwrap_or("");
+    assert!(
+        err.contains("resume race") && err.contains("Operation not permitted"),
+        "exhausted retry must persist resume-race error: {err:?}"
+    );
+
+    // Clear the simulated race: the next normal tick recovers and clears the transient error.
+    scenario.borrow_mut().armed = false;
+    let snap2 = d
+        .tick_at(10)
+        .expect("next tick must recover after race clears");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert_final_managed_quiet(&paths, &state, &snap2);
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_ownership"), "managed\n"),
+        4,
+        "next-tick recovery adds one ownership write: {:?}",
+        state.borrow().writes
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_curve"), "quiet\n"),
+        1
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_pl1_w"), "17\n"),
+        1
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_pl2_w"), "17\n"),
+        1
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn resume_race_pl_persistent_exhausts_retries_and_recovers_next_tick() {
+    let (dir, paths, backend, state, scenario) = fixture("resume-race-persistent-pl", &quiet_cfg());
+    seed_low_temps(&state);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    state.borrow_mut().clear_writes();
+
+    set_resume_entry_state(&state, "suspend");
+    {
+        let mut sc = scenario.borrow_mut();
+        sc.point = RacePoint::AlwaysPl1;
+        sc.armed = true;
+        sc.kernel_reset_before_error = true;
+    }
+
+    let snap = d
+        .tick_at(5)
+        .expect("persistent PL resume race must converge to error state, not abort");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert_eq!(
+        scenario.borrow().pl1_attempts,
+        3,
+        "initial PL attempt plus two bounded retries"
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_ownership"), "managed\n"),
+        3
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_curve"), "quiet\n"),
+        3,
+        "each reset makes the next attempt restore quiet before PL fails again"
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_pl1_w"), "17\n"),
+        0,
+        "failed PL1 attempts must not be recorded as success"
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_pl2_w"), "17\n"),
+        0
+    );
+    assert!(!as_bool(get(&snap, "heartbeat_ok")));
+    let err = error_text(&snap).unwrap_or("");
+    assert!(
+        err.contains("resume race") && err.contains("Operation not permitted"),
+        "exhausted PL retry must persist resume-race error: {err:?}"
+    );
+
+    scenario.borrow_mut().armed = false;
+    let snap2 = d
+        .tick_at(10)
+        .expect("next tick must recover after PL race clears");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert_final_managed_quiet(&paths, &state, &snap2);
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_ownership"), "managed\n"),
+        4
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_curve"), "quiet\n"),
+        4
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_pl1_w"), "17\n"),
+        1
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_pl2_w"), "17\n"),
+        1
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn resume_heartbeat_persistent_exhausts_retries_and_recovers_next_tick() {
+    let (dir, paths, backend, state, scenario) =
+        fixture("resume-race-persistent-heartbeat", &quiet_cfg());
+    seed_low_temps(&state);
+    let mut d = Daemon::start(backend, paths.clone(), 0).expect("start");
+    state.borrow_mut().clear_writes();
+
+    set_resume_entry_state(&state, "resume");
+    scenario.borrow_mut().heartbeat_failures = 10;
+
+    let snap = d
+        .tick_at(5)
+        .expect("persistent resume heartbeat EPERM must converge, not abort");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert_eq!(
+        scenario.borrow().heartbeat_failures,
+        7,
+        "three heartbeat attempts (first recovery + two retries) must be consumed"
+    );
+    assert!(!as_bool(get(&snap, "heartbeat_ok")));
+    let err = error_text(&snap).unwrap_or("");
+    assert!(
+        err.contains("heartbeat failed") && err.contains("Operation not permitted"),
+        "exhausted heartbeat retry must persist the EPERM error: {err:?}"
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_ownership"), "managed\n"),
+        1,
+        "failed tick must not loop ownership writes: {:?}",
+        state.borrow().writes
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_pl1_w"), "17\n"),
+        0
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_pl2_w"), "17\n"),
+        0
+    );
+
+    scenario.borrow_mut().heartbeat_failures = 0;
+    let snap2 = d
+        .tick_at(10)
+        .expect("next tick must recover after heartbeat fault clears");
+    assert_eq!(d.phase(), Phase::Managed);
+    assert_final_managed_quiet(&paths, &state, &snap2);
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_ownership"), "managed\n"),
+        1,
+        "recovery heartbeat succeeds without another ownership write"
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_curve"), "quiet\n"),
+        1
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_pl1_w"), "17\n"),
+        1
+    );
+    assert_eq!(
+        count_successful_writes(&state, &hw("panasonic_pl2_w"), "17\n"),
+        1
     );
 
     let _ = fs::remove_dir_all(dir);

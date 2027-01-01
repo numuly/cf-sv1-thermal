@@ -1499,6 +1499,11 @@ impl<B: Backend> Daemon<B> {
                 self.ownership = Some("managed".into());
                 self.drift_count += 1;
                 self.heartbeat_ok = true;
+                if self.last_error.as_deref().is_some_and(|err| {
+                    err.starts_with("heartbeat failed:") || err.starts_with("resume race:")
+                }) {
+                    self.last_error = None;
+                }
                 if resume_like {
                     self.skin.note_gap(BootTime(now));
                     self.reassert.force_resume();
@@ -1508,7 +1513,22 @@ impl<B: Backend> Daemon<B> {
                 }
                 self.reset_applied();
             } else {
-                return Err(self.abort(now, format!("heartbeat failed: {e}")).into());
+                let msg = format!("heartbeat failed: {e}");
+                let perm = e.contains("Operation not permitted") || e.contains("Permission denied");
+                let resume_like = matches!(
+                    tel.errors.last_reason.as_deref(),
+                    Some("resume") | Some("suspend")
+                );
+                if perm && resume_like {
+                    // The first recovery write may have succeeded before the
+                    // resume race reset ownership again; keep the bounded
+                    // resume retry/tick recovery path instead of aborting.
+                    self.heartbeat_ok = false;
+                    self.ownership = None;
+                    self.last_error = Some(msg);
+                    return self.persist(now);
+                }
+                return Err(self.abort(now, msg).into());
             }
         } else {
             self.heartbeat_ok = true;
