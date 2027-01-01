@@ -1,0 +1,89 @@
+=== post battery 2027-01-01T19:32:23+08:00 ===
+AC=0 BAT=Discharging CAP=100
+HWM=/sys/devices/panasonic_ec/hwmon/hwmon6
+panasonic_ownership=managed 
+panasonic_heartbeat=1 
+panasonic_curve=quiet 
+pwm1=0 
+pwm1_enable=2 
+power1_cap=10000000 
+panasonic_pl1_w=10 
+panasonic_pl2_w=10 
+panasonic_vendor_perf=off 
+panasonic_eple=0x1 
+panasonic_cefm=0x0 
+panasonic_pen1=0x0 
+panasonic_pen2=0x0 
+panasonic_errors=acpi_errors=0 invalid_temp=0 watchdog_timeouts=0 thermal_trips=0 die_source=ok last_reason=resume 
+sv_state={"schema_version":1,"timestamp":9649,"phase":"managed","tier":"auto","effective_tier":"power-saver","fan":"auto:quiet","curve":"quiet","pl_w":10,"pl1_w":10,"pl2_w":10,"no_turbo":1,"heartbeat_ok":true,"ownership":"managed","temps_c":[30.65,28.65,28.15,31.55,27.75],"skin_c":28.649999618530273,"vr_c":31.549999237060547,"die_c":33,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"resume"},"on_battery":true,"ppd_maybe":false,"drift_count":5,"power_w":2.9499926,"rapl_read_error":null,"fan_gate":"idle","fan_control_mode":"auto_curve","fan_gate_active":false,"vendor_mode":"tier_envelope","vendor_off_pending":false,"vendor_staging":false,"vendor_off_pending_for_s":null,"vendor_mirror":false,"eple_raw":"0x1","eple":1,"vendor_truth":"left","fan_target_c":null,"fan_gate_kick_pct":null,"fan_duty_pct":0,"fan_integral_centi":0,"fan_gate_initialized":false}
+module=panasonic_ec 36864 0 - Live 0xffffffffc03f7000 (OE)
+=== journal kernel since 2027-01-01T19:31:03+08:00 ===
+2027-01-01T19:31:27.090447+08:00 mint kernel: wlp0s20f3: deauthenticating from c2:fa:0a:f9:78:9c by local choice (Reason: 3=DEAUTH_LEAVING)
+2027-01-01T19:31:27.383436+08:00 mint kernel: PM: suspend entry (s2idle)
+2027-01-01T19:31:27.386442+08:00 mint kernel: Filesystems sync: 0.003 seconds
+2027-01-01T19:31:43.613190+08:00 mint kernel: Freezing user space processes
+2027-01-01T19:31:43.615068+08:00 mint kernel: Freezing user space processes completed (elapsed 0.001 seconds)
+2027-01-01T19:31:43.616077+08:00 mint kernel: OOM killer disabled.
+2027-01-01T19:31:43.616196+08:00 mint kernel: Freezing remaining freezable tasks
+2027-01-01T19:31:43.616269+08:00 mint kernel: Freezing remaining freezable tasks completed (elapsed 0.001 seconds)
+2027-01-01T19:31:43.616330+08:00 mint kernel: printk: Suspending console(s) (use no_console_suspend to debug)
+2027-01-01T19:31:43.616391+08:00 mint kernel: e1000e: EEE TX LPI TIMER: 00000011
+2027-01-01T19:31:43.616451+08:00 mint kernel: ACPI: EC: interrupt blocked
+2027-01-01T19:31:43.618206+08:00 mint kernel: ACPI: EC: interrupt unblocked
+2027-01-01T19:31:43.618352+08:00 mint kernel: nvme nvme0: 8/0/0 default/read/poll queues
+2027-01-01T19:31:43.620294+08:00 mint kernel: ata2: SATA link down (SStatus 4 SControl 300)
+2027-01-01T19:31:43.621079+08:00 mint kernel: mei_hdcp 0000:00:16.0-b638ab7e-94e2-4ea2-a552-d1c54b627f04: bound 0000:00:02.0 (ops i915_hdcp_ops [i915])
+2027-01-01T19:31:43.626401+08:00 mint kernel: mei_pxp 0000:00:16.0-fbf6fcf1-96cf-4e2e-a6a6-1bab8cbe36b1: bound 0000:00:02.0 (ops i915_pxp_tee_component_ops [i915])
+2027-01-01T19:31:43.626675+08:00 mint kernel: OOM killer enabled.
+2027-01-01T19:31:43.626739+08:00 mint kernel: Restarting tasks: Starting
+2027-01-01T19:31:43.626814+08:00 mint kernel: Restarting tasks: Done
+2027-01-01T19:31:43.626869+08:00 mint kernel: efivarfs: resyncing variable state
+2027-01-01T19:31:43.847159+08:00 mint kernel: efivarfs: finished resyncing variable state
+2027-01-01T19:31:43.847293+08:00 mint kernel: random: crng reseeded on system resumption
+2027-01-01T19:31:43.985161+08:00 mint kernel: PM: suspend exit
+2027-01-01T19:31:44.113482+08:00 mint kernel: e1000e 0000:00:1f.6 enp0s31f6: NIC Link is Down
+2027-01-01T19:31:48.133942+08:00 mint kernel: wlp0s20f3: authenticate with c2:fa:0a:f9:78:9c (local address=04:56:e5:e7:7f:6b)
+2027-01-01T19:31:48.134007+08:00 mint kernel: wlp0s20f3: send auth to c2:fa:0a:f9:78:9c (try 1/3)
+2027-01-01T19:31:48.164210+08:00 mint kernel: wlp0s20f3: authenticated
+2027-01-01T19:31:48.164289+08:00 mint kernel: wlp0s20f3: associate with c2:fa:0a:f9:78:9c (try 1/3)
+2027-01-01T19:31:48.171230+08:00 mint kernel: wlp0s20f3: RX AssocResp from c2:fa:0a:f9:78:9c (capab=0x1431 status=0 aid=7)
+2027-01-01T19:31:48.187121+08:00 mint kernel: wlp0s20f3: associated
+2027-01-01T19:32:00.266161+08:00 mint kernel: wlp0s20f3: deauthenticating from c2:fa:0a:f9:78:9c by local choice (Reason: 3=DEAUTH_LEAVING)
+2027-01-01T19:32:00.609164+08:00 mint kernel: PM: suspend entry (s2idle)
+2027-01-01T19:32:00.613144+08:00 mint kernel: Filesystems sync: 0.003 seconds
+2027-01-01T19:32:08.611554+08:00 mint kernel: Freezing user space processes
+2027-01-01T19:32:08.614354+08:00 mint kernel: Freezing user space processes completed (elapsed 0.001 seconds)
+2027-01-01T19:32:08.615487+08:00 mint kernel: OOM killer disabled.
+2027-01-01T19:32:08.615692+08:00 mint kernel: Freezing remaining freezable tasks
+2027-01-01T19:32:08.616495+08:00 mint kernel: Freezing remaining freezable tasks completed (elapsed 0.001 seconds)
+2027-01-01T19:32:08.616587+08:00 mint kernel: printk: Suspending console(s) (use no_console_suspend to debug)
+2027-01-01T19:32:08.616651+08:00 mint kernel: e1000e: EEE TX LPI TIMER: 00000011
+2027-01-01T19:32:08.616698+08:00 mint kernel: ACPI: EC: interrupt blocked
+2027-01-01T19:32:08.616789+08:00 mint kernel: ACPI: EC: interrupt unblocked
+2027-01-01T19:32:08.616862+08:00 mint kernel: nvme nvme0: 8/0/0 default/read/poll queues
+2027-01-01T19:32:08.617577+08:00 mint kernel: ata2: SATA link down (SStatus 4 SControl 300)
+2027-01-01T19:32:08.617659+08:00 mint kernel: OOM killer enabled.
+2027-01-01T19:32:08.617747+08:00 mint kernel: Restarting tasks: Starting
+2027-01-01T19:32:08.617815+08:00 mint kernel: mei_hdcp 0000:00:16.0-b638ab7e-94e2-4ea2-a552-d1c54b627f04: bound 0000:00:02.0 (ops i915_hdcp_ops [i915])
+2027-01-01T19:32:08.618080+08:00 mint kernel: mei_pxp 0000:00:16.0-fbf6fcf1-96cf-4e2e-a6a6-1bab8cbe36b1: bound 0000:00:02.0 (ops i915_pxp_tee_component_ops [i915])
+2027-01-01T19:32:08.618306+08:00 mint kernel: Restarting tasks: Done
+2027-01-01T19:32:08.618410+08:00 mint kernel: efivarfs: resyncing variable state
+2027-01-01T19:32:08.846305+08:00 mint kernel: efivarfs: finished resyncing variable state
+2027-01-01T19:32:08.846437+08:00 mint kernel: random: crng reseeded on system resumption
+2027-01-01T19:32:08.891368+08:00 mint kernel: PM: suspend exit
+2027-01-01T19:32:09.024302+08:00 mint kernel: e1000e 0000:00:1f.6 enp0s31f6: NIC Link is Down
+2027-01-01T19:32:13.017304+08:00 mint kernel: wlp0s20f3: authenticate with c2:fa:0a:f9:78:9c (local address=04:56:e5:e7:7f:6b)
+2027-01-01T19:32:13.019507+08:00 mint kernel: wlp0s20f3: send auth to c2:fa:0a:f9:78:9c (try 1/3)
+2027-01-01T19:32:13.054287+08:00 mint kernel: wlp0s20f3: authenticated
+2027-01-01T19:32:13.054402+08:00 mint kernel: wlp0s20f3: associate with c2:fa:0a:f9:78:9c (try 1/3)
+2027-01-01T19:32:13.063394+08:00 mint kernel: wlp0s20f3: RX AssocResp from c2:fa:0a:f9:78:9c (capab=0x1431 status=0 aid=7)
+2027-01-01T19:32:13.083272+08:00 mint kernel: wlp0s20f3: associated
+=== journal logind since 2027-01-01T19:31:03+08:00 ===
+2027-01-01T19:31:26.677486+08:00 mint systemd-logind[860]: Lid closed.
+2027-01-01T19:31:27.037198+08:00 mint systemd-logind[860]: The system will suspend now!
+2027-01-01T19:31:43.613446+08:00 mint systemd-logind[860]: Lid opened.
+2027-01-01T19:31:44.035815+08:00 mint systemd-logind[860]: Operation 'suspend' finished.
+2027-01-01T19:31:59.852514+08:00 mint systemd-logind[860]: Lid closed.
+2027-01-01T19:32:00.217643+08:00 mint systemd-logind[860]: The system will suspend now!
+2027-01-01T19:32:08.611493+08:00 mint systemd-logind[860]: Lid opened.
+2027-01-01T19:32:08.943388+08:00 mint systemd-logind[860]: Operation 'suspend' finished.

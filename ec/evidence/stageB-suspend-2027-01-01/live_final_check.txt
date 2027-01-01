@@ -1,0 +1,24 @@
+=== final live check 2027-01-01T19:55:20+08:00 ===
+stage_a_symbol_count=0
+module=panasonic_ec 36864 0 - Live 0xffffffffc03f7000 (OE)
+modinfo=/lib/modules/7.0.0-56-generic/updates/dkms/panasonic-ec.ko.zst
+module_sha256=d025f1f45600827de1a6a2a461ed86228f223222b325862a76054b7c1810d1fb
+sv_active=active enabled=enabled
+doctor=ok=True healthy=True checks=25/25
+panasonic_ownership=managed 
+panasonic_heartbeat=1 
+panasonic_curve=quiet 
+panasonic_pl1_w=17 
+panasonic_pl2_w=17 
+panasonic_vendor_perf=off 
+panasonic_errors=acpi_errors=0 invalid_temp=0 watchdog_timeouts=0 thermal_trips=0 die_source=ok last_reason=none 
+pwm1=0 
+pwm1_enable=2 
+sv_state={"schema_version":1,"timestamp":360,"phase":"managed","tier":"auto","effective_tier":"balanced","fan":"auto:quiet","curve":"quiet","pl_w":17,"pl1_w":17,"pl2_w":17,"no_turbo":0,"heartbeat_ok":true,"ownership":"managed","temps_c":[32.05,30.65,30.15,34.45,30.65],"skin_c":30.649999618530273,"vr_c":34.45000076293945,"die_c":36,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"none"},"on_battery":false,"ppd_maybe":false,"drift_count":0,"power_w":1.9008496000000001,"rapl_read_error":null,"fan_gate":"load","fan_control_mode":"auto_curve","fan_gate_active":false,"vendor_mode":"tier_envelope","vendor_off_pending":false,"vendor_staging":false,"vendor_off_pending_for_s":null,"vendor_mirror":false,"eple_raw":"0x1","eple":1,"vendor_truth":"left","fan_target_c":null,"fan_gate_kick_pct":null,"fan_duty_pct":0,"fan_integral_centi":0,"fan_gate_initialized":false}
+lid_close_ac='nothing'
+lid_close_battery='suspend'
+tracing_on=0
+kprobe_events_lines=0
+arecord=none
+active_markers=none
+stageA_ko_sha256=211bf59807c115a659cd3dcb7815be4e2f979815a0ef2d73258ea9510dc166fd

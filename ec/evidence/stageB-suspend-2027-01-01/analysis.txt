@@ -1,0 +1,168 @@
+
+==============================================================================
+TRACE: suspend handback and daemon resume
+==============================================================================
+battery trace clock: boot; cal wall-boot offset=1798790405.088442s
+battery trace exec_op_ret count=40; all ret=0
+AC trace clock: local (per-CPU; cross-CPU/absolute times approximate); ret count=76; all ret=0
+baseline trace handback ops: [(0, 0), (1, 0), (2, 1), (3, 181)] duration=54.993 ms (old full four-step)
+
+[battery cycle 1]
+  PM_SUSPEND_PREPARE action=3 wall=2027-01-01 19:31:27.394 trace=12682.305869 (cpu 3)
+  handback end        wall=2027-01-01 19:31:27.440 trace=12682.352484; duration=46.615 ms
+  PM_POST_SUSPEND     wall=2027-01-01 19:31:43.969 trace=12698.880876 (cpu 1); action3->action4=16.575007s
+  daemon takeover end wall=2027-01-01 19:31:49.609 trace=12704.520836; action4->takeover=5.639960s
+    handback op kind=0 arg=0 ret=0 start=0.009ms ret_at=20.232ms symbol=suspend_handback
+    handback op kind=2 arg=1 ret=0 start=20.236ms ret_at=46.615ms symbol=suspend_handback
+    SEFM/EC88 check: kinds=[0, 2] regs=[0, 0] -> no kind=1/EC88(0x79) in prepare
+    daemon writes: ['write_ownership', 'write_curve', 'write_pl1', 'write_pl2'] ops=20 all ret=0
+    note: 3 sv resume op(s) logged 122 ms before action=4 (resume path, not suspend handback)
+
+[battery cycle 2]
+  PM_SUSPEND_PREPARE action=3 wall=2027-01-01 19:32:00.620 trace=12715.531700 (cpu 3)
+  handback end        wall=2027-01-01 19:32:00.657 trace=12715.569316; duration=37.616 ms
+  PM_POST_SUSPEND     wall=2027-01-01 19:32:08.889 trace=12723.801419 (cpu 2); action3->action4=8.269719s
+  daemon takeover end wall=2027-01-01 19:32:10.268 trace=12725.179986; action4->takeover=1.378567s
+    handback op kind=0 arg=0 ret=0 start=0.008ms ret_at=12.234ms symbol=suspend_handback
+    handback op kind=2 arg=1 ret=0 start=12.237ms ret_at=37.616ms symbol=suspend_handback
+    SEFM/EC88 check: kinds=[0, 2] regs=[0, 0] -> no kind=1/EC88(0x79) in prepare
+    daemon writes: ['write_ownership', 'write_curve', 'write_pl1', 'write_pl2'] ops=16 all ret=0
+
+[AC cycle 1]
+  PM_SUSPEND_PREPARE action=3 trace(local)=3152.019910 (cpu 2)
+  handback end        trace(local)=3152.065827 (cpu 7); duration=45.917 ms
+  PM_POST_SUSPEND     trace(local)=3174.806406 (cpu 2); action3->action4=22.786496s (local-approx)
+  daemon takeover end trace(local)=3176.121546; action4->takeover=1.315140s (cross-CPU local-approx)
+    handback op kind=0 arg=0 ret=0 start=0.004ms ret_at=15.630ms symbol=suspend_handback
+    handback op kind=2 arg=1 ret=0 start=15.632ms ret_at=45.917ms symbol=suspend_handback
+    SEFM/EC88 check: kinds=[0, 2] regs=[0, 0] -> no kind=1/EC88(0x79) in prepare
+    daemon writes: ['write_ownership', 'write_curve', 'write_pl1', 'write_pl2'] ops=16 all ret=0
+
+[AC cycle 2]
+  PM_SUSPEND_PREPARE action=3 trace(local)=3199.804765 (cpu 4)
+  handback end        trace(local)=3199.869086 (cpu 6); duration=64.321 ms
+  PM_POST_SUSPEND     trace(local)=3213.411944 (cpu 4); action3->action4=13.607179s (local-approx)
+  daemon takeover end trace(local)=3219.147095; action4->takeover=5.735151s (cross-CPU local-approx)
+    handback op kind=0 arg=0 ret=0 start=19.856ms ret_at=34.141ms symbol=suspend_handback
+    handback op kind=2 arg=1 ret=0 start=34.144ms ret_at=64.321ms symbol=suspend_handback
+    SEFM/EC88 check: kinds=[0, 2] regs=[0, 0] -> no kind=1/EC88(0x79) in prepare
+    daemon writes: ['write_ownership', 'write_curve', 'write_pl1', 'write_pl2'] ops=22 all ret=0
+    note: 6 sv resume op(s) logged 195 ms before action=4 (resume path, not suspend handback)
+
+==============================================================================
+AUDIO: three measurement windows (DMIC 48 kHz mono S16LE)
+==============================================================================
+battery sample boundaries: [1118248, 1912880] [23.2968, 39.8517]
+AC sample boundaries:      [3756040, 4948016] [78.2508, 103.0837]
+baseline sample boundary:  [2121736] [44.2028]
+arecord log anchors (epoch seconds):
+  battery ready=1798803063.949654, recoveries=['1798803104.028655', '1798803128.934170']
+  AC ready=1798793478.442491, recoveries=['1798793578.872872', '1798793617.955608']
+
+==============================================================================
+AUDIO WINDOWS: BATTERY
+==============================================================================
+
+[battery cycle 1]
+  W1 PM_SUSPEND_PREPARE handback: 2027-01-01 19:31:27.394 .. 2027-01-01 19:31:27.440 (trace 46.615 ms)
+     raw pre-suspend segment ends at 2027-01-01 19:31:27.249; ends 144.8 ms BEFORE action=3
+     NOTE: arecord/ALSA buffering stops before userspace freeze; the actual EC handback interval is not present in the raw file.
+     W1 proxy last 50 ms [raw 23.2468-23.2968s, wall 2027-01-01 19:31:27.199..2027-01-01 19:31:27.249]: dur=0.050s rms=21290.5 peak=32768 median10ms=22138.0 p95_10ms=25568.5 max10ms=26361.9 clip=0.2200
+       >3k events: 19:31:27.199-19:31:27.249 max10=26362 peak=32768
+     W1 proxy last 250 ms [raw 23.0468-23.2968s, wall 2027-01-01 19:31:26.999..2027-01-01 19:31:27.249]: dur=0.250s rms=17237.0 peak=32768 median10ms=18251.0 p95_10ms=28110.5 max10ms=29233.0 clip=0.1595
+       >3k events: 19:31:26.999-19:31:27.079 max10=20418 peak=32768, 19:31:27.099-19:31:27.249 max10=29233 peak=32768
+  W2 PM_POST_SUSPEND -> daemon takeover: wall 2027-01-01 19:31:43.969..2027-01-01 19:31:49.609 target=5640.0 ms
+  captured W2 audio: dur=5.581s rms=1724.8 peak=32768 median10ms=1057.7 p95_10ms=2372.0 max10ms=13684.0 clip=0.0001
+    >3k RMS 10ms events=5: 19:31:44.228-19:31:44.278 max10=12310 peak=32768, 19:31:44.288-19:31:44.338 max10=13684 peak=32768, 19:31:44.448-19:31:44.478 max10=6585 peak=20699, 19:31:47.928-19:31:47.938 max10=3338 peak=15892, 19:31:48.638-19:31:48.668 max10=4493 peak=8826
+  W3 stable post-takeover: wall 2027-01-01 19:31:49.609..2027-01-01 19:32:00.583 (audio end; target 2027-01-01 19:32:00.620)
+  captured W3 audio: dur=10.974s rms=5123.7 peak=32768 median10ms=1353.4 p95_10ms=11062.9 max10ms=32767.0 clip=0.0071
+    >3k RMS 10ms events=23: 19:31:50.299-19:31:50.309 max10=3510 peak=17242, 19:31:50.319-19:31:50.339 max10=3661 peak=19612, 19:31:50.779-19:31:50.799 max10=6140 peak=32768, 19:31:50.809-19:31:50.839 max10=10051 peak=32768, 19:31:53.059-19:31:53.069 max10=4793 peak=16676, 19:31:56.849-19:31:57.369 max10=9449 peak=26020 ...
+
+[battery cycle 2]
+  W1 PM_SUSPEND_PREPARE handback: 2027-01-01 19:32:00.620 .. 2027-01-01 19:32:00.657 (trace 37.616 ms)
+     raw pre-suspend segment ends at 2027-01-01 19:32:00.583; ends 36.7 ms BEFORE action=3
+     NOTE: arecord/ALSA buffering stops before userspace freeze; the actual EC handback interval is not present in the raw file.
+     W1 proxy last 50 ms [raw 39.8017-39.8517s, wall 2027-01-01 19:32:00.533..2027-01-01 19:32:00.583]: dur=0.050s rms=1077.0 peak=3140 median10ms=999.0 p95_10ms=1394.2 max10ms=1482.0 clip=0.0000
+     W1 proxy last 250 ms [raw 39.6017-39.8517s, wall 2027-01-01 19:32:00.333..2027-01-01 19:32:00.583]: dur=0.250s rms=1088.7 peak=5566 median10ms=999.0 p95_10ms=1452.0 max10ms=2175.2 clip=0.0000
+  W2 PM_POST_SUSPEND -> daemon takeover: wall 2027-01-01 19:32:08.889..2027-01-01 19:32:10.268 target=1378.6 ms
+  captured W2 audio: dur=1.334s rms=4261.1 peak=32768 median10ms=2180.9 p95_10ms=9616.6 max10ms=15932.3 clip=0.0004
+    >3k RMS 10ms events=8: 19:32:09.114-19:32:09.174 max10=6721 peak=29535, 19:32:09.184-19:32:09.284 max10=6616 peak=19847, 19:32:09.374-19:32:09.464 max10=15932 peak=32768, 19:32:09.494-19:32:09.504 max10=4206 peak=9961, 19:32:09.564-19:32:09.594 max10=3649 peak=8401, 19:32:09.644-19:32:09.764 max10=13001 peak=32768 ...
+  W3 stable post-takeover: wall 2027-01-01 19:32:10.268..2027-01-01 19:32:22.415 (audio end; target 2027-01-01 19:32:22.460)
+  captured W3 audio: dur=12.147s rms=4526.8 peak=32768 median10ms=1654.4 p95_10ms=10215.3 max10ms=28422.3 clip=0.0045
+    >3k RMS 10ms events=34: 19:32:10.388-19:32:10.478 max10=22835 peak=32768, 19:32:10.558-19:32:10.588 max10=4770 peak=14682, 19:32:10.668-19:32:10.708 max10=14420 peak=32768, 19:32:10.758-19:32:10.788 max10=8099 peak=29000, 19:32:11.178-19:32:11.188 max10=3055 peak=7396, 19:32:11.748-19:32:11.768 max10=4479 peak=9896 ...
+
+==============================================================================
+AUDIO WINDOWS: AC
+==============================================================================
+
+[AC cycle 1]
+  W1 PM_SUSPEND_PREPARE handback: 2027-01-01 16:52:36.760 .. 2027-01-01 16:52:36.806 (trace 45.917 ms)
+     raw pre-suspend segment ends at 2027-01-01 16:52:36.696; ends 64.2 ms BEFORE action=3
+     NOTE: arecord/ALSA buffering stops before userspace freeze; the actual EC handback interval is not present in the raw file.
+     W1 proxy last 50 ms [raw 78.2008-78.2508s, wall 2027-01-01 16:52:36.646..2027-01-01 16:52:36.696]: dur=0.050s rms=1087.0 peak=3700 median10ms=862.7 p95_10ms=1621.2 max10ms=1775.7 clip=0.0000
+     W1 proxy last 250 ms [raw 78.0008-78.2508s, wall 2027-01-01 16:52:36.446..2027-01-01 16:52:36.696]: dur=0.250s rms=2705.9 peak=18487 median10ms=1775.7 p95_10ms=4484.5 max10ms=5971.8 clip=0.0000
+       >3k events: 16:52:36.466-16:52:36.486 max10=4463 peak=14256, 16:52:36.496-16:52:36.556 max10=5972 peak=18487
+  W2 PM_POST_SUSPEND -> daemon takeover: wall 2027-01-01 16:52:58.826..2027-01-01 16:53:00.141 target=1315.1 ms
+  captured W2 audio: dur=1.268s rms=10610.2 peak=32768 median10ms=5917.3 p95_10ms=23564.6 max10ms=30689.8 clip=0.0335
+    >3k RMS 10ms events=6: 16:52:59.082-16:52:59.092 max10=3298 peak=10388, 16:52:59.102-16:52:59.412 max10=30690 peak=32768, 16:52:59.432-16:52:59.742 max10=25707 peak=32768, 16:52:59.772-16:52:59.832 max10=4233 peak=10436, 16:52:59.852-16:52:59.882 max10=5188 peak=17362, 16:52:59.892-16:53:00.132 max10=16547 peak=32768
+  W3 stable post-takeover: wall 2027-01-01 16:53:00.141..2027-01-01 16:53:23.705 (audio end; target 2027-01-01 16:53:23.848)
+  captured W3 audio: dur=23.564s rms=3905.6 peak=32768 median10ms=1133.4 p95_10ms=7421.9 max10ms=31507.4 clip=0.0042
+    >3k RMS 10ms events=45: 16:53:00.141-16:53:00.261 max10=15737 peak=32768, 16:53:00.281-16:53:00.301 max10=4477 peak=10746, 16:53:00.311-16:53:00.331 max10=4754 peak=11376, 16:53:00.391-16:53:00.401 max10=3084 peak=8481, 16:53:00.411-16:53:00.441 max10=5834 peak=11231, 16:53:00.691-16:53:00.751 max10=17856 peak=31336 ...
+
+[AC cycle 2]
+  W1 PM_SUSPEND_PREPARE handback: 2027-01-01 16:53:23.848 .. 2027-01-01 16:53:23.912 (trace 64.321 ms)
+     raw pre-suspend segment ends at 2027-01-01 16:53:23.705; ends 142.5 ms BEFORE action=3
+     NOTE: arecord/ALSA buffering stops before userspace freeze; the actual EC handback interval is not present in the raw file.
+     W1 proxy last 50 ms [raw 103.0337-103.0837s, wall 2027-01-01 16:53:23.655..2027-01-01 16:53:23.705]: dur=0.050s rms=5399.9 peak=24398 median10ms=1433.5 p95_10ms=9421.9 max10ms=10294.0 clip=0.0000
+       >3k events: 16:53:23.685-16:53:23.705 max10=10294 peak=24398
+     W1 proxy last 250 ms [raw 102.8337-103.0837s, wall 2027-01-01 16:53:23.455..2027-01-01 16:53:23.705]: dur=0.250s rms=8244.9 peak=32768 median10ms=1994.7 p95_10ms=18295.2 max10ms=22594.6 clip=0.0130
+       >3k events: 16:53:23.455-16:53:23.515 max10=22595 peak=32768, 16:53:23.555-16:53:23.575 max10=6238 peak=15867, 16:53:23.685-16:53:23.705 max10=10294 peak=24398
+  W2 PM_POST_SUSPEND -> daemon takeover: wall 2027-01-01 16:53:37.915..2027-01-01 16:53:43.650 target=5735.2 ms
+  captured W2 audio: dur=5.695s rms=5372.5 peak=32768 median10ms=1610.5 p95_10ms=13658.2 max10ms=27200.0 clip=0.0036
+    >3k RMS 10ms events=29: 16:53:39.975-16:53:40.235 max10=17184 peak=32768, 16:53:40.255-16:53:40.265 max10=3809 peak=7421, 16:53:40.525-16:53:40.535 max10=5711 peak=12562, 16:53:40.555-16:53:40.565 max10=3050 peak=11776, 16:53:40.615-16:53:40.625 max10=4197 peak=8321, 16:53:40.665-16:53:40.685 max10=3671 peak=13302 ...
+  W3 stable post-takeover: wall 2027-01-01 16:53:43.650..2027-01-01 16:54:18.146 (audio end; target 2027-01-01 16:54:18.305)
+  captured W3 audio: dur=34.496s rms=2446.4 peak=32768 median10ms=1326.0 p95_10ms=2376.6 max10ms=30240.8 clip=0.0016
+    >3k RMS 10ms events=20: 16:53:55.210-16:53:55.220 max10=3195 peak=5256, 16:54:02.380-16:54:02.390 max10=3152 peak=5406, 16:54:02.710-16:54:02.720 max10=3167 peak=5291, 16:54:05.300-16:54:05.310 max10=3521 peak=6196, 16:54:12.400-16:54:12.410 max10=3106 peak=4826, 16:54:12.460-16:54:12.470 max10=3281 peak=6161 ...
+
+==============================================================================
+AUDIO WINDOWS: OLD BASELINE PROXY (approximate alignment)
+==============================================================================
+baseline handback trace duration=54.993 ms; ops=[(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 181, 0)]
+baseline pre-suspend raw segment ends at 2027-01-01 16:15:28.914 (approx; baseline metadata has no arecord ready timestamp)
+  baseline proxy last 50 ms [raw 44.1528-44.2028s, wall 2027-01-01 16:15:28.864..2027-01-01 16:15:28.914]: dur=0.050s rms=5173.3 peak=17342 median10ms=2964.0 p95_10ms=8913.1 max10ms=10019.5 clip=0.0000
+    >3k events: 16:15:28.864-16:15:28.884 max10=10019 peak=17342
+  baseline proxy last 250 ms [raw 43.9528-44.2028s, wall 2027-01-01 16:15:28.664..2027-01-01 16:15:28.914]: dur=0.250s rms=3294.4 peak=22914 median10ms=937.2 p95_10ms=8913.1 max10ms=11122.4 clip=0.0000
+    >3k events: 16:15:28.854-16:15:28.884 max10=11122 peak=22914
+
+==============================================================================
+STATE ASSERTIONS
+==============================================================================
+AC: pre AC=0 BAT=Discharging CAP=90 on_battery=True tier=power-saver power_cap=10000000 pl=10/10 owner=managed vendor=off curve=quiet errors=(0, 0, 0, 0) last_reason=none
+AC: post AC=1 BAT=Charging CAP=91 on_battery=False tier=balanced power_cap=17000000 pl=17/17 owner=managed vendor=off curve=quiet errors=(0, 0, 0, 0) last_reason=resume
+battery: pre AC=0 BAT=Discharging CAP=100 on_battery=True tier=power-saver power_cap=10000000 pl=10/10 owner=managed vendor=off curve=quiet errors=(0, 0, 0, 0) last_reason=resume
+battery: post AC=0 BAT=Discharging CAP=100 on_battery=True tier=power-saver power_cap=10000000 pl=10/10 owner=managed vendor=off curve=quiet errors=(0, 0, 0, 0) last_reason=resume
+AC capture AC-state note: pre snapshot was captured at 16:51:18 (on battery); UPower timeline shows adapter plugged and charging before cycle 1 PM entry:
+  2027-01-01 16:48:37 1798793317	4.620	discharging
+  2027-01-01 16:49:07 1798793347	5.150	discharging
+  2027-01-01 16:49:37 1798793377	4.820	discharging
+  2027-01-01 16:50:07 1798793407	4.750	discharging
+  2027-01-01 16:50:37 1798793437	4.720	discharging
+  2027-01-01 16:51:07 1798793467	4.230	discharging
+  2027-01-01 16:51:37 1798793497	4.770	discharging
+  2027-01-01 16:52:07 1798793527	4.810	discharging
+  2027-01-01 16:52:23 1798793543	4.060	fully-charged
+  2027-01-01 16:52:23 1798793543	0.000	fully-charged
+  2027-01-01 16:52:34 1798793554	18.580	charging
+  2027-01-01 16:52:58 1798793578	0.000	charging
+  2027-01-01 16:53:08 1798793588	15.590	charging
+  2027-01-01 16:53:37 1798793617	0.000	charging
+  2027-01-01 16:53:47 1798793627	14.220	charging
+  2027-01-01 16:53:50 1798793630	14.140	charging
+  2027-01-01 16:54:20 1798793660	13.500	charging
+  2027-01-01 16:54:50 1798793690	13.000	charging
+  2027-01-01 16:55:20 1798793720	12.630	charging
+  2027-01-01 16:55:50 1798793750	12.300	charging
+  2027-01-01 16:55:56 1798793756	12.250	charging
+  2027-01-01 16:56:26 1798793786	11.970	charging
+
+ALL STAGE B TRACE/STATE ASSERTIONS: OK

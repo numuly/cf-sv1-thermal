@@ -1,0 +1,20 @@
+=== restore start 2027-01-01T19:49:16+08:00 ===
+pre_module=panasonic_ec 36864 0 - Live 0xffffffffc03f7000 (OE)
+pre_stage_a_symbol=2
+post_module=panasonic_ec 36864 0 - Live 0xffffffffc03f7000 (OE)
+post_stage_a_symbol=0
+sv_active=active enabled=enabled
+modinfo=/lib/modules/7.0.0-56-generic/updates/dkms/panasonic-ec.ko.zst
+modinfo_version=
+panasonic_ownership=managed 
+panasonic_heartbeat=1 
+panasonic_curve=quiet 
+panasonic_pl1_w=17 
+panasonic_pl2_w=17 
+panasonic_vendor_perf=off 
+panasonic_errors=acpi_errors=0 invalid_temp=0 watchdog_timeouts=0 thermal_trips=0 die_source=ok last_reason=none 
+pwm1=0 
+pwm1_enable=2 
+sv_state={"schema_version":1,"timestamp":0,"phase":"managed","tier":"auto","effective_tier":"balanced","fan":"auto:quiet","curve":"quiet","pl_w":17,"pl1_w":17,"pl2_w":17,"no_turbo":0,"heartbeat_ok":true,"ownership":"managed","temps_c":[32.95,31.55,29.65,35.35,31.05],"skin_c":31.549999237060547,"vr_c":35.349998474121094,"die_c":44,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"none"},"on_battery":false,"ppd_maybe":false,"drift_count":0,"power_w":null,"rapl_read_error":null,"fan_gate":"load","fan_control_mode":"auto_curve","fan_gate_active":false,"vendor_mode":"tier_envelope","vendor_off_pending":false,"vendor_staging":false,"vendor_off_pending_for_s":null,"vendor_mirror":false,"eple_raw":"0x1","eple":1,"vendor_truth":"left","fan_target_c":null,"fan_gate_kick_pct":null,"fan_duty_pct":0,"fan_integral_centi":0,"fan_gate_initialized":false}
+doctor={"schema_version":1,"ok":true,"command":"doctor","data":{"healthy":true,"checks":{"config":true,"hwmon":true,"ownership":true,"errors":true,"watchdog_timeouts":true,"thermal_trips":true,"die_source":true,"last_reason":true,"state":true,"rapl":true,"no_turbo":true,"heartbeat":true,"temps":true,"curve":true,"pl":true,"vendor_perf":true,"intent":true,"epp":true,"module_loaded":true,"module_file":true,"kernel_headers":true,"dkms":true,"postinst_hook":true,"dkms_stale":true,"secure_boot":true},"hints":{},"kernel":"7.0.0-56-generic","secure_boot":"disabled","setup_mode":true,"ppd_maybe":false,"config":{"version":1,"firmware_handback":false,"tier":"auto","skin_trust":true,"fan":{"mode":"auto"},"pl":{"mode":"auto","vendor_perf":false},"turbo":"auto"},"state":{"schema_version":1,"timestamp":0,"phase":"managed","tier":"auto","effective_tier":"balanced","fan":"auto:quiet","curve":"quiet","pl_w":17,"pl1_w":17,"pl2_w":17,"no_turbo":0,"heartbeat_ok":true,"ownership":"managed","temps_c":[32.95,31.55,29.65,35.35,31.05],"skin_c":31.549999237060547,"vr_c":35.349998474121094,"die_c":44,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"none"},"on_battery":false,"ppd_maybe":false,"drift_count":0,"power_w":null,"rapl_read_error":null,"fan_gate":"load","fan_control_mode":"auto_curve","fan_gate_active":false,"vendor_mode":"tier_envelope","vendor_off_pending":false,"vendor_staging":false,"vendor_off_pending_for_s":null,"vendor_mirror":false,"eple_raw":"0x1","eple":1,"vendor_truth":"left","fan_target_c":null,"fan_gate_kick_pct":null,"fan_duty_pct":0,"fan_integral_centi":0,"fan_gate_initialized":false}}}
+=== restore done 2027-01-01T19:49:21+08:00 ===

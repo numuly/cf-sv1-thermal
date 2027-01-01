@@ -1,0 +1,23 @@
+=== pre ac 2027-01-01T16:51:18+08:00 ===
+AC=0 BAT=Discharging CAP=90
+HWM=/sys/devices/panasonic_ec/hwmon/hwmon6
+panasonic_ownership=managed 
+panasonic_heartbeat=1 
+panasonic_curve=quiet 
+pwm1=0 
+pwm1_enable=2 
+power1_cap=10000000 
+panasonic_pl1_w=10 
+panasonic_pl2_w=10 
+panasonic_vendor_perf=off 
+panasonic_eple=0x1 
+panasonic_cefm=0x0 
+panasonic_pen1=0x0 
+panasonic_pen2=0x0 
+panasonic_errors=acpi_errors=0 invalid_temp=0 watchdog_timeouts=0 thermal_trips=0 die_source=ok last_reason=none 
+sv_state={"schema_version":1,"timestamp":35,"phase":"managed","tier":"auto","effective_tier":"power-saver","fan":"auto:quiet","curve":"quiet","pl_w":10,"pl1_w":10,"pl2_w":10,"no_turbo":1,"heartbeat_ok":true,"ownership":"managed","temps_c":[28.65,26.75,26.75,29.65,26.25],"skin_c":26.75,"vr_c":29.649999618530273,"die_c":32,"errors":{"acpi_errors":0,"invalid_temp":0,"watchdog_timeouts":0,"thermal_trips":0,"die_source":"ok","last_reason":"none"},"on_battery":true,"ppd_maybe":false,"drift_count":0,"power_w":1.5509482,"rapl_read_error":null,"fan_gate":"load","fan_control_mode":"auto_curve","fan_gate_active":false,"vendor_mode":"tier_envelope","vendor_off_pending":false,"vendor_staging":false,"vendor_off_pending_for_s":null,"vendor_mirror":false,"eple_raw":"0x1","eple":1,"vendor_truth":"left","fan_target_c":null,"fan_gate_kick_pct":null,"fan_duty_pct":0,"fan_integral_centi":0,"fan_gate_initialized":false}
+module=panasonic_ec 36864 0 - Live 0xffffffffc03f7000 (OE)
+new_symbol=ffffffffc03f7fc0 t panasonic_ec_suspend_handback.constprop.0	[panasonic_ec] ffffffffc03f7fb0 t __pfx_panasonic_ec_suspend_handback.constprop.0	[panasonic_ec] 
+trace_clock=[local] global counter uptime perf mono mono_raw boot tai x86-tsc
+lid_close_ac='suspend'
+lid_close_battery='suspend'

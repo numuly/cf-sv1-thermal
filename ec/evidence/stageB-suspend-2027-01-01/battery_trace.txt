@@ -1,0 +1,97 @@
+# tracer: nop
+#
+# entries-in-buffer/entries-written: 85/85   #P:8
+#
+#                                _-----=> irqs-off/BH-disabled
+#                               / _----=> need-resched
+#                              | / _---=> hardirq/softirq
+#                              || / _--=> preempt-depth
+#                              ||| / _-=> migrate-disable
+#                              |||| /     delay
+#           TASK-PID     CPU#  |||||  TIMESTAMP  FUNCTION
+#              | |         |   |||||     |         |
+              sh-24718   [006] ...1. 12658.888456: tracing_mark_write: cal wall=1798803063.975220 boot=12658.886778
+   systemd-sleep-24840   [003] ..... 12682.305869: pm_notify: (panasonic_ec_pm_notify+0x0/0x240 [panasonic_ec]) action=3
+   systemd-sleep-24840   [003] ..... 12682.305878: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=0 arg=0 reg=0 lo=0 hi=0
+   systemd-sleep-24840   [003] .l... 12682.326101: exec_op_ret: (panasonic_ec_suspend_handback.constprop.0+0x5c/0x110 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+   systemd-sleep-24840   [003] .l... 12682.326105: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=2 arg=1 reg=0 lo=0 hi=0
+   systemd-sleep-24840   [003] ..... 12682.352484: exec_op_ret: (panasonic_ec_suspend_handback.constprop.0+0x72/0x110 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [003] ..... 12698.758864: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=0 arg=0 reg=0 lo=0 hi=0
+              sv-13457   [006] .l... 12698.794596: exec_op_ret: (panasonic_ec_write_ownership+0x1c4/0x480 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] .l... 12698.794599: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=1 arg=0 reg=0 lo=0 hi=0
+              sv-13457   [006] ..... 12698.833880: exec_op_ret: (panasonic_ec_write_ownership+0x1c4/0x480 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12698.833884: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=2 arg=1 reg=0 lo=0 hi=0
+   systemd-sleep-24840   [001] ..... 12698.880876: pm_notify: (panasonic_ec_pm_notify+0x0/0x240 [panasonic_ec]) action=4
+              sv-13457   [006] ..... 12698.885104: exec_op_ret: (panasonic_ec_write_ownership+0x1c4/0x480 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12698.885107: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=121 lo=0 hi=0
+              sv-13457   [006] ..... 12698.895730: exec_op_ret: (panasonic_ec_write_ownership+0x1c4/0x480 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12704.211198: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=0 arg=0 reg=0 lo=0 hi=0
+              sv-13457   [006] ..... 12704.221282: exec_op_ret: (panasonic_ec_write_ownership+0x1c4/0x480 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12704.221284: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=1 arg=0 reg=0 lo=0 hi=0
+              sv-13457   [006] ..... 12704.231720: exec_op_ret: (panasonic_ec_write_ownership+0x1c4/0x480 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12704.231724: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=2 arg=1 reg=0 lo=0 hi=0
+              sv-13457   [006] ..... 12704.254914: exec_op_ret: (panasonic_ec_write_ownership+0x1c4/0x480 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12704.254921: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=121 lo=0 hi=0
+              sv-13457   [006] ..... 12704.265909: exec_op_ret: (panasonic_ec_write_ownership+0x1c4/0x480 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12704.335976: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=0 arg=0 reg=0 lo=0 hi=0
+              sv-13457   [006] ..... 12704.348625: exec_op_ret: (panasonic_ec_write_curve+0x19d/0x400 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12704.348628: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=121 lo=5 hi=0
+              sv-13457   [006] ..... 12704.361448: exec_op_ret: (panasonic_ec_write_curve+0x19d/0x400 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12704.361526: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=1 arg=0 reg=0 lo=0 hi=0
+              sv-13457   [006] ..... 12704.375485: exec_op_ret: (panasonic_ec_write_pl1+0x217/0x470 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12704.375490: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=2 arg=1 reg=0 lo=0 hi=0
+              sv-13457   [006] ..... 12704.404234: exec_op_ret: (panasonic_ec_write_pl1+0x217/0x470 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12704.404237: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=121 lo=5 hi=0
+              sv-13457   [007] ..... 12704.416733: exec_op_ret: (panasonic_ec_write_pl1+0x217/0x470 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [007] ..... 12704.416735: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=202 lo=10 hi=10
+              sv-13457   [007] ..... 12704.427847: exec_op_ret: (panasonic_ec_write_pl1+0x217/0x470 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [007] ..... 12704.427849: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=203 lo=10 hi=0
+              sv-13457   [007] ..... 12704.439573: exec_op_ret: (panasonic_ec_write_pl1+0x217/0x470 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [007] ..... 12704.439631: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=1 arg=0 reg=0 lo=0 hi=0
+              sv-13457   [007] ..... 12704.455454: exec_op_ret: (panasonic_ec_write_pl2+0x211/0x460 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [007] ..... 12704.455456: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=2 arg=1 reg=0 lo=0 hi=0
+              sv-13457   [007] ..... 12704.483743: exec_op_ret: (panasonic_ec_write_pl2+0x211/0x460 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [007] ..... 12704.483745: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=121 lo=5 hi=0
+              sv-13457   [007] ..... 12704.494799: exec_op_ret: (panasonic_ec_write_pl2+0x211/0x460 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [007] ..... 12704.494800: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=202 lo=10 hi=10
+              sv-13457   [007] ..... 12704.508442: exec_op_ret: (panasonic_ec_write_pl2+0x211/0x460 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [007] ..... 12704.508444: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=203 lo=10 hi=0
+              sv-13457   [007] ..... 12704.520836: exec_op_ret: (panasonic_ec_write_pl2+0x211/0x460 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+   systemd-sleep-24996   [003] ..... 12715.531700: pm_notify: (panasonic_ec_pm_notify+0x0/0x240 [panasonic_ec]) action=3
+   systemd-sleep-24996   [003] ..... 12715.531708: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=0 arg=0 reg=0 lo=0 hi=0
+   systemd-sleep-24996   [003] ..... 12715.543934: exec_op_ret: (panasonic_ec_suspend_handback.constprop.0+0x5c/0x110 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+   systemd-sleep-24996   [003] ..... 12715.543937: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=2 arg=1 reg=0 lo=0 hi=0
+   systemd-sleep-24996   [003] ..... 12715.569316: exec_op_ret: (panasonic_ec_suspend_handback.constprop.0+0x72/0x110 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+   systemd-sleep-24996   [002] ..... 12723.801419: pm_notify: (panasonic_ec_pm_notify+0x0/0x240 [panasonic_ec]) action=4
+              sv-13457   [004] ..... 12724.957226: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=0 arg=0 reg=0 lo=0 hi=0
+              sv-13457   [004] ..... 12724.968370: exec_op_ret: (panasonic_ec_write_ownership+0x1c4/0x480 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [004] ..... 12724.968373: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=1 arg=0 reg=0 lo=0 hi=0
+              sv-13457   [003] ..... 12724.980534: exec_op_ret: (panasonic_ec_write_ownership+0x1c4/0x480 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [003] ..... 12724.980538: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=2 arg=1 reg=0 lo=0 hi=0
+              sv-13457   [003] ..... 12725.005918: exec_op_ret: (panasonic_ec_write_ownership+0x1c4/0x480 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [003] ..... 12725.005922: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=121 lo=0 hi=0
+              sv-13457   [003] ..... 12725.016280: exec_op_ret: (panasonic_ec_write_ownership+0x1c4/0x480 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [003] ..... 12725.020063: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=0 arg=0 reg=0 lo=0 hi=0
+              sv-13457   [003] ..... 12725.029999: exec_op_ret: (panasonic_ec_write_curve+0x19d/0x400 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [003] ..... 12725.030001: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=121 lo=5 hi=0
+              sv-13457   [003] ..... 12725.041043: exec_op_ret: (panasonic_ec_write_curve+0x19d/0x400 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [003] ..... 12725.041093: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=1 arg=0 reg=0 lo=0 hi=0
+              sv-13457   [003] ..... 12725.050871: exec_op_ret: (panasonic_ec_write_pl1+0x217/0x470 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [003] ..... 12725.050873: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=2 arg=1 reg=0 lo=0 hi=0
+              sv-13457   [003] ..... 12725.073679: exec_op_ret: (panasonic_ec_write_pl1+0x217/0x470 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [003] ..... 12725.073699: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=121 lo=5 hi=0
+              sv-13457   [003] ..... 12725.084780: exec_op_ret: (panasonic_ec_write_pl1+0x217/0x470 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [003] ..... 12725.084783: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=202 lo=10 hi=10
+              sv-13457   [003] ..... 12725.094636: exec_op_ret: (panasonic_ec_write_pl1+0x217/0x470 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [003] ..... 12725.094638: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=203 lo=10 hi=0
+              sv-13457   [003] ..... 12725.106321: exec_op_ret: (panasonic_ec_write_pl1+0x217/0x470 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [003] ..... 12725.106356: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=1 arg=0 reg=0 lo=0 hi=0
+              sv-13457   [003] ..... 12725.117976: exec_op_ret: (panasonic_ec_write_pl2+0x211/0x460 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [003] ..... 12725.117978: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=2 arg=1 reg=0 lo=0 hi=0
+              sv-13457   [006] ..... 12725.145442: exec_op_ret: (panasonic_ec_write_pl2+0x211/0x460 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12725.145447: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=121 lo=5 hi=0
+              sv-13457   [006] ..... 12725.155524: exec_op_ret: (panasonic_ec_write_pl2+0x211/0x460 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12725.155530: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=202 lo=10 hi=10
+              sv-13457   [006] ..... 12725.166876: exec_op_ret: (panasonic_ec_write_pl2+0x211/0x460 [panasonic_ec] <- panasonic_ec_exec_op) ret=0
+              sv-13457   [006] ..... 12725.166878: exec_op: (panasonic_ec_exec_op+0x0/0x1b0 [panasonic_ec]) kind=3 arg=181 reg=203 lo=10 hi=0
+              sv-13457   [006] ..... 12725.179986: exec_op_ret: (panasonic_ec_write_pl2+0x211/0x460 [panasonic_ec] <- panasonic_ec_exec_op) ret=0

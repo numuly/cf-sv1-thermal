@@ -1,0 +1,5 @@
+tag=battery
+start_time_wall=1798803063.848991
+start_monotonic=12623.285629
+cal_wall=1798803063.975220
+cal_boot=12658.886778
