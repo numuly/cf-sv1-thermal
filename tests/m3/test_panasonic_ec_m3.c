@@ -682,7 +682,7 @@ static void test_handback_retry_bounded(void)
 	expect_int("bounded hits max", (int)st.handback_retries,
 		   PANASONIC_EC_HANDBACK_RETRY_MAX);
 
-	/* At the limit even zero-wait calls perform no further AML writes. */
+	/* At the limit the stored countdown and counters remain unchanged. */
 	memset(&m, 0, sizeof(m));
 	errors = 0;
 	for (i = 0; i < 20; i++)
@@ -694,6 +694,16 @@ static void test_handback_retry_bounded(void)
 		   PANASONIC_EC_HANDBACK_RETRY_MAX);
 	expect_int("bounded max wait unchanged", (int)st.handback_retry_wait,
 		   PANASONIC_EC_HANDBACK_RETRY_WAIT);
+
+	/* Even an already-zero countdown cannot bypass the exhausted budget. */
+	st.handback_retry_wait = 0;
+	panasonic_ec_handback_retry_step(&st, mock_exec, &m, &errors);
+	expect_int("bounded max zero-wait no calls", m.calls, 0);
+	expect_int("bounded max zero-wait no errors", (int)errors, 0);
+	expect_int("bounded max zero-wait pending", st.handback_pending, 1);
+	expect_int("bounded max zero-wait retries", (int)st.handback_retries,
+		   PANASONIC_EC_HANDBACK_RETRY_MAX);
+	expect_int("bounded max zero-wait unchanged", (int)st.handback_retry_wait, 0);
 }
 
 static void test_handback_never_failed_and_confirmation_paths(void)
