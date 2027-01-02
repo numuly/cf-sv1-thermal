@@ -1,7 +1,7 @@
 //! Vendor 0xFF staging/exit state machine adapted to the P1 `panasonic_vendor_perf` ABI.
 use crate::backend::Backend;
 use crate::model::{RETRY_BACKOFF_S, Tier};
-use crate::sysfs::{write_manual_fan, write_vendor_perf};
+use crate::sysfs::{write_manual_fan, write_vendor_off_force, write_vendor_perf};
 
 pub const STAGING_BUSY_TICKS: u32 = 2;
 pub const STAGING_READY_DUTY_PCT: u8 = 90;
@@ -274,16 +274,62 @@ impl VendorController {
         }
         self.staging_ready_ticks >= STAGING_READY_TICKS
     }
+    /// EPLE already confirms left (or is unavailable legacy) while mirror is
+    /// not explicitly on: clear pending/state and report the leave event.
+    fn accept_off<B: Backend>(
+        &mut self,
+        truth: VendorTruth,
+        backend: &mut B,
+        hwmon: &str,
+        outcome: &mut VendorOutcome,
+    ) -> Result<bool, String> {
+        self.off_pending = false;
+        self.off_pending_since = None;
+        self.mode = PlModeInternal::TierEnvelope;
+        self.staging_gate_ticks = 0;
+        self.staging_ready_ticks = 0;
+        self.staging_since = None;
+        self.last_on_attempt = None;
+        outcome.left_vendor = true;
+        outcome.events.push(match truth {
+            VendorTruth::Left(_) => {
+                "vendor perf: left 0xFF (panasonic_vendor_perf=off, EPLE confirmed left)".into()
+            }
+            _ => {
+                "vendor perf: left 0xFF (panasonic_vendor_perf=off, EPLE unavailable, legacy accept)"
+                    .into()
+            }
+        });
+        if let Some(speed) = self.manual_after_leave.take() {
+            if let Err(e) = write_manual_fan(backend, hwmon, speed) {
+                return Err(format!("manual fan after vendor_perf=off failed: {e}"));
+            }
+            outcome.manual_written = Some(speed);
+            outcome.events.push(format!(
+                "vendor perf: manual fan retaken after off ({}%)",
+                speed
+            ));
+        }
+        Ok(true)
+    }
     fn attempt_off<B: Backend>(
         &mut self,
         now: u64,
         backend: &mut B,
         hwmon: &str,
         eple: Option<u64>,
+        observed: Option<bool>,
         outcome: &mut VendorOutcome,
     ) -> Result<bool, String> {
         if self.off_pending_since.is_none() {
             self.off_pending_since = Some(now);
+        }
+        let eple_truth = VendorTruth::from_eple(eple);
+        // EPLE is the stronger truth: if it already reports left and the kernel
+        // mirror is not explicitly on, confirm off without writing the EC. This
+        // bypasses the 60 s write backoff so recovery clears pending immediately.
+        if matches!(eple_truth, VendorTruth::Left(_)) && observed != Some(true) {
+            return self.accept_off(eple_truth, backend, hwmon, outcome);
         }
         let pending_for = now.saturating_sub(self.off_pending_since.unwrap_or(now));
         if pending_for >= VENDOR_OFF_PENDING_TIMEOUT_S {
@@ -300,9 +346,17 @@ impl VendorController {
             return Ok(false);
         }
         self.last_off_attempt = Some(now);
-        match write_vendor_perf(backend, hwmon, false) {
+        // EPLE still reports inside while the kernel mirror is not explicitly
+        // on: idle `off` can be short-circuited by the kernel idempotent guard,
+        // so use the explicit off-force token to resend the off plan (SEPL(1)).
+        let force_off = eple == Some(0) && observed != Some(true);
+        let write_result = if force_off {
+            write_vendor_off_force(backend, hwmon)
+        } else {
+            write_vendor_perf(backend, hwmon, false)
+        };
+        match write_result {
             Ok(()) => {
-                let eple_truth = VendorTruth::from_eple(eple);
                 if matches!(eple_truth, VendorTruth::Inside) {
                     // Write succeeded but EPLE still reports inside (stale sample or EC did not leave).
                     self.off_pending = true;
@@ -316,35 +370,7 @@ impl VendorController {
                 // EPLE confirmed left, or EPLE unavailable (legacy accept): both accept
                 // off, but report the distinction explicitly (never claim confirmed left
                 // when EPLE could not be read).
-                self.off_pending = false;
-                self.off_pending_since = None;
-                self.mode = PlModeInternal::TierEnvelope;
-                self.staging_gate_ticks = 0;
-                self.staging_ready_ticks = 0;
-                self.staging_since = None;
-                self.last_on_attempt = None;
-                outcome.left_vendor = true;
-                outcome.events.push(match eple_truth {
-                    VendorTruth::Left(_) => {
-                        "vendor perf: left 0xFF (panasonic_vendor_perf=off, EPLE confirmed left)"
-                            .into()
-                    }
-                    _ => {
-                        "vendor perf: left 0xFF (panasonic_vendor_perf=off, EPLE unavailable, legacy accept)"
-                            .into()
-                    }
-                });
-                if let Some(speed) = self.manual_after_leave.take() {
-                    if let Err(e) = write_manual_fan(backend, hwmon, speed) {
-                        return Err(format!("manual fan after vendor_perf=off failed: {e}"));
-                    }
-                    outcome.manual_written = Some(speed);
-                    outcome.events.push(format!(
-                        "vendor perf: manual fan retaken after off ({}%)",
-                        speed
-                    ));
-                }
-                Ok(true)
+                self.accept_off(eple_truth, backend, hwmon, outcome)
             }
             Err(e) => {
                 self.off_pending = true;
@@ -390,7 +416,14 @@ impl VendorController {
             } else if input.manual.is_none() {
                 self.manual_after_leave = None;
             }
-            self.attempt_off(input.now, backend, hwmon, input.eple, &mut outcome)?;
+            self.attempt_off(
+                input.now,
+                backend,
+                hwmon,
+                input.eple,
+                input.observed,
+                &mut outcome,
+            )?;
             if self.mode == PlModeInternal::VendorPerf && !self.off_pending {
                 self.manual_after_leave = None;
             }
@@ -425,7 +458,14 @@ impl VendorController {
                 if let Some(speed) = input.manual {
                     self.manual_after_leave = Some(speed);
                     self.off_pending = true;
-                    self.attempt_off(input.now, backend, hwmon, input.eple, &mut outcome)?;
+                    self.attempt_off(
+                        input.now,
+                        backend,
+                        hwmon,
+                        input.eple,
+                        input.observed,
+                        &mut outcome,
+                    )?;
                     outcome.mode = self.mode;
                     outcome.vendor_on = self.vendor_on();
                     outcome.off_pending = self.off_pending;
@@ -448,7 +488,14 @@ impl VendorController {
                             Some(input.now.saturating_add(VENDOR_VR_REENTRY_BLOCK_S));
                     }
                     self.off_pending = true;
-                    self.attempt_off(input.now, backend, hwmon, input.eple, &mut outcome)?;
+                    self.attempt_off(
+                        input.now,
+                        backend,
+                        hwmon,
+                        input.eple,
+                        input.observed,
+                        &mut outcome,
+                    )?;
                     outcome.mode = self.mode;
                     outcome.vendor_on = self.vendor_on();
                     outcome.off_pending = self.off_pending;
@@ -902,6 +949,186 @@ mod tests {
                 .any(|(p, v)| p == "hwmon0/panasonic_vendor_perf" && v == "off\n"),
             "expected off write on successful retry: {:?}",
             bok.writes
+        );
+    }
+
+    #[test]
+    fn off_force_selected_only_for_inside_with_mirror_not_on() {
+        // EPLE inside + mirror not explicitly on (off/unknown) => off-force.
+        for observed in [Some(false), None] {
+            let mut v = VendorController::new();
+            let mut b = MockB::ok();
+            let inp = VendorInput {
+                observed,
+                eple: Some(0),
+                ..VendorInput::base(0, false)
+            };
+            let out = v.step(&inp, &mut b, "hwmon0").unwrap();
+            assert!(out.off_pending, "inside EPLE stays pending: {out:?}");
+            assert_eq!(
+                b.writes,
+                vec![(
+                    "hwmon0/panasonic_vendor_perf".to_string(),
+                    "off-force\n".to_string()
+                )],
+                "observed={observed:?} must force off"
+            );
+        }
+        // Mirror explicitly on with EPLE inside (normal vendor_on exit): plain off.
+        let mut v = VendorController::new();
+        let mut b = MockB::ok();
+        let inp = VendorInput {
+            observed: Some(true),
+            eple: Some(0),
+            ..VendorInput::base(0, false)
+        };
+        let out = v.step(&inp, &mut b, "hwmon0").unwrap();
+        assert!(out.off_pending);
+        assert_eq!(
+            b.writes,
+            vec![(
+                "hwmon0/panasonic_vendor_perf".to_string(),
+                "off\n".to_string()
+            )]
+        );
+        // Mirror on with EPLE left: plain off clears mirror (no short-circuit confirm).
+        let mut v = VendorController::new();
+        let mut b = MockB::ok();
+        let inp = VendorInput {
+            observed: Some(true),
+            eple: Some(1),
+            ..VendorInput::base(0, false)
+        };
+        let out = v.step(&inp, &mut b, "hwmon0").unwrap();
+        assert!(out.left_vendor);
+        assert_eq!(
+            b.writes,
+            vec![(
+                "hwmon0/panasonic_vendor_perf".to_string(),
+                "off\n".to_string()
+            )]
+        );
+        // EPLE unavailable (legacy accept): plain off, legacy wording.
+        let mut v = VendorController::new();
+        let mut b = MockB::ok();
+        let inp = VendorInput {
+            observed: Some(true),
+            eple: None,
+            ..VendorInput::base(0, false)
+        };
+        let out = v.step(&inp, &mut b, "hwmon0").unwrap();
+        assert!(out.left_vendor);
+        assert!(
+            out.events
+                .iter()
+                .any(|e| e.contains("EPLE unavailable") && e.contains("legacy accept"))
+        );
+        assert_eq!(
+            b.writes,
+            vec![(
+                "hwmon0/panasonic_vendor_perf".to_string(),
+                "off\n".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn eple_left_confirms_off_without_write_bypassing_backoff() {
+        let mut v = VendorController::new();
+        let mut b = MockB::ok();
+        // t=0: inside + mirror off -> off-force write, stays pending.
+        let inp = VendorInput {
+            observed: Some(false),
+            eple: Some(0),
+            ..VendorInput::base(0, false)
+        };
+        let out = v.step(&inp, &mut b, "hwmon0").unwrap();
+        assert!(out.off_pending);
+        assert!(v.off_pending());
+
+        // t=5 (within 60s backoff): EPLE now left + mirror off -> confirm, no write.
+        let mut b2 = MockB::ok();
+        let inp = VendorInput {
+            observed: Some(false),
+            eple: Some(1),
+            ..VendorInput::base(5, false)
+        };
+        let out = v.step(&inp, &mut b2, "hwmon0").unwrap();
+        assert!(out.left_vendor);
+        assert!(!out.off_pending);
+        assert!(!v.off_pending());
+        assert_eq!(out.mode, PlModeInternal::TierEnvelope);
+        assert!(
+            out.events.iter().any(|e| e.contains("EPLE confirmed left")),
+            "confirmed-left wording preserved: {:?}",
+            out.events
+        );
+        assert!(
+            b2.writes.is_empty(),
+            "confirm without write must not touch EC: {:?}",
+            b2.writes
+        );
+    }
+
+    #[test]
+    fn confirm_off_retakes_manual_and_errors_on_manual_write_failure() {
+        let mut v = VendorController::new();
+        let mut b = MockB::ok();
+        // Enter off_pending with observed on + EPLE inside + manual marker.
+        let inp = VendorInput {
+            observed: Some(true),
+            eple: Some(0),
+            manual: Some(60),
+            ..VendorInput::base(0, false)
+        };
+        let out = v.step(&inp, &mut b, "hwmon0").unwrap();
+        assert!(out.off_pending);
+        assert_eq!(v.manual_after_leave, Some(60));
+
+        // EPLE confirms left with mirror not on: confirm + retake manual (no vendor write).
+        let mut b2 = MockB::ok();
+        let inp = VendorInput {
+            observed: Some(false),
+            eple: Some(1),
+            manual: Some(60),
+            ..VendorInput::base(5, false)
+        };
+        let out = v.step(&inp, &mut b2, "hwmon0").unwrap();
+        assert!(out.left_vendor);
+        assert!(!out.off_pending);
+        assert_eq!(out.manual_written, Some(60));
+        assert_eq!(
+            b2.writes,
+            vec![
+                ("hwmon0/pwm1_enable".to_string(), "1\n".to_string()),
+                ("hwmon0/pwm1".to_string(), "60\n".to_string()),
+            ]
+        );
+
+        // Same flow with failing manual write returns Err.
+        let mut v = VendorController::new();
+        let mut b = MockB::ok();
+        let inp = VendorInput {
+            observed: Some(true),
+            eple: Some(0),
+            manual: Some(60),
+            ..VendorInput::base(0, false)
+        };
+        v.step(&inp, &mut b, "hwmon0").unwrap();
+        let mut bfail = MockB {
+            writes: vec![],
+            fail: true,
+        };
+        let inp = VendorInput {
+            observed: Some(false),
+            eple: Some(1),
+            manual: Some(60),
+            ..VendorInput::base(5, false)
+        };
+        let err = v.step(&inp, &mut bfail, "hwmon0").unwrap_err();
+        assert!(
+            err.contains("manual fan after vendor_perf=off failed"),
+            "manual retake failure must propagate: {err}"
         );
     }
 }

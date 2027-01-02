@@ -628,6 +628,12 @@ pub fn write_vendor_perf<B: Backend>(backend: &mut B, hwmon: &str, on: bool) -> 
         if on { "on\n" } else { "off\n" },
     )
 }
+/// Forced vendor 0xFF off: explicit `off-force` write token re-sends the
+/// kernel off plan (`SEPL(1)`) even when the kernel mirror is already `off`.
+/// Only for confirmed EC-inside/off-mirror mismatch; never raw 0xFF.
+pub fn write_vendor_off_force<B: Backend>(backend: &mut B, hwmon: &str) -> Result<(), String> {
+    backend.write(&format!("{hwmon}/panasonic_vendor_perf"), "off-force\n")
+}
 pub fn write_no_turbo<B: Backend>(backend: &mut B, value: u8) -> Result<(), String> {
     if value > 1 {
         return Err(format!("invalid no_turbo {value}"));

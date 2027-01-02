@@ -743,11 +743,13 @@ fn vendor_off_event_distinguishes_eple_confirmed_left_and_unavailable() {
         vec![(hw("panasonic_vendor_perf"), "off\n".to_string())]
     );
 
-    // EPLE zero (Inside): off write succeeds but must stay pending/warning, not left.
+    // EPLE zero (Inside) with kernel mirror explicitly on (normal vendor_on
+    // exit): ordinary off write, succeeds but must stay pending/warning, not left.
     let (mut b3, state3) = mock_base();
     let mut c3 = VendorController::new();
     state3.borrow_mut().clear_writes();
     let mut i = input(&c3, 0, false);
+    i.observed = Some(true);
     i.eple = Some(0);
     let out = c3.step(&i, &mut b3, HW).expect("eple inside off");
     assert!(out.off_pending);
