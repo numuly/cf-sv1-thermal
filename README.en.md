@@ -21,7 +21,7 @@ sudo dnf install ./sv-*.rpm
 sudo pacman -U sv-*.pkg.tar.zst
 ```
 
-Requires `systemd` and `dkms` (`linux-headers` and `mokutil` are recommended); `acpi_call` is no longer needed. On supported hardware a fresh install enables `sv.service` and asks for a reboot; after reboot `modules-load.d` loads the module and `sv.service` starts. See `packaging/README.md` for dependencies, offline preflight and Secure Boot/MOK details; upgrading sv rebuilds `panasonic_ec` when needed and briefly hands control back to firmware under safe conditions.
+Requires `systemd` and `dkms` (kernel headers and `mokutil` are recommended); `acpi_call` is no longer needed. On supported hardware a fresh install enables `sv.service` and asks for a reboot; after reboot `modules-load.d` loads the module and `sv.service` starts. See `packaging/README.md` for dependencies, offline preflight and Secure Boot/MOK details; upgrading sv rebuilds `panasonic_ec` when needed and briefly hands control back to firmware under safe conditions.
 
 ## Common commands
 
@@ -32,10 +32,10 @@ sv status                  # config/telemetry/daemon summary
 sv sensors                 # read-only temperature/power/fan/PL/error sensors
 sv policy --kv             # effective policy/intent/desired lever (supports --json/--kv)
 sv doctor [--all|--json]   # read-only health checks; exits 1 when unhealthy
-sv tier [auto|power-saver|balanced|performance]  # auto: enters performance on AC after 10 s all-cores busy, returns to balanced after 60 s idle; battery forces power-saver
+sv tier [auto|power-saver|balanced|performance]  # auto: enters performance on AC after 10 s all-cores busy, returns to balanced after 60 s no longer all-cores busy; battery (or unknown power state) forces power-saver
 sv turbo [auto|on|off]     # turbo policy; guarded by temperature/fault/battery checks
 sv firmware [on|off]       # on hands fan/PL/EPP back to firmware, off returns to closed-loop sv
-sv pl [auto|N [M]|--reset|--clear]  # set PL limits (3..=20 W) or restore auto
+sv pl [auto|N [M]|--reset|--clear]  # set PL limits (each 3..=20 W) or restore auto
 sv fan-profile [quiet|cool|list]  # read or select fan profile
 sv restore                 # reset config and intents to defaults (firmware handback); does not stop the service or change autostart
 sv off / sv on             # stop/start sv.service (off leaves turbo unchanged; autostart untouched)

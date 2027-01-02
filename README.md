@@ -32,10 +32,10 @@ sv status                  # 配置/遥测/守护状态摘要
 sv sensors                 # 温度/功耗/风扇/PL/错误等只读传感器
 sv policy --kv             # 当前生效策略/意图/期望 lever（支持 --json/--kv）
 sv doctor [--all|--json]   # 只读健康检查；不健康时 exit 1
-sv tier [auto|power-saver|balanced|performance]  # auto：AC 全核忙 10 s 进 performance，空闲 60 s 回 balanced；电池强制 power-saver
+sv tier [auto|power-saver|balanced|performance]  # auto：AC 全核忙 10 s 进 performance，不再全核忙 60 s 回 balanced；电池或电源状态未知时强制 power-saver
 sv turbo [auto|on|off]     # 睿频策略；受温度/故障/电池 guard 约束
 sv firmware [on|off]       # on 把风扇/PL/EPP 交还固件，off 回到闭环 sv
-sv pl [auto|N [M]|--reset|--clear]  # 设置 PL（3..=20 W）或恢复自动
+sv pl [auto|N [M]|--reset|--clear]  # 设置 PL（每个 3..=20 W）或恢复自动
 sv fan-profile [quiet|cool|list]  # 查看/切换风扇档位
 sv restore                 # 重置配置与意图到默认（交还固件）；不停服务、不改 autostart
 sv off / sv on             # 停/起 sv.service（off 不改 turbo；autostart 不动）
