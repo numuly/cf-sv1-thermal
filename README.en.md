@@ -1,6 +1,6 @@
 # CF-SV1 Thermal
 
-<p align="center"><a href="README.en.md">English</a> | <a href="README.md">简体中文</a></p>
+<p align="center"><a href="README.md">简体中文</a> | <a href="README.en.md">English</a> | <a href="README.ja.md">日本語</a></p>
 
 A **Linux thermal and performance management tool** for the Panasonic CF-SV1: it reverse-engineers all of the machine's fan and power EC parameters and fully controls its fan and power settings on Linux through an out-of-tree `panasonic_ec` hwmon kernel module.
 

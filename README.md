@@ -1,6 +1,6 @@
 # CF-SV1 Thermal
 
-<p align="center"><a href="README.md">简体中文</a> | <a href="README.en.md">English</a></p>
+<p align="center"><a href="README.md">简体中文</a> | <a href="README.en.md">English</a> | <a href="README.ja.md">日本語</a></p>
 
 面向 Panasonic CF-SV1 的 **Linux 散热与性能管理工具**：逆向 SV1 的全部风扇与功耗 EC 参数，通过 out-of-tree `panasonic_ec` hwmon 内核模块在 Linux 下完整控制该机型的风扇与功耗设置。
 
