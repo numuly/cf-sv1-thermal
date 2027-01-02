@@ -115,6 +115,9 @@ check('panasonic_ec_match(buf, len, "on")' in body_parse_vendor and
       'panasonic_ec_match(buf, len, "off")' in body_parse_vendor and
       "return -1" in body_parse_vendor,
       "parse_vendor_perf must accept only literal on/off")
+check('"off-force"' not in body_parse_vendor and
+      body_parse_vendor.count("panasonic_ec_match") == 2,
+      "parse_vendor_perf must stay literal on/off only (off-force is write-only)")
 check("0xFF" not in body_parse_pl and "0x00" not in body_parse_pl,
       "parse_pl_w must not accept 0/0xFF")
 
@@ -199,10 +202,24 @@ check("pl1 = st->pl1_w ? st->pl1_w : watts;" in
 body_vendor = func_body(h, "panasonic_ec_write_vendor_perf") or ""
 check("panasonic_ec_parse_vendor_perf(buf, len)" in body_vendor,
       "vendor write must parse literal on/off")
-check("if (st->vendor_perf == target)" in body_vendor and
-      body_vendor.find("st->vendor_perf == target") <
-      body_vendor.find("panasonic_ec_plan_vendor_on"),
-      "vendor same-state write must be idempotent with zero EC writes")
+check(re.search(
+    r'panasonic_ec_match\(buf, len, "off-force"\)\)\s*\{\s*'
+    r'target = PANASONIC_EC_VENDOR_OFF;\s*force_off = 1;\s*\}\s*else\s*\{\s*'
+    r'target = panasonic_ec_parse_vendor_perf\(buf, len\);\s*\}',
+    body_vendor, re.S) is not None,
+    "vendor write off-force must be an explicit branch mapping only to OFF")
+check("if (st->vendor_perf == target && !force_off)" in body_vendor and
+      body_vendor.find("st->vendor_perf == target && !force_off") <
+      body_vendor.find("panasonic_ec_plan_vendor_on") and
+      body_vendor.find("st->vendor_perf == target && !force_off") <
+      body_vendor.find("panasonic_ec_plan_vendor_off"),
+      "vendor same-state write must be idempotent with zero EC writes; "
+      "only off-force bypasses the guard before plans")
+check(body_vendor.count("force_off = 1;") == 1 and
+      body_vendor.count("!force_off") == 1 and
+      "off-force" in body_vendor and
+      '"on-force"' not in body_vendor,
+      "force flag must only come from off-force and only gate the idempotent guard")
 check("panasonic_ec_plan_vendor_on(&plan, st->curve)" in body_vendor and
       "panasonic_ec_plan_vendor_off(&plan, st->curve,\n\t\t\t\t\t st->pl1_w, st->pl2_w)" in body_vendor,
       "vendor write must use frozen on/off plans with current curve/pair")

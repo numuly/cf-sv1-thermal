@@ -268,7 +268,9 @@ static void test_parse_and_defaults(void)
 	};
 	const char *vendor_bad[] = {
 		"ON", "ON\n", "Off", "Off\n", "on\n\n", "off\n\n",
-		"onx", "off ", "on ", "", "\n", "1", "0", "on\r", "on\nx"
+		"onx", "off ", "on ", "", "\n", "1", "0", "on\r", "on\nx",
+		"off-force", "off-force\n", "OFF-FORCE", "Off-Force",
+		"off-force \n", "off-force\n\n", "off-forcex\n", "force-on\n"
 	};
 	struct {
 		panasonic_ec_write_fn fn;
@@ -304,7 +306,13 @@ static void test_parse_and_defaults(void)
 		{ panasonic_ec_write_vendor_perf, "onx\n" },
 		{ panasonic_ec_write_vendor_perf, "" },
 		{ panasonic_ec_write_vendor_perf, "\n" },
-		{ panasonic_ec_write_vendor_perf, "on \n" }
+		{ panasonic_ec_write_vendor_perf, "on \n" },
+		{ panasonic_ec_write_vendor_perf, "OFF-FORCE\n" },
+		{ panasonic_ec_write_vendor_perf, "off-force \n" },
+		{ panasonic_ec_write_vendor_perf, "off-force\n\n" },
+		{ panasonic_ec_write_vendor_perf, "force-on\n" },
+		{ panasonic_ec_write_vendor_perf, "off-forcex\n" },
+		{ panasonic_ec_write_vendor_perf, "on-force\n" }
 	};
 	unsigned int i;
 
@@ -354,6 +362,9 @@ static void test_parse_and_defaults(void)
 	expect_reject("vendor allow_writes=0 off", &st, &m, 0,
 		      panasonic_ec_write_vendor_perf, "off\n",
 		      PANASONIC_EC_RET_EPERM);
+	expect_reject("vendor allow_writes=0 off-force", &st, &m, 0,
+		      panasonic_ec_write_vendor_perf, "off-force\n",
+		      PANASONIC_EC_RET_EPERM);
 
 	reset_state(&st);
 	expect_reject("pl1 not managed", &st, &m, 1,
@@ -362,6 +373,9 @@ static void test_parse_and_defaults(void)
 		      panasonic_ec_write_pl2, "10\n", PANASONIC_EC_RET_EPERM);
 	expect_reject("vendor not managed", &st, &m, 1,
 		      panasonic_ec_write_vendor_perf, "on\n",
+		      PANASONIC_EC_RET_EPERM);
+	expect_reject("vendor not managed off-force", &st, &m, 1,
+		      panasonic_ec_write_vendor_perf, "off-force\n",
 		      PANASONIC_EC_RET_EPERM);
 
 	setup_managed(&st, PANASONIC_EC_CURVE_QUIET);
@@ -750,6 +764,147 @@ static void test_vendor_sequence(void)
 		expect_int("vendor off nopair fail calls", m.calls, i + 1 + 4);
 		check_handback("vendor off nopair fail fallback", &m, i + 1);
 		check_fail_state("vendor off nopair fail state", &st, 0, 0, 0);
+	}
+}
+
+static void test_vendor_off_force(void)
+{
+	struct panasonic_ec_state st;
+	struct mock m;
+	unsigned long errors;
+	int i, ret;
+
+	/* mirror already off, no pair: off-force still runs 3-op off plan */
+	setup_managed(&st, PANASONIC_EC_CURVE_QUIET);
+	expect_int("vendor off-force pre mirror", st.vendor_perf,
+		   PANASONIC_EC_VENDOR_OFF);
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	ret = panasonic_ec_write_vendor_perf(&st, 1, "off-force\n", 10,
+					     mock_exec, &m, &errors);
+	expect_int("vendor off-force nopair ret", ret, 0);
+	expect_int("vendor off-force nopair errors", (int)errors, 0);
+	check_calls("vendor off-force nopair calls", &m, 3);
+	check_vendor_off_plan("vendor off-force nopair plan", &m, 0,
+			      PANASONIC_EC_CURVE_QUIET, 0, 0);
+	check_no_fsl("vendor off-force nopair", &m, 0, m.calls);
+	check_no_bad_pl("vendor off-force nopair", &m);
+	expect_int("vendor off-force nopair state", st.vendor_perf,
+		   PANASONIC_EC_VENDOR_OFF);
+	expect_int("vendor off-force nopair pl_active", st.pl_active, 0);
+	expect_true("vendor off-force name off",
+		    strcmp(panasonic_ec_vendor_perf_name(st.vendor_perf), "off") == 0);
+
+	/* off stays idempotent zero EC writes after forced off */
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	ret = panasonic_ec_write_vendor_perf(&st, 1, "off\n", 4,
+					     mock_exec, &m, &errors);
+	expect_int("vendor off after force idempotent ret", ret, 0);
+	check_calls("vendor off after force idempotent calls", &m, 0);
+
+	/* mirror off, declared pair, no trailing newline: 5-op plan */
+	setup_managed(&st, PANASONIC_EC_CURVE_QUIET);
+	st.vendor_perf = PANASONIC_EC_VENDOR_OFF;
+	st.pwm_mode = PANASONIC_EC_PWM_MANUAL;
+	st.override_pct = 40;
+	st.pl1_w = 10;
+	st.pl2_w = 15;
+	st.last_pl_w = 10;
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	ret = panasonic_ec_write_vendor_perf(&st, 1, "off-force", 9,
+					     mock_exec, &m, &errors);
+	expect_int("vendor off-force pair ret", ret, 0);
+	expect_int("vendor off-force pair errors", (int)errors, 0);
+	check_calls("vendor off-force pair calls", &m, 5);
+	check_vendor_off_plan("vendor off-force pair plan", &m, 0,
+			      PANASONIC_EC_CURVE_QUIET, 10, 15);
+	check_no_fsl("vendor off-force pair", &m, 0, m.calls);
+	check_no_bad_pl("vendor off-force pair", &m);
+	expect_int("vendor off-force pair state", st.vendor_perf,
+		   PANASONIC_EC_VENDOR_OFF);
+	expect_int("vendor off-force pair pl_active", st.pl_active, 1);
+	expect_int("vendor off-force pair keep1", st.pl1_w, 10);
+	expect_int("vendor off-force pair keep2", st.pl2_w, 15);
+	expect_int("vendor off-force pair keep last", st.last_pl_w, 10);
+	expect_int("vendor off-force preserve manual", st.pwm_mode,
+		   PANASONIC_EC_PWM_MANUAL);
+	expect_int("vendor off-force preserve override", st.override_pct, 40);
+	expect_int("vendor off-force preserve curve", st.curve,
+		   PANASONIC_EC_CURVE_QUIET);
+
+	/* half-declared pair: force still 3 ops and no PL 0 */
+	reset_state(&st);
+	st.ownership = PANASONIC_EC_OWNER_MANAGED;
+	st.vendor_perf = PANASONIC_EC_VENDOR_OFF;
+	st.curve = PANASONIC_EC_CURVE_COOL;
+	st.pl1_w = 0;
+	st.pl2_w = 5;
+	memset(&m, 0, sizeof(m));
+	errors = 0;
+	ret = panasonic_ec_write_vendor_perf(&st, 1, "off-force\n", 10,
+					     mock_exec, &m, &errors);
+	expect_int("vendor off-force half pair ret", ret, 0);
+	check_calls("vendor off-force half pair calls", &m, 3);
+	check_no_bad_pl("vendor off-force half pair", &m);
+	expect_int("vendor off-force half pair pl_active", st.pl_active, 0);
+
+	/* off-force failure injection without pair follows fail-safe semantics */
+	for (i = 0; i < 3; i++) {
+		reset_state(&st);
+		st.ownership = PANASONIC_EC_OWNER_MANAGED;
+		st.vendor_perf = PANASONIC_EC_VENDOR_OFF;
+		st.curve = PANASONIC_EC_CURVE_COOL;
+		st.skin_streak = 2;
+		st.vr_streak = 2;
+		st.die_streak = 2;
+		st.heartbeat_deadline = 999;
+		memset(&m, 0, sizeof(m));
+		m.fail_mask = 1ULL << i;
+		errors = 0;
+		ret = panasonic_ec_write_vendor_perf(&st, 1, "off-force\n",
+						     10, mock_exec, &m,
+						     &errors);
+		expect_int("vendor off-force nopair fail ret", ret,
+			   PANASONIC_EC_RET_EIO);
+		expect_int("vendor off-force nopair fail errors", (int)errors, 1);
+		expect_int("vendor off-force nopair fail calls", m.calls,
+			   i + 1 + 4);
+		check_handback("vendor off-force nopair fail fallback", &m,
+			       i + 1);
+		check_fail_state("vendor off-force nopair fail state", &st,
+				 0, 0, 0);
+	}
+
+	/* off-force failure injection with pair follows fail-safe semantics */
+	for (i = 0; i < 5; i++) {
+		reset_state(&st);
+		st.ownership = PANASONIC_EC_OWNER_MANAGED;
+		st.vendor_perf = PANASONIC_EC_VENDOR_OFF;
+		st.curve = PANASONIC_EC_CURVE_QUIET;
+		st.pl1_w = 10;
+		st.pl2_w = 15;
+		st.last_pl_w = 10;
+		st.skin_streak = 2;
+		st.vr_streak = 2;
+		st.die_streak = 2;
+		st.heartbeat_deadline = 999;
+		memset(&m, 0, sizeof(m));
+		m.fail_mask = 1ULL << i;
+		errors = 0;
+		ret = panasonic_ec_write_vendor_perf(&st, 1, "off-force\n",
+						     10, mock_exec, &m,
+						     &errors);
+		expect_int("vendor off-force pair fail ret", ret,
+			   PANASONIC_EC_RET_EIO);
+		expect_int("vendor off-force pair fail errors", (int)errors, 1);
+		expect_int("vendor off-force pair fail calls", m.calls,
+			   i + 1 + 4);
+		check_handback("vendor off-force pair fail fallback", &m,
+			       i + 1);
+		check_fail_state("vendor off-force pair fail state", &st,
+				 10, 15, 10);
 	}
 }
 
@@ -1277,6 +1432,7 @@ int main(void)
 	test_pl_pair_sequence();
 	test_pl_failure_injection();
 	test_vendor_sequence();
+	test_vendor_off_force();
 	test_vendor_interactions();
 	test_lifecycle_vendor_on();
 	if (failures) {

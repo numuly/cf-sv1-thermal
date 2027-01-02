@@ -936,15 +936,21 @@ static inline int panasonic_ec_write_vendor_perf(struct panasonic_ec_state *st,
 						 unsigned long *errors)
 {
 	struct panasonic_ec_plan plan;
-	int target, ret;
+	int force_off, target, ret;
 	if (!allow_writes || !st)
 		return PANASONIC_EC_RET_EPERM;
-	target = panasonic_ec_parse_vendor_perf(buf, len);
+	force_off = 0;
+	if (panasonic_ec_match(buf, len, "off-force")) {
+		target = PANASONIC_EC_VENDOR_OFF;
+		force_off = 1;
+	} else {
+		target = panasonic_ec_parse_vendor_perf(buf, len);
+	}
 	if (target < 0)
 		return PANASONIC_EC_RET_EINVAL;
 	if (st->ownership != PANASONIC_EC_OWNER_MANAGED)
 		return PANASONIC_EC_RET_EPERM;
-	if (st->vendor_perf == target)
+	if (st->vendor_perf == target && !force_off)
 		return 0;
 	if (target == PANASONIC_EC_VENDOR_ON) {
 		if (panasonic_ec_plan_vendor_on(&plan, st->curve) != 0)
