@@ -2,7 +2,7 @@
 # makepkg is not installed). Stage the listed artifacts in $srcdir before a
 # real package build. post_install/post_upgrade/post_remove live in sv.install.
 pkgname=sv
-pkgver=2.1.4
+pkgver=2.2.1
 pkgrel=1
 pkgdesc="Panasonic CF-SV1 thermal and power governor"
 arch=('x86_64')

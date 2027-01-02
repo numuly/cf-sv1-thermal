@@ -1,11 +1,11 @@
-# CF-SV1 Thermal packaging (current version: `2.1.4`; Debian offline package path may vary by build flow)
+# CF-SV1 Thermal packaging (current version: `2.2.1`; Debian offline package path may vary by build flow)
 
-> Current version source: `packaging/version.env` (`VERSION=2.1.4`, `REVISION=1`). Current package is `2.1.4` (default `vendor_perf = false`). Older `2.2.0-1/0.2.0-12/0.2.0-11/0.2.0-9/0.2.0-8/0.2.0-7/...` package names/records below are historical/SUPERSEDED unless explicitly revalidated in this round.
+> Current version source: `packaging/version.env` (`VERSION=2.2.1`, `REVISION=1`). Current package is `2.2.1`, an unreleased candidate with default `vendor_perf = false`. Older `2.1.4/2.2.0-1/0.2.0-12/0.2.0-11/0.2.0-9/0.2.0-8/0.2.0-7/...` package names/records below are historical/SUPERSEDED unless explicitly revalidated in this round.
 This directory builds/installs the offline Debian package for the
 unprivileged `/usr/bin/sv` daemon + CLI plus the out-of-tree `panasonic-ec`
 DKMS module, systemd unit/preset, udev rules, sysusers/tmpfiles and
 modules-load configuration. `packaging/version.env` is the single version
-source (`VERSION=2.1.4`, `REVISION=1`); `scripts/check-versions.sh` verifies
+source (`VERSION=2.2.1`, `REVISION=1`); `scripts/check-versions.sh` verifies
 Cargo/Cargo.lock/`VERSION_LINE`, `dkms.conf`, Debian templates/build output,
 RPM Version/Release, Arch pkgver/pkgrel and `scripts/m4-offline-check.sh`
 expectations. RPM/Arch are static skeletons only (no `rpmbuild`/`makepkg`
@@ -21,7 +21,7 @@ the same blocker fixes and static checks.
 - `deb/build-deb.sh` — offline builder; renders `control`/maintainer scripts
   from `@VERSION@`/`@REVISION@`, stages **16** payload files (no static `.ko`,
   no upgrade helper, no scripts/tests/evidence), default output is
-  `ec/evidence/p6/menu-sv_2.1.4_amd64.deb`:
+  `ec/evidence/p6/menu-sv_2.2.1_amd64.deb`:
   `usr/bin/sv`, DKMS source `Makefile`/`panasonic-ec.c`/`panasonic-ec-core.h`/
   `dkms.conf`/`source.sha256`, `sv.service`, `50-sv.preset`, sysusers,
   tmpfiles, modules-load, udev rules, `/etc/default/sv`, `/etc/sv/config.toml`,
@@ -30,11 +30,11 @@ the same blocker fixes and static checks.
 - `deb/conffiles` — `/etc/sv/config.toml`, `/etc/default/sv`.
 - `deb/sv.default` — installed as `/etc/default/sv` conffile with
   `AUTO_ENABLE_CLOSED_LOOP=yes` and explanatory comments.
-- `rpm/sv.spec` — RPM skeleton (`Version 2.1.4`, `Release 1`;
+- `rpm/sv.spec` — RPM skeleton (`Version 2.2.1`, `Release 1`;
   `Recommends: kernel-devel`, `Recommends: mokutil`; no rpmbuild here).
-- `arch/PKGBUILD`, `arch/sv.install` — Arch skeleton (`pkgver=2.1.4`, `pkgrel=1`, `optdepends` headers+mokutil; static/`bash -n` only).
+- `arch/PKGBUILD`, `arch/sv.install` — Arch skeleton (`pkgver=2.2.1`, `pkgrel=1`, `optdepends` headers+mokutil; static/`bash -n` only).
 - `dkms/dkms.conf` — `PACKAGE_NAME="panasonic-ec"`,
-  `PACKAGE_VERSION="2.1.4"`, `AUTOINSTALL="yes"`,
+  `PACKAGE_VERSION="2.2.1"`, `AUTOINSTALL="yes"`,
   `MAKE/CLEAN` against `/lib/modules/${kernelver}/build`.
 - `dkms/source.sha256` — SHA-256 manifest of `Makefile`, `panasonic-ec.c`,
   `panasonic-ec-core.h`, `dkms.conf` (identical to the repo kernel source);
@@ -53,7 +53,7 @@ is not copied into the main repository. At that historical timepoint the
 integrated package was `0.2.0-9` (`ec/evidence/p6/menu-sv_0.2.0-9_amd64.deb`),
 which combined the FIX2 enable+reboot fresh-install semantics with the
 P6-MENU rich TTY menu; it is historical/SUPERSEDED by later revisions,
-current `2.1.4`.
+current `2.2.1`.
 The earlier `ec/evidence/p6/upgrade-fix-module-probe.txt` (0.2.0-6) raw file
 is preserved unchanged but its module-probe safety conclusion is WRONG and
 SUPERSEDED by `ec/evidence/p6/upgrade-fix2-module-probe.txt`.
@@ -63,7 +63,7 @@ SUPERSEDED by `ec/evidence/p6/upgrade-fix2-module-probe.txt`.
 - Distributions already own the kernel postinst hook: current machine has
   `/etc/kernel/postinst.d/dkms` (Debian/Ubuntu, dkms 3.2.2) which invokes
   `dkms_autoinstaller start <kver>` → `dkms autoinstall --kernelver <kver>`
-  and reads the staged `/usr/src/panasonic-ec-2.1.4/dkms.conf`
+  and reads the candidate's staged `/usr/src/panasonic-ec-2.2.1/dkms.conf`
   (`AUTOINSTALL="yes"`, `MAKE/CLEAN` using `/lib/modules/${kernelver}/build`).
   Packaging does **not** ship or overwrite a distro postinst hook.
 - On a new kernel: install headers (`linux-headers-generic` /
@@ -182,7 +182,7 @@ Upgrades (`$2` non-empty) never run this bootstrap.
      (`/sys/module/panasonic_ec/srcversion`) with on-disk
      `modinfo -k <kver> -F srcversion panasonic_ec`, `filename` exists, `name`
      is `panasonic_ec`, `vermagic` contains `<kver>`, and validates the DKMS
-     source (`/usr/src/panasonic-ec-2.1.4/dkms.conf`
+     source (`/usr/src/panasonic-ec-2.2.1/dkms.conf`
      `PACKAGE_NAME`/`PACKAGE_VERSION`, plus `sha256sum -c source.sha256`);
   3. any mismatch/unknown/missing value or failed `modinfo`/`sha256sum`
      command → skips try-restart, prints an explicit notice ending in
@@ -350,7 +350,7 @@ Upgrades (`$2` non-empty) never run this bootstrap.
   checks include repair hints. Current live healthy state passes the new
   checks (historical note from that revision: the then-installed live binary
   was the old 18-check `0.2.0-4` build; this is not current status — current
-  release is `2.1.4`).
+  source candidate is `2.2.1`, which has not been released).
 
 ## Ordinary user permissions vs root-only commands
 
@@ -384,7 +384,7 @@ Upgrades (`$2` non-empty) never run this bootstrap.
 
 ## P6-MENU integration packaging note (historical `0.2.0-9`; isolated `0.2.0-8` superseded)
 
-- Historical at that integration: `packaging/version.env` was `VERSION=0.2.0`, `REVISION=9`; the later `0.2.0-11` snapshot is also historical/SUPERSEDED by current `2.1.4`. RPM
+- Historical at that integration: `packaging/version.env` was `VERSION=0.2.0`, `REVISION=9`; the later `0.2.0-11` snapshot is also historical/SUPERSEDED by current `2.2.1`. RPM
   `Release: 9%{?dist}`; Arch `pkgrel=9`; `scripts/check-versions.sh` and
   `scripts/m4-offline-check.sh` expect `0.2.0-9`. Cargo and CLI
   `VERSION_LINE` remain `0.2.0` / `sv 0.2.0`.

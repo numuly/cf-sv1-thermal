@@ -128,10 +128,10 @@ done
 if grep -REn '@(VERSION|REVISION|SV_DKMS_BLOCK:[a-z_]+)@' "$DEB_OUT" >/dev/null 2>&1; then
   fail "render-deb-normal left unsubstituted placeholders"
 fi
-grep -Fqx 'Version: 2.1.4' "$DEB_OUT/control" || fail "render-deb control Version mismatch"
+grep -Fqx 'Version: 2.2.1' "$DEB_OUT/control" || fail "render-deb control Version mismatch"
 grep -Fqx 'Depends: systemd, dkms' "$DEB_OUT/control" || fail "render-deb control Depends mismatch"
-grep -Fq 'CURRENT="2.1.4"' "$DEB_OUT/preinst" || fail "render-deb preinst CURRENT mismatch"
-grep -Fq 'CURRENT="2.1.4"' "$DEB_OUT/prerm" || fail "render-deb prerm CURRENT mismatch"
+grep -Fq 'CURRENT="2.2.1"' "$DEB_OUT/preinst" || fail "render-deb preinst CURRENT mismatch"
+grep -Fq 'CURRENT="2.2.1"' "$DEB_OUT/prerm" || fail "render-deb prerm CURRENT mismatch"
 grep -Fq 'if ! systemctl stop sv.service; then' "$DEB_OUT/prerm" || fail "render-deb prerm missing fail-closed stop"
 grep -Fq 'fresh_install_bootstrap()' "$DEB_OUT/postinst" || fail "render-deb postinst missing fresh bootstrap"
 grep -Fq 'cleanup_all_dkms()' "$DEB_OUT/postrm" || fail "render-deb postrm missing cleanup helper"
@@ -139,7 +139,7 @@ grep -Fq 'cleanup_old_dkms()' "$DEB_OUT/preinst" || fail "render-deb preinst mis
 [ -z "$(find "$DEB_OUT" -name '.render-*' -print -quit)" ] || fail "render-deb-normal left temp files"
 printf 'TAMPERED\n' > "$DEB_OUT/control"
 expect_ok render-deb-overwrite-existing sh "$RENDER" --render-deb "$DEB_OUT"
-grep -Fqx 'Version: 2.1.4' "$DEB_OUT/control" || fail "render-deb overwrite did not replace existing regular file"
+grep -Fqx 'Version: 2.2.1' "$DEB_OUT/control" || fail "render-deb overwrite did not replace existing regular file"
 [ -z "$(find "$DEB_OUT" -name '.render-*' -print -quit)" ] || fail "render-deb-overwrite left temp files"
 echo "PASS render-deb-normal content/modes/overwrite"
 
@@ -248,11 +248,11 @@ echo "PASS build-deb-render-dir-symlink rejected"
 # ---------- build-deb: normal build to temp output (overwrite regular OUT) ----------
 BD_OUT_DIR="$WORK/bd-out"
 mkdir -p "$BD_OUT_DIR"
-BD_OUT="$BD_OUT_DIR/menu-sv_2.1.4_amd64.deb"
+BD_OUT="$BD_OUT_DIR/menu-sv_2.2.1_amd64.deb"
 printf 'OLD-REGULAR\n' > "$BD_OUT"
 expect_ok build-deb-normal bash "$BUILD" "$BD_OUT"
 [ -f "$BD_OUT" ] && [ ! -L "$BD_OUT" ] || fail "build-deb output missing or symlink"
-[ "$(dpkg-deb -f "$BD_OUT" Version)" = "2.1.4" ] || fail "build-deb Version != 2.1.4"
+[ "$(dpkg-deb -f "$BD_OUT" Version)" = "2.2.1" ] || fail "build-deb Version != 2.2.1"
 if deb_rel="$(dpkg-deb -f "$BD_OUT" Release 2>/dev/null)"; then :; else deb_rel=""; fi
 if [ -n "$deb_rel" ]; then
   [ "$deb_rel" = "1" ] || fail "build-deb Release != 1: $deb_rel"
@@ -269,7 +269,7 @@ done
 [ "$(stat -c '%a' "$BD_CTRL/prerm")" = "755" ] || fail "build-deb packaged prerm mode != 755"
 [ "$(stat -c '%a' "$BD_CTRL/control")" = "644" ] || fail "build-deb packaged control mode != 644"
 [ -z "$(find "$BD_OUT_DIR" -name '.sv-deb-build.*' -print -quit)" ] || fail "build-deb left publication temp dir"
-echo "PASS build-deb-normal (Version=2.1.4, version.env REVISION=1, control scripts/modes, temp cleanup)"
+echo "PASS build-deb-normal (Version=2.2.1, version.env REVISION=1, control scripts/modes, temp cleanup)"
 
 # Historical evidence package must be untouched.
 if [ "$EVID_DEB_EXISTED" = 1 ]; then

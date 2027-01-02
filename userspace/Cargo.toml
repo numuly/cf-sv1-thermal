@@ -1,6 +1,6 @@
 [package]
 name = "sv"
-version = "2.1.4"
+version = "2.2.1"
 edition = "2024"
 publish = false
 

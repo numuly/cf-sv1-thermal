@@ -159,19 +159,19 @@ pub fn base_sysfs(state: &Rc<RefCell<MockState>>) {
         "# mock kernel build\n".into(),
     );
     s.files.insert(
-        "/usr/src/panasonic-ec-2.1.4/dkms.conf".into(),
-        "PACKAGE_NAME=\"panasonic-ec\"\nPACKAGE_VERSION=\"2.1.4\"\n".into(),
+        "/usr/src/panasonic-ec-2.2.1/dkms.conf".into(),
+        "PACKAGE_NAME=\"panasonic-ec\"\nPACKAGE_VERSION=\"2.2.1\"\n".into(),
     );
     s.files.insert(
-        format!("/var/lib/dkms/panasonic-ec/2.1.4/{kver}/x86_64/module/panasonic-ec.ko.zst"),
+        format!("/var/lib/dkms/panasonic-ec/2.2.1/{kver}/x86_64/module/panasonic-ec.ko.zst"),
         "mock-module\n".into(),
     );
     s.dirs.insert(
         "/var/lib/dkms/panasonic-ec".into(),
-        vec!["2.1.4".into(), format!("kernel-{kver}-x86_64")],
+        vec!["2.2.1".into(), format!("kernel-{kver}-x86_64")],
     );
     s.dirs
-        .insert("/usr/src".into(), vec!["panasonic-ec-2.1.4".into()]);
+        .insert("/usr/src".into(), vec!["panasonic-ec-2.2.1".into()]);
     s.files.insert(
         "/etc/kernel/postinst.d/dkms".into(),
         "mock dkms hook\n".into(),

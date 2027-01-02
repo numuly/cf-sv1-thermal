@@ -4,7 +4,7 @@
 # numeric version names under /usr/src and /var/lib/dkms/panasonic-ec; refuses
 # symlinks/unexpected path types; safe when dkms is missing; idempotent.
 DKMS_PKG=panasonic-ec
-CURRENT=2.1.4
+CURRENT=2.2.1
 SRC_ROOT=/usr/src
 DKMS_BASE="/var/lib/dkms/$DKMS_PKG"
 
