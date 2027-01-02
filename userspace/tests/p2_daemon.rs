@@ -24,6 +24,73 @@ fn set_load(state: &std::rc::Rc<std::cell::RefCell<MockState>>, sec: u64) {
 fn marker_text(boottime: u64, speed: u8) -> String {
     format!("boottime={boottime}\nboot_id=boot\nspeed={speed}\n")
 }
+
+#[test]
+fn auto_curve_uses_configured_skin_gate_hysteresis_and_die_reflex() {
+    let cfg = Config {
+        fan: FanMode::Auto,
+        skin_gate_c: Some(37),
+        skin_gate_hyst_c: 2,
+        die_reflex_c: 75,
+        ..Config::default()
+    };
+    let (dir, paths, backend, state) = daemon_fixture("auto-curve-config", &cfg);
+    temp_mc(&state, "temp2_input", 34000);
+    temp_mc(&state, "temp3_input", 34000);
+    let mut d = Daemon::start(backend, paths.clone(), 0).unwrap();
+    assert_eq!(state.borrow().files[&hw("panasonic_curve")], "quiet\n");
+    for (t, skin, die, expected) in [
+        (5, 37000, 45000, "cool"),
+        (10, 36000, 45000, "cool"),
+        (15, 35000, 45000, "quiet"),
+        (20, 35000, 75000, "cool"),
+    ] {
+        temp_mc(&state, "temp2_input", skin);
+        state.borrow_mut().files.insert(
+            format!("{}/thermal_zone0/temp", sv::sysfs::THERMAL_ROOT),
+            format!("{die}\n"),
+        );
+        d.tick_at(t).unwrap();
+        assert_eq!(d.phase(), Phase::Managed);
+        assert_eq!(
+            state.borrow().files[&hw("panasonic_curve")].trim(),
+            expected,
+            "t={t}"
+        );
+        assert_eq!(as_str(get(&state_json(&paths), "curve")), expected);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn auto_curve_gate_off_on_reload_keeps_curve_but_vr_still_hands_back() {
+    let mut cfg = Config {
+        fan: FanMode::Auto,
+        ..Config::default()
+    };
+    let (dir, paths, backend, state) = daemon_fixture("auto-gate-off", &cfg);
+    temp_mc(&state, "temp2_input", 34000);
+    temp_mc(&state, "temp3_input", 34000);
+    let mut d = Daemon::start(backend, paths.clone(), 0).unwrap();
+    assert_eq!(state.borrow().files[&hw("panasonic_curve")], "quiet\n");
+
+    cfg.skin_gate_c = None;
+    install_config(&state, &paths, &cfg);
+    temp_mc(&state, "temp2_input", 42000);
+    d.reload_at(5).unwrap();
+    assert_eq!(state.borrow().files[&hw("panasonic_curve")], "quiet\n");
+
+    temp_mc(&state, "temp2_input", 39050);
+    temp_mc(&state, "temp4_input", 52250);
+    d.tick_at(10).unwrap();
+    assert_eq!(d.phase(), Phase::Firmware);
+    assert_eq!(
+        state.borrow().files[&hw("panasonic_ownership")],
+        "firmware\n"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn pi_fan_daemon_acquires_releases_and_missing_skin_max() {
     let mut cfg = Config::default();

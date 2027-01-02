@@ -45,6 +45,17 @@ impl AutoTier {
     pub fn new() -> Self {
         Self::default()
     }
+    // Hold the selected auto tier and its change time, but never count a
+    // blind or ineligible interval towards continuous load or idle.
+    fn hold(&mut self, tier: Tier, reason: &'static str) -> AutoOutcome {
+        self.entry_since = None;
+        self.exit_since = None;
+        AutoOutcome {
+            tier,
+            changed: false,
+            reason,
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn tick(
         &mut self,
@@ -57,46 +68,22 @@ impl AutoTier {
         sensor_lost: bool,
     ) -> AutoOutcome {
         if mode_system {
-            return AutoOutcome {
-                tier: self.tier,
-                changed: false,
-                reason: "hold (mode=system)",
-            };
+            return self.hold(self.tier, "hold (mode=system)");
         }
         if let Some(tier) = manual_tier {
-            return AutoOutcome {
-                tier,
-                changed: false,
-                reason: "manual",
-            };
+            return self.hold(tier, "manual");
         }
         if battery_failsafe(on_battery) {
-            return AutoOutcome {
-                tier: self.tier,
-                changed: false,
-                reason: "battery",
-            };
+            return self.hold(self.tier, "battery");
         }
         if sensor_lost {
-            return AutoOutcome {
-                tier: self.tier,
-                changed: false,
-                reason: "hold (sensor lost)",
-            };
+            return self.hold(self.tier, "hold (sensor lost)");
         }
         let Some(cores) = ncpu.filter(|n| *n > 0) else {
-            return AutoOutcome {
-                tier: self.tier,
-                changed: false,
-                reason: "hold (no cores)",
-            };
+            return self.hold(self.tier, "hold (no cores)");
         };
-        let Some(busy) = busy_cores else {
-            return AutoOutcome {
-                tier: self.tier,
-                changed: false,
-                reason: "hold (no busy)",
-            };
+        let Some(busy) = busy_cores.filter(|b| *b <= cores) else {
+            return self.hold(self.tier, "hold (no busy)");
         };
         let all_busy = busy == cores;
         if all_busy {
@@ -304,18 +291,23 @@ pub fn effective_fan_plan(
     if all_temps_missing {
         return FanPlan::AutoCurve(Curve::Cool);
     }
+    let curve = curve_desired(
+        prev_curve,
+        skin,
+        die,
+        vr,
+        Some(CURVE_SKIN_GATE_C),
+        CURVE_SKIN_HYST_C,
+    );
+    fan_plan_for_curve(fan, curve)
+}
+
+pub(crate) fn fan_plan_for_curve(fan: FanMode, curve: Curve) -> FanPlan {
     match fan {
         FanMode::Percent(n) => FanPlan::Manual(n.clamp(1, 100)),
         FanMode::Quiet => FanPlan::AutoCurve(Curve::Quiet),
         FanMode::Cool => FanPlan::AutoCurve(Curve::Cool),
-        FanMode::Auto | FanMode::Pi => FanPlan::AutoCurve(curve_desired(
-            prev_curve,
-            skin,
-            die,
-            vr,
-            Some(CURVE_SKIN_GATE_C),
-            CURVE_SKIN_HYST_C,
-        )),
+        FanMode::Auto | FanMode::Pi => FanPlan::AutoCurve(curve),
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -99,7 +99,7 @@
 
 - 仅 `phase==managed` 时运行；否则 Err。
 - 控制 tick 先写 `heartbeat=1`（未到控制 tick 的 1 s `heartbeat_at` 已单独刷新同一属性；tick 内错误恢复/resume-race/abort 逻辑不变）。写失败：读 telemetry；若 ownership != managed，则受同一安全 gate 约束（有 `safety_ack` 或非 auto-safe → 安全保持 FIRMWARE 返回 `Ok`；否则 clean+safe 才可写回 managed+heartbeat，drift_count+1、重置已应用缓存）。若 ownership 仍 managed → abort（best-effort firmware、phase=error、返回 Err）。
-- 读 telemetry/CPU（`/proc/stat` 相邻拍 delta；每核 busy% >50 的核数；首拍/缺失 hold）。
+- 读 telemetry/CPU（`/proc/stat` 相邻拍 delta；每核 busy% >50 的核数；首拍/缺失 hold）。读取或解析失败丢弃 CPU 基线，恢复后首拍仅建立基线；CPU 编号变化、计数回退、零增量及不可比较样本视为未知。gap、重载与重新接管重建基线。未知或不适用时清除 AutoTier 连续忙闲计时、保留当前自动档位；持续缺测时已在 Performance 不自动降档。vendor busy gate 的未知样本重置连续计数。
 - 安全检查（apply_at）：
   - ownership != managed（漂移）：若存在 `safety_ack` → 安全保持 FIRMWARE（需显式 SIGHUP）；否则要求 auto-safe（clean errors + 三温度 present 且 <43/<52/90），不满足 → 安全保持 FIRMWARE（已 firmware 不写 ownership；否则 best-effort 写 firmware），不写 managed/心跳/控制；满足 → 写 managed+heartbeat、drift_count+1、重置已应用与 PL 包络状态，再重施控制。
   - ownership == managed：有 `safety_ack` 时要求 errors 完整且与 ack 完全一致；无 ack 时要求 auto-clean；并且若上一拍已有完整 errors 快照而本拍 errors 快照发生变化 → 安全保持 FIRMWARE（best-effort firmware 写，因为当前 managed），清除 ack，返回 `Ok(state)`；不写控制。`tick_at` 安全保持返回 **Ok**（不让 main 退出/重启），main 循环在 phase=firmware 时空闲等待显式 SIGHUP。

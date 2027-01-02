@@ -481,6 +481,7 @@ fn read_telemetry_cached_inner<B: Backend>(
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CpuTimes {
+    pub id: u32,
     pub busy: u64,
     pub total: u64,
 }
@@ -499,27 +500,25 @@ pub fn parse_proc_stat(text: &str) -> Option<CpuSample> {
     for line in text.lines() {
         let mut parts = line.split_whitespace();
         let Some(name) = parts.next() else { continue };
-        if !name.starts_with("cpu")
-            || name.len() <= 3
-            || !name[3..].bytes().all(|b| b.is_ascii_digit())
-        {
+        let Some(suffix) = name.strip_prefix("cpu") else {
             continue;
+        };
+        if suffix.is_empty() {
+            continue; // aggregate line
+        }
+        let id = suffix.parse::<u32>().ok()?;
+        // Linux lists online CPUs in increasing order, possibly with gaps.
+        if per_cpu.last().is_some_and(|prev: &CpuTimes| prev.id >= id) {
+            return None;
         }
         let mut nums = [0u64; 8];
         for slot in &mut nums {
             *slot = parts.next()?.parse::<u64>().ok()?;
         }
-        let [user, nice, system, idle, iowait, irq, softirq, steal] = nums;
-        let total = user
-            .saturating_add(nice)
-            .saturating_add(system)
-            .saturating_add(idle)
-            .saturating_add(iowait)
-            .saturating_add(irq)
-            .saturating_add(softirq)
-            .saturating_add(steal);
-        let busy = total.saturating_sub(idle).saturating_sub(iowait);
-        per_cpu.push(CpuTimes { busy, total });
+        let [_, _, _, idle, iowait, ..] = nums;
+        let total = nums.into_iter().try_fold(0u64, u64::checked_add)?;
+        let busy = total - idle - iowait;
+        per_cpu.push(CpuTimes { id, busy, total });
     }
     if per_cpu.is_empty() {
         None
@@ -537,26 +536,24 @@ pub fn cpu_busy_delta(prev: &CpuSample, curr: &CpuSample) -> Option<CpuBusy> {
     if curr.per_cpu.is_empty() || prev.per_cpu.len() != curr.per_cpu.len() {
         return None;
     }
+    let ncpu = u8::try_from(curr.per_cpu.len()).ok()?;
     let mut busy_cores = 0u8;
     let mut sum_pct = 0.0f32;
     for (a, b) in prev.per_cpu.iter().zip(&curr.per_cpu) {
-        let dt = b.total.saturating_sub(a.total);
-        let db = b.busy.saturating_sub(a.busy);
-        let pct = if dt == 0 {
-            0.0
-        } else {
-            100.0 * db as f32 / dt as f32
-        };
-        if pct > 50.0 {
-            busy_cores = busy_cores.saturating_add(1);
+        let dt = b.total.checked_sub(a.total)?;
+        let db = b.busy.checked_sub(a.busy)?;
+        if a.id != b.id || dt == 0 || db > dt {
+            return None;
         }
-        sum_pct += pct;
+        if db > dt / 2 {
+            busy_cores += 1;
+        }
+        sum_pct += 100.0 * db as f32 / dt as f32;
     }
-    let ncpu = curr.per_cpu.len().min(u8::MAX as usize) as u8;
     Some(CpuBusy {
         busy_cores,
         ncpu,
-        avg_pct: sum_pct / ncpu.max(1) as f32,
+        avg_pct: sum_pct / f32::from(ncpu),
     })
 }
 pub fn write_ownership<B: Backend>(

@@ -157,7 +157,7 @@ fn bounded_path(path: &Path) -> String {
 }
 
 fn bounded_invalid(path: &Path, reason: &str) -> BoundedRead {
-    BoundedRead::Invalid(bounded_reason(&format!("{}: {reason}", bounded_path(path))))
+    BoundedRead::Invalid(bounded_reason(&format!("{reason}: {}", bounded_path(path))))
 }
 
 /// Read at most `max_bytes` from a regular file opened read-only with
@@ -254,14 +254,12 @@ pub trait Backend {
         match self.read(path) {
             Ok(text) => {
                 if text.len() > max_bytes {
-                    BoundedRead::Invalid(bounded_reason(&format!(
-                        "{path}: too large (> {max_bytes} bytes)"
-                    )))
+                    bounded_invalid(Path::new(path), &format!("too large (> {max_bytes} bytes)"))
                 } else {
                     BoundedRead::Value(text)
                 }
             }
-            Err(e) => BoundedRead::Invalid(bounded_reason(&format!("{path}: {e}"))),
+            Err(e) => bounded_invalid(Path::new(path), &e),
         }
     }
     // Existence check that must not follow a final symlink.

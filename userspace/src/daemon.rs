@@ -15,16 +15,16 @@ use crate::model::{
 };
 use crate::policy::{
     AutoTier, FanPlan, TurboGuard, applied_pl_fallback_w, applied_pl_limits, battery_failsafe,
-    curve_desired_cfg, desired_no_turbo, effective_fan_plan, effective_pl_w, effective_tier,
+    curve_desired_cfg, desired_no_turbo, effective_pl_w, effective_tier, fan_plan_for_curve,
     manual_mode_limits, pl_duty_stable, pl_envelope_step, pl_skin_backstop, temp_physically_valid,
 };
 use crate::reassert::{Bootstrap, GapTracker, ReassertSchedule};
 use crate::skin_trust::{SkinSample, SkinTrust, skin_hi_c};
 use crate::state::{STATE_SCHEMA_VERSION, write_state_atomic};
 use crate::sysfs::{
-    CpuBusy, CpuSample, ErrorInfo, RaplSampler, SysfsCache, Telemetry, cpu_busy_delta,
-    discover_hwmon, error_info_json, read_proc_stat, read_telemetry_cached_no_rapl, release_fan,
-    write_curve, write_heartbeat, write_manual_fan, write_no_turbo, write_ownership, write_pl_pair,
+    CpuSample, ErrorInfo, RaplSampler, SysfsCache, Telemetry, cpu_busy_delta, discover_hwmon,
+    error_info_json, read_proc_stat, read_telemetry_cached_no_rapl, release_fan, write_curve,
+    write_heartbeat, write_manual_fan, write_no_turbo, write_ownership, write_pl_pair,
     write_pl_watts,
 };
 use crate::vendor::{VendorController, VendorInput, wants_vendor_perf};
@@ -267,7 +267,6 @@ pub struct Daemon<B: Backend> {
     pl_hyst: bool,
     last_pl_duty: Option<u8>,
     last_cpu: Option<CpuSample>,
-    last_busy: Option<CpuBusy>,
     telemetry: Telemetry,
     ownership: Option<String>,
     heartbeat_ok: bool,
@@ -338,7 +337,6 @@ impl<B: Backend> Daemon<B> {
             pl_hyst: false,
             last_pl_duty: None,
             last_cpu: None,
-            last_busy: None,
             telemetry: Telemetry::default(),
             ownership: None,
             heartbeat_ok: false,
@@ -436,6 +434,7 @@ impl<B: Backend> Daemon<B> {
         self.last_error.as_deref()
     }
     fn reset_applied(&mut self) {
+        self.last_cpu = None;
         self.sensor_loss_released = false;
         self.last_fan = None;
         self.last_curve = None;
@@ -768,6 +767,7 @@ impl<B: Backend> Daemon<B> {
             .observe(boot, mono, self.config.gap_reset)
             .is_some();
         if gap_detected {
+            self.last_cpu = None;
             self.skin.note_gap(BootTime(now));
             self.reassert.force_resume();
             self.bootstrap.clear_backoff();
@@ -786,12 +786,6 @@ impl<B: Backend> Daemon<B> {
             &mut self.sysfs_cache,
         );
         self.rapl.fill_telemetry(&mut tel);
-        if let Some(sample) = read_proc_stat(&mut self.backend) {
-            if let Some(prev) = &self.last_cpu {
-                self.last_busy = cpu_busy_delta(prev, &sample);
-            }
-            self.last_cpu = Some(sample);
-        }
         let prev_errors = self.telemetry.errors.clone();
         let prev_complete = errors_complete(&prev_errors);
         if tel.ownership.as_deref() != Some("managed") {
@@ -936,14 +930,19 @@ impl<B: Backend> Daemon<B> {
             TierIntent::Fixed(t) => Some(t),
             TierIntent::Auto => None,
         };
-        let (busy_cores, ncpu) = match self.last_busy {
-            Some(b) => (Some(b.busy_cores), Some(b.ncpu)),
-            None => (None, None),
-        };
+        // Both gates require adjacent valid samples. A failed read also drops
+        // the baseline so the first good sample after recovery is baseline only.
+        let cpu = read_proc_stat(&mut self.backend);
+        let busy = self
+            .last_cpu
+            .as_ref()
+            .zip(cpu.as_ref())
+            .and_then(|(prev, curr)| cpu_busy_delta(prev, curr));
+        self.last_cpu = cpu;
         let auto_out = self.auto.tick(
             now,
-            busy_cores,
-            ncpu,
+            busy.map(|b| b.busy_cores),
+            busy.map(|b| b.ncpu),
             tel.on_battery,
             manual,
             false,
@@ -1027,7 +1026,7 @@ impl<B: Backend> Daemon<B> {
         let vin = VendorInput {
             now,
             want: want_vendor,
-            busy_pct: self.last_busy.map(|b| b.avg_pct),
+            busy_pct: busy.map(|b| b.avg_pct),
             duty: applied_duty,
             vr: tel.vr_c,
             die: tel.die_c,
@@ -1261,14 +1260,7 @@ impl<B: Backend> Daemon<B> {
                 }
                 self.last_fan = Some(FanPlan::Manual(100));
             } else {
-                let mut plan = effective_fan_plan(
-                    self.config.fan,
-                    sensor_loss,
-                    self.curve,
-                    tel.skin_c,
-                    tel.die_c,
-                    tel.vr_c,
-                );
+                let mut plan = fan_plan_for_curve(self.config.fan, desired_curve);
                 if untrusted && let FanPlan::AutoCurve(_) = plan {
                     plan = FanPlan::AutoCurve(Curve::Cool);
                 }
