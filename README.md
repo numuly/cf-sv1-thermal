@@ -85,4 +85,4 @@ bash scripts/m4-offline-check.sh   # 含 m3 内核构建/自检、用户态测�
 - 重构与决策记录：[docs/refactor-plan.md](docs/refactor-plan.md)、`docs/decisions/`
 - 开发/操作规则：[AGENTS.md](AGENTS.md)
 
-许可证：MIT；代码仓库 `numuly/cf-sv1-thermal`。
+许可证：MIT，见 [LICENSE](LICENSE)；代码仓库 `numuly/cf-sv1-thermal`。

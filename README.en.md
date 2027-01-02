@@ -85,4 +85,4 @@ The last line of `scripts/m4-offline-check.sh` must be `M4 OFFLINE CHECK: OK`; o
 - Refactor plan and decisions: [docs/refactor-plan.md](docs/refactor-plan.md), `docs/decisions/`
 - Development/operation rules: [AGENTS.md](AGENTS.md)
 
-License: MIT; repository `numuly/cf-sv1-thermal`.
+License: MIT, see [LICENSE](LICENSE); repository `numuly/cf-sv1-thermal`.
