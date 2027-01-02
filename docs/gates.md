@@ -755,3 +755,31 @@ exit=0
   - `git diff --check`（工作树与 `134ddd1..HEAD` 范围）→ exit0；`git status --porcelain` 空；`git diff --name-only 134ddd1..HEAD` 仅 packaging/scripts/docs 允许路径，不含 `kernel/**`、`tasks/TASKS.md`、`docs/authorization.md`、`design.md`、老证据/旧包/旧仓库；无新依赖/IPC/第二 EC 写者。
 - **证据**：新增 `ec/evidence/security-2027-01-02/security-b2-fix1-{precheck,race-migration,fresh-install,version-cleanup,permission,packaging-safety,try-restart,gates,cargo-test,git-check,notes}.txt`；不覆盖既有 `f001-*`/`f002-*`/`security-b1-*`/`security-b2-*`。
 - **未验证/限制**：纯离线，未真机验证 `/var/lib` 隔离/还原/真实 dpkg/rpm/pacman 事务/真实并发替换/真实磁盘满只读；restore-blocked 保留隔离目录为显式例外（warn 打印路径）；尚无独立 L2 verifier 复核；保留全部历史 waivers/未验证项；不宣称 verifier PASS/真机 PASS/P5/P6/M0–M6 全量通过。
+
+
+## security-2027-01-03 批次：非正常重启后 vendor off 幂等短路修复（2027-01-03，纯离线；未真机/未加载模块/未写 EC/sysfs/`/etc`/`/var`/`/run`/未启停服务/未 suspend/RTC/未部署/未 push；尚无独立 L2 verifier 复核）
+
+> 本节仅记录本轮 L2 离线实现/门禁/证据；不修改历史里程碑/已验证事实/waivers；不宣称真机 PASS 或 verifier PASS。基线 `3184ee6c8a4902390908847b82cea9702d728da8`（起始工作区干净）。
+
+- **背景/根因**：既有只读证据（`ec/evidence/onsite-2027-01-03-postreboot/*`、`ec/evidence/onsite-2027-01-02-r2/r4-post-reboot-health-1.txt`/`r9-vendor-pending-obs.txt`/`r9-recovery-*.txt`）显示非正常重启后 EC `EPLE=0x0`（inside）而内核镜像 `panasonic_vendor_perf=off`，daemon `vendor_off_pending=true`/`vendor_exit_pending` 持续到 300 s 上限；`panasonic_ec_write_vendor_perf` 的 `st->vendor_perf == target` 幂等零写短路使 daemon 普通 `off` 不发 `SEPL(1)`。启动后 EPLE 何时/为何又读回 `0x0` 的时序细节未被现有证据完整记录，本修复不依赖解释该时序（详见 `docs/decisions/2027-01-03-postreboot-vendor-offforce.md`）。
+- **实现摘要**：
+  - 内核（仅 `kernel/panasonic-ec/panasonic-ec-core.h`；`.c` 未改）：`parse_vendor_perf` 仍仅 `on`/`off`；`write_vendor_perf` 新增显式写令牌 `off-force`（允许单个尾随 `\n`），仅映射 OFF 并置 `force_off`，`if (st->vendor_perf == target && !force_off)` 保留 `on`/`off` 幂等零写；`off-force` 在镜像已 `off` 时仍执行既有 `SEFM(0)→SEPL(1)→curve[(PL pair)]`（无 `Fsl(0)`、无新 AML/op/参数）；读仍仅 `on`/`off`；`MANAGED`/非法/失败 fail-safe 语义不变。
+  - 用户态（`userspace/src/sysfs.rs`/`vendor.rs`）：新增 `write_vendor_off_force`；`attempt_off` 仅当 `EPLE==Some(0)` 且镜像非明确 `on` 时写 `off-force`，否则普通 `off`；`off_pending` 中 EPLE 已 left（非 0）且镜像非明确 `on` 时绕过 60 s 写退避/300 s 超时零写确认清除 pending（保留 confirmed-left 事件与 `manual_after_leave` 重取）；60 s 重试/300 s 超时 abort 不变；正常 vendor_on/镜像 on/EPLE 不可读 legacy accept 不变；无新依赖/属性/第二写者。
+  - 测试/静态：`tests/p1/test_panasonic_ec_p1.c` 新增 `test_vendor_off_force`；`tests/p1/check_static.py` 精确扩展 vendor parse/write 断言（未删除/放宽既有断言）；`userspace/src/vendor.rs` 新增 3 项单测；新增 `userspace/tests/security_b3.rs` 5 项集成测试；`userspace/tests/p2_vendor.rs` EPLE-zero 场景精确补镜像 `on`（保持普通 `off` 断言）。
+- **提交链（不 amend/rebase/push；docs 提交自身 hash 见 `git log --oneline 3184ee6c..HEAD` 与 `ec/evidence/security-2027-01-03/10-git-log-diff-scope.txt`，不在本节自引用）**：
+  - `918e988cb1ec05f10e82ae86c264a5ee7a05aeb7`（父 `3184ee6c8a4902390908847b82cea9702d728da8`）`fix(kernel): add explicit off-force vendor_perf token to bypass idempotent off no-op`
+  - `5b965b6321bf0ecf09d9ee55be5366ac1f31ef7c`（父 `918e988cb1ec05f10e82ae86c264a5ee7a05aeb7`）`fix(daemon): force off when EPLE inside/mirror off and confirm EPLE-left pending`
+  - docs 收尾独立 commit：`docs(security): record post-reboot vendor off-force decision, ABI and gates`（`docs/abi.md`、`docs/daemon.md`、`docs/gates.md`、`docs/test-report.md`、`docs/decisions/2027-01-03-postreboot-vendor-offforce.md`）；其自身 hash 由 git 记录与 evidence 给出
+- **AC 命令与结果（离线实际执行；原始输出见 `ec/evidence/security-2027-01-03/`）**：
+  - `git status --porcelain` 起始为空；最终为空；`git merge-base --is-ancestor 3184ee6c8a4902390908847b82cea9702d728da8 HEAD` exit0；`git log --oneline 3184ee6c..HEAD` 至少 3 个逻辑组独立提交。
+  - `cd userspace && cargo fmt --check` → exit0
+  - `cd userspace && cargo test --offline --locked` → exit0；**383 passed / 0 failed**（原 375 + 新增 security_b3 5 + vendor 单测 3；新增测试名见 `11-final-state.txt`）
+  - `cd userspace && cargo clippy --offline --locked --all-targets -- -D warnings` → exit0
+  - `cd userspace && cargo build --offline --locked --release` → exit0
+  - `bash scripts/m3-offline-check.sh` → exit0；P1 host selftest OK；末行精确 `M3 OFFLINE CHECK: OK`
+  - `bash scripts/m4-offline-check.sh` → exit0；离线 deb（Version `2.1.4`/16 payload）构建/检查通过、C/H/ko 哈希匹配；末行精确 `M4 OFFLINE CHECK: OK`
+  - `git diff --check`（工作树与 `3184ee6c..HEAD`）→ 无输出 exit0
+  - 范围：`git diff --name-only 3184ee6c..HEAD` 仅允许集合；不含 `tasks/TASKS.md`、`design.md`、`docs/authorization.md`、`CF-SV1 Thermal old/**`、`/root/sv1/**`、旧证据/旧包、`systemd/**`、`packaging` 其他文件、`userspace/Cargo.toml`、`userspace/Cargo.lock`；无新依赖。
+- **哈希台账**：`panasonic-ec.c` `0d34ebce2545098fbc1655c3ff4ed2979e6870acf33a8c218c35125a5f3f442e`（未改）；`panasonic-ec-core.h` `9dfc782c62251890dc7a05d155f281466b4e1f13848fac4fa50274433a03ea20`；仓库就地 `panasonic-ec.ko` `6db25e53c8390acef61a33078fb102c20c1f81e9e17d2f22be2ecb952d5b86a4`；与 `packaging/dkms/source.sha256` 的 C/H 两行（仅 H 行变化；Makefile/dkms.conf 未动）及 `scripts/m4-offline-check.sh` 的 `EXPECTED_C_SHA`/`EXPECTED_H_SHA`/`EXPECTED_INPLACE_KO_SHA` 逐项一致（`09-kernel-hash-sync.txt`）。
+- **证据路径**（git ignored，不提交；不覆盖任何旧证据）：`ec/evidence/security-2027-01-03/{00-SUMMARY.txt,00-SHA256SUMS.txt,01-precheck-git-baseline.txt,02-cargo-fmt.txt,03-cargo-test.txt,04-cargo-clippy.txt,05-cargo-build-release.txt,06-m3-offline.txt,07-m4-offline.txt,08-git-diff-check.txt,09-kernel-hash-sync.txt,10-git-log-diff-scope.txt,11-final-state.txt}`；`sha256sum -c 00-SHA256SUMS.txt` exit0。
+- **未验证/限制**：纯离线，未真机复现非正常重启场景、未加载/卸载模块、未写真实 EC/ACPI/AML/sysfs/`/proc`/`/etc`/`/var`/`/run`/`/dev`、未启停服务、未 suspend/RTC、未部署/安装/回滚/重启、未 push；未解释上游 EPLE=0x0 启动时序；新写令牌/新旧模块混用未真机验证；未做真实 ACPI 失败注入/真实回滚；**尚无独立 L2 verifier 复核**；保留全部历史 waivers/未验证项（真机 vendor 0xFF/staging、RTC/suspend、电池/边沿、M6-3/M6-4 长时 soak、Secure Boot/MOK、真实 `/etc/sv.conf` 迁移、RPM/Arch 实际构建等）；不宣称真机 PASS/verifier PASS/里程碑重开或完成/旧 waivers 关闭。

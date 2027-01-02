@@ -305,3 +305,11 @@ P5-3B/P5-3B-2（2026-12-24，新栈真机 reboot/cold boot 验收；L2 真机；
 - `userspace/tests/security_b2.rs` 新增 6 项；全量 `cargo test --offline --locked` 375 passed / 0 failed。
 - `p6-permission-tests.sh`/`p6-fresh-install-tests.sh`/`p6-version-cleanup-tests.sh`/`p6-packaging-safety-tests.sh`/`p6-try-restart-tests.sh`/`m4-offline-check.sh` 增加/适配 `/etc/sv/mode` root-only、legacy 迁移信任矩阵、无 temp/legacy 写、卸载删除与静态检查；全部 exit0。
 - 文档一致性：P6-UPGRADE Phase 1 ExecStartPre 历史标注（FIX2 superseded）、cold-boot `no_turbo` 时序（M6D 仅旧版本历史，当前 2.1.4 UNVERIFIED）、manual tier+battery Turbo、`release_bleed_centi_pct` 独立 release 速率、`DIE_HARD_C` 复用、WAK 文档临时命名。详见 `docs/decisions/2027-01-02-security-batch2.md`。
+
+
+## security-2027-01-03 非正常重启后 vendor off-force 修复测试记录（2027-01-03，纯离线；未真机/未部署/未独立 verifier 复核）
+
+- 新增/更新测试：`tests/p1/test_panasonic_ec_p1.c`（`test_vendor_off_force`：镜像 `off` 时 `off-force` 3/5 op 计划含 `SEPL(1)`/无 `Fsl(0)`、失败注入 fail-safe、非法令牌/非 `MANAGED`/`allow_writes=0` 零写；`off` 幂等零写回归保持）；`tests/p1/check_static.py`（parse 仍仅 `on`/`off`、`off-force` 仅 write 显式分支映射 OFF、幂等守卫保留在计划前）；`userspace/src/vendor.rs` 3 项单测（条件 off-force/普通 off/legacy；EPLE-left 零写确认绕过 60 s 退避；manual 重取与失败 Err）；新增 `userspace/tests/security_b3.rs` 5 项（启动 EPLE=0/firmware/镜像 off → managed/`vendor_exit_pending`/写 `off-force\n`；EPLE 变 0x1 下一 tick 零写清 pending/回 PI/清 last_error 并跨 300 s 不误报；持续 inside <60 s 零写、60 s 重试 off-force、300 s 仍超时 error；镜像 on + vendor_on/EPLE 0 或不可读仍普通 `off\n`/legacy accept；镜像 on + EPLE left 仍普通 `off` 清镜像）。
+- 门禁结果：`cargo fmt --check` exit0；`cargo test --offline --locked` **383 passed / 0 failed**（原 375 + 8 新增）；`cargo clippy --offline --locked --all-targets -- -D warnings` exit0；`cargo build --offline --locked --release` exit0；`scripts/m3-offline-check.sh` 末行 `M3 OFFLINE CHECK: OK`（P1 host/static OK）；`scripts/m4-offline-check.sh` 末行 `M4 OFFLINE CHECK: OK`（离线 deb 2.1.4/16 payload、kernel C/H/ko 哈希匹配）。
+- 文档/哈希：`docs/abi.md` §11、`docs/daemon.md` vendor 段同步 `off-force` 与 EPLE-left 确认语义；`packaging/dkms/source.sha256` 仅 header 行、`scripts/m4-offline-check.sh` 仅 `EXPECTED_H_SHA`/`EXPECTED_INPLACE_KO_SHA` 更新；详见 `docs/decisions/2027-01-03-postreboot-vendor-offforce.md` 与 `ec/evidence/security-2027-01-03/`。
+- 未验证/边界：纯离线、未真机复现、未加载模块/写 EC/部署/推送；不宣称真机/verifier PASS；全部历史 waivers/未验证项保留。
